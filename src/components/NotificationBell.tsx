@@ -1,0 +1,143 @@
+import { useQuery, useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { useNavigate } from "react-router";
+import { Bell, BellRing, CheckCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import { friendlyError } from "@/lib/auth-error";
+import { useLanguage } from "@/lib/i18n";
+
+type Notification = {
+  _id: string;
+  type: string;
+  title: string;
+  body: string;
+  link: string;
+  readAt?: number;
+  createdAt: number;
+};
+
+const TYPE_ICON: Record<string, string> = {
+  "task.assigned": "📌",
+  "task.status": "🔄",
+};
+
+function timeAgo(ts: number, t: (k: string, v?: Record<string, string | number>) => string): string {
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 60) return t("just now");
+  const m = Math.floor(s / 60);
+  if (m < 60) return t("{count}m ago", { count: m });
+  const h = Math.floor(m / 60);
+  if (h < 24) return t("{count}h ago", { count: h });
+  return t("{count}d ago", { count: Math.floor(h / 24) });
+}
+
+export function NotificationBell() {
+  const { t } = useLanguage();
+  const navigate = useNavigate();
+  const notifications = useQuery(api.notifications.list, {}) as
+    | Notification[]
+    | undefined;
+  const unread = useQuery(api.notifications.unreadCount, {}) as
+    | number
+    | undefined;
+
+  const markRead = useMutation(api.notifications.markRead);
+  const markAllRead = useMutation(api.notifications.markAllRead);
+
+  const open = async (n: Notification) => {
+    try {
+      if (!n.readAt) await markRead({ id: n._id as any });
+    } catch (e) {
+      toast.error(friendlyError(e, t("Failed")));
+    }
+    if (n.link) navigate(n.link);
+  };
+
+  const unreadLocal = (notifications ?? []).filter((n) => !n.readAt).length;
+  const count = unread ?? unreadLocal;
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon" className="relative" title={t("Notifications")}>
+          {count > 0 ? (
+            <BellRing className="size-4 text-primary" />
+          ) : (
+            <Bell className="size-4 text-muted-foreground" />
+          )}
+          {count > 0 && (
+            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+              {count > 9 ? "9+" : count}
+            </span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" side="bottom" sideOffset={8} collisionPadding={12} className="z-50 w-[calc(100vw-2rem)] max-w-80 p-0">
+        <div className="flex items-center justify-between border-b px-3 py-2">
+          <p className="text-sm font-semibold">{t("Notifications")}</p>
+          {unreadLocal > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 text-xs text-muted-foreground"
+              onClick={async () => {
+                try {
+                  await markAllRead({});
+                } catch (e) {
+                  toast.error(friendlyError(e, t("Failed")));
+                }
+              }}
+            >
+              <CheckCheck className="size-3.5" /> {t("Mark all read")}
+            </Button>
+          )}
+        </div>
+        <div className="max-h-80 overflow-y-auto">
+          {!notifications ? (
+            <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("Loading…")}</p>
+          ) : notifications.length === 0 ? (
+            <p className="px-3 py-8 text-center text-sm text-muted-foreground">
+              {t("Nothing yet — you're all caught up.")}
+            </p>
+          ) : (
+            notifications.map((n) => (
+              <button
+                key={n._id}
+                onClick={() => open(n)}
+                className={cn(
+                  "flex w-full items-start gap-2.5 border-b px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-accent",
+                  !n.readAt && "bg-primary/5",
+                )}
+              >
+                <span className="mt-0.5 text-sm" aria-hidden>
+                  {TYPE_ICON[n.type] ?? "🔔"}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className={cn("truncate text-sm", !n.readAt ? "font-semibold" : "font-medium")}>
+                      {n.title}
+                    </span>
+                    {!n.readAt && <span className="size-1.5 shrink-0 rounded-full bg-primary" />}
+                  </span>
+                  <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
+                    {n.body}
+                  </span>
+                  <span className="mt-1 block text-[10px] text-muted-foreground/70">
+                    {timeAgo(n.createdAt, t)}
+                  </span>
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

@@ -43,7 +43,7 @@ export function LogoDropdown() {
           />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-48">
+      <DropdownMenuContent align="start" side="bottom" sideOffset={8} collisionPadding={12} className="z-50 w-48">
         <DropdownMenuItem onClick={handleGoHome} className="cursor-pointer">
           <Home className="mr-2 h-4 w-4" />
           Landing Page

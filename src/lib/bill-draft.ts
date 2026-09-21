@@ -1,0 +1,151 @@
+/**
+ * Bill draft-line composition — the single source of truth used by both
+ * billing paths (tenant-wide generation and the per-client chunked
+ * regeneration subset). Pure functions only: no Convex imports, fully unit
+ * tested (bill-draft.test.ts).
+ *
+ * Callers pass the client's ACTIVE cables/switches and the period's readings
+ * for that client; waivers are filtered here via billableServices.
+ */
+import { type DraftLine } from "./bill-math";
+import { billableServices } from "./waivers";
+import { resolveServicePrice, type PriceOverride } from "./pricing";
+import { resolveSwitchFixedCost, type SwitchTypeDef } from "./switch-types";
+
+/** Structural subset of a tvCables doc (keeps the builder testable). */
+export interface CableLike {
+  code: string;
+  price?: number;
+  priceMode?: "official" | "fixed" | "percent";
+  percentOf?: number;
+  waived?: boolean | null;
+}
+
+/** Structural subset of a switches doc. */
+export interface SwitchLike {
+  _id: string;
+  code: string;
+  type: string;
+  billingMode: "fixed" | "consumption";
+  price?: number;
+  priceMode?: "official" | "fixed" | "percent";
+  percentOf?: number;
+  waived?: boolean | null;
+}
+
+/** Structural subset of a readings doc. */
+export interface ReadingLike {
+  switchId: string;
+  kwh: number;
+}
+
+/** Structural subset of the settings doc used for pricing. */
+export interface BillPricingSettings {
+  defaultCablePrice: number;
+  kwhRate?: number | null;
+  /** Tenant-wide infrastructure fee per active switch (0/absent = off). */
+  switchFixedCost?: number | null;
+  /** Dynamic switch-type catalog; fixed mode reads fixedCost from here. */
+  switchTypes?: SwitchTypeDef[] | null;
+}
+
+export interface ClientServices {
+  cables: CableLike[];
+  switches: SwitchLike[];
+  readings: ReadingLike[];
+}
+
+/**
+ * Compose the bill lines for one client. Consumption switches without a
+ * reading produce no line. Returns an empty array for a client with nothing
+ * billable — callers turn that into "no bill" rather than a $0.00 bill.
+ */
+export function buildBillDraftLines(
+  services: ClientServices,
+  settings: BillPricingSettings,
+): DraftLine[] {
+  const catalog = settings.switchTypes ?? [];
+  const switchFixedCost = settings.switchFixedCost ?? 0;
+  const draftLines: DraftLine[] = [];
+
+  // Waived cables/switches are skipped individually — a bill only charges
+  // non-waived services.
+  for (const cable of billableServices(services.cables as Array<CableLike>)) {
+    const override: PriceOverride | undefined =
+      cable.priceMode === "fixed"
+        ? { mode: "fixed", value: cable.price ?? 0 }
+        : cable.priceMode === "percent"
+          ? { mode: "percent", value: cable.percentOf ?? 100 }
+          : undefined;
+    const official = cable.priceMode === "fixed" ? null : settings.defaultCablePrice;
+    const unitPrice = resolveServicePrice(override, official) ?? settings.defaultCablePrice;
+    const pctNote = cable.priceMode === "percent" && cable.percentOf ? ` (${cable.percentOf}% fee)` : "";
+    draftLines.push({
+      key: `tv:${cable.code}`,
+      label: `TV cable ${cable.code}${pctNote}`,
+      unitPrice,
+      quantity: 1,
+    });
+  }
+
+  for (const sw of billableServices(services.switches as Array<SwitchLike>)) {
+    const reading = services.readings.find((r) => r.switchId === sw._id);
+    // Fixed-mode official price: the type's fixedCost from the tenant's
+    // dynamic switch-type catalog. A type missing from the catalog yields
+    // null → 0 (the admin removed/misnamed it; no silent legacy pricing).
+    const officialFixed = resolveSwitchFixedCost(sw.type, catalog) ?? 0;
+
+    // Tenant-wide fixed cost per switch (set in Settings → Electricity):
+    // an infrastructure fee charged once per active switch, on top of the
+    // switch's own fixed price or consumption bill. Zero/absent = disabled.
+    if (switchFixedCost > 0) {
+      draftLines.push({
+        key: `sw:${sw.code}:fixed-cost`,
+        label: `Switch ${sw.code} fixed cost`,
+        unitPrice: switchFixedCost,
+        quantity: 1,
+      });
+    }
+    const override: PriceOverride | undefined =
+      sw.priceMode === "fixed"
+        ? { mode: "fixed", value: sw.price ?? 0 }
+        : sw.priceMode === "percent"
+          ? { mode: "percent", value: sw.percentOf ?? 100 }
+          : undefined;
+
+    if (sw.billingMode === "consumption") {
+      if (reading) {
+        // kWh rate override: percent mode scales the official kWh rate.
+        const rateOverride: PriceOverride | undefined =
+          sw.priceMode === "percent"
+            ? { mode: "percent", value: sw.percentOf ?? 100 }
+            : sw.priceMode === "fixed" && sw.price !== undefined
+              ? { mode: "fixed", value: sw.price }
+              : undefined;
+        const rate =
+          resolveServicePrice(rateOverride, settings.kwhRate ?? 0) ?? settings.kwhRate ?? 0;
+        const pctNote = sw.priceMode === "percent" && sw.percentOf ? ` (${sw.percentOf}% fee)` : "";
+        draftLines.push({
+          key: `sw:${sw.code}:kwh`,
+          label: `Electricity ${sw.code} (${reading.kwh} kWh)${pctNote}`,
+          unitPrice: rate,
+          quantity: reading.kwh,
+        });
+      }
+    } else {
+      const fixedPrice = resolveServicePrice(
+        override,
+        sw.priceMode === "fixed" ? null : officialFixed,
+      ) ?? officialFixed;
+      const pctNote = sw.priceMode === "percent" && sw.percentOf ? ` (${sw.percentOf}% fee)` : "";
+      draftLines.push({
+        key: `sw:${sw.code}:fixed`,
+        label: `Electricity ${sw.code} (${sw.type})${pctNote}`,
+        unitPrice: fixedPrice,
+        quantity: 1,
+      });
+    }
+  }
+
+  return draftLines;
+}

@@ -88,6 +88,15 @@ export function canManageClients(user: AppUser): boolean {
   );
 }
 
+/** Office operator (or admin): records tenant expenses (bookkeeping). */
+export function canManageExpenses(user: AppUser): boolean {
+  return (
+    user.role === ROLES.OFFICE_OPERATOR ||
+    user.role === ROLES.TENANT_ADMIN ||
+    user.role === ROLES.PLATFORM_ADMIN
+  );
+}
+
 /** Field operator (or admin): records readings. */
 export function canRecordReadings(user: AppUser): boolean {
   return (

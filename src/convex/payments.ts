@@ -1,6 +1,6 @@
 import { v } from "convex/values";
-import { query, mutation, type MutationCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import { query, mutation, internalMutation, type MutationCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, requireStaff, canCollect, canApprovePayments } from "./roles";
 import { ROLES, currencyValidator } from "./schema";
 
@@ -39,16 +39,154 @@ export const list = query({
   },
 });
 
-export const pendingCount = query({
+/**
+ * Payments enriched with the bill period and collector name — powers the
+ * Collections review screen (list of collected bills, client, totals, approve).
+ */
+export const listWithBill = query({
+  args: {
+    status: v.optional(
+      v.union(v.literal("pending"), v.literal("approved"), v.literal("rejected")),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const { tenantId } = await requireTenantId(ctx);
+
+    let payments;
+    if (user.role === ROLES.CUSTOMER) {
+      const own = await ctx.db
+        .query("clients")
+        .withIndex("by_user", (q) => q.eq("userId", user._id))
+        .first();
+      if (!own) return [];
+      payments = await ctx.db
+        .query("payments")
+        .withIndex("by_client", (q) => q.eq("clientId", own._id))
+        .collect();
+      payments = payments.filter((p) => p.status !== "rejected");
+    } else {
+      if (!tenantId) return [];
+      payments = await ctx.db
+        .query("payments")
+        .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId))
+        .collect();
+    }
+    if (args.status) payments = payments.filter((p) => p.status === args.status);
+    payments.sort((a, b) => b.createdAt - a.createdAt);
+
+    // Resolve the bill period, collector display name, and the client's
+    // distribution zone (via their cabinet link) for each payment.
+    // Zone lookup: client → cables/switches → cabinet.zone. Instead of
+    // scanning the tenant's ENTIRE cables/switches/cabinets tables, read only
+    // the cabinets linked to the clients actually on this page, via the
+    // by_client indexes — far fewer reads on large tenants. Memoized per
+    // client (many payments share a client). Customers may have no tenantId
+    // — skip the lookup rather than dropping their rows.
+    const zoneByClient = new Map<string, string>();
+    if (tenantId) {
+      const clientIds = [...new Set(payments.map((p) => p.clientId))];
+      for (const clientId of clientIds) {
+        if (zoneByClient.has(clientId)) continue;
+        const [cables, switches] = await Promise.all([
+          ctx.db
+            .query("tvCables")
+            .withIndex("by_client", (q) => q.eq("clientId", clientId))
+            .collect(),
+          ctx.db
+            .query("switches")
+            .withIndex("by_client", (q) => q.eq("clientId", clientId))
+            .collect(),
+        ]);
+        // Set preserves first-seen order: cables first, then switches — the
+        // same "first zoned cabinet wins" priority as the previous scan.
+        const cabinetIds = new Set<Id<"cabinets">>();
+        for (const c of cables) cabinetIds.add(c.cabinetId);
+        for (const s of switches) cabinetIds.add(s.cabinetId);
+        for (const cabinetId of cabinetIds) {
+          const cabinet = await ctx.db.get(cabinetId);
+          if (cabinet?.zone) {
+            zoneByClient.set(clientId, cabinet.zone);
+            break;
+          }
+        }
+      }
+    }
+
+    // Resolve joined fields with memoized reads: a bill/collector is shared
+    // by many payments (bulk-collected months), and naive per-row `db.get`s
+    // ran 2 reads × N payments — blowing the 4096-read function cap on large
+    // tenants. Unique ids are fetched once in parallel.
+    const billIds = [...new Set(payments.map((p) => p.billId))];
+    const collectorIds = [...new Set(payments.map((p) => p.collectedBy))];
+    const [billRows, collectorRows] = await Promise.all([
+      Promise.all(billIds.map((id) => ctx.db.get(id))),
+      Promise.all(collectorIds.map((id) => ctx.db.get(id))),
+    ]);
+    const billById = new Map<string, Doc<"bills"> | null>(
+      billRows.map((b) => [b!._id, b]),
+    );
+    const collectorById = new Map<string, Doc<"users"> | null>(
+      collectorRows.map((u) => [u!._id, u]),
+    );
+
+    return payments.map((p) => {
+      const bill = billById.get(p.billId);
+      const collector = collectorById.get(p.collectedBy);
+      return {
+        ...p,
+        billYear: bill?.year,
+        billMonth: bill?.month,
+        billNumber: bill?.number,
+        collectorName: collector?.name ?? collector?.phone ?? "—",
+        clientZone: zoneByClient.get(p.clientId) ?? "",
+      };
+    });
+  },
+});
+
+/**
+ * Per-currency totals over this tenant's payments — powers the Collections
+ * summary card without streaming every row to the client.
+ */
+export const totalsByCurrency = query({
   args: {},
   handler: async (ctx) => {
+    const user = await requireUser(ctx);
     const { tenantId } = await requireTenantId(ctx);
-    if (!tenantId) return 0;
-    const pending = await ctx.db
+    if (user.role === ROLES.CUSTOMER || !tenantId) return [];
+
+    const payments = await ctx.db
       .query("payments")
-      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "pending"))
+      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId))
       .collect();
-    return pending.length;
+
+    // Aggregate server-side; group currency first so per-currency totals are
+    // O(currencies), not O(rows), on the aggregation pass.
+    const byCurrency = new Map<string, { pending: number; approved: number }>();
+    for (const p of payments) {
+      if (p.status === "rejected") continue;
+      let t = byCurrency.get(p.currency);
+      if (!t) {
+        t = { pending: 0, approved: 0 };
+        byCurrency.set(p.currency, t);
+      }
+      t[p.status] += p.amount;
+    }
+    // Stable, readable order: USD first, then alphabetical (matches lib).
+    return [...byCurrency.entries()]
+      .map(([currency, t]) => ({
+        currency,
+        ...t,
+        total: t.pending + t.approved,
+      }))
+      .sort((a, b) =>
+        a.currency === "USD"
+          ? -1
+          : b.currency === "USD"
+            ? 1
+            : a.currency.localeCompare(b.currency),
+      );
   },
 });
 
@@ -70,17 +208,41 @@ export const record = mutation({
     const bill = await ctx.db.get(args.billId);
     if (!bill) throw new Error("Bill not found");
     await requireStaff(ctx, bill.tenantId);
-    if (bill.status !== "open" && bill.status !== "draft") {
-      throw new Error(`Bill is ${bill.status}; only open bills can be collected`);
+    if (bill.status !== "open" && bill.status !== "partial") {
+      throw new Error(
+        `Bill is ${bill.status}; only open or partially paid bills can be collected`,
+      );
     }
 
     if (!Number.isInteger(args.amount) || args.amount <= 0) {
       throw new Error("Amount must be a positive integer of cents");
     }
-    const alreadyPaid = await approvedAmountForBill(ctx, args.billId);
-    if (alreadyPaid + args.amount > bill.total) {
+    // Remaining due counts BOTH approved and pending payments — a pending
+    // collection reserves its slice of the bill, so two identical double-click
+    // submissions can't both slip through (they'd over-pay once both were
+    // approved). Rejected payments free their reservation.
+    const reserved = await reservedAmountForBill(ctx, args.billId);
+    if (reserved + args.amount > bill.total) {
       throw new Error(
-        `Amount exceeds remaining due (${((bill.total - alreadyPaid) / 100).toFixed(2)})`,
+        `Amount exceeds remaining due (${((bill.total - reserved) / 100).toFixed(2)})`,
+      );
+    }
+    // Duplicate guard: identical amount on the same bill within 30s from the
+    // same collector is almost certainly a double-submit.
+    const recent = await ctx.db
+      .query("payments")
+      .withIndex("by_bill", (q) => q.eq("billId", args.billId))
+      .collect();
+    const dup = recent.find(
+      (p) =>
+        p.status === "pending" &&
+        p.amount === args.amount &&
+        p.collectedBy === user._id &&
+        Date.now() - p.createdAt < 30_000,
+    );
+    if (dup) {
+      throw new Error(
+        "This exact collection was just recorded and is awaiting approval — check the Collections page",
       );
     }
 
@@ -122,6 +284,20 @@ async function approvedAmountForBill(
   return payments.filter((p) => p.status === "approved").reduce((s, p) => s + p.amount, 0);
 }
 
+/** Approved + pending — the amount "spoken for" on a bill. */
+async function reservedAmountForBill(
+  ctx: MutationCtx,
+  billId: Id<"bills">,
+): Promise<number> {
+  const payments = await ctx.db
+    .query("payments")
+    .withIndex("by_bill", (q) => q.eq("billId", billId))
+    .collect();
+  return payments
+    .filter((p) => p.status === "approved" || p.status === "pending")
+    .reduce((s, p) => s + p.amount, 0);
+}
+
 /** Tenant admin approves a pending collection; bill flips to paid when fully covered. */
 export const approve = mutation({
   args: { id: v.id("payments") },
@@ -135,6 +311,13 @@ export const approve = mutation({
 
     const bill = await ctx.db.get(payment.billId);
     if (!bill) throw new Error("Bill no longer exists");
+    // Voided bills keep PENDING collections (voidBill only refuses approved
+    // ones). Approving one would resurrect the voided bill to "paid" and
+    // subtract its total from balanceDue a second time (void already did),
+    // so approval is refused — reject the payment instead.
+    if (bill.status === "void") {
+      throw new Error("This bill was voided — reject the payment instead of approving it");
+    }
 
     await ctx.db.patch(args.id, {
       status: "approved",
@@ -161,6 +344,252 @@ export const approve = mutation({
       clientId: payment.clientId,
       at: Date.now(),
       summary: `Collection approved: ${payment.amount / 100} ${payment.currency}`,
+    });
+  },
+});
+
+/**
+ * @deprecated Use the bounded `approveMany` from the client (chunked by 500).
+ * Kept temporarily for compatibility; prefer not calling it from new code.
+ * Unbounded tenant-wide mutations collide with Convex's write ceilings on
+ * large tenants.
+ */
+export const approveAll = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    canApprovePayments(user);
+    const { tenantId } = await requireTenantId(ctx);
+    if (!tenantId) throw new Error("No tenant assigned to this account");
+
+    const pending = await ctx.db
+      .query("payments")
+      .withIndex("by_tenant_status", (q) =>
+        q.eq("tenantId", tenantId).eq("status", "pending"),
+      )
+      .collect();
+    return doApproveMany(ctx, user, pending);
+  },
+});
+
+/** Hard cap for one selective bulk approval (mutation write budget). */
+const APPROVE_MANY_MAX = 500;
+
+/**
+ * Approve a specific set of pending collections (the ones the admin
+ * selected/filtered in the table). Reuses the same per-bill due-limit logic
+ * as approveAll: over-covering payments are rejected, fully-covered bills
+ * flip to paid. Non-pending or foreign ids are silently skipped.
+ */
+export const approveMany = mutation({
+  args: { ids: v.array(v.id("payments")) },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    canApprovePayments(user);
+    const { tenantId } = await requireTenantId(ctx);
+    if (!tenantId) throw new Error("No tenant assigned to this account");
+    await requireStaff(ctx, tenantId);
+    if (args.ids.length > APPROVE_MANY_MAX) {
+      throw new Error(`Too many collections at once (max ${APPROVE_MANY_MAX})`);
+    }
+    const targets: Doc<"payments">[] = [];
+    for (const id of args.ids) {
+      const p = await ctx.db.get(id);
+      if (p && p.tenantId === tenantId && p.status === "pending") targets.push(p);
+    }
+    return doApproveMany(ctx, user, targets);
+  },
+});
+
+/**
+ * Shared bulk-approval engine for approveAll (tenant-wide) and approveMany
+ * (admin-selected subset). Mutates only the given payments; oldest-first
+ * wins the per-bill due race.
+ */
+async function doApproveMany(
+  ctx: MutationCtx,
+  user: Doc<"users">,
+  pending: Doc<"payments">[],
+): Promise<{ approved: number; rejected: number; total: number }> {
+    pending.sort((a, b) => a.createdAt - b.createdAt); // oldest first
+
+    // Group remaining approved amounts per bill to enforce the due limit.
+    const approvedPerBill = new Map<string, number>();
+    const billCache = new Map<string, Doc<"bills"> | null>();
+    const getBill = async (id: Id<"bills">) => {
+      if (!billCache.has(id)) billCache.set(id, await ctx.db.get(id));
+      return billCache.get(id)!;
+    };
+    for (const p of pending) {
+      const key = p.billId;
+      if (!approvedPerBill.has(key)) {
+        const bill = await getBill(key);
+        const approved = await approvedAmountForBill(ctx, key);
+        approvedPerBill.set(key, bill ? approved : 0);
+      }
+    }
+
+    let approvedCount = 0;
+    let approvedTotal = 0;
+    let rejectedCount = 0;
+    const now = Date.now();
+    const billsFullyPaid = new Set<Id<"bills">>();
+
+    for (const p of pending) {
+      const bill = await getBill(p.billId);
+      if (!bill || bill.status === "void") {
+        await ctx.db.patch(p._id, {
+          status: "rejected",
+          reviewedBy: user._id,
+          reviewedAt: now,
+        });
+        rejectedCount++;
+        continue;
+      }
+      const alreadyApproved = approvedPerBill.get(p.billId) ?? 0;
+      if (alreadyApproved + p.amount <= bill.total) {
+        await ctx.db.patch(p._id, {
+          status: "approved",
+          reviewedBy: user._id,
+          reviewedAt: now,
+        });
+        approvedPerBill.set(p.billId, alreadyApproved + p.amount);
+        approvedCount++;
+        approvedTotal += p.amount;
+        if (alreadyApproved + p.amount >= bill.total) {
+          billsFullyPaid.add(p.billId);
+        }
+        await ctx.db.insert("events", {
+          tenantId: p.tenantId,
+          type: "payment.approved",
+          entity: "payments",
+          entityId: p._id,
+          clientId: p.clientId,
+          at: now,
+          summary: `Collection approved (bulk): ${p.amount / 100} ${p.currency}`,
+        });
+      } else {
+        await ctx.db.patch(p._id, {
+          status: "rejected",
+          reviewedBy: user._id,
+          reviewedAt: now,
+        });
+        rejectedCount++;
+        await ctx.db.insert("events", {
+          tenantId: p.tenantId,
+          type: "payment.rejected",
+          entity: "payments",
+          entityId: p._id,
+          clientId: p.clientId,
+          at: now,
+          summary: `Bulk approve: rejected — exceeds remaining due`,
+        });
+      }
+    }
+
+    // Flip fully-covered bills to paid and fix client balances.
+    for (const billId of billsFullyPaid) {
+      const bill = await getBill(billId);
+      if (!bill || bill.status === "paid" || bill.status === "void") continue;
+      await ctx.db.patch(billId, { status: "paid", updatedAt: now });
+      const client = (await ctx.db.get(bill.clientId)) as {
+        _id: Id<"clients">;
+        balanceDue: number;
+      } | null;
+      if (client) {
+        await ctx.db.patch(client._id, {
+          balanceDue: Math.max(0, client.balanceDue - bill.total),
+        });
+      }
+    }
+
+    return { approved: approvedCount, rejected: rejectedCount, total: approvedTotal };
+}
+
+/** Internal: record a payment without permission checks (demo seeding). */
+export const recordInternal = internalMutation({
+  args: {
+    tenantId: v.id("tenants"),
+    billId: v.id("bills"),
+    clientId: v.id("clients"),
+    amount: v.number(),
+    currency: currencyValidator,
+    method: v.union(v.literal("cash"), v.literal("transfer")),
+    collectedBy: v.id("users"),
+  },
+  handler: async (ctx, args) => {
+    const paymentId = await ctx.db.insert("payments", {
+      tenantId: args.tenantId,
+      billId: args.billId,
+      clientId: args.clientId,
+      amount: args.amount,
+      currency: args.currency,
+      method: args.method,
+      status: "pending",
+      collectedBy: args.collectedBy,
+      createdAt: Date.now(),
+    });
+    await ctx.db.insert("events", {
+      tenantId: args.tenantId,
+      type: "payment.created",
+      entity: "payments",
+      entityId: paymentId,
+      clientId: args.clientId,
+      at: Date.now(),
+      summary: `Collection pending approval: ${(args.amount / 100).toFixed(2)} ${args.currency}`,
+    });
+    return paymentId;
+  },
+});
+
+/**
+ * Internal: approve a pending payment without permission checks (demo
+ * seeding). Flips the bill to paid and adjusts the client balance when the
+ * approved amount covers it — mirrors the public approve mutation.
+ */
+export const approveInternal = internalMutation({
+  args: { paymentId: v.id("payments") },
+  handler: async (ctx, args) => {
+    const payment = await ctx.db.get(args.paymentId);
+    if (!payment || payment.status !== "pending") return;
+    const bill = await ctx.db.get(payment.billId);
+    if (!bill) return;
+    // Never approve against a voided bill (same corruption as the public
+    // approve path): mark the payment rejected instead of resurrecting it.
+    if (bill.status === "void") {
+      await ctx.db.patch(args.paymentId, { status: "rejected", reviewedAt: Date.now() });
+      return;
+    }
+
+    await ctx.db.patch(args.paymentId, {
+      status: "approved",
+      reviewedAt: Date.now(),
+    });
+
+    const payments = await ctx.db
+      .query("payments")
+      .withIndex("by_bill", (q) => q.eq("billId", bill._id))
+      .collect();
+    const paidSoFar = payments
+      .filter((p) => p.status === "approved")
+      .reduce((s, p) => s + p.amount, 0);
+    if (paidSoFar >= bill.total && bill.status !== "paid") {
+      await ctx.db.patch(bill._id, { status: "paid", updatedAt: Date.now() });
+      const client = await ctx.db.get(bill.clientId);
+      if (client) {
+        await ctx.db.patch(client._id, {
+          balanceDue: Math.max(0, client.balanceDue - bill.total),
+        });
+      }
+    }
+    await ctx.db.insert("events", {
+      tenantId: payment.tenantId,
+      type: "payment.approved",
+      entity: "payments",
+      entityId: args.paymentId,
+      clientId: payment.clientId,
+      at: Date.now(),
+      summary: `Collection approved (seed): ${payment.amount / 100} ${payment.currency}`,
     });
   },
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addMoney, centsToMoney, moneyToCents, mulMoney, roundMoney } from "../billing";
-import { computeBillLines } from "../bill-math";
+import { billServiceTypeFromLines, computeBillLines } from "../bill-math";
 import { MONTHS } from "../months";
 
 const C = centsToMoney;
@@ -83,6 +83,129 @@ describe("computeBillLines", () => {
         fixedKwhFee: C(999),
       }).total,
     ).toEqual(C(500));
+  });
+});
+
+describe("computeBillLines with VAT (TVA)", () => {
+  it("adds no VAT line when the rate is absent, null or zero (VAT off)", () => {
+    const lines = [
+      { key: "tv:1", label: "Cable A", unitPrice: C(1000), quantity: 1 },
+    ];
+    for (const vatRatePercent of [undefined, null, 0]) {
+      const r = computeBillLines({ lines, kwh: null, kwhRate: null, fixedKwhFee: null, vatRatePercent });
+      expect(r.lines.some((l) => l.key === "vat")).toBe(false);
+      expect(r.vatAmount).toBe(0);
+      expect(r.vatRatePercent).toBe(0);
+      expect(r.subTotal).toBe(C(1000));
+      expect(r.total).toBe(C(1000));
+    }
+  });
+
+  it("adds a VAT line on the net subtotal when enabled", () => {
+    const r = computeBillLines({
+      lines: [{ key: "tv:1", label: "Cable A", unitPrice: C(1000), quantity: 2 }],
+      kwh: null,
+      kwhRate: null,
+      fixedKwhFee: null,
+      vatRatePercent: 10,
+    });
+    expect(r.subTotal).toBe(C(2000));
+    expect(r.vatAmount).toBe(C(200));
+    expect(r.vatRatePercent).toBe(10);
+    expect(r.total).toBe(C(2200));
+    const vatLine = r.lines.find((l) => l.key === "vat");
+    expect(vatLine).toBeDefined();
+    expect(vatLine!.amount).toBe(C(200));
+    expect(vatLine!.label).toContain("10%");
+  });
+
+  it("applies VAT after consumption lines are added", () => {
+    const r = computeBillLines({
+      lines: [{ key: "tv:1", label: "Cable A", unitPrice: C(500), quantity: 1 }],
+      kwh: 100,
+      kwhRate: C(50),
+      fixedKwhFee: null,
+      vatRatePercent: 11,
+    });
+    // 500 + 100*50 = 5500 net → VAT 605 → 6105
+    expect(r.subTotal).toBe(C(5500));
+    expect(r.vatAmount).toBe(C(605));
+    expect(r.total).toBe(C(6105));
+  });
+
+  it("rounds VAT half-up to the cent", () => {
+    // 33.35 * 10% = 3.335 → 3.34 (round half up)
+    const r = computeBillLines({
+      lines: [{ key: "tv:1", label: "Cable A", unitPrice: C(3335), quantity: 1 }],
+      kwh: null,
+      kwhRate: null,
+      fixedKwhFee: null,
+      vatRatePercent: 10,
+    });
+    expect(r.vatAmount).toBe(C(334));
+    expect(r.total).toBe(C(3669));
+  });
+
+  it("adds no VAT on a zero-amount bill", () => {
+    const r = computeBillLines({
+      lines: [],
+      kwh: null,
+      kwhRate: null,
+      fixedKwhFee: null,
+      vatRatePercent: 10,
+    });
+    expect(r.vatAmount).toBe(0);
+    expect(r.lines.some((l) => l.key === "vat")).toBe(false);
+  });
+});
+
+describe("billServiceTypeFromLines", () => {
+  it("classifies TV-only bills as tv", () => {
+    expect(
+      billServiceTypeFromLines([
+        { key: "tv:CAB-1" },
+        { key: "tv:CAB-2" },
+        { key: "vat" },
+      ]),
+    ).toBe("tv");
+  });
+
+  it("classifies electricity-only bills as electricity (fixed and consumption)", () => {
+    expect(
+      billServiceTypeFromLines([
+        { key: "sw:5A:fixed" },
+        { key: "sw:10A:kwh" },
+      ]),
+    ).toBe("electricity");
+  });
+
+  it("classifies bills with both TV and switch lines as mixed", () => {
+    expect(
+      billServiceTypeFromLines([{ key: "tv:CAB-1" }, { key: "sw:5A:kwh" }]),
+    ).toBe("mixed");
+  });
+
+  it("classifies the per-switch fixed-cost line as electricity", () => {
+    // The generation engine emits `sw:<code>:fixed-cost` for the tenant-wide
+    // fee charged once per active switch — it must count as electricity so
+    // the Bills type filter shows such bills correctly.
+    expect(
+      billServiceTypeFromLines([
+        { key: "sw:SW-001:fixed-cost" },
+        { key: "sw:SW-001:kwh" },
+      ]),
+    ).toBe("electricity");
+  });
+
+  it("ignores the vat line when classifying", () => {
+    expect(
+      billServiceTypeFromLines([{ key: "sw:5A:kwh" }, { key: "vat" }]),
+    ).toBe("electricity");
+  });
+
+  it("falls back to tv when no recognizable service lines exist", () => {
+    expect(billServiceTypeFromLines([{ key: "elec:fixed" }])).toBe("tv");
+    expect(billServiceTypeFromLines([])).toBe("tv");
   });
 });
 

@@ -1,0 +1,117 @@
+/**
+ * Pure view logic for the Collections page (TDD: covered by
+ * collections-view.test.ts).
+ *
+ * The totals card and bulk-approve scope must agree with exactly the rows
+ * the DataTable shows. The table reports its visible row keys upward (see
+ * DataTable's onVisibleRowsChange), so the page consumes the table's result
+ * instead of re-implementing its filter/search semantics. Only the shared
+ * helpers below (client index, age buckets, totals fallback, scope rule)
+ * live here.
+ */
+import type { CurrencyTotals } from "@/lib/payments";
+import { clientFullName } from "@/lib/client-name";
+
+export interface PaymentRow {
+  _id: string;
+  billId: string;
+  clientId: string;
+  amount: number;
+  currency: string;
+  method: "cash" | "transfer";
+  status: "pending" | "approved" | "rejected";
+  createdAt: number;
+  // joined by payments.listWithBill
+  billYear?: number;
+  billMonth?: number;
+  billNumber?: number;
+  collectorName?: string;
+  clientZone?: string;
+}
+
+export interface ClientLike {
+  _id: string;
+  name: string;
+  family?: string;
+  code: string;
+}
+
+// ── Client lookups ───────────────────────────────────────────────────────────
+
+/**
+ * Index clients by id once per query result instead of `find`-ing per row
+ * (client name/code are resolved for every payment on every keystroke).
+ */
+export function buildClientIndex(
+  clients: ClientLike[] | undefined,
+): Map<string, ClientLike> {
+  return new Map((clients ?? []).map((c) => [c._id, c]));
+}
+
+/** Display name from the index (fallback "—" when unknown). */
+export function clientLabelFromIndex(
+  index: Map<string, ClientLike>,
+  id: string,
+): string {
+  return clientFullName(index.get(id));
+}
+
+/** Account code from the index ("" when unknown). */
+export function clientCodeFromIndex(
+  index: Map<string, ClientLike>,
+  id: string,
+): string {
+  return index.get(id)?.code ?? "";
+}
+
+// ── Age buckets ──────────────────────────────────────────────────────────────
+
+/** "Recorded" age-bucket matcher used by the page's table filter config. */
+export function recordedMatch(p: PaymentRow, v: string): boolean {
+  const age = Date.now() - p.createdAt;
+  if (v === "today") return age < 24 * 3600_000;
+  if (v === "7d") return age < 7 * 24 * 3600_000;
+  if (v === "30d") return age < 30 * 24 * 3600_000;
+  return age >= 30 * 24 * 3600_000;
+}
+
+// ── Totals ───────────────────────────────────────────────────────────────────
+
+/**
+ * Map visible totals onto the all-time currency list: currencies with no
+ * visible rows keep rendering (zeros) so the summary card never vanishes when
+ * a filter excludes everything the user was looking at. Order follows the
+ * all-time list (USD-first via paymentTotals), so test selectors stay stable.
+ */
+export function totalsWithFallback(
+  allTotals: CurrencyTotals[],
+  visibleTotals: CurrencyTotals[],
+): CurrencyTotals[] {
+  return allTotals.map(
+    (tt) =>
+      visibleTotals.find((v) => v.currency === tt.currency) ?? {
+        currency: tt.currency,
+        pending: 0,
+        approved: 0,
+        total: 0,
+      },
+  );
+}
+
+// ── Bulk-approve scope ───────────────────────────────────────────────────────
+
+export type BulkScope = "selection" | "filtered" | "all";
+
+/**
+ * Scope resolution for the bulk button: explicit selection wins, then the
+ * rows the table currently shows, then every pending collection. The count of
+ * *still-pending, still-visible* selected ids is passed in so a selection that
+ * has been filtered out of view no longer silently drives the scope.
+ */
+export function resolveBulkScope(
+  selectedVisiblePendingCount: number,
+  narrowed: boolean,
+): BulkScope {
+  if (selectedVisiblePendingCount > 0) return "selection";
+  return narrowed ? "filtered" : "all";
+}

@@ -34,6 +34,17 @@ export function RequireAuth({
     );
   }
 
+  // Temporary-password users must set a new password before entering the app.
+  if (user?.mustChangePassword) {
+    const returnTo = `${location.pathname}${location.search}`;
+    return (
+      <Navigate
+        to={`/auth?changePassword=1&returnTo=${encodeURIComponent(returnTo)}`}
+        replace
+      />
+    );
+  }
+
   if (roles && roles.length > 0) {
     const role = user?.role as Role | undefined;
     const allowed =

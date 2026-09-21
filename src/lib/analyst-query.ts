@@ -1,0 +1,373 @@
+/**
+ * Query layer for the AI analyst's `queryData` tool.
+ *
+ * The agent never writes SQL. It emits a small declarative spec which is
+ * validated here against a whitelist (resources, fields, operators) and then
+ * executed in-memory over the tenant's rows. The executor lives in this pure
+ * module so it can be unit-tested without Convex.
+ *
+ * Hard guarantees:
+ *  - read-only: there is no API shape that can mutate anything,
+ *  - tenant-scoped: the caller passes pre-scoped rows; ids never leak,
+ *  - capped: row limit + group-key limit + stringified cell size.
+ */
+
+export const ANALYST_RESOURCES = [
+  "clients",
+  "cabinets",
+  "tvCables",
+  "switches",
+  "readings",
+  "bills",
+  "payments",
+  "expenses",
+  "expenseCategories",
+  "users",
+  "tasks",
+  "zoneStaffAssignments",
+] as const;
+
+export type AnalystResource = (typeof ANALYST_RESOURCES)[number];
+
+export const MAX_ROWS = 200;
+export const MAX_GROUP_KEYS = 20;
+const MAX_CELL_CHARS = 220;
+
+/** Fields the agent may reference (per resource). "_" = internal id fields. */
+export const RESOURCE_FIELDS: Record<AnalystResource, string[]> = {
+  clients: ["_id", "name", "family", "code", "phone", "status", "waived", "balanceDue", "createdAt"],
+  cabinets: ["_id", "kind", "name", "code", "location", "zone", "status", "parentCabinetId"],
+  tvCables: ["_id", "cabinetId", "clientId", "code", "price", "status", "waived"],
+  switches: ["_id", "cabinetId", "clientId", "code", "cableCode", "type", "billingMode", "price", "status", "waived"],
+  readings: ["_id", "switchId", "clientId", "year", "month", "prevValue", "currValue", "kwh", "via", "createdAt"],
+  bills: ["_id", "clientId", "year", "month", "number", "currency", "lines", "total", "kwh", "status", "dueDate", "createdAt"],
+  payments: ["_id", "billId", "clientId", "amount", "currency", "method", "note", "status", "collectedBy", "createdAt", "reviewedAt"],
+  expenses: ["_id", "categoryId", "amount", "currency", "date", "description", "status", "createdAt"],
+  expenseCategories: ["_id", "name", "status"],
+  users: ["_id", "name", "phone", "role"],
+  tasks: ["_id", "title", "status", "priority", "assigneeId", "creatorId", "dueDate", "createdAt", "completedAt"],
+  zoneStaffAssignments: ["_id", "zone", "userId", "kind"],
+};
+
+/** Labels for id-fields the UI/agent should see resolved (kept tiny on purpose). */
+export const LOOKUP_FIELDS: Partial<Record<AnalystResource, Record<string, string>>> = {
+  payments: { collectedBy: "users", clientId: "clients", billId: "bills" },
+  bills: { clientId: "clients" },
+  tvCables: { clientId: "clients", cabinetId: "cabinets" },
+  switches: { clientId: "clients", cabinetId: "cabinets" },
+  readings: { switchId: "switches", clientId: "clients" },
+  clients: { userId: "users" },
+  expenses: { categoryId: "expenseCategories" },
+  tasks: { assigneeId: "users", creatorId: "users" },
+  zoneStaffAssignments: { userId: "users" },
+};
+
+export interface QueryFilter {
+  eq?: unknown;
+  ne?: unknown;
+  gt?: unknown;
+  gte?: unknown;
+  lt?: unknown;
+  lte?: unknown;
+  in?: unknown[];
+}
+
+export interface QuerySpec {
+  resource: AnalystResource;
+  filters?: Record<string, QueryFilter | unknown>;
+  select?: string[];
+  groupBy?: string;
+  aggregate?: { field?: string; fn: "sum" | "count" | "avg" | "min" | "max" }[];
+  sort?: { by: string; dir?: "asc" | "desc" };
+  limit?: number;
+}
+
+export interface QueryRow {
+  [k: string]: unknown;
+}
+
+export interface QueryResult {
+  ok: boolean;
+  error?: string;
+  rows?: QueryRow[];
+  groups?: { key: unknown; values: Record<string, number | string> }[];
+  truncated?: boolean;
+  totalMatching?: number;
+}
+
+// ── Validation ───────────────────────────────────────────────────────────────
+
+function resourceOf(field: string): string | null {
+  const dot = field.indexOf(".");
+  if (dot === -1) return null;
+  const res = field.slice(0, dot);
+  return ANALYST_RESOURCES.includes(res as AnalystResource) ? res : null;
+}
+
+function plainField(field: string): string {
+  const dot = field.indexOf(".");
+  return dot === -1 ? field : field.slice(dot + 1);
+}
+
+export function validateSpec(spec: QuerySpec): string | null {
+  if (!ANALYST_RESOURCES.includes(spec.resource)) {
+    return `Unknown resource "${String(spec.resource)}". Allowed: ${ANALYST_RESOURCES.join(", ")}`;
+  }
+  const fields = RESOURCE_FIELDS[spec.resource];
+  const checkField = (raw: string, usage: string): string | null => {
+    if (typeof raw !== "string" || raw.length === 0) return `${usage}: empty field`;
+    const res = resourceOf(raw);
+    if (res === null) return `${usage}: "${raw}" must be prefixed like "${spec.resource}.field"`;
+    if (res !== spec.resource) return `${usage}: "${raw}" references ${res}, not ${spec.resource}`;
+    if (!fields.includes(plainField(raw))) {
+      return `${usage}: unknown field "${raw}" for ${spec.resource}`;
+    }
+    return null;
+  };
+
+  if (spec.filters) {
+    for (const [k, v] of Object.entries(spec.filters)) {
+      const err = checkField(k, "filters");
+      if (err) return err;
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const ops = Object.keys(v as QueryFilter);
+        const allowed = ["eq", "ne", "gt", "gte", "lt", "lte", "in"];
+        if (ops.some((o) => !allowed.includes(o))) {
+          return `filters.${k}: allowed operators are ${allowed.join(", ")}`;
+        }
+      }
+    }
+  }
+  if (spec.select) {
+    if (!Array.isArray(spec.select) || spec.select.length === 0 || spec.select.length > 12) {
+      return "select: 1..12 fields";
+    }
+    for (const f of spec.select) {
+      const err = checkField(f, "select");
+      if (err) return err;
+    }
+  }
+  if (spec.groupBy !== undefined) {
+    const err = checkField(spec.groupBy, "groupBy");
+    if (err) return err;
+  }
+  if (spec.aggregate) {
+    if (!Array.isArray(spec.aggregate) || spec.aggregate.length === 0 || spec.aggregate.length > 4) {
+      return "aggregate: 1..4 functions";
+    }
+    for (const agg of spec.aggregate) {
+      if (!["sum", "count", "avg", "min", "max"].includes(agg.fn)) {
+        return `aggregate: unknown fn "${agg.fn}"`;
+      }
+      if (agg.fn !== "count") {
+        if (typeof agg.field !== "string") return "aggregate: field is required for sum/avg/min/max";
+        const err = checkField(agg.field, "aggregate");
+        if (err) return err;
+      }
+    }
+  }
+  if (spec.groupBy && !spec.aggregate) {
+    return "groupBy requires aggregate";
+  }
+  if (spec.sort) {
+    const err = checkField(spec.sort.by, "sort");
+    if (err) return err;
+  }
+  if (spec.limit !== undefined && (!Number.isInteger(spec.limit) || spec.limit < 1 || spec.limit > MAX_ROWS)) {
+    return `limit: integer 1..${MAX_ROWS}`;
+  }
+  return null;
+}
+
+// ── Filter matching ──────────────────────────────────────────────────────────
+
+function cmp(a: unknown, b: unknown): number | null {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
+  if (typeof a === "boolean" && typeof b === "boolean") return a === b ? 0 : a ? 1 : -1;
+  return null; // incomparable types never match range filters
+}
+
+function matchesFilter(value: unknown, filter: QueryFilter | unknown): boolean {
+  if (filter && typeof filter === "object" && !Array.isArray(filter)) {
+    const f = filter as QueryFilter;
+    if (f.eq !== undefined && value !== f.eq) return false;
+    if (f.ne !== undefined && value === f.ne) return false;
+    if (f.in !== undefined) {
+      const list = Array.isArray(f.in) ? f.in : [];
+      if (!list.some((x) => x === value)) return false;
+    }
+    if (f.gt !== undefined || f.gte !== undefined || f.lt !== undefined || f.lte !== undefined) {
+      if (f.gt !== undefined) {
+        const c = cmp(value, f.gt);
+        if (c === null || c <= 0) return false;
+      }
+      if (f.gte !== undefined) {
+        const c = cmp(value, f.gte);
+        if (c === null || c < 0) return false;
+      }
+      if (f.lt !== undefined) {
+        const c = cmp(value, f.lt);
+        if (c === null || c >= 0) return false;
+      }
+      if (f.lte !== undefined) {
+        const c = cmp(value, f.lte);
+        if (c === null || c > 0) return false;
+      }
+    }
+    return true;
+  }
+  return value === filter;
+}
+
+export function filterRows<T extends Record<string, unknown>>(
+  rows: T[],
+  resource: AnalystResource,
+  filters?: QuerySpec["filters"],
+): T[] {
+  if (!filters) return rows;
+  return rows.filter((row) =>
+    Object.entries(filters).every(([rawField, filter]) => {
+      const field = plainField(rawField);
+      return matchesFilter(row[field], filter);
+    }),
+  );
+}
+
+// ── Cell shaping (id resolution + caps) ──────────────────────────────────────
+
+export interface LookupMaps {
+  [resource: string]: Map<string, string>;
+}
+
+function shapeCell(value: unknown, lookups: LookupMaps): unknown {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    // id-looking strings get resolved through the lookup maps (name/label),
+    // capped so raw dumps stay small.
+    for (const map of Object.values(lookups)) {
+      const label = map.get(value);
+      if (label !== undefined) return label;
+    }
+    return value.length > MAX_CELL_CHARS ? value.slice(0, MAX_CELL_CHARS) + "…" : value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((v) => (typeof v === "object" ? JSON.stringify(v) : String(v)))
+      .join(" | ")
+      .slice(0, MAX_CELL_CHARS);
+  }
+  if (typeof value === "object") {
+    return JSON.stringify(value).slice(0, MAX_CELL_CHARS);
+  }
+  return String(value);
+}
+
+// ── Aggregation ──────────────────────────────────────────────────────────────
+
+function aggregateValue(rows: Record<string, unknown>[], agg: { field?: string; fn: string }): number | string {
+  if (agg.fn === "count") return rows.length;
+  const nums = rows
+    .map((r) => r[plainField(agg.field!)])
+    .filter((v): v is number => typeof v === "number");
+  switch (agg.fn) {
+    case "sum":
+      return nums.reduce((a, b) => a + b, 0);
+    case "avg":
+      return nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 100) / 100 : 0;
+    case "min":
+      return nums.length ? Math.min(...nums) : 0;
+    case "max":
+      return nums.length ? Math.max(...nums) : 0;
+    default:
+      return 0;
+  }
+}
+
+// ── Executor ─────────────────────────────────────────────────────────────────
+
+export function executeQuery(
+  spec: QuerySpec,
+  allRows: Record<string, unknown>[],
+  lookups: LookupMaps = {},
+): QueryResult {
+  const invalid = validateSpec(spec);
+  if (invalid) return { ok: false, error: invalid };
+
+  const filtered = filterRows(allRows, spec.resource, spec.filters);
+  const totalMatching = filtered.length;
+  const limit = Math.min(spec.limit ?? 50, MAX_ROWS);
+
+  // Grouped aggregate path
+  if (spec.groupBy && spec.aggregate) {
+    const keyField = plainField(spec.groupBy);
+    const buckets = new Map<unknown, Record<string, unknown>[]>();
+    for (const row of filtered) {
+      const key = row[keyField] ?? null;
+      const list = buckets.get(key) ?? [];
+      list.push(row);
+      buckets.set(key, list);
+    }
+    const groupKeys = [...buckets.keys()];
+    const truncated = groupKeys.length > MAX_GROUP_KEYS;
+    const keys = groupKeys.slice(0, MAX_GROUP_KEYS);
+    const groups = keys.map((key) => {
+      const values: Record<string, number | string> = {};
+      for (const agg of spec.aggregate!) {
+        const label = agg.fn === "count" ? "count" : `${agg.fn}(${plainField(agg.field!)})`;
+        values[label] = aggregateValue(buckets.get(key)!, agg);
+      }
+      return { key: shapeCell(key, lookups), values };
+    });
+    // default: biggest aggregate first for quick ranking
+    const firstAgg = Object.keys(groups[0]?.values ?? {})[0];
+    if (firstAgg) {
+      groups.sort((a, b) => Number(b.values[firstAgg]) - Number(a.values[firstAgg]));
+    }
+    return { ok: true, groups, totalMatching, truncated };
+  }
+
+  // Plain rows path
+  const select = spec.select ?? RESOURCE_FIELDS[spec.resource].slice(0, 6);
+  const sorted = spec.sort
+    ? [...filtered].sort((a, b) => {
+        const av = a[plainField(spec.sort!.by)];
+        const bv = b[plainField(spec.sort!.by)];
+        const c = cmp(av, bv) ?? 0;
+        return spec.sort!.dir === "desc" ? -c : c;
+      })
+    : filtered;
+  const truncated = sorted.length > limit;
+  const rows = sorted.slice(0, limit).map((row) => {
+    const out: QueryRow = {};
+    for (const f of select) {
+      out[plainField(f)] = shapeCell(row[plainField(f)], lookups);
+    }
+    return out;
+  });
+  return { ok: true, rows, totalMatching, truncated };
+}
+
+/** One-line summary of a result for the tool-call log / history UI. */
+export function summarizeQuery(spec: QuerySpec, result: QueryResult): string {
+  const parts: string[] = [spec.resource];
+  if (spec.filters) {
+    const rendered = Object.entries(spec.filters).map(([k, v]) => {
+      const f = k.split(".").pop();
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const ops = Object.entries(v as QueryFilter)
+          .map(([op, val]) => `${op} ${typeof val === "string" ? val : JSON.stringify(val)}`)
+          .join(", ");
+        return `${f} ${ops}`;
+      }
+      return `${f} = ${typeof v === "string" ? v : JSON.stringify(v)}`;
+    });
+    parts.push(rendered.join(", "));
+  }
+  if (spec.groupBy) parts.push(`by ${spec.groupBy.split(".").pop()}`);
+  const n = result.groups ? result.groups.length : result.rows?.length ?? 0;
+  const scope = result.groups ? "groups" : "rows";
+  const total = result.totalMatching !== undefined ? ` (of ${result.totalMatching})` : "";
+  return `${parts.join(" · ")} → ${n} ${scope}${total}`;
+}

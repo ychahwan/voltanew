@@ -1,7 +1,9 @@
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { toast } from "sonner";
+import { Link } from "react-router";
+import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,23 +18,26 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { DataTable, type Column } from "@/components/DataTable";
+import { SearchCombobox } from "@/components/SearchCombobox";
+import { NotifyClientsDialog } from "@/components/NotifyClientsDialog";
 import { fmtMoney } from "@/lib/format";
-import { Plus, Search, UserRound, UserPlus } from "lucide-react";
+import { LIMITS } from "@/lib/limits";
+import { useLanguage } from "@/lib/i18n";
+import {
+  Archive,
+  BadgePercent,
+  Building2,
+  MapPin,
+  MessageSquareText,
+  Pencil,
+  Plus,
+  Search,
+  ShieldCheck,
+  UserCircle,
+  UserRound,
+  UserPlus,
+} from "lucide-react";
 
 type Client = {
   _id: any;
@@ -41,94 +46,414 @@ type Client = {
   address: string;
   building?: string;
   street?: string;
+  phone?: string;
   code: string;
   status: "active" | "suspended" | "archived";
+  waived?: boolean;
   balanceDue: number;
+  /** network position (joined by convex/clients.list) */
+  cabinetIds?: string[];
+  cabinetCodes?: string[];
+  zone?: string;
+};
+
+const STATUS_STYLE: Record<string, string> = {
+  active: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+  suspended: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  archived: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
 };
 
 export default function Clients() {
+  const { t } = useLanguage();
   const clients = useQuery(api.clients.list, {}) as Client[] | undefined;
+  const cabinets = useQuery(api.cabinets.list, {}) as
+    | { _id: string; code: string; name: string; zone?: string }[]
+    | undefined;
+  const settings = useQuery(api.settings.get, {}) as
+    | { zones?: string[] }
+    | undefined;
   const createClient = useMutation(api.clients.create);
   const updateClient = useMutation(api.clients.update);
+  const removeClient = useMutation(api.clients.remove);
   const linkUser = useMutation(api.clients.linkUser);
+  const createUser = useAction(api.users.createUser);
 
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("all");
   const [open, setOpen] = useState(false);
+  const [edit, setEdit] = useState<Client | null>(null);
   const [linkTarget, setLinkTarget] = useState<Client | null>(null);
-  const [linkEmail, setLinkEmail] = useState("");
+  const [linkPhone, setLinkPhone] = useState("");
+  // WhatsApp reminder dialog (bulk via header, individual via a row action).
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [notifyTarget, setNotifyTarget] = useState<Client | null>(null);
   const [form, setForm] = useState({
     name: "",
     family: "",
     address: "",
     building: "",
     street: "",
+    phone: "",
+    createPortal: false,
+    portalPassword: "",
   });
 
-  const filtered = (clients ?? []).filter((c) => {
-    const s = search.toLowerCase();
-    const matchSearch =
-      !s ||
-      c.name.toLowerCase().includes(s) ||
-      c.code.toLowerCase().includes(s) ||
-      c.address.toLowerCase().includes(s);
-    const matchStatus = status === "all" || c.status === status;
-    return matchSearch && matchStatus;
-  });
+  const EMPTY_FORM = {
+    name: "",
+    family: "",
+    address: "",
+    building: "",
+    street: "",
+    phone: "",
+    createPortal: false,
+    portalPassword: "",
+  };
+
+  const openEdit = (c: Client) => {
+    setEdit(c);
+    setForm({
+      name: c.name,
+      family: c.family ?? "",
+      address: c.address,
+      building: c.building ?? "",
+      street: c.street ?? "",
+      phone: c.phone ?? "",
+      createPortal: false,
+      portalPassword: "",
+    });
+    setOpen(true);
+  };
 
   const submit = async () => {
     try {
-      await createClient({
-        name: form.name,
-        family: form.family || undefined,
-        address: form.address,
-        building: form.building || undefined,
-        street: form.street || undefined,
-      });
-      toast.success("Client created");
+      if (edit) {
+        await updateClient({
+          id: edit._id,
+          name: form.name,
+          family: form.family || undefined,
+          address: form.address,
+          building: form.building || undefined,
+          street: form.street || undefined,
+          phone: form.phone || undefined,
+        });
+        toast.success(t("Client updated"));
+      } else {
+        const clientId = await createClient({
+          name: form.name,
+          family: form.family || undefined,
+          address: form.address,
+          building: form.building || undefined,
+          street: form.street || undefined,
+          phone: form.phone || undefined,
+        });
+        // Optionally provision the customer portal account in one flow
+        if (form.createPortal) {
+          if (!form.phone) throw new Error(t("Phone number is required to create the portal account"));
+          if (form.portalPassword.length < 8)
+            throw new Error(t("Temporary password must be at least 8 characters"));
+          await createUser({
+            name: `${form.name} ${form.family}`.trim(),
+            phone: form.phone,
+            role: "customer" as any,
+            tempPassword: form.portalPassword,
+          });
+          await linkUser({ id: clientId, phone: form.phone });
+          toast.success(t("Client created — portal account ready, share the password now (it must be changed at first sign-in)"));
+        } else {
+          toast.success(t("Client created"));
+        }
+      }
       setOpen(false);
-      setForm({ name: "", family: "", address: "", building: "", street: "" });
+      setEdit(null);
+      setForm(EMPTY_FORM);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to create client");
+      toast.error(friendlyError(e, t("Failed to save client")));
     }
   };
+
+  const setStatus = async (c: Client, status: Client["status"]) => {
+    try {
+      await updateClient({ id: c._id, status });
+      toast.success(t("Client {status}", { status: t(status) }));
+    } catch (e) {
+      toast.error(friendlyError(e, t("Update failed")));
+    }
+  };
+
+  const setWaived = async (c: Client, waived: boolean) => {
+    try {
+      await updateClient({ id: c._id, waived });
+      toast.success(
+        waived
+          ? t("{name} is now waived — no bills will be generated for them", { name: c.name })
+          : t("{name} is back on normal billing", { name: c.name }),
+      );
+    } catch (e) {
+      toast.error(friendlyError(e, t("Update failed")));
+    }
+  };
+
+  const [zoneFilter, setZoneFilter] = useState("");
+  const [cabinetFilter, setCabinetFilter] = useState("");
+  // Active DataTable filter selections (mirrored so "Filtered clients" in the
+  // notify dialog matches what the user sees in the table).
+  const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
+
+  const zoneOptions = (settings?.zones ?? []).map((z) => ({ value: z, label: z }));
+  const cabinetOptions = (cabinets ?? []).map((cb) => ({
+    value: cb._id,
+    label: `${cb.code} — ${cb.name}`,
+  }));
+
+  const visibleClients = useMemo(() => {
+    let rows = clients ?? [];
+    if (zoneFilter) rows = rows.filter((c) => c.zone === zoneFilter);
+    if (cabinetFilter)
+      rows = rows.filter((c) => (c.cabinetIds ?? []).includes(cabinetFilter));
+    return rows;
+  }, [clients, zoneFilter, cabinetFilter]);
+
+  const columns: Column<Client>[] = [
+    {
+      key: "code",
+      header: t("Code"),
+      value: (c) => c.code,
+      render: (c) => (
+        <Link
+          to={`/app/clients/${c._id}`}
+          className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
+        >
+          <UserRound className="size-3.5" /> {c.code}
+        </Link>
+      ),
+    },
+    {
+      key: "name",
+      header: t("Name"),
+      value: (c) => `${c.name} ${c.family ?? ""}`,
+      render: (c) => (
+        <span className="font-medium">
+          {c.name}
+          {c.family && <span className="text-muted-foreground"> {c.family}</span>}
+        </span>
+      ),
+    },
+    {
+      key: "phone",
+      header: t("Phone"),
+      value: (c) => c.phone ?? "",
+      render: (c) =>
+        c.phone ? (
+          <a
+            href={`tel:${c.phone}`}
+            className="font-mono text-xs text-muted-foreground hover:text-primary hover:underline"
+          >
+            {c.phone}
+          </a>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    {
+      key: "cabinet",
+      header: t("Cabinets"),
+      value: (c) => (c.cabinetCodes ?? []).join(", "),
+      render: (c) =>
+        (c.cabinetCodes ?? []).length > 0 ? (
+          <span className="flex flex-wrap gap-1">
+            {c.cabinetCodes!.slice(0, 2).map((code) => (
+              <Badge
+                key={code}
+                variant="outline"
+                className="rounded-md font-mono text-[10px]"
+                title={`Cabinet ${code}`}
+              >
+                {code}
+              </Badge>
+            ))}
+            {c.cabinetCodes!.length > 2 && (
+              <Badge
+                variant="outline"
+                className="rounded-md text-[10px] text-muted-foreground"
+                title={(c.cabinetCodes ?? []).join(", ")}
+              >
+                +{c.cabinetCodes!.length - 2}
+              </Badge>
+            )}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    {
+      key: "zone",
+      header: t("Zone"),
+      value: (c) => c.zone ?? "",
+      render: (c) =>
+        c.zone ? (
+          <Badge variant="secondary" className="rounded-full">
+            {c.zone}
+          </Badge>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    {
+      key: "status",
+      header: t("Status"),
+      value: (c) => c.status,
+      render: (c) => (
+        <span className="inline-flex items-center gap-1.5">
+          <Badge className={`border-0 ${STATUS_STYLE[c.status]}`}>{t(c.status)}</Badge>
+          {c.waived && (
+            <Badge className="border-0 bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300">
+              <BadgePercent className="size-3" /> {t("waived")}
+            </Badge>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: "balanceDue",
+      header: t("Balance due"),
+      align: "right",
+      value: (c) => c.balanceDue,
+      render: (c) => (
+        <span className={c.balanceDue > 0 ? "font-semibold text-rose-600 dark:text-rose-300" : "text-muted-foreground"}>
+          {fmtMoney(c.balanceDue)}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: t("Actions"),
+      sortable: false,
+      align: "right",
+      render: (c) => (
+        <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-emerald-600 hover:text-emerald-700 dark:text-emerald-300"
+            onClick={() => {
+              setNotifyTarget(c);
+              setNotifyOpen(true);
+            }}
+            title={t("Send WhatsApp reminder")}
+            aria-label={t("Send WhatsApp reminder")}
+            data-testid="client-notify"
+          >
+            <MessageSquareText className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-primary hover:text-primary/80"
+            onClick={() => openEdit(c)}
+            title={t("Edit client")}
+            aria-label={t("Edit client")}
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              setLinkTarget(c);
+              setLinkPhone("");
+            }}
+            title={t("Link portal user")}
+            aria-label={t("Link portal user")}
+          >
+            <UserPlus className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={c.waived ? "size-8 text-violet-600 dark:text-violet-300" : "size-8 text-muted-foreground hover:text-foreground"}
+            onClick={() => setWaived(c, !c.waived)}
+            title={c.waived ? t("Remove payment waiver (resume billing)") : t("Waive from payment (no bills generated)")}
+            aria-label={t("Toggle payment waiver")}
+          >
+            <BadgePercent className="size-3.5" />
+          </Button>
+          {c.status !== "archived" ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-destructive hover:text-destructive"
+              onClick={() => setStatus(c, "archived")}
+              title={t("Archive client (keeps billing history)")}
+              aria-label={t("Archive client")}
+            >
+              <Archive className="size-3.5" />
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-muted-foreground hover:text-foreground"
+              onClick={() => setStatus(c, "active")}
+              title={t("Reactivate client")}
+              aria-label={t("Reactivate client")}
+            >
+              <ShieldCheck className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Clients</h1>
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+            <UserRound className="size-6 text-primary" /> {t("Clients")}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Manage customer accounts — name, family, address, building, street.
+            {t("Manage customer accounts — name, family, address, building, street. Click a code for the full detail view.")}
           </p>
         </div>
-        <Dialog open={open} onOpenChange={setOpen}>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setNotifyTarget(null);
+              setNotifyOpen(true);
+            }}
+            data-testid="notify-open"
+          >
+            <MessageSquareText className="size-4" /> {t("Notify clients")}
+          </Button>
+          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setEdit(null); }}>
           <DialogTrigger asChild>
             <Button>
-              <Plus className="size-4" /> New client
+              <Plus className="size-4" /> {t("New client")}
             </Button>
           </DialogTrigger>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>New client</DialogTitle>
+              <DialogTitle>{edit ? t("Edit client") : t("New client")}</DialogTitle>
               <DialogDescription>
-                The account code is generated automatically.
+                {edit ? t("Update the client's account details.") : t("The account code is generated automatically.")}
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-3">
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label>First name</Label>
-                  <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                  <Label htmlFor="client-name">{t("First name")}</Label>
+                  <Input id="client-name" maxLength={LIMITS.name} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Family</Label>
-                  <Input value={form.family} onChange={(e) => setForm({ ...form, family: e.target.value })} />
+                  <Label htmlFor="client-family">{t("Family")}</Label>
+                  <Input id="client-family" maxLength={LIMITS.family} value={form.family} onChange={(e) => setForm({ ...form, family: e.target.value })} />
                 </div>
               </div>
-              <div className="space-y-1.5">
-                <Label>Address</Label>
+              <div className="space-y-1.5">                  <Label htmlFor="client-address">{t("Address")}</Label>
                 <Input
+                  id="client-address"
+                  maxLength={LIMITS.address}
                   value={form.address}
                   onChange={(e) => setForm({ ...form, address: e.target.value })}
                   placeholder="Bldg 12, 3rd floor"
@@ -136,22 +461,67 @@ export default function Clients() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label>Building</Label>
-                  <Input value={form.building} onChange={(e) => setForm({ ...form, building: e.target.value })} />
+                  <Label htmlFor="client-building">{t("Building")}</Label>
+                  <Input id="client-building" maxLength={LIMITS.address} value={form.building} onChange={(e) => setForm({ ...form, building: e.target.value })} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Street</Label>
-                  <Input value={form.street} onChange={(e) => setForm({ ...form, street: e.target.value })} />
+                  <Label htmlFor="client-street">{t("Street")}</Label>
+                  <Input id="client-street" maxLength={LIMITS.address} value={form.street} onChange={(e) => setForm({ ...form, street: e.target.value })} />
                 </div>
               </div>
+              <div className="space-y-1.5">                  <Label htmlFor="client-phone">{t("Phone")}</Label>
+                <Input id="client-phone" maxLength={LIMITS.phone} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+961 3 123 456" />
+              </div>
+              {!edit && (
+                <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+                  <label className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-4 accent-primary"
+                      checked={form.createPortal}
+                      onChange={(e) => setForm({ ...form, createPortal: e.target.checked })}
+                    />
+                    <span className="text-sm">
+                      <span className="font-medium">{t("Create customer portal account")}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {t("The client signs in with this phone number to view their bills.")}
+                      </span>
+                    </span>
+                  </label>
+                  {form.createPortal && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="client-portal-pw">{t("Temporary password")}</Label>
+                      <Input
+                        id="client-portal-pw"
+                        type="text"
+                        maxLength={LIMITS.password}
+                        value={form.portalPassword}
+                        onChange={(e) => setForm({ ...form, portalPassword: e.target.value })}
+                        placeholder={t("min. 8 characters — share with the client")}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {t("They will be asked to change it at first sign-in.")}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <DialogFooter>
-              <Button onClick={submit} disabled={!form.name || !form.address}>
-                Create client
+              <Button
+                onClick={submit}
+                disabled={
+                  !form.name ||
+                  !form.address ||
+                  (form.createPortal && (!form.phone || form.portalPassword.length < 8))
+                }
+              >
+                {edit ? t("Save changes") : t("Create client")}
               </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       {/* Link-user dialog */}
@@ -160,155 +530,144 @@ export default function Clients() {
         onOpenChange={(o) => {
           if (!o) {
             setLinkTarget(null);
-            setLinkEmail("");
+            setLinkPhone("");
           }
         }}
       >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>Link portal user</DialogTitle>
+            <DialogTitle className="flex items-center gap-2">
+              <UserPlus className="size-4 text-primary" /> {t("Link portal user")}
+            </DialogTitle>
             <DialogDescription>
-              The user must already be signed up. They will get the Customer role
-              and see their own bills.
+              {t("Enter the phone number of a user created on the Users page. They will see this client's bills in their portal.")}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label>Email of signed-up user</Label>
+            <Label htmlFor="link-phone">{t("User phone number")}</Label>
             <Input
-              value={linkEmail}
-              onChange={(e) => setLinkEmail(e.target.value)}
-              placeholder="customer@example.com"
+              id="link-phone"
+              type="tel"
+              maxLength={LIMITS.phone}
+              value={linkPhone}
+              onChange={(e) => setLinkPhone(e.target.value)}
+              placeholder="+961 3 123 456"
             />
           </div>
           <DialogFooter>
             <Button
-              disabled={!linkEmail.includes("@")}
+              disabled={linkPhone.trim().length < 6}
               onClick={async () => {
                 if (!linkTarget) return;
                 try {
-                  await linkUser({ id: linkTarget._id, email: linkEmail });
-                  toast.success("Customer linked");
+                  await linkUser({ id: linkTarget._id as any, phone: linkPhone });
+                  toast.success(t("Customer linked"));
                   setLinkTarget(null);
-                  setLinkEmail("");
+                  setLinkPhone("");
                 } catch (e) {
-                  toast.error(e instanceof Error ? e.message : "Link failed");
+                  toast.error(friendlyError(e, t("Link failed")));
                 }
               }}
             >
-              Link user
+              {t("Link user")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, code or address…"
-            className="pl-9"
+      {!clients ? (
+        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
+      ) : (
+        <div className="rounded-2xl border bg-card p-4 shadow-sm">
+          <DataTable
+            columns={columns}
+            rows={visibleClients}
+            rowKey={(c) => c._id}
+            pageSize={10}
+            searchPlaceholder={t("Search name, code, phone or address…")}
+            onFilteredChange={setTableFilters}
+            filters={[
+              {
+                key: "status",
+                label: t("Status"),
+                options: ["active", "suspended", "archived"].map((s) => ({ value: s, label: t(s) })),
+                match: (c, v) => c.status === v,
+              },
+              {
+                key: "balance",
+                label: t("Balance"),
+                options: [{ value: "due", label: t("Due > 0") }],
+                match: (c, v) => v === "due" && c.balanceDue > 0,
+              },
+            ]}
+            /* Zone, cabinet (writable combobox) and the reset live in the
+               same toolbar row as the built-in filters via toolbarExtra. */
+            toolbarExtra={
+              <>
+                <select
+                  aria-label={t("Filter by zone")}
+                  value={zoneFilter}
+                  onChange={(e) => {
+                    setZoneFilter(e.target.value);
+                  }}
+                  data-testid="client-zone-filter"
+                  className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <option value="">{t("Zone: all")}</option>
+                  {zoneOptions.map((z) => (
+                    <option key={z.value} value={z.value}>
+                      {z.label}
+                    </option>
+                  ))}
+                </select>
+                {/* Writable (type-to-filter) cabinet filter — a plain select
+                    does not scale to the tenant's cabinet list. */}
+                <SearchCombobox
+                  className="w-56"
+                  value={cabinetFilter}
+                  onValueChange={setCabinetFilter}
+                  options={cabinetOptions}
+                  placeholder={t("Cabinet: all")}
+                  searchPlaceholder={t("Search cabinet…")}
+                  triggerButtonProps={{
+                    "data-testid": "client-cabinet-filter",
+                    "aria-label": t("Filter by cabinet"),
+                  }}
+                />
+                {(zoneFilter || cabinetFilter) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setZoneFilter("");
+                      setCabinetFilter("");
+                    }}
+                  >
+                    {t("Clear network filters")}
+                  </Button>
+                )}
+              </>
+            }
+            emptyState={
+              <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+                <UserCircle className="size-6" />
+                {t("No clients yet. Create your first client account.")}
+              </span>
+            }
           />
         </div>
-        <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger className="sm:w-40"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value="active">Active</SelectItem>
-            <SelectItem value="suspended">Suspended</SelectItem>
-            <SelectItem value="archived">Archived</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      {!clients && <p className="text-sm text-muted-foreground">Loading…</p>}
-      {clients && filtered.length === 0 && (
-        <Card className="card-layered rounded-2xl">
-          <CardContent className="flex flex-col items-center p-10 text-center">
-            <UserRound className="size-8 text-muted-foreground" />
-            <p className="mt-3 text-sm text-muted-foreground">No clients found.</p>
-          </CardContent>
-        </Card>
       )}
 
-      {filtered.length > 0 && (
-        <Card className="card-layered rounded-2xl overflow-hidden">
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Code</TableHead>
-                  <TableHead>Name</TableHead>
-                  <TableHead className="hidden md:table-cell">Address</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Balance due</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((c) => (
-                  <TableRow key={c._id}>
-                    <TableCell className="font-mono text-xs">{c.code}</TableCell>
-                    <TableCell className="font-medium">
-                      {c.name}
-                      {c.family && (
-                        <span className="text-muted-foreground"> {c.family}</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden text-muted-foreground md:table-cell">
-                      {[c.building, c.street, c.address].filter(Boolean).join(" · ")}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="secondary"
-                        className={
-                          c.status === "active"
-                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
-                            : ""
-                        }
-                      >
-                        {c.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right font-medium">
-                      {fmtMoney(c.balanceDue)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setLinkTarget(c)}
-                          title="Link portal user"
-                        >
-                          <UserPlus className="size-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={async () => {
-                            const next =
-                              c.status === "active" ? "suspended" : "active";
-                            try {
-                              await updateClient({ id: c._id, status: next });
-                              toast.success(`Client ${next}`);
-                            } catch (e) {
-                              toast.error(e instanceof Error ? e.message : "Update failed");
-                            }
-                          }}
-                        >
-                          {c.status === "active" ? "Suspend" : "Activate"}
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
+      {/* WhatsApp bill reminders (bulk + individual). filteredClients is
+          what the table shows after its filters, so "Filtered clients" in
+          the dialog matches what the user sees. */}
+      <NotifyClientsDialog
+        open={notifyOpen}
+        onOpenChange={setNotifyOpen}
+        clients={clients ?? []}
+        filteredClients={visibleClients}
+        initialClientId={notifyTarget?._id ?? null}
+      />
     </div>
   );
 }

@@ -8,288 +8,272 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  InputOTP,
-  InputOTPGroup,
-  InputOTPSlot,
-} from "@/components/ui/input-otp";
-
+import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 import logo from "@/assets/logo.svg";
-import { ArrowRight, Loader2, Mail, UserX } from "lucide-react";
+import { useAction } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import {
+  ArrowRight,
+  KeyRound,
+  Loader2,
+  Lock,
+  Phone,
+  ShieldCheck,
+} from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
+import { friendlyAuthError } from "@/lib/auth-error";
+import { useLanguage } from "@/lib/i18n";
 
 interface AuthProps {
   redirectAfterAuth?: string;
 }
 
-function resolveRedirectAfterAuth(
-  returnTo: string | null,
-  fallback = "/dashboard",
-) {
+function resolveRedirectAfterAuth(returnTo: string | null, fallback = "/app") {
   if (returnTo?.startsWith("/") && !returnTo.startsWith("//")) {
     return returnTo;
   }
   return fallback;
 }
 
+type Step = "signIn" | "changePassword";
+
 function Auth({ redirectAfterAuth }: AuthProps = {}) {
-  const { isLoading: authLoading, isAuthenticated, signIn } = useAuth();
+  const { isLoading: authLoading, isAuthenticated, user, signIn, signOut } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = resolveRedirectAfterAuth(
     searchParams.get("returnTo"),
     redirectAfterAuth,
   );
-  const [step, setStep] = useState<"signIn" | { email: string }>("signIn");
-  const [otp, setOtp] = useState("");
+
+  const changePassword = useAction(api.users.changeMyPassword);
+
+  // Step is derived from auth state + URL param — no stale-closure races.
+  const step: Step =
+    isAuthenticated && (user?.mustChangePassword || searchParams.get("changePassword") === "1")
+      ? "changePassword"
+      : "signIn";
+  const setStep = (_s: Step) => {
+    // Compatibility no-op: step transitions are state-driven now.
+    // Clearing the changePassword param keeps the UI in sync.
+  };
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+
+  // Temp-password flow: after signing in with a temp password, force a change.
+  // Signed-in users without the temp-password flag go straight to the app.
   useEffect(() => {
-    if (!authLoading && isAuthenticated) {
+    if (!authLoading && isAuthenticated && !user?.mustChangePassword && step === "signIn") {
       navigate(redirect);
     }
-  }, [authLoading, isAuthenticated, navigate, redirect]);
-  const handleEmailSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+  }, [authLoading, isAuthenticated, user, step, navigate, redirect]);
+
+  const handleSignIn = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsLoading(true);
     setError(null);
     try {
-      const formData = new FormData(event.currentTarget);
-      await signIn("email-otp", formData);
-      setStep({ email: formData.get("email") as string });
-      setIsLoading(false);
-    } catch (error) {
-      console.error("Email sign-in error:", error);
+      await signIn("phonepassword", {
+        flow: "signIn",
+        phone,
+        password,
+      });
+      // After sign-in, state updates drive the flow: if mustChangePassword,
+      // RequireAuth redirects to /auth?changePassword=1 and the step switches.
+    } catch (err) {
       setError(
-        error instanceof Error
-          ? error.message
-          : "Failed to send verification code. Please try again.",
+        friendlyAuthError(err, t("Sign-in failed. Please try again.")),
       );
+    } finally {
       setIsLoading(false);
     }
   };
 
-  const handleOtpSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setIsLoading(true);
-    setError(null);
-    try {
-      const formData = new FormData(event.currentTarget);
-      await signIn("email-otp", formData);
-
-      console.log("signed in");
-
-      navigate(redirect);
-    } catch (error) {
-      console.error("OTP verification error:", error);
-
-      setError("The verification code you entered is incorrect.");
-      setIsLoading(false);
-
-      setOtp("");
+  const handleChangePassword = async () => {
+    if (newPassword !== confirmPassword) {
+      setError(t("New passwords do not match"));
+      return;
     }
-  };
-
-  const handleGuestLogin = async () => {
     setIsLoading(true);
     setError(null);
     try {
-      console.log("Attempting anonymous sign in...");
-      await signIn("anonymous");
-      console.log("Anonymous sign in successful");
-      navigate(redirect);
-    } catch (error) {
-      console.error("Guest login error:", error);
-      console.error("Error details:", JSON.stringify(error, null, 2));
-      setError(`Failed to sign in as guest: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      await changePassword({
+        currentPassword,
+        newPassword,
+      });
+      toast.success(t("Password updated"));
+      // Force fresh user state, then enter the app.
+      navigate(redirect, { replace: true });
+      navigate(0);
+    } catch (err) {
+      setError(friendlyAuthError(err, t("Failed to change password")));
+    } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
-
-      
-      {/* Auth Content */}
-      <div className="flex-1 flex items-center justify-center">
-        <div className="flex items-center justify-center h-full flex-col">
-        <Card className="min-w-[350px] pb-0 border shadow-md">
+    <div className="min-h-screen hero-glow grid-backdrop flex flex-col">
+      <div className="flex-1 flex items-center justify-center p-4">
+        <Card className="min-w-[350px] max-w-sm shadow-lg border-border/70">
           {step === "signIn" ? (
             <>
               <CardHeader className="text-center">
-              <div className="flex justify-center">
-                    <img
-                      src={logo}
-                      alt="Lock Icon"
-                      width={64}
-                      height={64}
-                      className="rounded-lg mb-4 mt-4 cursor-pointer"
-                      onClick={() => navigate("/")}
-                    />
-                  </div>
-                <CardTitle className="text-xl">Get Started</CardTitle>
-                <CardDescription>
-                  Enter your email to log in or sign up
-                </CardDescription>
+                <div className="flex justify-center">
+                  <img
+                    src={logo}
+                    alt="Logo"
+                    width={56}
+                    height={56}
+                    className="rounded-xl mb-3 mt-2 cursor-pointer"
+                    onClick={() => navigate("/")}
+                  />
+                </div>
+                <CardTitle className="text-xl">{t("Sign in to Volta")}</CardTitle>
+                <CardDescription>{t("Use your phone number and password")}</CardDescription>
               </CardHeader>
-              <form onSubmit={handleEmailSubmit}>
-                <CardContent>
-                  
-                  <div className="relative flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <form onSubmit={handleSignIn}>
+                <CardContent className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="phone">{t("Phone number")}</Label>
+                    <div className="relative">
+                      <Phone className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
                       <Input
-                        name="email"
-                        placeholder="name@example.com"
-                        type="email"
+                        id="phone"
+                        type="tel"
+                        placeholder="+961 3 123 456"
                         className="pl-9"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
                         disabled={isLoading}
                         required
                       />
                     </div>
-                    <Button
-                      type="submit"
-                      variant="outline"
-                      size="icon"
-                      disabled={isLoading}
-                    >
-                      {isLoading ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <ArrowRight className="h-4 w-4" />
-                      )}
-                    </Button>
                   </div>
-                  {error && (
-                    <p className="mt-2 text-sm text-red-500">{error}</p>
-                  )}
-                  
-                  <div className="mt-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="password">{t("Password")}</Label>
                     <div className="relative">
-                      <div className="absolute inset-0 flex items-center">
-                        <span className="w-full border-t" />
-                      </div>
-                      <div className="relative flex justify-center text-xs uppercase">
-                        <span className="bg-background px-2 text-muted-foreground">
-                          Or
-                        </span>
-                      </div>
+                      <Lock className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+                      <Input
+                        id="password"
+                        type="password"
+                        placeholder="••••••••"
+                        className="pl-9"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        disabled={isLoading}
+                        required
+                      />
                     </div>
-                    
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-full mt-4"
-                      onClick={handleGuestLogin}
-                      disabled={isLoading}
-                    >
-                      <UserX className="mr-2 h-4 w-4" />
-                      Continue as Guest
-                    </Button>
                   </div>
+                  {error && <p className="text-sm text-destructive">{error}</p>}
                 </CardContent>
+                <CardFooter className="flex-col gap-3 pb-6">
+                  <Button type="submit" className="w-full" disabled={isLoading || !phone || !password}>
+                    {isLoading ? (
+                      <>
+                        <Loader2 className="mr-2 size-4 animate-spin" /> {t("Signing in…")}
+                      </>
+                    ) : (
+                      <>
+                        {t("Sign in")} <ArrowRight className="ml-2 size-4" />
+                      </>
+                    )}
+                  </Button>
+                  <p className="text-xs text-muted-foreground text-center">
+                    Your account is created by your utility's admin. Ask them if
+                    you don't have credentials yet.
+                  </p>
+                </CardFooter>
               </form>
             </>
           ) : (
             <>
-              <CardHeader className="text-center mt-4">
-                <CardTitle>Check your email</CardTitle>
+              <CardHeader className="text-center">
+                <div className="mx-auto mt-2 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                  <KeyRound className="size-6" />
+                </div>
+                <CardTitle className="mt-3 text-xl">{t("Set a new password")}</CardTitle>
                 <CardDescription>
-                  We've sent a code to {step.email}
+                  {t("You signed in with a temporary password. Choose a new one to continue.")}
                 </CardDescription>
               </CardHeader>
-              <form onSubmit={handleOtpSubmit}>
-                <CardContent className="pb-4">
-                  <input type="hidden" name="email" value={step.email} />
-                  <input type="hidden" name="code" value={otp} />
-
-                  <div className="flex justify-center">
-                    <InputOTP
-                      value={otp}
-                      onChange={setOtp}
-                      maxLength={6}
-                      disabled={isLoading}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && otp.length === 6 && !isLoading) {
-                          // Find the closest form and submit it
-                          const form = (e.target as HTMLElement).closest("form");
-                          if (form) {
-                            form.requestSubmit();
-                          }
-                        }
-                      }}
-                    >
-                      <InputOTPGroup>
-                        {Array.from({ length: 6 }).map((_, index) => (
-                          <InputOTPSlot key={index} index={index} />
-                        ))}
-                      </InputOTPGroup>
-                    </InputOTP>
-                  </div>
-                  {error && (
-                    <p className="mt-2 text-sm text-red-500 text-center">
-                      {error}
-                    </p>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="current-password">{t("Current (temporary) password")}</Label>
+                  <Input
+                    id="current-password"
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="new-password">{t("New password")}</Label>
+                  <Input
+                    id="new-password"
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder={t("At least 8 characters")}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="confirm-password">{t("Confirm new password")}</Label>
+                  <Input
+                    id="confirm-password"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                </div>
+                {error && <p className="text-sm text-destructive">{error}</p>}
+              </CardContent>
+              <CardFooter className="flex-col gap-3 pb-6">
+                <Button
+                  className="w-full"
+                  disabled={
+                    isLoading ||
+                    !currentPassword ||
+                    newPassword.length < 8 ||
+                    newPassword !== confirmPassword
+                  }
+                  onClick={handleChangePassword}
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="mr-2 size-4 animate-spin" /> {t("Saving…")}
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="mr-2 size-4" /> {t("Save & continue")}
+                    </>
                   )}
-                  <p className="text-sm text-muted-foreground text-center mt-4">
-                    Didn't receive a code?{" "}
-                    <Button
-                      variant="link"
-                      className="p-0 h-auto"
-                      onClick={() => setStep("signIn")}
-                    >
-                      Try again
-                    </Button>
-                  </p>
-                </CardContent>
-                <CardFooter className="flex-col gap-2">
-                  <Button
-                    type="submit"
-                    className="w-full"
-                    disabled={isLoading || otp.length !== 6}
-                  >
-                    {isLoading ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Verifying...
-                      </>
-                    ) : (
-                      <>
-                        Verify code
-                        <ArrowRight className="ml-2 h-4 w-4" />
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setStep("signIn")}
-                    disabled={isLoading}
-                    className="w-full"
-                  >
-                    Use different email
-                  </Button>
-                </CardFooter>
-              </form>
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="w-full"
+                  onClick={async () => {
+                    await signOut();
+                    window.location.href = "/auth";
+                  }}
+                >
+                  {t("Cancel and sign out")}
+                </Button>
+              </CardFooter>
             </>
           )}
-
-          <div className="py-4 px-6 text-xs text-center text-muted-foreground bg-muted border-t rounded-b-lg">
-            Secured by{" "}
-            <a
-              href="https://freebuff.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline hover:text-primary transition-colors"
-            >
-              freebuff.com
-            </a>
-          </div>
         </Card>
-        </div>
       </div>
     </div>
   );

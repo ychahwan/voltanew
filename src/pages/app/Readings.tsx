@@ -2,6 +2,9 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Link } from "react-router";
+import { friendlyError } from "@/lib/auth-error";
+import { clientNameFromList } from "@/lib/client-name";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,17 +24,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { DataTable, type Column } from "@/components/DataTable";
+import { SearchCombobox } from "@/components/SearchCombobox";
+import { SwitchDetailsDialog } from "@/components/SwitchDetailsDialog";
 import { usePeriod } from "@/hooks/use-period";
 import { MONTH_NAMES } from "@/lib/format";
-import { Gauge, Plus } from "lucide-react";
+import { LIMITS } from "@/lib/limits";
+import { useLanguage } from "@/lib/i18n";
+import { FileSpreadsheet, Gauge, Pencil, Plus, Sparkles, Trash2, Zap } from "lucide-react";
 
 type Switch = {
   _id: string;
@@ -40,7 +40,7 @@ type Switch = {
   billingMode: "fixed" | "consumption";
   status: string;
 };
-type Client = { _id: string; name: string; code: string };
+type Client = { _id: string; name: string; family?: string; code: string };
 type Reading = {
   _id: any;
   switchId: string;
@@ -50,9 +50,11 @@ type Reading = {
   prevValue: number;
   currValue: number;
   kwh: number;
+  via?: "manual" | "ai";
 };
 
 export default function Readings() {
+  const { t } = useLanguage();
   const period = usePeriod();
   const year = period.year;
   const month = period.month;
@@ -60,9 +62,14 @@ export default function Readings() {
   const clients = useQuery(api.clients.list, {}) as Client[] | undefined;
   const readings = useQuery(api.readings.listByPeriod, { year, month }) as Reading[] | undefined;
   const recordReading = useMutation(api.readings.record);
+  const updateReading = useMutation(api.readings.update);
   const removeReading = useMutation(api.readings.remove);
 
   const [open, setOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<Reading | null>(null);
+  const [editValue, setEditValue] = useState("");
+  // Switch details popup — opened by clicking a switch's code (not navigation).
+  const [selectedSwitch, setSelectedSwitch] = useState<string | null>(null);
   const [selYear, setSelYear] = useState(year);
   const [selMonth, setSelMonth] = useState(month);
   const [form, setForm] = useState({ switchId: "", currValue: "" });
@@ -71,38 +78,153 @@ export default function Readings() {
     (s) => s.billingMode === "consumption" && s.status === "active",
   );
 
-  const clientName = (id: string) => clients?.find((c) => c._id === id)?.name ?? id;
+  const clientName = (id: string) => clientNameFromList(id, clients, id);
   const switchCode = (id: string) => switches?.find((s) => s._id === id)?.code ?? id;
+
+  const columns: Column<Reading>[] = [
+    {
+      key: "switch",
+      header: t("Switch"),
+      value: (r) => switchCode(r.switchId),
+      render: (r) => (
+        <button
+          type="button"
+          onClick={() => setSelectedSwitch(r.switchId)}
+          className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
+          title={t("View switch details")}
+          aria-label={t("View switch {code} details", { code: switchCode(r.switchId) })}
+        >
+          <Zap className="size-3.5" /> {switchCode(r.switchId)}
+        </button>
+      ),
+    },
+    {
+      key: "client",
+      header: t("Client"),
+      value: (r) => clientName(r.clientId),
+      render: (r) => (
+        <Link to={`/app/clients/${r.clientId}`} className="text-primary hover:underline">
+          {clientName(r.clientId)}
+        </Link>
+      ),
+    },
+    {
+      key: "prev",
+      header: t("Prev"),
+      align: "right",
+      value: (r) => r.prevValue,
+      render: (r) => (
+        <span className="text-muted-foreground">{r.prevValue.toLocaleString()}</span>
+      ),
+    },
+    {
+      key: "curr",
+      header: t("Current"),
+      align: "right",
+      value: (r) => r.currValue,
+      render: (r) => r.currValue.toLocaleString(),
+    },
+    {
+      key: "kwh",
+      header: t("kWh"),
+      align: "right",
+      value: (r) => r.kwh,
+      render: (r) => <span className="font-semibold">{r.kwh}</span>,
+    },
+    {
+      key: "via",
+      header: t("Source"),
+      value: (r) => r.via ?? "manual",
+      render: (r) =>
+        r.via === "ai" ? (
+          <span className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-300">
+            <Sparkles className="size-3.5" /> AI
+          </span>
+        ) : (
+          <span className="text-muted-foreground">{t("Manual")}</span>
+        ),
+    },
+    {
+      key: "actions",
+      header: t("Actions"),
+      sortable: false,
+      align: "right",
+      render: (r) => (
+        <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              setEditTarget(r);
+              setEditValue(String(r.currValue));
+            }}
+            title={t("Edit reading")}
+            aria-label={t("Edit reading")}
+          >
+            <Pencil className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-destructive hover:text-destructive"
+            onClick={async () => {
+              try {
+                await removeReading({ id: r._id });
+                toast.success(t("Reading removed"));
+              } catch (e) {
+                toast.error(friendlyError(e, t("Failed")));
+              }
+            }}
+            title={t("Delete reading")}
+            aria-label={t("Delete reading")}
+          >
+            <Trash2 className="size-4" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Meter readings</h1>
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+            <Gauge className="size-6 text-primary" /> {t("Meter readings")}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Record kWh per consumption switch. kWh = current − previous value.
+            {t("Record kWh per consumption switch. kWh = current − previous value.")}
           </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button asChild variant="outline">
+            <Link to="/app/readings/worksheet">
+              <FileSpreadsheet className="size-4" /> {t("Excel worksheet")}
+            </Link>
+          </Button>
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button>
-              <Plus className="size-4" /> Record reading
+              <Plus className="size-4" /> {t("Record reading")}
             </Button>
           </DialogTrigger>
           <DialogContent className="sm:max-w-md">
-            <DialogHeader><DialogTitle>Record reading</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>{t("Record reading")}</DialogTitle></DialogHeader>
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label>Year</Label>
+                  <Label>{t("Year")}</Label>
                   <Input
                     type="number"
+                    maxLength={4}
                     value={selYear}
                     onChange={(e) => setSelYear(Number(e.target.value))}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Month</Label>
+                  <Label>{t("Month")}</Label>
                   <Select
                     value={String(selMonth)}
                     onValueChange={(v) => setSelMonth(Number(v))}
@@ -117,25 +239,23 @@ export default function Readings() {
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label>Switch (consumption mode)</Label>
-                <Select
+                <Label>{t("Switch (consumption mode)")}</Label>
+                <SearchCombobox
                   value={form.switchId}
                   onValueChange={(v) => setForm({ ...form, switchId: v })}
-                >
-                  <SelectTrigger><SelectValue placeholder="Select switch" /></SelectTrigger>
-                  <SelectContent>
-                    {consumptionSwitches.map((s) => (
-                      <SelectItem key={s._id} value={s._id}>
-                        {s.code} — {clientName(s.clientId)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  options={consumptionSwitches.map((s) => ({
+                    value: s._id,
+                    label: `${s.code} — ${clientName(s.clientId)}`,
+                  }))}
+                  placeholder={t("Select switch…")}
+                  searchPlaceholder={t("Search switch or client…")}
+                />
               </div>
               <div className="space-y-1.5">
-                <Label>Current meter value</Label>
+                <Label>{t("Current meter value")}</Label>
                 <Input
                   type="number"
+                  maxLength={LIMITS.numeric}
                   value={form.currValue}
                   onChange={(e) => setForm({ ...form, currValue: e.target.value })}
                   placeholder="10370"
@@ -153,15 +273,68 @@ export default function Readings() {
                       month: selMonth,
                       currValue: Number(form.currValue),
                     });
-                    toast.success("Reading recorded");
+                    toast.success(t("Reading recorded"));
                     setOpen(false);
                     setForm({ switchId: "", currValue: "" });
                   } catch (e) {
-                    toast.error(e instanceof Error ? e.message : "Failed");
+                    toast.error(friendlyError(e, t("Failed")));
                   }
                 }}
               >
-                Save reading
+                {t("Save reading")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Edit reading dialog */}
+        <Dialog open={!!editTarget} onOpenChange={(o) => !o && setEditTarget(null)}>
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Pencil className="size-4 text-primary" /> {t("Edit reading")}
+              </DialogTitle>
+            </DialogHeader>
+            {editTarget && (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {switchCode(editTarget.switchId)} ·{" "}
+                  {MONTH_NAMES[editTarget.month - 1]} {editTarget.year} · {t("prev")}{" "}
+                  {editTarget.prevValue.toLocaleString()}
+                </p>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-reading-value">{t("New current meter value")}</Label>
+                  <Input
+                    id="edit-reading-value"
+                    type="number"
+                    maxLength={LIMITS.numeric}
+                    value={editValue}
+                    onChange={(e) => setEditValue(e.target.value)}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {t("kWh is recalculated automatically. Editing marks the reading as manual.")}
+                </p>
+              </div>
+            )}
+            <DialogFooter>
+              <Button
+                disabled={editValue === "" || Number.isNaN(Number(editValue))}
+                onClick={async () => {
+                  if (!editTarget) return;
+                  try {
+                    await updateReading({
+                      id: editTarget._id,
+                      currValue: Number(editValue),
+                    });
+                    toast.success(t("Reading updated"));
+                    setEditTarget(null);
+                  } catch (e) {
+                    toast.error(friendlyError(e, t("Update failed")));
+                  }
+                }}
+              >
+                {t("Save changes")}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -181,77 +354,40 @@ export default function Readings() {
         <Input
           type="number"
           className="w-24"
+          maxLength={4}
           value={year}
           onChange={(e) => period.setYear(Number(e.target.value))}
         />
       </div>
 
-      {!readings && <p className="text-sm text-muted-foreground">Loading…</p>}
-      {readings && readings.length === 0 && (
-        <Card className="card-layered rounded-2xl">
-          <CardContent className="flex flex-col items-center p-10 text-center">
-            <Gauge className="size-8 text-muted-foreground" />
-            <p className="mt-3 text-sm text-muted-foreground">
-              No readings for this period.
-            </p>
-          </CardContent>
-        </Card>
+      {!readings ? (
+        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
+      ) : (
+        <div className="rounded-2xl border bg-card p-4 shadow-sm">
+          <DataTable
+            columns={columns}
+            rows={readings}
+            rowKey={(r) => r._id}
+            pageSize={10}
+            searchPlaceholder={t("Search switch or client…")}
+            emptyState={
+              <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+                <Gauge className="size-6" />
+                {t("No readings for this period.")}
+              </span>
+            }
+          />
+        </div>
       )}
 
-      {readings && readings.length > 0 && (
-        <Card className="card-layered overflow-hidden rounded-2xl">
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Switch</TableHead>
-                  <TableHead>Client</TableHead>
-                  <TableHead className="text-right">Prev</TableHead>
-                  <TableHead className="text-right">Current</TableHead>
-                  <TableHead className="text-right">kWh</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {readings.map((r) => (
-                  <TableRow key={r._id}>
-                    <TableCell className="font-mono text-xs">
-                      {switchCode(r.switchId)}
-                    </TableCell>
-                    <TableCell>{clientName(r.clientId)}</TableCell>
-                    <TableCell className="text-right text-muted-foreground">
-                      {r.prevValue.toLocaleString()}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {r.currValue.toLocaleString()}
-                    </TableCell>
-                    <TableCell className="text-right font-semibold">
-                      {r.kwh}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={async () => {
-                          try {
-                            await removeReading({ id: r._id });
-                            toast.success("Reading removed");
-                          } catch (e) {
-                            toast.error(e instanceof Error ? e.message : "Failed");
-                          }
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
+      {/* Switch details popup — opened by clicking a switch's code above */}
+      <SwitchDetailsDialog
+        switchId={selectedSwitch}
+        open={selectedSwitch !== null}
+        onOpenChange={(o) => {
+          if (!o) setSelectedSwitch(null);
+        }}
+      />
     </div>
   );
 }

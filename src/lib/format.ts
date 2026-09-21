@@ -28,9 +28,33 @@ export function periodLabel(year: number, month: number): string {
   return `${MONTH_NAMES[month - 1]} ${year}`;
 }
 
+/**
+ * Human due date, e.g. "Sep 20, 2026". Bills without a due date (generated
+ * before the field existed) render an em dash.
+ */
+export function formatDueDate(dueDate?: number): string {
+  if (!dueDate) return "—";
+  return new Date(dueDate).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+/** Overdue = past the due date and not fully covered by approved payments. */
+export function isOverdue(
+  dueDate: number | undefined,
+  paidAmount?: number,
+  dueAmount?: number,
+): boolean {
+  if (!dueDate || Date.now() <= dueDate) return false;
+  if (dueAmount !== undefined) return dueAmount > 0;
+  return (paidAmount ?? 0) === 0;
+}
+
 export const BILL_STATUS_STYLE: Record<BillStatus, string> = {
-  draft: "bg-muted text-muted-foreground",
   open: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  partial: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
   paid: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
   void: "bg-muted text-muted-foreground line-through",
 };

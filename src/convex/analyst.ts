@@ -1,0 +1,675 @@
+/**
+ * AI Analyst — financial & technical analysis agent for admins.
+ *
+ * An action runs a tool-calling loop against the tenant-configured Gemini
+ * model. The agent can call:
+ *   • overview   — tenant snapshot (counts + money KPIs)
+ *   • queryData  — validated, read-only, tenant-scoped queries over whitelisted
+ *                  resources (src/lib/analyst-query.ts)
+ *   • calculate  — safe arithmetic (src/lib/analyst-calculator.ts)
+ *
+ * Every run (question, answer, tool-call log) is stored in analystRuns so the
+ * admin sees a history. There is deliberately NO mutation path here.
+ */
+import { v } from "convex/values";
+import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import {
+  ANALYST_RESOURCES,
+  executeQuery,
+  summarizeQuery,
+  type QueryResult,
+  type QuerySpec,
+} from "../lib/analyst-query";
+import { calculate } from "../lib/analyst-calculator";
+import { buildSystemPrompt } from "../lib/analyst-semantic";
+import {
+  computeInsights,
+  type Dataset as InsightsDataset,
+} from "../lib/analyst-insights";
+import { ROLES } from "./schema";
+import {
+  callAi,
+  normalizeProvider,
+  resolveModel,
+  type AgentMessage,
+  type AgentPart,
+  type ToolDecl,
+} from "../lib/ai-providers";
+import type { Id } from "./_generated/dataModel";
+import { normalizeApprovedOpenAiBaseUrl } from "../lib/security";
+
+// 8 rounds starved multi-query questions (insights + several grouped queries
+// + calculations) of their final answer round — the loop ended with tool logs
+// but no text. 12 leaves room for the answer round; the forced wrap-up below
+// guarantees an answer even if the model still burns them all.
+const MAX_STEPS = 12;
+const MAX_TOOL_LOG = 20;
+const MAX_CALLS_PER_ROUND = 6; // parallel tool calls executed per round
+
+function requireAdminRole(role: string | undefined): void {
+  if (role !== ROLES.TENANT_ADMIN && role !== ROLES.PLATFORM_ADMIN) {
+    throw new Error("Forbidden: the analyst is available to admins only");
+  }
+}
+
+// ── Read-only tenant data collection ─────────────────────────────────────────
+
+const ANALYST_TABLES = [
+  "clients",
+  "cabinets",
+  "tvCables",
+  "switches",
+  "readings",
+  "bills",
+  "payments",
+  "expenses",
+  "expenseCategories",
+  "users",
+  "tasks",
+  "zoneStaffAssignments",
+] as const;
+
+type AnalystTable = (typeof ANALYST_TABLES)[number];
+
+/**
+ * One page of a table, tenant-scoped. The analyst action calls this in a
+ * loop per table: a query return value caps arrays at 8,192 elements, and
+ * large tenants (10k+ bills) blew past it — which silently killed runs.
+ */
+export const collectPage = internalQuery({
+  args: {
+    tenantId: v.id("tenants"),
+    table: v.string(),
+    cursor: v.optional(v.string()),
+    numItems: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const id = args.tenantId;
+    const cursor = args.cursor ?? null;
+    const numItems = Math.max(1, Math.min(2000, Math.round(args.numItems)));
+    const page = await (async () => {
+      switch (args.table) {
+        case "clients":
+          return ctx.db.query("clients").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "cabinets":
+          return ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "tvCables":
+          return ctx.db.query("tvCables").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "switches":
+          return ctx.db.query("switches").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "readings":
+          return ctx.db.query("readings").withIndex("by_tenant_period", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "bills":
+          return ctx.db.query("bills").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "payments":
+          return ctx.db.query("payments").withIndex("by_tenant_status", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "expenses":
+          return ctx.db.query("expenses").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "expenseCategories":
+          return ctx.db.query("expenseCategories").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "tasks":
+          return ctx.db.query("tasks").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "zoneStaffAssignments":
+          return ctx.db.query("zoneStaffAssignments").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+        case "users":
+          // Users have no by_tenant index — scan the phone index and filter.
+          return ctx.db.query("users").withIndex("phone", (q) => q.gte("phone", "")).paginate({ cursor, numItems });
+        default:
+          throw new Error(`Unknown analyst table: ${args.table}`);
+      }
+    })();
+    return {
+      docs: page.page as unknown as Record<string, unknown>[],
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+    };
+  },
+});
+
+// ── Lookups (resolve ids → labels in results) ────────────────────────────────
+
+function buildLookups(data: Record<AnalystTable, Record<string, unknown>[]>) {
+  const map = (rows: Record<string, unknown>[], labelOf: (r: Record<string, unknown>) => string) => {
+    const m = new Map<string, string>();
+    for (const r of rows) {
+      if (typeof r._id === "string") m.set(r._id, labelOf(r));
+    }
+    return m;
+  };
+  return {
+    users: map(data.users, (u) => String(u.name ?? u.phone ?? "—")),
+    clients: map(data.clients, (c) => String([c.name, c.family].filter(Boolean).join(" ") || c.code || "—")),
+    cabinets: map(data.cabinets, (c) => String(c.name ?? c.code ?? "—")),
+    switches: map(data.switches, (s) => String(s.code ?? "—")),
+    bills: map(data.bills, (b) => `${b.year}-${String(b.month).padStart(2, "0")}#${b.number ?? ""}`),
+    expenseCategories: map(data.expenseCategories, (c) => String(c.name ?? "—")),
+  } as Record<string, Map<string, string>>;
+}
+
+// ── Overview tool ────────────────────────────────────────────────────────────
+
+function buildOverview(
+  data: Record<AnalystTable, Record<string, unknown>[]>,
+  settings: Record<string, unknown>,
+  now: number,
+) {
+  const nonVoid = data.bills.filter((b) => b.status !== "void");
+  const thisPeriod = { year: new Date(now).getFullYear(), month: new Date(now).getMonth() + 1 };
+  const sum = (rows: Record<string, unknown>[], f: string) =>
+    rows.reduce((a, r) => a + (typeof r[f] === "number" ? (r[f] as number) : 0), 0);
+
+  const approved = data.payments.filter((p) => p.status === "approved");
+  const pending = data.payments.filter((p) => p.status === "pending");
+  const monthBills = nonVoid.filter(
+    (b) => b.year === thisPeriod.year && b.month === thisPeriod.month,
+  );
+  const monthPayments = approved.filter((p) => {
+    const b = data.bills.find((x) => x._id === p.billId);
+    return b && b.year === thisPeriod.year && b.month === thisPeriod.month;
+  });
+  const monthExpenses = data.expenses.filter((e) => {
+    const d = String(e.date ?? "");
+    return d.startsWith(`${thisPeriod.year}-${String(thisPeriod.month).padStart(2, "0")}`);
+  });
+  const overdue = nonVoid.filter((b) => typeof b.dueDate === "number" && (b.dueDate as number) < now && (b.status === "open" || b.status === "partial"));
+
+  return {
+    tenant: {
+      name: settings.name,
+      currency: settings.currency,
+      zones: settings.zones ?? [],
+      stationStatus: settings.stationStatus,
+      vatEnabled: settings.vatEnabled ?? false,
+      vatRatePercent: settings.vatRatePercent ?? 0,
+      kwhRate: settings.kwhRate ?? null,
+      switchFixedCost: settings.switchFixedCost ?? null,
+      usdToLbpRate: settings.usdToLbpRate ?? null,
+      defaultCablePrice: settings.defaultCablePrice ?? null,
+    },
+    counts: {
+      clients: data.clients.length,
+      activeClients: data.clients.filter((c) => c.status === "active").length,
+      suspendedClients: data.clients.filter((c) => c.status === "suspended").length,
+      waivedClients: data.clients.filter((c) => c.waived === true).length,
+      cabinets: data.cabinets.length,
+      electricityCabinets: data.cabinets.filter((c) => c.kind === "electricity").length,
+      tvCabinets: data.cabinets.filter((c) => c.kind === "tv").length,
+      offlineCabinets: data.cabinets.filter((c) => c.status === "offline").length,
+      maintenanceCabinets: data.cabinets.filter((c) => c.status === "maintenance").length,
+      tvCables: data.tvCables.length,
+      activeCables: data.tvCables.filter((c) => c.status === "active").length,
+      switches: data.switches.length,
+      activeSwitches: data.switches.filter((s) => s.status === "active").length,
+      consumptionSwitches: data.switches.filter((s) => s.billingMode === "consumption").length,
+      openTasks: data.tasks.filter((t) => t.status !== "done").length,
+    },
+    money: {
+      billedAllTime: sum(nonVoid, "total"),
+      billedThisMonth: sum(monthBills, "total"),
+      collectedAllTime: sum(approved, "amount"),
+      pendingApprovalAmount: sum(pending, "amount"),
+      pendingCount: pending.length,
+      collectedThisMonth: sum(monthPayments, "amount"),
+      outstanding: data.clients.reduce((a, c) => a + (typeof c.balanceDue === "number" ? (c.balanceDue as number) : 0), 0),
+      overdueCount: overdue.length,
+      overdueAmount: sum(overdue, "total"),
+      expensesAllTime: sum(data.expenses, "amount"),
+      expensesThisMonth: sum(monthExpenses, "amount"),
+    },
+    usage: {
+      kwhThisMonth: data.readings
+        .filter((r) => r.year === thisPeriod.year && r.month === thisPeriod.month)
+        .reduce((a, r) => a + (typeof r.kwh === "number" ? (r.kwh as number) : 0), 0),
+      readingsThisMonth: data.readings.filter((r) => r.year === thisPeriod.year && r.month === thisPeriod.month).length,
+      aiReadings: data.readings.filter((r) => r.via === "ai").length,
+    },
+    period: thisPeriod,
+  };
+}
+
+// ── Tool dispatch ────────────────────────────────────────────────────────────
+
+interface ToolContext {
+  data: Record<AnalystTable, Record<string, unknown>[]>;
+  lookups: Record<string, Map<string, string>>;
+  settings: Record<string, unknown>;
+  now: number;
+}
+
+function runTool(tool: string, args: any, tctx: ToolContext): { result: unknown; summary: string } {
+  if (tool === "overview") {
+    return { result: buildOverview(tctx.data, tctx.settings, tctx.now), summary: "tenant overview snapshot" };
+  }
+  if (tool === "insights") {
+    const dataset = tctx.data as unknown as InsightsDataset;
+    const insights = computeInsights(
+      { ...dataset, settings: tctx.settings },
+      tctx.now,
+    );
+    const counts = {
+      critical: insights.filter((i) => i.severity === "critical").length,
+      warning: insights.filter((i) => i.severity === "warning").length,
+      info: insights.filter((i) => i.severity === "info").length,
+    };
+    return {
+      result: { counts, insights },
+      summary: `health report: ${counts.critical} critical, ${counts.warning} warning, ${counts.info} info`,
+    };
+  }
+  if (tool === "queryData") {
+    const spec = args as QuerySpec;
+    const rowsFor = tctx.data[spec.resource] ?? [];
+    const result: QueryResult = executeQuery(spec, rowsFor, tctx.lookups);
+    if (!result.ok) return { result, summary: `query failed: ${result.error}` };
+    return { result, summary: summarizeQuery(spec, result) };
+  }
+  if (tool === "calculate") {
+    const expression = String(args?.expression ?? "");
+    const r = calculate(expression);
+    return {
+      result: r,
+      summary: r.ok ? `${expression} = ${r.value}` : `calculate failed: ${r.error}`,
+    };
+  }
+  return { result: { ok: false, error: `Unknown tool "${tool}"` }, summary: `unknown tool ${tool}` };
+}
+
+/** Resolve the caller inside a query context (actions have no db handle). */
+export const viewer = internalQuery({
+  args: { userId: v.id("users") },
+  handler: async (ctx, args) => {
+    const u = await ctx.db.get(args.userId);
+    if (!u) return null;
+    return { role: u.role, tenantId: u.tenantId ?? null };
+  },
+});
+
+/** Settings + tenant name for the prompt (actions have no db handle). */
+export const runContext = internalQuery({
+  args: { tenantId: v.id("tenants") },
+  handler: async (ctx, args) => {
+    const settingsRow = await ctx.db
+      .query("settings")
+      .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
+      .unique();
+    const tenant = await ctx.db.get(args.tenantId);
+    return {
+      settings: (settingsRow ?? {}) as unknown as Record<string, unknown>,
+      tenantName: tenant?.name ?? "Utility",
+    };
+  },
+});
+
+// ── Run history ──────────────────────────────────────────────────────────────
+
+export const listRuns = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user) throw new Error("Not authenticated");
+    requireAdminRole(user.role);
+    if (!user.tenantId) return [];
+    return await ctx.db
+      .query("analystRuns")
+      .withIndex("by_tenant_recent", (q) => q.eq("tenantId", user.tenantId!))
+      .order("desc")
+      .take(50);
+  },
+});
+
+export const clearHistory = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user) throw new Error("Not authenticated");
+    requireAdminRole(user.role);
+    if (!user.tenantId) return;
+    const runs = await ctx.db
+      .query("analystRuns")
+      .withIndex("by_tenant_recent", (q) => q.eq("tenantId", user.tenantId!))
+      .collect();
+    for (const run of runs) await ctx.db.delete(run._id);
+  },
+});
+
+/** Delete a single analyst run from the history (owner-tenant, admin only). */
+export const deleteRun = mutation({
+  args: { id: v.id("analystRuns") },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user) throw new Error("Not authenticated");
+    requireAdminRole(user.role);
+    const run = await ctx.db.get(args.id);
+    if (!run || run.tenantId !== user.tenantId) {
+      throw new Error("Analysis run not found");
+    }
+    await ctx.db.delete(args.id);
+  },
+});
+
+export const updateRunStatus = internalMutation({
+  args: {
+    runId: v.id("analystRuns"),
+    answer: v.optional(v.string()),
+    error: v.optional(v.string()),
+    toolCalls: v.optional(
+      v.array(
+        v.object({ tool: v.string(), input: v.string(), summary: v.string() }),
+      ),
+    ),
+    model: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user) throw new Error("Not authenticated");
+    requireAdminRole(user.role);
+    const patch: Record<string, unknown> = { status: args.error ? "error" : "done", finishedAt: Date.now() };
+    if (args.answer !== undefined) patch.answer = args.answer;
+    if (args.error !== undefined) patch.error = args.error;
+    if (args.toolCalls !== undefined) patch.toolCalls = args.toolCalls;
+    if (args.model !== undefined) patch.model = args.model;
+    // The user may delete a run while it is still answering (e.g. a wedged
+    // run) — completing into a deleted row would crash the action.
+    const run = await ctx.db.get(args.runId);
+    if (!run) return;
+    await ctx.db.patch(args.runId, patch);
+  },
+});
+
+export const createRun = internalMutation({
+  args: { tenantId: v.id("tenants"), userId: v.id("users"), question: v.string() },
+  handler: async (ctx, args) => {
+    return await ctx.db.insert("analystRuns", {
+      tenantId: args.tenantId,
+      question: args.question.trim().slice(0, 2000),
+      status: "answering",
+      startedBy: args.userId,
+      createdAt: Date.now(),
+    });
+  },
+});
+
+// ── The agent action ─────────────────────────────────────────────────────────
+
+export const ask = action({
+  args: { question: v.string(), level: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<{ answer: string; toolCalls: { tool: string; input: string; summary: string }[] }> => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const viewer = (await ctx.runQuery(internal.analyst.viewer, { userId })) as {
+      role: string | undefined;
+      tenantId: Id<"tenants"> | null;
+    } | null;
+    if (!viewer) throw new Error("Not authenticated");
+    requireAdminRole(viewer.role);
+    if (!viewer.tenantId) throw new Error("No tenant assigned");
+    const tenantId = viewer.tenantId;
+
+    const question = args.question.trim().slice(0, 2000);
+    const runId = (await ctx.runMutation(internal.analyst.createRun, {
+      tenantId,
+      userId,
+      question,
+    })) as Id<"analystRuns">;
+
+    const { settings, tenantName } = (await ctx.runQuery(internal.analyst.runContext, {
+      tenantId,
+    })) as { settings: Record<string, unknown>; tenantName: string };
+
+    // ── Provider + credential resolution (tenant settings → platform env) ──
+    const provider = normalizeProvider(settings.aiProvider as string | undefined);
+    const tenantKey =
+      provider === "openai"
+        ? (settings.openaiApiKey as string | undefined)
+        : (settings.geminiApiKey as string | undefined);
+    const envKey = provider === "openai" ? process.env.OPENAI_API_KEY : process.env.GEMINI_API_KEY;
+    const apiKey = tenantKey || envKey;
+    if (!apiKey) {
+      const msg =
+        provider === "openai"
+          ? "OpenAI API key not configured — set it in Settings → AI agent, or the platform Keys panel."
+          : "Gemini API key not configured — set it in Settings → AI agent, or the platform Keys panel.";
+      await ctx.runMutation(internal.analyst.updateRunStatus, { runId, error: msg });
+      throw new Error(msg);
+    }
+
+    // Tenant-customized model (free-text in Settings). Empty/whitespace
+    // falls back to the provider default; anything else is used as-is.
+    const model: string = resolveModel(provider, settings.aiModel as string | undefined);
+    let openaiBaseUrl: string | undefined;
+    try {
+      openaiBaseUrl =
+        provider === "openai"
+          ? normalizeApprovedOpenAiBaseUrl(
+              typeof settings.openaiBaseUrl === "string" ? settings.openaiBaseUrl : undefined,
+            )
+          : undefined;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Invalid OpenAI endpoint";
+      await ctx.runMutation(internal.analyst.updateRunStatus, { runId, error: msg });
+      throw new Error(msg);
+    }
+
+    // Collect the tenant dataset once per run (read-only, in-memory tools),
+    // page by page: single query results cap arrays at 8,192 documents.
+    // Wrapped so ANY failure here (timeout, memory) still closes the run —
+    // a run must never be left in "answering" forever.
+    let data: Record<AnalystTable, Record<string, unknown>[]>;
+    try {
+      data = {} as Record<AnalystTable, Record<string, unknown>[]>;
+      for (const table of ANALYST_TABLES) {
+        const docs: Record<string, unknown>[] = [];
+        let cursor: string | undefined;
+        for (;;) {
+          const page = (await ctx.runQuery(internal.analyst.collectPage, {
+            tenantId,
+            table,
+            cursor,
+            numItems: 2000,
+          })) as { docs: Record<string, unknown>[]; isDone: boolean; continueCursor: string };
+          docs.push(...page.docs);
+          if (page.isDone) break;
+          cursor = page.continueCursor;
+        }
+        data[table] =
+          table === "users"
+            ? docs.filter((u) => u.tenantId === tenantId)
+            : docs;
+      }
+    } catch (e) {
+      const msg = `Failed to load tenant data: ${e instanceof Error ? e.message : String(e)}`;
+      await ctx.runMutation(internal.analyst.updateRunStatus, { runId, error: msg.slice(0, 800) });
+      throw new Error(msg);
+    }
+    const lookups = buildLookups(data);
+    const now = Date.now();
+    const tctx: ToolContext = { data, lookups, settings, now };
+
+    const systemPrompt = buildSystemPrompt({
+      today: new Date(now).toISOString().slice(0, 10),
+      currency: String(settings.currency ?? "USD"),
+      tenantName,
+      zones: (settings.zones as string[] | undefined) ?? [],
+      vatEnabled: Boolean(settings.vatEnabled),
+      vatRatePercent: typeof settings.vatRatePercent === "number" ? settings.vatRatePercent : undefined,
+      level: typeof args.level === "string" && args.level.trim() ? args.level.trim() : undefined,
+      extraInstructions: typeof settings.aiPromptExtra === "string" ? settings.aiPromptExtra : undefined,
+    });
+
+    // Provider-neutral function-calling loop (Gemini + OpenAI-compatible).
+    const functionDeclarations: ToolDecl[] = [
+      {
+        name: "overview",
+        description: "Tenant snapshot: counts, money KPIs (billed/collected/outstanding/expenses), usage, period. Call first for general questions.",
+        parameters: { type: "object", properties: {} },
+      },
+      {
+        name: "insights",
+        description:
+          "Proactive health report: prioritized issues across payments, collectors, operators, expenses, consumption, network — each with severity, implication, and recommended action. Call first for diagnostic questions.",
+        parameters: { type: "object", properties: {} },
+      },
+      {
+        name: "queryData",
+        description:
+          "Read-only query over whitelisted resources: clients, cabinets, tvCables, switches, readings, bills, payments, expenses, expenseCategories, users, tasks, zoneStaffAssignments.",
+        parameters: {
+          type: "object",
+          properties: {
+            resource: { type: "string", description: "one of the whitelisted resources" },
+            filters: { type: "object", description: 'field → value or {eq,ne,gt,gte,lt,lte,in} — fields prefixed like "bills.year"' },
+            select: { type: "array", items: { type: "string" }, description: 'fields to return, e.g. ["bills.total","bills.status"]' },
+            groupBy: { type: "string", description: 'field to group by, e.g. "bills.month"' },
+            aggregate: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  field: { type: "string" },
+                  fn: { type: "string", description: "sum | count | avg | min | max" },
+                },
+                required: ["fn"],
+              },
+              description: "aggregations for groupBy, e.g. [{field:'bills.total',fn:'sum'}]",
+            },
+            sort: {
+              type: "object",
+              properties: { by: { type: "string" }, dir: { type: "string", description: "asc | desc" } },
+            },
+            limit: { type: "integer", description: "1..200, default 50" },
+          },
+          required: ["resource"],
+        },
+      },
+      {
+        name: "calculate",
+        description: 'Safe arithmetic on integer cents: + - * / % ^ and parentheses. e.g. expression: "(approved / billed) * 100"',
+        parameters: {
+          type: "object",
+          properties: { expression: { type: "string" } },
+          required: ["expression"],
+        },
+      },
+    ];
+
+    const toolLog: { tool: string; input: string; summary: string }[] = [];
+    const contents: AgentMessage[] = [
+      { role: "user", parts: [{ text: question }] },
+    ];
+
+    // One provider-dispatched round-trip. `withTools=false` omits tool
+    // declarations entirely (ai-providers drops empty tool arrays from both
+    // wire bodies) so the model must answer in plain text — used by the
+    // forced wrap-up round.
+    const callTurn = (messages: AgentMessage[], withTools: boolean) =>
+      callAi(
+        provider === "openai"
+          ? {
+              provider,
+              apiKey,
+              model,
+              baseUrl: openaiBaseUrl ?? "https://api.openai.com/v1",
+              systemPrompt,
+              messages,
+              tools: withTools ? functionDeclarations : [],
+              temperature: 0.2,
+              maxOutputTokens: 16384,
+            }
+          : {
+              provider,
+              apiKey,
+              model,
+              systemPrompt,
+              messages,
+              tools: withTools ? functionDeclarations : [],
+              temperature: 0.2,
+              maxOutputTokens: 16384,
+            },
+      );
+
+    let answer = "";
+    let failure: string | undefined;
+
+    try {
+      for (let step = 0; step < MAX_STEPS; step++) {
+        const turn = await callTurn(contents, true);
+
+        if (turn.toolCalls.length === 0) {
+          answer = turn.text.trim();
+          break;
+        }
+
+        // Echo the assistant turn (capped to the calls we will actually
+        // execute, so every echoed tool_call gets exactly one result), then
+        // run the tools and append the results. OpenAI validates each "tool"
+        // message's tool_call_id against the immediately preceding assistant
+        // message — ai-providers assigns and pairs those ids during
+        // conversion, so no ids are stashed here.
+        const executed = turn.toolCalls.slice(0, MAX_CALLS_PER_ROUND);
+        const assistantParts: AgentPart[] = [
+          ...(turn.text ? [{ text: turn.text }] : []),
+          ...executed.map((c) => ({ toolCall: { name: c.name, args: c.args } })),
+        ];
+        contents.push({ role: "model", parts: assistantParts });
+
+        const resultParts: AgentPart[] = [];
+        for (const call of executed) {
+          const name = String(call.name ?? "");
+          const { result, summary } = runTool(name, call.args ?? {}, tctx);
+          if (toolLog.length < MAX_TOOL_LOG) {
+            toolLog.push({ tool: name, input: JSON.stringify(call.args ?? {}).slice(0, 200), summary });
+          }
+          resultParts.push({ toolResult: { name, result } });
+        }
+        contents.push({ role: "user", parts: resultParts });
+      }
+      // Tool budget exhausted with no text answer — force ONE final wrap-up
+      // round with no tools declared, so the model must answer from the data
+      // already gathered instead of throwing the whole run away. If this call
+      // itself errors or comes back empty, fall through to the failure path.
+      if (!answer && !failure) {
+        contents.push({
+          role: "user",
+          parts: [
+            {
+              text: "Tool-use limit reached. Do not attempt any more tool calls. Using ONLY the data already gathered above, write your final answer to the original question now.",
+            },
+          ],
+        });
+        const wrap = await callTurn(contents, false);
+        answer = wrap.text.trim();
+      }
+      if (!answer && !failure) failure = "The model did not return an answer (tool-loop limit reached).";
+    } catch (e) {
+      failure = e instanceof Error ? e.message : String(e);
+    }
+
+    if (failure) {
+      await ctx.runMutation(internal.analyst.updateRunStatus, {
+        runId,
+        error: failure.slice(0, 800),
+        toolCalls: toolLog,
+        model,
+      });
+      return { answer: "", toolCalls: toolLog };
+    }
+
+    await ctx.runMutation(internal.analyst.updateRunStatus, {
+      runId,
+      answer: answer.slice(0, 20000),
+      toolCalls: toolLog,
+      model,
+    });
+    return { answer, toolCalls: toolLog };
+  },
+});

@@ -1,4 +1,13 @@
+.env
+.env.keys
 .env.local
+.env.render
 node_modules
 dist
 src/convex/_generated
+test-results
+playwright-report
+convex_local_backend.sqlite3
+pnpm-lock.yaml
+public/assets/*.apk
+artifacts/

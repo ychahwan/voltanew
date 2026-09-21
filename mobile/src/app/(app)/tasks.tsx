@@ -1,0 +1,524 @@
+import { useMemo, useState } from "react";
+import {
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useMutation, useQuery } from "convex/react";
+import * as ImagePicker from "expo-image-picker";
+import {
+  Button,
+  Card,
+  Chip,
+  Empty,
+  ErrorText,
+  Loading,
+  priorityTone,
+  statusTone,
+  ScreenHeader,
+  TextField,
+} from "@/components/ui";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { friendlyError } from "@/lib/errors";
+import { api, type Id } from "@/lib/api";
+import { typeScale, radius } from "@/lib/theme";
+import { useTheme } from "@/lib/useTheme";
+import { timeAgo } from "@/lib/money";
+import { useCurrentUser } from "@/lib/useCurrentUser";
+import { prepareMeterImage, uploadTaskImage, type PreparedImage } from "@/lib/upload";
+
+type TaskStatus = "todo" | "in_progress" | "done";
+type Filter = "open" | "done";
+type Priority = "low" | "medium" | "high" | "urgent";
+type Staff = { _id: string; name: string };
+
+/**
+ * Row shape of `tasks.list` (server injects display names + image URL).
+ */
+type TaskRow = {
+  _id: string;
+  title: string;
+  description?: string | undefined;
+  status: TaskStatus;
+  priority: Priority;
+  assigneeId?: string | undefined;
+  assigneeName: string | null;
+  creatorId: string;
+  creatorName: string;
+  dueDate?: string | undefined;
+  createdAt: number;
+  imageUrl: string | null;
+};
+
+const PRIORITIES: Priority[] = ["low", "medium", "high", "urgent"];
+
+/**
+ * Task queue. Data comes from the SAME `tasks.list` query the web app uses —
+ * the server already scopes it to (assignee, creator, admins) and injects
+ * assignee/creator display names. Creators + admins can edit task details
+ * (title, description, priority, assignee, due date) and attach a photo.
+ */
+export default function Tasks() {
+  const insets = useSafeAreaInsets();
+  const { t } = useTheme();
+  const { user } = useCurrentUser();
+  const tasks = useQuery(api.tasks.list, {});
+  const staff = useQuery(api.tasks.staffDirectory, {}) as Staff[] | undefined;
+  const setStatus = useMutation(api.tasks.updateStatus);
+
+  const [filter, setFilter] = useState<Filter>("open");
+  const [assigneeFilter, setAssigneeFilter] = useState("all");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [editTask, setEditTask] = useState<TaskRow | null>(null);
+
+  const isAdmin = user?.role === "tenant_admin" || user?.role === "platform_admin";
+  // Server rule (tasks.updateDetails): only the creator or an admin can edit
+  // details; anyone involved may move status.
+  const canEdit = (task: TaskRow) => isAdmin || task.creatorId === user?._id;
+
+  const visible = useMemo(() => {
+    if (!tasks) return [];
+    return tasks
+      .filter((task) => filter === "open" ? task.status !== "done" : task.status === "done")
+      .filter((task) => assigneeFilter === "all" || (assigneeFilter === "unassigned" ? !task.assigneeId : task.assigneeId === assigneeFilter));
+  }, [tasks, filter, assigneeFilter]);
+
+  if (tasks === undefined) return <Loading label="Loading tasks…" />;
+
+  const move = async (id: string, status: TaskStatus) => {
+    setBusyId(id);
+    setError(null);
+    try {
+      await setStatus({ id: id as never, status });
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <FlatList
+        data={visible}
+        keyExtractor={(task) => task._id}
+        contentContainerStyle={{ padding: 16, paddingTop: 16 + insets.top, gap: 10, paddingBottom: 120 }}
+        ListHeaderComponent={<>
+          <ScreenHeader title="Tasks" right={<View style={s.filters}><FilterBtn label="Open" active={filter === "open"} onPress={() => setFilter("open")} /><FilterBtn label="Done" active={filter === "done"} onPress={() => setFilter("done")} /></View>} />
+          {isAdmin && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.assigneeFilters}>
+            <FilterBtn label="Everyone" active={assigneeFilter === "all"} onPress={() => setAssigneeFilter("all")} />
+            <FilterBtn label="Unassigned" active={assigneeFilter === "unassigned"} onPress={() => setAssigneeFilter("unassigned")} />
+            {(staff ?? []).map((person) => <FilterBtn key={person._id} label={person.name} active={assigneeFilter === person._id} onPress={() => setAssigneeFilter(person._id)} />)}
+          </ScrollView>}
+        </>}
+        ListEmptyComponent={
+          <Empty text={filter === "open" ? "No open tasks. 🎉" : "Nothing completed yet."} />
+        }
+        renderItem={({ item: task }) => (
+          <Card>
+            {task.imageUrl ? (
+              <Image
+                source={{ uri: task.imageUrl }}
+                style={[s.thumb, { backgroundColor: t.surfaceAlt }]}
+                resizeMode="cover"
+              />
+            ) : null}
+            <View style={s.cardTop}>
+              <Text style={[s.taskTitle, { color: t.text }]}>{task.title}</Text>
+              <Chip label={task.priority} tone={priorityTone(task.priority)} />
+            </View>
+            {task.description ? (
+              <Text style={[s.desc, { color: t.textMuted }]}>{task.description}</Text>
+            ) : null}
+            <View style={s.metaRow}>
+              {task.status !== "done" ? (
+                <Chip label={task.status === "todo" ? "To do" : "In progress"} tone={statusTone(task.status)} />
+              ) : (
+                <Chip label="Done" tone="success" />
+              )}
+              {task.dueDate ? <Text style={[s.due, { color: t.warning }]}>Due {task.dueDate}</Text> : null}
+              <Text style={[s.ago, { color: t.textMuted }]}>{timeAgo(task.createdAt)}</Text>
+            </View>
+            <View style={s.metaRow}>
+              <Text style={[s.byline, { color: t.textMuted }]}>
+                from {task.creatorName}
+                {task.assigneeName ? ` · for ${task.assigneeName}` : ""}
+              </Text>
+            </View>
+            {error && busyId === task._id ? <ErrorText>{error}</ErrorText> : null}
+            {task.status !== "done" || canEdit(task) ? (
+              <View style={s.actions}>
+                {task.status === "todo" ? (
+                  <Button
+                    title="Start"
+                    variant="outline"
+                    small
+                    loading={busyId === task._id}
+                    onPress={() => void move(task._id, "in_progress")}
+                  />
+                ) : null}
+                {task.status !== "done" ? (
+                  <Button
+                    title="Mark done"
+                    small
+                    loading={busyId === task._id}
+                    onPress={() => void move(task._id, "done")}
+                  />
+                ) : null}
+                {canEdit(task) ? (
+                  <Button
+                    title="Edit"
+                    variant="ghost"
+                    small
+                    icon="create-outline"
+                    onPress={() => {
+                      setError(null);
+                      setEditTask(task);
+                    }}
+                  />
+                ) : null}
+              </View>
+            ) : null}
+          </Card>
+        )}
+      />
+
+      {editTask ? (
+        <EditTaskModal task={editTask} onClose={() => setEditTask(null)} />
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * Edit sheet for one task. Mirrors the web app's edit dialog fields; the
+ * photo is downscaled + uploaded exactly like meter scans (lib/upload.ts).
+ */
+function EditTaskModal({
+  task,
+  onClose,
+}: {
+  task: TaskRow;
+  onClose: () => void;
+}) {
+  const { t } = useTheme();
+  const [title, setTitle] = useState(task.title);
+  const [description, setDescription] = useState(task.description ?? "");
+  const [priority, setPriority] = useState<Priority>(task.priority);
+  const [assigneeId, setAssigneeId] = useState<string>(task.assigneeId ?? "");
+  const [dueDate, setDueDate] = useState(task.dueDate ?? "");
+  const [newImage, setNewImage] = useState<PreparedImage | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const staff = useQuery(api.tasks.staffDirectory, {});
+  const updateDetails = useMutation(api.tasks.updateDetails);
+
+  const existingImageUri = removeImage || newImage ? null : task.imageUrl;
+  const canSubmit = title.trim().length > 0 && !busy;
+
+  const pickImage = async (fromCamera: boolean) => {
+    setError(null);
+    try {
+      const res = fromCamera
+        ? await ImagePicker.launchCameraAsync({
+            mediaTypes: ["images"],
+            quality: 0.8,
+            exif: false, // strip GPS metadata — privacy on shared devices
+          })
+        : await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ["images"],
+            quality: 0.8,
+            exif: false,
+          });
+      if (!res.canceled && res.assets[0]) {
+        const prepared = await prepareMeterImage(res.assets[0].uri);
+        setNewImage(prepared);
+        setRemoveImage(false);
+      }
+    } catch (err) {
+      setError(friendlyError(err));
+    }
+  };
+
+  const save = async () => {
+    if (!canSubmit) return;
+    const trimmedDue = dueDate.trim();
+    if (trimmedDue && !/^\d{4}-\d{2}-\d{2}$/.test(trimmedDue)) {
+      setError("Due date must be YYYY-MM-DD (e.g. 2026-10-15).");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      // A newly picked photo is uploaded first, then attached by storage id.
+      let imageStorageId: string | undefined;
+      if (newImage) {
+        imageStorageId = await uploadTaskImage(newImage.uri, newImage.mimeType);
+      }
+      await updateDetails({
+        id: task._id as Id<"tasks">,
+        title: title.trim(),
+        // "" clears the description / due date; only assigning a real staff
+        // id changes the assignee (clearAssignee removes it entirely).
+        description,
+        priority,
+        assigneeId: (assigneeId || undefined) as Id<"users"> | undefined,
+        clearAssignee: task.assigneeId && !assigneeId ? true : undefined,
+        dueDate: trimmedDue,
+        ...(imageStorageId ? { imageStorageId: imageStorageId as never } : {}),
+        ...(!newImage && removeImage ? { removeImage: true } : {}),
+      });
+      onClose();
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={[s.modalBackdrop, { backgroundColor: t.modalBackdrop }]}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <Pressable style={s.modalBackdropHit} onPress={onClose}>
+          <Pressable style={[s.modalSheet, { backgroundColor: t.surface, borderColor: t.border }]} onPress={() => {}}>
+            <ScrollView keyboardShouldPersistTaps="handled" style={s.sheetScroll}>
+              <Text style={[s.modalTitle, { color: t.text }]}>Edit task</Text>
+              <TextField
+                label="Title"
+                value={title}
+                onChangeText={setTitle}
+                placeholder="What needs to happen?"
+                maxLength={120}
+              />
+              <TextField
+                label="Notes"
+                value={description}
+                onChangeText={setDescription}
+                placeholder="Details, location, cabinet…"
+                multiline
+                style={s.notesField}
+              />
+              <Text style={[s.fieldLabel, { color: t.textMuted }]}>Priority</Text>
+              <View style={s.chipRow}>
+                {PRIORITIES.map((p) => (
+                  <PickChip
+                    key={p}
+                    label={p}
+                    active={priority === p}
+                    onPress={() => setPriority(p)}
+                  />
+                ))}
+              </View>
+              {staff === undefined ? null : (
+                <>
+                  <Text style={[s.fieldLabel, { color: t.textMuted }]}>Assignee</Text>
+                  <View style={s.chipRow}>
+                    <PickChip
+                      label="Unassigned"
+                      active={!assigneeId}
+                      onPress={() => setAssigneeId("")}
+                    />
+                    {(staff ?? []).map((u) => (
+                      <PickChip
+                        key={u._id}
+                        label={u.name}
+                        active={assigneeId === u._id}
+                        onPress={() => setAssigneeId(u._id)}
+                      />
+                    ))}
+                  </View>
+                </>
+              )}
+              <TextField
+                label="Due date"
+                value={dueDate}
+                onChangeText={setDueDate}
+                placeholder="YYYY-MM-DD (optional)"
+                maxLength={10}
+                autoCapitalize="none"
+              />
+              <Text style={[s.fieldLabel, { color: t.textMuted }]}>Photo</Text>
+              {newImage || existingImageUri ? (
+                <View style={{ gap: 8 }}>
+                  <Image
+                    source={{ uri: newImage ? newImage.uri : (existingImageUri as string) }}
+                    style={[s.sheetPreview, { backgroundColor: t.surfaceAlt }]}
+                    resizeMode="cover"
+                  />
+                  <Button
+                    title={newImage ? "Undo new photo" : "Remove photo"}
+                    variant="ghost"
+                    small
+                    icon={newImage ? "refresh-outline" : "trash-outline"}
+                    onPress={() => {
+                      if (newImage) setNewImage(null);
+                      else setRemoveImage(true);
+                    }}
+                  />
+                </View>
+              ) : null}
+              <View style={s.chipRow}>
+                <Button
+                  title="Camera"
+                  variant="outline"
+                  small
+                  icon="camera-outline"
+                  onPress={() => void pickImage(true)}
+                />
+                <Button
+                  title="Library"
+                  variant="outline"
+                  small
+                  icon="images-outline"
+                  onPress={() => void pickImage(false)}
+                />
+              </View>
+              {error ? <ErrorText>{error}</ErrorText> : null}
+              <View style={{ flexDirection: "row", gap: 10, marginTop: 6 }}>
+                <Button title="Cancel" variant="outline" onPress={onClose} style={{ flex: 1 }} />
+                <Button
+                  title={busy ? "Uploading…" : "Save"}
+                  onPress={() => void save()}
+                  loading={busy}
+                  disabled={!canSubmit}
+                  style={{ flex: 1 }}
+                />
+              </View>
+              <View style={{ height: 8 }} />
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+function FilterBtn({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const { t } = useTheme();
+  return (
+    <Text
+      onPress={onPress}
+      style={[
+        s.filterBtn,
+        { color: t.textMuted, borderColor: t.border },
+        active && { color: t.primary, borderColor: t.primary },
+      ]}
+    >
+      {label}
+    </Text>
+  );
+}
+
+/** Selectable pill used for priority + assignee in the edit sheet. */
+function PickChip({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const { t } = useTheme();
+  return (
+    <Text
+      onPress={onPress}
+      style={[
+        s.pickChip,
+        { color: t.textMuted, borderColor: t.border },
+        active && { color: t.onPrimary, backgroundColor: t.primary, borderColor: t.primary },
+      ]}
+      numberOfLines={1}
+    >
+      {label}
+    </Text>
+  );
+}
+
+const s = StyleSheet.create({
+  filters: { flexDirection: "row", gap: 8 },
+  assigneeFilters: { gap: 8, paddingBottom: 14, paddingRight: 16 },
+  filterBtn: {
+    fontSize: typeScale.sm,
+    fontWeight: "700",
+    borderWidth: 1,
+    borderRadius: radius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    overflow: "hidden",
+  },
+  cardTop: { flexDirection: "row", justifyContent: "space-between", gap: 10, alignItems: "flex-start" },
+  taskTitle: { fontSize: typeScale.lg, fontWeight: "700", flexShrink: 1 },
+  desc: { fontSize: typeScale.sm, lineHeight: 19 },
+  thumb: {
+    width: "100%",
+    height: 150,
+    borderRadius: radius.md,
+    marginBottom: 10,
+  },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
+  due: { fontSize: typeScale.xs, fontWeight: "700" },
+  ago: { fontSize: typeScale.xs },
+  byline: { fontSize: typeScale.xs },
+  actions: { flexDirection: "row", gap: 10, marginTop: 4, justifyContent: "flex-end", flexWrap: "wrap" },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: "center",
+    padding: 18,
+  },
+  modalBackdropHit: { flex: 1, justifyContent: "center" },
+  modalSheet: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: 18,
+    maxHeight: "88%",
+  },
+  sheetScroll: { flexGrow: 0 },
+  modalTitle: { fontSize: typeScale.lg, fontWeight: "800", marginBottom: 10 },
+  fieldLabel: {
+    fontSize: typeScale.xs,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+    marginBottom: 6,
+    marginTop: 4,
+  },
+  notesField: { minHeight: 70 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 },
+  pickChip: {
+    fontSize: typeScale.sm,
+    fontWeight: "700",
+    borderWidth: 1,
+    borderRadius: radius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    overflow: "hidden",
+    maxWidth: 160,
+  },
+  sheetPreview: {
+    width: "100%",
+    height: 160,
+    borderRadius: radius.md,
+  },
+});

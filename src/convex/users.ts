@@ -1,162 +1,474 @@
 import { v } from "convex/values";
-import { query, mutation } from "./_generated/server";
+import { query, mutation, action, internalMutation, internalQuery } from "./_generated/server";
+import { anyApi } from "convex/server";
+import { getAuthUserId } from "@convex-dev/auth/server";
 import {
-  getCurrentUser,
-  requireUser,
-  requireTenantAdmin,
-  canManageClients,
-  canManageSettings,
-  type AppUser,
-} from "./roles";
-import { ROLES, roleValidator } from "./schema";
+  createAccount,
+  modifyAccountCredentials,
+  retrieveAccount,
+} from "@convex-dev/auth/server";
+import { normalizePhone } from "./auth/phonePassword";
+import { ROLES, roleValidator, type Role } from "./schema";
+import { audit } from "./events";
+import type { Id } from "./_generated/dataModel";
+
+/** Untyped api reference — avoids circular type inference between backend modules. */
+const api = anyApi;
 
 // ── Queries ──────────────────────────────────────────────────────────────────
+
+/** Lightweight role probe for actions (demo seeding guard). */
+export const currentUserRole = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    const user = await ctx.db.get(userId);
+    return user?.role ?? null;
+  },
+});
 
 export const me = query({
   args: {},
   handler: async (ctx) => {
-    const user = await getCurrentUser(ctx);
-    if (!user) return null;
-    return user;
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    return await ctx.db.get(userId);
+  },
+});
+
+/** Internal: called from server actions with an explicit userId. */
+export const meInternal = internalQuery({
+  args: { userId: v.id("users") },
+  handler: async (ctx, args) => {
+    return await ctx.db.get(args.userId);
   },
 });
 
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
-    const admin = await requireTenantAdmin(ctx);
-    const users = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.gte("email", ""))
-      .collect();
-    // users table has no tenant index; filter in-band (fine at admin-team scale)
-    return users
-      .filter((u) => u.tenantId === admin.tenantId)
-      .map((u) => ({ _id: u._id, name: u.name, email: u.email, role: u.role }));
-  },
-});
-
-export const listAssignable = query({
-  args: {},
-  handler: async (ctx) => {
-    const admin = await requireTenantAdmin(ctx);
-    const users = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.gte("email", ""))
-      .collect();
-    return users
-      .filter(
-        (u) =>
-          u.tenantId === admin.tenantId &&
-          u.role !== ROLES.CUSTOMER &&
-          u.role !== ROLES.PLATFORM_ADMIN,
-      )
-      .map((u) => ({ _id: u._id, name: u.name, email: u.email, role: u.role }));
-  },
-});
-
-// ── Mutations ────────────────────────────────────────────────────────────────
-
-/** Tenant admin sets a role for an existing signed-up user (by email). */
-export const setRoleByEmail = mutation({
   args: {
-    email: v.string(),
-    role: roleValidator,
-    makeSelfTenantBootstrap: v.optional(v.boolean()),
+    /** Platform admins only: scope the list to one tenant (omit = all tenants). */
+    tenantId: v.optional(v.id("tenants")),
   },
   handler: async (ctx, args) => {
-    const meUser = await requireUser(ctx);
-
-    // Bootstrap: if no tenant admin exists yet, the first user may claim it.
-    const existingAdmins = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.gte("email", ""))
-      .collect()
-      .then((us) =>
-        us.filter((u) => u.role === ROLES.TENANT_ADMIN && u.tenantId === meUser.tenantId),
-      );
-
-    const isBootstrap =
-      args.makeSelfTenantBootstrap === true && existingAdmins.length === 0;
-
-    if (!isBootstrap) {
-      await requireTenantAdmin(ctx);
-    } else {
-      if (!meUser.tenantId) throw new Error("No tenant assigned to this account");
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const caller = await ctx.db.get(userId);
+    if (!caller || (caller.role !== ROLES.TENANT_ADMIN && caller.role !== ROLES.PLATFORM_ADMIN)) {
+      throw new Error("Forbidden: admins only");
     }
-
-    const email = args.email.trim().toLowerCase();
-    const target = await ctx.db
+    const users = await ctx.db
       .query("users")
-      .withIndex("email", (q) => q.eq("email", email))
-      .unique();
-    if (!target) throw new Error(`No user found with email ${email}`);
-
-    if (target.role === ROLES.PLATFORM_ADMIN && !isBootstrap) {
-      throw new Error("Cannot change a platform admin's role");
+      .withIndex("phone", (q) => q.gte("phone", ""))
+      .collect();
+    if (caller.role === ROLES.PLATFORM_ADMIN) {
+      // Follow the ACTIVE WORKSPACE: while operating as a tenant (tenantId on
+      // the admin row, set by the header switcher) list only that tenant's
+      // users; in platform-overview mode list everyone. An explicit tenantId
+      // arg wins over both.
+      const scope: Id<"tenants"> | null =
+        args.tenantId ?? caller.tenantId ?? null;
+      const scoped = scope
+        ? users.filter((u) => u.tenantId === scope)
+        : users;
+      return scoped.map((u) => ({
+        _id: u._id,
+        name: u.name,
+        phone: u.phone,
+        email: u.email,
+        role: u.role,
+        mustChangePassword: u.mustChangePassword ?? false,
+        tenantId: u.tenantId ?? null,
+      }));
     }
-
-    await ctx.db.patch(target._id, { role: args.role });
-    return target._id;
+    return users
+      .filter((u) => u.tenantId && u.tenantId === caller.tenantId)
+      // Platform-admin accounts are invisible outside the platform console:
+      // an admin operating a workspace (their row carries that tenantId) must
+      // never surface in a tenant's directory or role filters.
+      .filter((u) => u.role !== ROLES.PLATFORM_ADMIN)
+      .map((u) => ({
+        _id: u._id,
+        name: u.name,
+        phone: u.phone,
+        email: u.email,
+        role: u.role,
+        mustChangePassword: u.mustChangePassword ?? false,
+        tenantId: u.tenantId ?? null,
+      }));
   },
 });
 
-/** Self-service bootstrap: first user of a tenant becomes tenant admin. */
-export const claimTenantAdmin = mutation({
-  args: { tenantName: v.optional(v.string()) },
+/** Internal: credential lookup for server actions (never expose to clients —
+ *  it returns the full user row and would otherwise be an enumeration oracle). */
+export const byPhone = internalQuery({
+  args: { phone: v.string() },
   handler: async (ctx, args) => {
-    const meUser = await requireUser(ctx);
-    if (meUser.role === ROLES.PLATFORM_ADMIN) return meUser._id;
-    if (meUser.tenantId && meUser.role) {
-      throw new Error("This account already has a role/tenant assignment");
-    }
-
-    let tenantId = meUser.tenantId;
-    if (!tenantId) {
-      tenantId = await ctx.db.insert("tenants", {
-        name: args.tenantName?.trim() || "My Utility",
-        createdAt: Date.now(),
-      });
-    }
-
-    await ctx.db.patch(meUser._id, {
-      role: ROLES.TENANT_ADMIN,
-      tenantId,
-    });
-    await ctx.db.insert("settings", {
-      tenantId,
-      currency: "USD",
-      defaultCablePrice: 500, // $5.00
-      kwhRate: 10, // $0.10 / kWh
-      fixedKwhFee: 300,
-      stationStatus: "operational",
-      switchTypePrices: {
-        "5A": 200,
-        "10A": 300,
-        "15A": 400,
-        "20A": 600,
-        TRIPHASE: 1500,
-      },
-    });
-    return meUser._id;
+    return await ctx.db
+      .query("users")
+      .withIndex("phone", (q) => q.eq("phone", args.phone))
+      .first();
   },
 });
 
-export const updateProfile = mutation({
-  args: { name: v.string() },
+/** Internal: fetch a user for an admin action (authz happens in the action). */
+export const getUserForAdmin = internalQuery({
+  args: { userId: v.id("users") },
   handler: async (ctx, args) => {
-    const user: AppUser = await requireUser(ctx);
-    await ctx.db.patch(user._id, { name: args.name.trim() });
+    const target = await ctx.db.get(args.userId);
+    if (!target) return null;
+    // Authorization (caller role/tenant) is enforced in the calling action.
+    return {
+      _id: target._id,
+      phone: target.phone,
+      role: target.role,
+      tenantId: target.tenantId,
+    };
   },
 });
 
 export const myPermissions = query({
   args: {},
   handler: async (ctx) => {
-    const user = await requireUser(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) {
+      return { canManageClients: false, canManageSettings: false };
+    }
+    const user = await ctx.db.get(userId);
+    if (!user) return { canManageClients: false, canManageSettings: false };
+    const staff = [ROLES.TENANT_ADMIN, ROLES.OFFICE_OPERATOR, ROLES.PLATFORM_ADMIN];
+    const admins = [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN];
     return {
-      canManageClients: canManageClients(user),
-      canManageSettings: canManageSettings(user),
+      canManageClients: staff.includes(user.role as any),
+      canManageSettings: admins.includes(user.role as any),
     };
+  },
+});
+
+// ── Mutations ────────────────────────────────────────────────────────────────
+
+/** Internal: set/clear the forced password-change flag (from admin actions). */
+export const markMustChangePassword = internalMutation({
+  args: { userId: v.id("users"), value: v.boolean() },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.userId, { mustChangePassword: args.value });
+  },
+});
+
+export const updateProfile = mutation({
+  args: { name: v.string() },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    await ctx.db.patch(userId, { name: args.name.trim() });
+  },
+});
+
+/** Internal: patch user fields (bootstrap actions run via CLI). */
+export const patchUserInternal = internalMutation({
+  args: {
+    userId: v.id("users"),
+    phone: v.optional(v.string()),
+    name: v.optional(v.string()),
+    role: v.optional(roleValidator),
+    /** Explicitly clears the user's tenant (platform admin has none). */
+    clearTenant: v.optional(v.boolean()),
+    mustChangePassword: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const patch: {
+      phone?: string;
+      name?: string;
+      role?: Role;
+      tenantId?: never;
+      mustChangePassword?: boolean;
+    } = {};
+    if (args.phone !== undefined) patch.phone = args.phone;
+    if (args.name !== undefined) patch.name = args.name;
+    if (args.role !== undefined) patch.role = args.role;
+    if (args.clearTenant) patch.tenantId = undefined;
+    if (args.mustChangePassword !== undefined) {
+      patch.mustChangePassword = args.mustChangePassword;
+    }
+    await ctx.db.patch(args.userId, patch);
+  },
+});
+
+/** First-ever user claims platform admin. */
+export const bootstrapAdmin = mutation({
+  args: { name: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const meUser = await ctx.db.get(userId);
+    if (!meUser) throw new Error("Not authenticated");
+    if (meUser.role) return meUser._id;
+
+    // SECURITY: the "admin already exists" check must see EVERY user. Scanning
+    // the email index misses phone-only accounts (docs with email undefined sit
+    // before "" in index order and fail the gte predicate) — and every account
+    // in this app is phone-only — so the old check saw an empty list and let
+    // any role-less account claim platform admin long after bootstrap.
+    const users = await ctx.db.query("users").collect();
+    if (users.some((u) => u.role)) {
+      throw new Error("An admin already exists — ask them to create your account");
+    }
+    await ctx.db.patch(userId, {
+      role: ROLES.PLATFORM_ADMIN,
+      ...(args.name ? { name: args.name.trim() } : {}),
+    });
+    return userId;
+  },
+});
+
+// ── Actions (createAccount needs an action context) ─────────────────────────
+
+async function requireCaller(
+  ctx: any,
+): Promise<{ userId: any; user: any } | null> {
+  const userId = await getAuthUserId(ctx);
+  if (!userId) return null;
+  // Note: internal functions are called via the untyped anyApi refs — the
+  // generated api barrel would create circular type inference (see file top).
+  const user = await ctx.runQuery(api.users.meInternal, { userId });
+  return user ? { userId, user } : null;
+}
+
+/**
+ * Platform admin only: set the ACTIVE TENANT context. The tenant is stored on
+ * the admin's user row, so every existing backend function that resolves the
+ * tenant from user.tenantId now operates on that tenant's data — Overview,
+ * Cabinets, Clients, Bills, Settings, Tasks, and so on. Pass null to exit
+ * back to the tenant-less platform view.
+ */
+export const setActiveTenant = action({
+  args: { tenantId: v.union(v.id("tenants"), v.null()) },
+  handler: async (ctx, args) => {
+    const caller = await requireCaller(ctx);
+    if (!caller) throw new Error("Not authenticated");
+    if (caller.user.role !== ROLES.PLATFORM_ADMIN) {
+      throw new Error("Only platform admins can switch tenants");
+    }
+    await ctx.runMutation(api.users.setActiveTenantInternal, {
+      userId: caller.userId,
+      tenantId: args.tenantId ?? undefined,
+    });
+    return { activeTenantId: args.tenantId ?? null };
+  },
+});
+
+/** Internal: validate + store the active tenant, and audit the switch. */
+export const setActiveTenantInternal = internalMutation({
+  args: {
+    userId: v.id("users"),
+    /** Omit (undefined) to clear the active tenant. */
+    tenantId: v.optional(v.id("tenants")),
+  },
+  handler: async (ctx, args) => {
+    const admin = await ctx.db.get(args.userId);
+    if (!admin || admin.role !== ROLES.PLATFORM_ADMIN) {
+      throw new Error("Only platform admins can switch tenants");
+    }
+    if (args.tenantId === undefined) {
+      await ctx.db.patch(args.userId, { tenantId: undefined });
+      return;
+    }
+    const tenant = await ctx.db.get(args.tenantId);
+    if (!tenant) throw new Error("Tenant not found");
+    await ctx.db.patch(args.userId, { tenantId: args.tenantId });
+    await audit(ctx, {
+      tenantId: args.tenantId,
+      type: "platform.context_switch",
+      entity: "tenants",
+      entityId: args.tenantId,
+      actorId: args.userId,
+      summary: `Platform admin ${admin.name ?? admin.phone} activated this tenant`,
+    });
+  },
+});
+
+/** Platform admin creates a tenant + its tenant-admin account (temp password). */
+export const createTenant = action({
+  args: {
+    name: v.string(),
+    adminName: v.string(),
+    adminPhone: v.string(),
+    adminPassword: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const caller = await requireCaller(ctx);
+    if (!caller) throw new Error("Not authenticated");
+    // Only platform admins create tenants. Tenant admins manage THEIR tenant
+    // (users, settings…) but never see or spin up other workspaces.
+    if (caller.user.role !== ROLES.PLATFORM_ADMIN) {
+      throw new Error("Forbidden: only platform admins can create tenants");
+    }
+    if (args.adminPassword.length < 8) {
+      throw new Error("Password must be at least 8 characters");
+    }
+    const phone = normalizePhone(args.adminPhone);
+    const exists = await ctx.runQuery(api.users.byPhone, { phone });
+    if (exists) throw new Error(`An account already exists for ${phone}`);
+
+    const tenantId = await ctx.runMutation(api.tenants.createInternal, {
+      name: args.name,
+    });
+    const { user: adminUser } = await createAccount(ctx, {
+      provider: "phonepassword",
+      account: { id: phone, secret: args.adminPassword },
+      profile: {
+        phone,
+        phoneVerificationTime: Date.now(),
+        name: args.adminName,
+        role: ROLES.TENANT_ADMIN,
+        tenantId,
+        mustChangePassword: true,
+      },
+      shouldLinkViaEmail: false,
+      shouldLinkViaPhone: true,
+    });
+    await ctx.runMutation(api.settings.ensure, { tenantId });
+
+    // Platform admins land inside the tenant they just created (context
+    // switches to it) — tenant admins stay in their own workspace.
+    if (caller.user.role === ROLES.PLATFORM_ADMIN) {
+      await ctx.runMutation(api.users.setActiveTenantInternal, {
+        userId: caller.userId,
+        tenantId,
+      });
+    }
+    return { tenantId: tenantId as string, adminUserId: adminUser._id as string };
+  },
+});
+
+/** Tenant admin creates a staff/customer account with a temporary password. */
+export const createUser = action({
+  args: {
+    name: v.string(),
+    phone: v.string(),
+    role: roleValidator,
+    tempPassword: v.string(),
+    /** Platform admins only: create the user in this tenant. */
+    tenantId: v.optional(v.id("tenants")),
+  },
+  handler: async (ctx, args) => {
+    const caller = await requireCaller(ctx);
+    if (!caller) throw new Error("Not authenticated");
+    const trimmedName = args.name.trim();
+    if (!trimmedName) throw new Error("Name is required");
+    if (
+      caller.user.role !== ROLES.TENANT_ADMIN &&
+      caller.user.role !== ROLES.PLATFORM_ADMIN
+    ) {
+      throw new Error("Forbidden: only tenant admins can create users");
+    }
+    // Platform admins have no tenant of their own — they target the tenant
+    // selected in the UI (or pass one explicitly).
+    let tenantId = caller.user.tenantId ?? null;
+    if (caller.user.role === ROLES.PLATFORM_ADMIN && args.tenantId) {
+      tenantId = args.tenantId;
+    }
+    if (!tenantId) throw new Error("No tenant assigned to your account");
+
+    if (args.tempPassword.length < 8) {
+      throw new Error("Temporary password must be at least 8 characters");
+    }
+    if (args.role === ROLES.PLATFORM_ADMIN || args.role === ROLES.TENANT_ADMIN) {
+      throw new Error("Use Create tenant to add tenant admins");
+    }
+
+    const phone = normalizePhone(args.phone);
+    const exists = await ctx.runQuery(api.users.byPhone, { phone });
+    if (exists) throw new Error(`An account already exists for ${phone}`);
+
+    const { user: newUser } = await createAccount(ctx, {
+      provider: "phonepassword",
+      account: { id: phone, secret: args.tempPassword },
+      profile: {
+        phone,
+        phoneVerificationTime: Date.now(),
+        name: args.name,
+        role: args.role,
+        tenantId,
+        mustChangePassword: true,
+      },
+      shouldLinkViaEmail: false,
+      shouldLinkViaPhone: true,
+    });
+    return { userId: newUser._id as string, phone };
+  },
+});
+
+/** Admin resets a user's password to a new temporary password. */
+export const resetPassword = action({
+  args: { userId: v.id("users"), tempPassword: v.string() },
+  handler: async (ctx, args) => {
+    const caller = await requireCaller(ctx);
+    if (!caller) throw new Error("Not authenticated");
+    if (
+      caller.user.role !== ROLES.TENANT_ADMIN &&
+      caller.user.role !== ROLES.PLATFORM_ADMIN
+    ) {
+      throw new Error("Forbidden");
+    }
+    if (args.tempPassword.length < 8) {
+      throw new Error("Temporary password must be at least 8 characters");
+    }
+    const target = await ctx.runQuery(api.users.getUserForAdmin, {
+      userId: args.userId,
+    });
+    if (!target || !target.phone) throw new Error("User not found or has no phone");
+    if (
+      target.role === ROLES.PLATFORM_ADMIN &&
+      caller.user.role !== ROLES.PLATFORM_ADMIN
+    ) {
+      throw new Error("Only platform admins can reset another admin's password");
+    }
+    // Tenant scoping: tenant admins may only reset passwords inside their own
+    // workspace — otherwise they could take over another tenant's accounts.
+    if (
+      caller.user.role !== ROLES.PLATFORM_ADMIN &&
+      target.tenantId !== caller.user.tenantId
+    ) {
+      throw new Error("Forbidden: that user belongs to another tenant");
+    }
+    await modifyAccountCredentials(ctx, {
+      provider: "phonepassword",
+      account: { id: target.phone, secret: args.tempPassword },
+    });
+    await ctx.runMutation(api.users.markMustChangePassword, {
+      userId: args.userId,
+      value: true,
+    });
+  },
+});
+
+/** User changes their own password (required after temp-password login). */
+export const changeMyPassword = action({
+  args: { currentPassword: v.string(), newPassword: v.string() },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const meUser = await ctx.runQuery(api.users.meInternal, { userId });
+    if (!meUser?.phone) throw new Error("This account has no phone number");
+    if (args.newPassword.length < 8) {
+      throw new Error("New password must be at least 8 characters");
+    }
+    try {
+      await retrieveAccount(ctx, {
+        provider: "phonepassword",
+        account: { id: meUser.phone, secret: args.currentPassword },
+      });
+    } catch {
+      throw new Error("Current password is incorrect");
+    }
+    await modifyAccountCredentials(ctx, {
+      provider: "phonepassword",
+      account: { id: meUser.phone, secret: args.newPassword },
+    });
+    await ctx.runMutation(api.users.markMustChangePassword, {
+      userId,
+      value: false,
+    });
   },
 });

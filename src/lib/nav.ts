@@ -65,11 +65,33 @@ export const NAV_ITEMS: NavItem[] = [
     ],
   },
   {
+    to: "/app/map",
+    label: "Network Map",
+    icon: "Map",
+    roles: [
+      ROLES.TENANT_ADMIN,
+      ROLES.OFFICE_OPERATOR,
+      ROLES.FIELD_OPERATOR,
+      ROLES.PLATFORM_ADMIN,
+    ],
+  },
+  {
     to: "/app/readings",
     label: "Readings",
     icon: "Gauge",
     roles: [
       ROLES.TENANT_ADMIN,
+      ROLES.FIELD_OPERATOR,
+      ROLES.PLATFORM_ADMIN,
+    ],
+  },
+  {
+    to: "/app/uploads",
+    label: "AI Meter Photos",
+    icon: "Sparkles",
+    roles: [
+      ROLES.TENANT_ADMIN,
+      ROLES.OFFICE_OPERATOR,
       ROLES.FIELD_OPERATOR,
       ROLES.PLATFORM_ADMIN,
     ],
@@ -96,6 +118,52 @@ export const NAV_ITEMS: NavItem[] = [
       ROLES.COLLECTOR,
       ROLES.PLATFORM_ADMIN,
     ],
+  },
+  {
+    to: "/app/expenses",
+    label: "Expenses",
+    icon: "Wallet",
+    roles: [
+      ROLES.TENANT_ADMIN,
+      ROLES.OFFICE_OPERATOR,
+      ROLES.PLATFORM_ADMIN,
+    ],
+  },
+  {
+    to: "/app/tasks",
+    label: "Tasks",
+    icon: "KanbanSquare",
+    roles: [
+      ROLES.TENANT_ADMIN,
+      ROLES.OFFICE_OPERATOR,
+      ROLES.FIELD_OPERATOR,
+      ROLES.COLLECTOR,
+      ROLES.PLATFORM_ADMIN,
+    ],
+  },
+  {
+    to: "/app/analyst",
+    label: "AI Analyst",
+    icon: "Bot",
+    roles: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    to: "/app/history",
+    label: "History",
+    icon: "History",
+    roles: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    to: "/app/jobs",
+    label: "Cron Jobs",
+    icon: "Timer",
+    roles: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    to: "/app/users",
+    label: "Users",
+    icon: "UserCog",
+    roles: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
   },
   {
     to: "/app/settings",

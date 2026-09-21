@@ -24,12 +24,49 @@ export interface ComputeBillInput {
   kwhRate: Money | null;
   /** fixed monthly electricity fee in cents, used when no consumption-based line applies */
   fixedKwhFee: Money | null;
+  /**
+   * TVA/VAT rate in percent (e.g. 10 = 10%). Optional — omitted/null/0 means
+   * the tenant has VAT disabled and no VAT line is added at all.
+   */
+  vatRatePercent?: number | null;
 }
 
 export interface ComputedBill {
   lines: BillLine[];
   kwh: number | null;
+  /** net total before VAT — equals `total` when VAT is off */
+  subTotal: Money;
+  /** VAT amount in cents (0 when VAT is off) */
+  vatAmount: Money;
+  /** VAT rate applied, in percent (0 when off) */
+  vatRatePercent: number;
+  /** grand total payable = subTotal + vatAmount */
   total: Money;
+}
+
+export type BillServiceType = "tv" | "electricity" | "mixed";
+
+/**
+ * What a bill (or any set of bill lines) charges for, derived from the line
+ * keys used at generation time:
+ * - `tv:` prefixed lines are cable TV fees
+ * - `sw:` prefixed lines are electricity switch fees (fixed or consumption)
+ *
+ * Powers the Bills screen type filter (cable / electricity / mixed).
+ */
+export function billServiceTypeFromLines(
+  lines: Array<{ key: string }>,
+): BillServiceType {
+  let hasTv = false;
+  let hasElec = false;
+  for (const l of lines) {
+    if (l.key === "vat") continue;
+    if (l.key.startsWith("tv:")) hasTv = true;
+    else if (l.key.startsWith("sw:")) hasElec = true;
+  }
+  if (hasTv && hasElec) return "mixed";
+  if (hasElec) return "electricity";
+  return "tv";
 }
 
 export function computeBillLines(input: ComputeBillInput): ComputedBill {
@@ -38,7 +75,7 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
     amount: mulMoney(l.unitPrice, l.quantity),
   }));
 
-  let total = lines.reduce((acc, l) => addMoney(acc, l.amount), 0);
+  let subTotal = lines.reduce((acc, l) => addMoney(acc, l.amount), 0);
 
   let kwh: number | null = null;
   if (input.kwh !== null && input.kwhRate !== null) {
@@ -51,7 +88,7 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
       quantity: input.kwh,
       amount,
     });
-    total = addMoney(total, amount);
+    subTotal = addMoney(subTotal, amount);
   } else if (input.fixedKwhFee !== null) {
     lines.push({
       key: "elec:fixed",
@@ -60,8 +97,70 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
       quantity: 1,
       amount: input.fixedKwhFee,
     });
-    total = addMoney(total, input.fixedKwhFee);
+    subTotal = addMoney(subTotal, input.fixedKwhFee);
   }
 
-  return { lines, kwh, total };
+  // ── TVA / VAT (optional) ─────────────────────────────────────────────────
+  // Applied on the whole net subtotal, rounded half-up to the cent. Tenants
+  // with VAT off (no rate / rate 0) get no VAT line and unchanged totals.
+  const rate =
+    input.vatRatePercent !== undefined &&
+    input.vatRatePercent !== null &&
+    Number.isFinite(input.vatRatePercent) &&
+    input.vatRatePercent > 0
+      ? input.vatRatePercent
+      : 0;
+  let vatAmount: Money = 0;
+  if (rate > 0 && subTotal > 0) {
+    vatAmount = Math.round((subTotal * rate) / 100);
+    lines.push({
+      key: "vat",
+      label: `VAT / TVA (${rate}%)`,
+      unitPrice: vatAmount,
+      quantity: 1,
+      amount: vatAmount,
+    });
+  }
+
+  return {
+    lines,
+    kwh,
+    subTotal,
+    vatAmount,
+    vatRatePercent: rate,
+    total: addMoney(subTotal, vatAmount),
+  };
+}
+
+/** A payment row as billing needs it (Convex payments docs fit; other statuses are ignored). */
+export interface PaymentLike {
+  billId: string;
+  amount: number;
+  status: "approved" | "pending" | string;
+}
+
+/** Per-bill approved/pending sums. */
+export interface BillPaymentTotals {
+  paidAmount: number;
+  pendingAmount: number;
+}
+
+/**
+ * Group payments by billId into approved/pending totals. Used by the bulk
+ * list/analytics enrichment paths: one index scan of the tenant's payments
+ * replaces a by_bill query per bill, which blew the per-function read cap on
+ * large tenants. Pure — unit covered in bill-lines.test.ts.
+ */
+export function aggregatePaymentsByBill(
+  payments: PaymentLike[],
+): Map<string, BillPaymentTotals> {
+  const byBill = new Map<string, BillPaymentTotals>();
+  for (const p of payments) {
+    if (p.status !== "approved" && p.status !== "pending") continue; // rejected etc.
+    const agg = byBill.get(p.billId) ?? { paidAmount: 0, pendingAmount: 0 };
+    if (p.status === "approved") agg.paidAmount += p.amount;
+    else agg.pendingAmount += p.amount;
+    byBill.set(p.billId, agg);
+  }
+  return byBill;
 }

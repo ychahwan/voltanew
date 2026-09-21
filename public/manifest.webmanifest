@@ -1,7 +1,7 @@
 {
-  "name": "freebuff.com application",
-  "short_name": "freebuff.com",
-  "description": "freebuff.com application",
+  "name": "Volta",
+  "short_name": "Volta",
+  "description": "Utility management for cable TV and electricity networks",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

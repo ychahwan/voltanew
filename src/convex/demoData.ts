@@ -1,0 +1,552 @@
+import { v } from "convex/values";
+import { internalAction, internalMutation } from "./_generated/server";
+import { anyApi } from "convex/server";
+import {
+  createAccount,
+  modifyAccountCredentials,
+} from "@convex-dev/auth/server";
+import { normalizePhone } from "./auth/phonePassword";
+import { ROLES } from "./schema";
+import { seedSwitchTypeCatalog } from "../lib/switch-types";
+import type { Id } from "./_generated/dataModel";
+
+/** Untyped api reference — avoids circular type inference between backend modules. */
+const api = anyApi;
+
+// ── Deterministic demo credentials ───────────────────────────────────────────
+// `temp-${last4}-demo`, shared with e2e/profiles.spec.ts. Do not change the
+// Dora (+961311110x) credentials — Playwright specs sign in with them.
+
+/** Dora staff/portal accounts (also used by e2e). */
+const DORA_E2E_USERS = [
+  { name: "Demo Tenant Admin", phone: "+9613111101", role: ROLES.TENANT_ADMIN },
+  { name: "Demo Office Operator", phone: "+9613111102", role: ROLES.OFFICE_OPERATOR },
+  { name: "Demo Field Operator", phone: "+9613111103", role: ROLES.FIELD_OPERATOR },
+  { name: "Demo Collector", phone: "+9613111104", role: ROLES.COLLECTOR },
+  { name: "Demo Customer", phone: "+9613111105", role: ROLES.CUSTOMER },
+];
+
+function tempPasswordFor(phone: string): string {
+  const digits = phone.replace(/\D/g, "").slice(-4);
+  return `temp-${digits}-demo`;
+}
+
+// ── Deterministic pseudo-random data (no Math.random: re-runs reproducible) ──
+
+/** Small deterministic LCG so demo data is stable across runs. */
+function makeRng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+const FIRST_NAMES = [
+  "Ali", "Maria", "John", "Sara", "Khaled", "Nour", "George", "Rania",
+  "Hassan", "Lina", "Elie", "Yara", "Omar", "Mira", "Tarek", "Dana",
+  "Fadi", "Hala", "Charbel", "Rita", "Ahmad", "Lea", "Walid", "Nada",
+];
+const FAMILY_NAMES = [
+  "Hassan", "Karam", "Adams", "Khoury", "Haddad", "Nasr", "Aoun", "Saab",
+  "Gebran", "Mansour", "Sfeir", "Rahme", "Chamoun", "Barakat", "Fares",
+];
+const STREETS = [
+  "Main St", "Cedar Ave", "Riverside Rd", "Olive St", "Pine Rd",
+  "Sea Side Rd", "Old Souk St", "Industrial Ave",
+];
+
+function pick<T>(rng: () => number, arr: readonly T[]): T {
+  return arr[Math.floor(rng() * arr.length) % arr.length];
+}
+
+// ── Tenant specs ─────────────────────────────────────────────────────────────
+
+type TenantSpec = {
+  name: string;
+  zones: string[];
+  /** number of electricity cabinets (TV cabinets: 1 per 8 electricity) */
+  elecCabinets: number;
+  collectors: number;
+  fieldOps: number;
+  clients: number;
+  /** 7-digit stems; each tenant owns a distinct block (+961 31… / +961 32…) */
+  staffPhones: string[];
+};
+
+const TENANT_SPECS: TenantSpec[] = [
+  {
+    name: "Dora, Lebanon",
+    zones: ["Zone A — North", "Zone B — South", "Zone C — Industrial"],
+    elecCabinets: 45,
+    collectors: 3,
+    fieldOps: 3,
+    clients: 1000,
+    staffPhones: ["3111101", "3111102", "3111103", "3111104", "3111105"],
+  },
+  // {
+  //   name: "Jounieh, Lebanon",
+  //   zones: ["Sahel Nord", "Sahel Sud"],
+  //   elecCabinets: 42,
+  //   collectors: 2,
+  //   fieldOps: 2,
+  //   clients: 1000,
+  //   staffPhones: ["3222201", "3222202", "3222203", "3222204", "3222205"],
+  // },
+];
+
+// ── Seeding helpers ──────────────────────────────────────────────────────────
+
+async function ensureUser(
+  ctx: any,
+  opts: { name: string; phone: string; role: string; tenantId: string },
+): Promise<string> {
+  const phone = normalizePhone(opts.phone);
+  const existing = await ctx.runQuery(api.users.byPhone, { phone });
+  if (existing) return existing._id as string;
+  const { user } = await createAccount(ctx, {
+    provider: "phonepassword",
+    account: { id: phone, secret: tempPasswordFor(phone) },
+    profile: {
+      phone,
+      phoneVerificationTime: Date.now(),
+      name: opts.name,
+      role: opts.role,
+      tenantId: opts.tenantId,
+      mustChangePassword: false, // demo accounts sign in directly
+    },
+    shouldLinkViaEmail: false,
+    shouldLinkViaPhone: true,
+  });
+  return user._id as string;
+}
+
+// ── Entry points ─────────────────────────────────────────────────────────────
+
+/**
+ * Maintenance: re-sync the Dora demo accounts' passwords to the documented
+ * deterministic values (`temp-<last4>-demo`) and clear mustChangePassword.
+ * Use if an account's secret drifted (e.g. an e2e run changed its password).
+ *
+ * Run: `bunx convex run demoData:resyncDemoPasswords '{}'`
+ */
+export const resyncDemoPasswords = internalAction({
+  args: {},
+  handler: async (ctx) => {
+    const results: { phone: string; status: "synced" | "missing" }[] = [];
+    for (const u of DORA_E2E_USERS) {
+      const phone = normalizePhone(u.phone);
+      const existing = await ctx.runQuery(api.users.byPhone, { phone });
+      if (!existing) {
+        results.push({ phone, status: "missing" });
+        continue;
+      }
+      await modifyAccountCredentials(ctx, {
+        provider: "phonepassword",
+        account: { id: phone, secret: tempPasswordFor(phone) },
+      });
+      await ctx.runMutation(api.users.patchUserInternal, {
+        userId: existing._id as string,
+        mustChangePassword: false,
+      });
+      results.push({ phone, status: "synced" });
+    }
+    return results;
+  },
+});
+
+/**
+ * Recreate the full demo dataset:
+ * - Platform admin (+96176683661 / qqqq1111) is re-ensured first.
+ * - Two tenants: "Dora, Lebanon" (Zone A/B/C) and "Jounieh, Lebanon"
+ *   (Sahel Nord/Sud), each with: a tenant admin, an office operator,
+ *   2–5 collectors + field operators assigned to zones, 40–50 electricity
+ *   cabinets (+ TV cabinets), 1000+ clients with +961 phones, TV cables and
+ *   switches, current-period readings for consumption switches, generated
+ *   bills, a few pending + approved collections, and seeded expenses/tasks.
+ *
+ * Dora keeps the exact e2e credentials (+9613111101..1105 / temp-XXXX-demo).
+ *
+ * SECURITY: internal-only. It PURGES the whole database (all tenants, all
+ * users) and mints accounts with known passwords — as a public action any
+ * caller could wipe production data and sign in as platform admin. The CLI
+ * runs internal functions directly.
+ *
+ * Run: `bunx convex run demoData:createAll '{"reset":true}'`
+ */
+export const createAll = internalAction({
+  args: {
+    /** purge first (default true) — set false to add demo data on top */
+    reset: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const reset = args.reset ?? true;
+    if (reset) {
+      await ctx.runAction(api.platform.purgeAllData, {});
+    }
+    // 0. Platform admin (tenant-less; its only capability is creating tenants).
+    await ctx.runAction(api.platform.ensurePlatformAdmin, {});
+
+    const summary: Record<string, unknown>[] = [];
+
+    for (const spec of TENANT_SPECS) {
+      // 1. Tenant + settings (zones wired into settings for the map/forms).
+      const tenantId = (await ctx.runMutation(api.tenants.createInternal, {
+        name: spec.name,
+      })) as string;
+      await ctx.runMutation(api.settings.ensure, { tenantId } as any);
+      await ctx.runMutation(api.demoData.setZonesInternal, { tenantId, zones: spec.zones });
+      // The switch-type catalog must exist before switches are created —
+      // createSwitchInternal validates the label against settings.switchTypes.
+      await ctx.runMutation(api.demoData.seedSwitchTypeCatalogInternal, { tenantId });
+
+      // 2. Staff. Dora's five fixed accounts keep the e2e credentials;
+      //    Jounieh gets its own staff on distinct phones with the same roles.
+      const isDora = spec.name === "Dora, Lebanon";
+      const collectors: string[] = [];
+      const fieldOps: string[] = [];
+      let staffIdx = 0;
+      for (const u of DORA_E2E_USERS) {
+        const entry = isDora
+          ? u
+          : {
+              name: u.name.replace("Demo", "Jounieh"),
+              phone: `+961${spec.staffPhones[staffIdx % spec.staffPhones.length]}`,
+              role: u.role,
+            };
+        staffIdx++;
+        const id = await ensureUser(ctx, {
+          name: entry.name,
+          phone: entry.phone,
+          role: entry.role,
+          tenantId,
+        });
+        if (entry.role === ROLES.COLLECTOR) collectors.push(id);
+        if (entry.role === ROLES.FIELD_OPERATOR) fieldOps.push(id);
+      }
+
+      // Extra collectors/field ops beyond the first of each (2–5 total each).
+      for (let i = 1; i < spec.collectors; i++) {
+        const id = await ensureUser(ctx, {
+          name: `Collector ${i + 1}`,
+          phone: `+9617${isDora ? 1 : 2}${String(1000 + i).padStart(4, "0")}`,
+          role: ROLES.COLLECTOR,
+          tenantId,
+        });
+        collectors.push(id);
+      }
+      for (let i = 1; i < spec.fieldOps; i++) {
+        const id = await ensureUser(ctx, {
+          name: `Field Operator ${i + 1}`,
+          phone: `+9617${isDora ? 1 : 2}${String(3000 + i).padStart(4, "0")}`,
+          role: ROLES.FIELD_OPERATOR,
+          tenantId,
+        });
+        fieldOps.push(id);
+      }
+
+      // 3. Zone staff assignments (a collector + a field op per zone).
+      for (let zi = 0; zi < spec.zones.length; zi++) {
+        await ctx.runMutation(api.demoData.assignZoneStaffInternal, {
+          tenantId,
+          zone: spec.zones[zi],
+          userId: collectors[zi % collectors.length],
+          kind: "collector",
+        });
+        await ctx.runMutation(api.demoData.assignZoneStaffInternal, {
+          tenantId,
+          zone: spec.zones[zi],
+          userId: fieldOps[zi % fieldOps.length],
+          kind: "field",
+        });
+      }
+
+      // 4. Cabinets: N electricity + ceil(N/8) TV cabinets across zones.
+      const rng = makeRng(spec.name.length * 7919);
+      void rng;
+      const elecIds: string[] = [];
+      const tvIds: string[] = [];
+      const tvCount = Math.ceil(spec.elecCabinets / 8);
+      for (let i = 0; i < spec.elecCabinets; i++) {
+        const zone = spec.zones[i % spec.zones.length];
+        elecIds.push(
+          (await ctx.runMutation(api.cabinets.createInternal, {
+            tenantId,
+            kind: "electricity",
+            name: `Electricity Cabinet ${i + 1}`,
+            code: `EL-${String(i + 1).padStart(3, "0")}`,
+            location: `Bldg ${10 + (i % 40)}, ${zone}`,
+            zone,
+            gpsLat: 33.88 + (i % 50) * 0.001,
+            gpsLng: 35.49 + (i % 50) * 0.0013,
+            status: i % 13 === 5 ? "maintenance" : "operational",
+          })) as string,
+        );
+      }
+      for (let i = 0; i < tvCount; i++) {
+        const zone = spec.zones[i % spec.zones.length];
+        tvIds.push(
+          (await ctx.runMutation(api.cabinets.createInternal, {
+            tenantId,
+            kind: "tv",
+            name: `TV Cabinet ${i + 1}`,
+            code: `TV-${String(i + 1).padStart(3, "0")}`,
+            location: `Main feed, ${zone}`,
+            zone,
+            gpsLat: 33.885 + (i % 20) * 0.001,
+            gpsLng: 35.495 + (i % 20) * 0.0013,
+            status: "operational",
+          })) as string,
+        );
+      }
+
+      // 5. Clients in chunks of 200; each batch also gets its TV cable +
+      //    switch (+ current-period reading for consumption switches).
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth() + 1;
+      const BATCH = 200;
+      const allClientIds: string[] = [];
+      let batchRows: any[] = [];
+
+      for (let c = 0; c < spec.clients; c++) {
+        const rngC = makeRng(c * 31 + spec.name.length * 104729);
+        const first = pick(rngC, FIRST_NAMES);
+        const family = pick(rngC, FAMILY_NAMES);
+        const street = pick(rngC, STREETS);
+        const bldg = 1 + (c % 60);
+        batchRows.push({
+          tenantId,
+          name: first,
+          family,
+          address: `Bldg ${bldg}, ${2 + (c % 5)} floor`,
+          building: String(bldg),
+          street,
+          phone: `+9617${(c % 6) + 1}${String(100000 + c).slice(-5)}`,
+        });
+
+        if (batchRows.length >= BATCH || c === spec.clients - 1) {
+          const rows = batchRows;
+          batchRows = [];
+          const ids = (await ctx.runMutation(api.demoData.insertClientBatch, {
+            rows,
+            startSeq: allClientIds.length + 1,
+          })) as string[];
+          for (let i = 0; i < ids.length; i++) {
+            const seq = allClientIds.length + i;
+            const consumption = seq % 4 === 3;
+            const switchId = (await ctx.runMutation(api.network.createSwitchInternal, {
+              tenantId,
+              cabinetId: elecIds[seq % elecIds.length],
+              clientId: ids[i],
+              code: `SW-${String(seq + 1).padStart(6, "0")}`,
+              cableCode: `ELC-${String(seq + 1).padStart(6, "0")}`,
+              type: (["5A", "10A", "15A", "20A", "30A-3Φ"] as const)[seq % 5],
+              billingMode: consumption ? "consumption" : "fixed",
+            })) as string;
+            await ctx.runMutation(api.network.createTvCableInternal, {
+              tenantId,
+              cabinetId: tvIds[seq % tvIds.length],
+              clientId: ids[i],
+              code: `TVC-${String(seq + 1).padStart(6, "0")}`,
+            });
+            if (consumption) {
+              const prev = 5000 + seq * 7;
+              await ctx.runMutation(api.readings.recordInternal, {
+                tenantId,
+                switchId,
+                clientId: ids[i],
+                year,
+                month,
+                prevValue: prev,
+                currValue: prev + 80 + (seq % 220),
+                recordedBy: fieldOps[0],
+              });
+            }
+          }
+          allClientIds.push(...ids);
+        }
+      }
+
+      // 6. Bills for the current period, in client chunks.
+      const bills = { created: 0, skipped: 0 };
+      for (let i = 0; i < allClientIds.length; i += BATCH) {
+        const slice = allClientIds.slice(i, i + BATCH);
+        const res = (await ctx.runMutation(api.bills.generateForPeriodChunk, {
+          tenantId,
+          year,
+          month,
+          clientIds: slice,
+        })) as { created: number; skipped: number };
+        bills.created += res.created;
+        bills.skipped += res.skipped;
+      }
+
+      // 7. A few collections: mostly pending, every third approved.
+      const openBillIds = (await ctx.runQuery(api.bills.firstOpenBills, {
+        tenantId,
+        limit: 12,
+      })) as string[];
+      let paymentCount = 0;
+      for (let i = 0; i < openBillIds.length; i++) {
+        const bill = (await ctx.runQuery(api.bills.getPublicForAction, {
+          billId: openBillIds[i],
+        })) as { clientId: string; total: number; currency: string };
+        const collector = collectors[i % collectors.length];
+        const paymentId = (await ctx.runMutation(api.payments.recordInternal, {
+          tenantId,
+          billId: openBillIds[i],
+          clientId: bill.clientId,
+          amount: bill.total,
+          currency: bill.currency,
+          method: i % 3 === 0 ? "transfer" : "cash",
+          collectedBy: collector,
+        })) as string;
+        paymentCount++;
+        if (i % 3 === 0) {
+          await ctx.runMutation(api.payments.approveInternal, { paymentId });
+        }
+      }
+
+      // 8. Link the demo customer user to the first client (portal demo).
+      const customerPhone = isDora
+        ? "+9613111105"
+        : `+961${spec.staffPhones[4]}`;
+      const customerUser = await ctx.runQuery(api.users.byPhone, {
+        phone: customerPhone,
+      });
+      if (customerUser && allClientIds[0]) {
+        await ctx.runMutation(api.clients.linkUserInternal, {
+          clientId: allClientIds[0],
+          userId: customerUser._id as string,
+        });
+      }
+
+      // 9. Expenses + tasks (idempotent cores; need the tenant admin to exist).
+      await ctx.runMutation(api.expenses.seedExpensesInternal, { tenantId });
+      await ctx.runMutation(api.tasks.seedTasksInternal, { tenantId });
+
+      summary.push({
+        tenant: spec.name,
+        tenantId,
+        clients: allClientIds.length,
+        cabinets: { electricity: elecIds.length, tv: tvIds.length },
+        staff: { collectors: collectors.length, fieldOperators: fieldOps.length },
+        bills,
+        payments: paymentCount,
+      });
+    }
+
+    // ── Counts sanity report ────────────────────────────────────────────────
+    // One table per transaction — a single query over all 25 tables blows the
+    // 32k documents-read limit once the demo DB holds ~34k+ docs.
+    const stats = (await ctx.runMutation(
+      api.platform.statsAllTablesInternal,
+      {},
+    )) as Record<string, number>;
+    return { summary, stats };
+  },
+});
+
+// ── Internal helpers (batched writes for the seeder above) ──────────────────
+
+/** Configure the tenant's distribution zones on its settings row. */
+export const setZonesInternal = internalMutation({
+  args: { tenantId: v.id("tenants"), zones: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const s = await ctx.db
+      .query("settings")
+      .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
+      .unique();
+    if (!s) throw new Error("Settings row missing — call settings.ensure first");
+    await ctx.db.patch(s._id, { zones: args.zones });
+  },
+});
+
+/**
+ * Ensure the tenant's dynamic switch-type catalog exists (seeder uses these
+ * labels for the demo switches). No-op when the admin already has types.
+ */
+export const seedSwitchTypeCatalogInternal = internalMutation({
+  args: { tenantId: v.id("tenants") },
+  handler: async (ctx, args) => {
+    const s = await ctx.db
+      .query("settings")
+      .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
+      .unique();
+    if (!s) throw new Error("Settings row missing — call settings.ensure first");
+    if ((s.switchTypes as unknown[] | undefined)?.length) return;
+    await ctx.db.patch(s._id, { switchTypes: seedSwitchTypeCatalog() });
+  },
+});
+
+/** Insert one zone-staff assignment (no permission checks; seeder only). */
+export const assignZoneStaffInternal = internalMutation({
+  args: {
+    tenantId: v.id("tenants"),
+    zone: v.string(),
+    userId: v.id("users"),
+    kind: v.union(v.literal("collector"), v.literal("field")),
+  },
+  handler: async (ctx, args) => {
+    const dup = await ctx.db
+      .query("zoneStaffAssignments")
+      .withIndex("by_tenant_zone", (q) =>
+        q.eq("tenantId", args.tenantId).eq("zone", args.zone),
+      )
+      .collect();
+    if (dup.some((a) => a.userId === args.userId && a.kind === args.kind)) return;
+    await ctx.db.insert("zoneStaffAssignments", {
+      tenantId: args.tenantId,
+      zone: args.zone,
+      userId: args.userId,
+      kind: args.kind,
+      createdAt: Date.now(),
+    });
+  },
+});
+
+/**
+ * Bulk-insert one batch of clients (≤ a few hundred rows) in a single
+ * transaction. Codes are computed from an explicit start sequence so they
+ * stay unique without rescanning the table per client.
+ */
+export const insertClientBatch = internalMutation({
+  args: {
+    rows: v.array(
+      v.object({
+        tenantId: v.id("tenants"),
+        name: v.string(),
+        family: v.optional(v.string()),
+        address: v.string(),
+        building: v.optional(v.string()),
+        street: v.optional(v.string()),
+        phone: v.optional(v.string()),
+      }),
+    ),
+    /** 1-based sequence of the batch's first row (client codes CL-XXXXXX) */
+    startSeq: v.number(),
+  },
+  handler: async (ctx, args): Promise<Id<"clients">[]> => {
+    const ids: Id<"clients">[] = [];
+    const now = Date.now();
+    for (let i = 0; i < args.rows.length; i++) {
+      const r = args.rows[i];
+      const id = await ctx.db.insert("clients", {
+        tenantId: r.tenantId,
+        name: r.name,
+        family: r.family,
+        address: r.address,
+        building: r.building,
+        street: r.street,
+        phone: r.phone,
+        code: `CL-${String(args.startSeq + i).padStart(6, "0")}`,
+        status: "active",
+        balanceDue: 0,
+        createdAt: now,
+      });
+      ids.push(id);
+    }
+    return ids;
+  },
+});

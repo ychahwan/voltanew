@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { requireTenantAdmin } from "./roles";
 import { ROLES } from "./schema";
+import { seedSwitchTypeCatalog } from "../lib/switch-types";
 
 export const demoData = mutation({
   args: {},
@@ -41,11 +42,32 @@ export const demoData = mutation({
       status: "operational",
     });
 
-    // Settings already created at tenant bootstrap. Reuse them.
-    const settings = await ctx.db
+    // Settings already created at tenant bootstrap. Reuse them, ensuring the
+    // dynamic switch-type catalog exists (tenants created before the feature
+    // may lack it — purging legacy prices means switches need catalog types).
+    let settings = await ctx.db
       .query("settings")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .unique();
+    if (!settings) {
+      const settingsId = await ctx.db.insert("settings", {
+        tenantId,
+        currency: "USD" as const,
+        defaultCablePrice: 500,
+        kwhRate: 10,
+        switchFixedCost: 100,
+        usdToLbpRate: 89000,
+        stationStatus: "operational" as const,
+        billDueDays: 20,
+        switchTypes: seedSwitchTypeCatalog(),
+      });
+      settings = await ctx.db.get(settingsId);
+    } else if (!(settings.switchTypes as unknown[] | undefined)?.length) {
+      // Older row without a catalog: seed one so the switches below pass
+      // catalog validation.
+      await ctx.db.patch(settings._id, { switchTypes: seedSwitchTypeCatalog() });
+      settings = await ctx.db.get(settings._id);
+    }
 
     // Clients
     const clients = [
@@ -128,7 +150,7 @@ export const demoData = mutation({
       clientId: clientIds[2],
       code: "SW-003",
       cableCode: "ELC-A3",
-      type: "TRIPHASE",
+      type: "30A-3Φ",
       billingMode: "fixed",
       price: 2000,
       status: "active",
@@ -151,6 +173,14 @@ export const demoData = mutation({
     // Generate bills for this month via the same core path used by the app
     const { generateBillsForPeriodCore } = await import("./bills");
     await generateBillsForPeriodCore(ctx, tenantId, year, month);
+
+    // Seed the expense template + sample expenses
+    const { seedExpensesCore } = await import("./expenses");
+    await seedExpensesCore(ctx, tenantId);
+
+    // Seed a few sample tasks
+    const { seedTasksCore } = await import("./tasks");
+    await seedTasksCore(ctx, tenantId);
 
     return { seeded: true, clientIds, sw0, sw1 };
   },

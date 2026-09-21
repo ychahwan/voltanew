@@ -1,6 +1,8 @@
 import { motion } from "framer-motion";
+import { useLanguage } from "@/lib/i18n";
 
 export default function NotFound() {
+  const { t } = useLanguage();
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -16,7 +18,7 @@ export default function NotFound() {
           <div className="flex items-center justify-center min-h-[200px]">
             <div className="text-center">
               <h1 className="text-4xl font-bold text-gray-900 mb-4">404</h1>
-              <p className="text-lg text-gray-600">Page Not Found</p>
+              <p className="text-lg text-gray-600">{t("Page Not Found")}</p>
             </div>
           </div>
         </div>

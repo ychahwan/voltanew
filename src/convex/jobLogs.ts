@@ -1,0 +1,184 @@
+/**
+ * Background-job telemetry: cron status, logs, purge.
+ *
+ * Convex doesn't expose cron internals (`_cron_jobs` / `_scheduled_functions`)
+ * to app code, so workers append one `jobLogs` row per run and this module
+ * turns those rows into the admin-facing Cron Jobs page: live queue counts
+ * from `uploads`, health/stats from `jobLogs`, per-log delete, clear-job,
+ * and purge-all. Admin-only.
+ */
+import { v } from "convex/values";
+import {
+  internalMutation,
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { ROLES } from "./schema";
+import type { Id } from "./_generated/dataModel";
+import {
+  computeJobStats,
+  jobHealth,
+  pruneOldLogs,
+  type JobHealth,
+  type JobLogLevel,
+} from "../lib/job-status";
+
+/** Registered background jobs shown on the Cron Jobs page. */
+export const KNOWN_JOBS = [
+  { id: "aiMeterReading", schedule: "every 1 minute" },
+] as const;
+
+export type JobId = (typeof KNOWN_JOBS)[number]["id"];
+
+async function requireAdmin(ctx: QueryCtx | MutationCtx) {
+  const userId = await getAuthUserId(ctx);
+  if (!userId) throw new Error("Not authenticated");
+  const user = await ctx.db.get(userId);
+  if (!user) throw new Error("Not authenticated");
+  if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) {
+    throw new Error("Forbidden: admins only");
+  }
+  return user;
+}
+
+/**
+ * All registered jobs with live status for the current admin's tenant
+ * (plus tenant-less heartbeats), and the recent log rows.
+ */
+export const jobStatus = query({
+  args: {},
+  handler: async (ctx) => {
+    const user = await requireAdmin(ctx);
+    const now = Date.now();
+
+    // Global (tenant-less) heartbeat rows + this tenant's run rows. When the
+    // admin has no tenant (platform admin), the two sets are the same — fetch
+    // once to avoid double-counting.
+    const globalLogs = await ctx.db
+      .query("jobLogs")
+      .withIndex("by_tenant_recent", (q) => q.eq("tenantId", undefined))
+      .collect();
+    const tenantLogs = user.tenantId
+      ? await ctx.db
+          .query("jobLogs")
+          .withIndex("by_tenant_recent", (q) => q.eq("tenantId", user.tenantId!))
+          .collect()
+      : [];
+    const all = [...globalLogs, ...tenantLogs].sort((a, b) => b.createdAt - a.createdAt);
+
+    const jobs = await Promise.all(
+      KNOWN_JOBS.map(async (j) => {
+        const rows = all.filter((l) => l.job === j.id);
+        const stats = computeJobStats(rows);
+        const health: JobHealth = jobHealth(stats, now);
+        return { ...j, ...stats, health };
+      }),
+    );
+
+    return {
+      now,
+      jobs,
+      logs: all.slice(0, 200).map((l) => ({
+        _id: l._id,
+        job: l.job,
+        level: l.level,
+        message: l.message,
+        detail: l.detail,
+        durationMs: l.durationMs,
+        uploadId: l.uploadId,
+        createdAt: l.createdAt,
+      })),
+    };
+  },
+});
+
+/** Delete a single log entry. */
+export const deleteLog = mutation({
+  args: { id: v.id("jobLogs") },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    await ctx.db.delete(args.id);
+  },
+});
+
+/** Delete every log entry of one job (e.g. clear the AI reader history). */
+export const clearJob = mutation({
+  args: { job: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    await clearJobLogs(ctx, args.job);
+  },
+});
+
+/** Purge ALL job logs (all jobs). */
+export const purgeAll = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    // Stream by job via the by_job index so deletes stay indexed even when
+    // the table grows large (bounded per call by the mutation budget).
+    for (const job of KNOWN_JOBS.map((j) => j.id)) {
+      await clearJobLogs(ctx, job);
+    }
+  },
+});
+
+/**
+ * Delete a job's log rows via the by_job index, respecting a per-mutation
+ * document budget so a huge backlog can't exceed mutation limits (the page
+ * keeps pressing the button).
+ */
+async function clearJobLogs(ctx: MutationCtx, job: string, budget = 4000): Promise<number> {
+  const rows = await ctx.db
+    .query("jobLogs")
+    .withIndex("by_job", (q) => q.eq("job", job))
+    .collect();
+  let deleted = 0;
+  for (const row of rows) {
+    if (deleted >= budget) break;
+    await ctx.db.delete(row._id);
+    deleted++;
+  }
+  return deleted;
+}
+
+/**
+ * Housekeeping: called by the worker after each run. Prunes each job's log
+ * to RETAIN_PER_JOB newest rows and drops rows older than MAX_AGE_DAYS.
+ * Bounded per tick so pruning itself can never blow mutation limits.
+ */
+export const pruneOld = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    // Only this job's rows are relevant per tick — read them via the index.
+    const rows = await ctx.db
+      .query("jobLogs")
+      .withIndex("by_job", (q) => q.eq("job", "aiMeterReading"))
+      .collect();
+    const plan = pruneOldLogs(
+      rows.map((r) => ({ id: r._id as string, job: r.job, createdAt: r.createdAt })),
+      Date.now(),
+    );
+    let deleted = 0;
+    for (const id of plan) {
+      if (deleted >= 2000) break;
+      await ctx.db.delete(id as Id<"jobLogs">);
+      deleted++;
+    }
+    return { deleted };
+  },
+});
+
+export type JobLogView = {
+  _id: string;
+  job: string;
+  level: JobLogLevel;
+  message: string;
+  detail?: string;
+  durationMs?: number;
+  uploadId?: string;
+  createdAt: number;
+};

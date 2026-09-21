@@ -30,11 +30,16 @@ export const currencyValidator = v.union(
 );
 
 // ── Switch / electricity types ───────────────────────────────────────────────
-export const SWITCH_TYPES = ["5A", "10A", "15A", "20A", "TRIPHASE"] as const;
-export const switchTypeValidator = v.union(
-  ...SWITCH_TYPES.map((t) => v.literal(t)),
-);
-export type SwitchType = Infer<typeof switchTypeValidator>;
+// Switch types are a per-tenant, admin-managed catalog (settings.switchTypes):
+// each type = { capacity: number (amperes), kind: "mono" | "triphase",
+// fixedCost?: cents }. switches.type stores the canonical label derived from
+// those attributes ("10A", "30A-3Φ") — see src/lib/switch-types.ts.
+export const switchKindValidator = v.union(v.literal("mono"), v.literal("triphase"));
+export const switchTypeDefValidator = v.object({
+  capacity: v.number(), // amperes, positive integer
+  kind: switchKindValidator,
+  fixedCost: v.optional(v.number()), // cents/month for fixed-mode billing
+});
 
 export const SWITCH_BILLING_MODES = { FIXED: "fixed", CONSUMPTION: "consumption" } as const;
 export const switchBillingModeValidator = v.union(
@@ -44,7 +49,9 @@ export const switchBillingModeValidator = v.union(
 export type SwitchBillingMode = Infer<typeof switchBillingModeValidator>;
 
 // ── Bill / payment lifecycle ─────────────────────────────────────────────────
-export const BILL_STATUSES = ["draft", "open", "paid", "void"] as const;
+// Valid bill statuses. "draft" was removed: nothing ever wrote it (bills are
+// created directly as "open"), so the UI filter only ever showed dead state.
+export const BILL_STATUSES = ["open", "partial", "paid", "void"] as const;
 export const billStatusValidator = v.union(
   ...BILL_STATUSES.map((s) => v.literal(s)),
 );
@@ -68,15 +75,26 @@ const schema = defineSchema(
       emailVerificationTime: v.optional(v.number()),
       isAnonymous: v.optional(v.boolean()),
 
+      // phone-first authentication
+      phone: v.optional(v.string()), // E.164, unique credential id for "phonepassword" provider
+      phoneVerificationTime: v.optional(v.number()),
+      mustChangePassword: v.optional(v.boolean()),
+
       role: v.optional(roleValidator),
       tenantId: v.optional(v.id("tenants")), // null => platform admin / unassigned
-    }).index("email", ["email"]),
+    })
+      .index("email", ["email"])
+      .index("phone", ["phone"])
+      // Staff/directory lookups and per-tenant user listings filter by tenant
+      // first — without this Convex would full-scan the users table.
+      .index("by_tenant", ["tenantId"])
+      .index("by_tenant_role", ["tenantId", "role"]),
 
     // ── Tenancy ──────────────────────────────────────────────────────────────
     tenants: defineTable({
       name: v.string(),
       createdAt: v.number(),
-    }),
+    }).index("by_name", ["name"]),
 
     // ── Settings (one row per tenant) ────────────────────────────────────────
     settings: defineTable({
@@ -84,11 +102,62 @@ const schema = defineSchema(
       currency: currencyValidator, // billing currency: USD | LBP
       defaultCablePrice: v.number(), // cents in tenant currency
       kwhRate: v.optional(v.number()), // cents per kWh
-      fixedKwhFee: v.optional(v.number()), // cents/month when no reading
+      // Fixed monthly cost charged once per active electricity switch on the
+      // bill (infrastructure fee), on top of the switch's own price/kWh.
+      switchFixedCost: v.optional(v.number()), // cents/month per switch
+      // Exchange rate used to display LBP equivalents of USD amounts.
+      usdToLbpRate: v.optional(v.number()), // LBP per 1 USD
       stationStatus: v.union(v.literal("operational"), v.literal("maintenance"), v.literal("offline")),
-      switchTypePrices: v.optional(
-        v.record(v.string(), v.number()), // SwitchType -> cents
-      ),
+      billDueDays: v.optional(v.number()), // days after period start when a bill becomes overdue
+      // ── TVA / VAT (optional) ─────────────────────────────────────────────
+      // Off by default: tenants that don't charge VAT never see it on bills.
+      vatEnabled: v.optional(v.boolean()),
+      vatRatePercent: v.optional(v.number()), // 0..100, e.g. 10 = 10%
+      // Dynamic switch-type catalog (Settings → Electricity). Each entry is
+      // { capacity, kind: "mono" | "triphase", fixedCost? }; switches pick
+      // from these and fixed-mode bills price via the type's fixedCost.
+      // (Replaced the legacy switchTypePrices map — purged.)
+      switchTypes: v.optional(v.array(switchTypeDefValidator)),
+      // ── AI agent customization (per tenant) ───────────────────────────
+      // "gemini" (default) or the official OpenAI API.
+      aiProvider: v.optional(v.union(v.literal("gemini"), v.literal("openai"))),
+      // Optional per-tenant Gemini API key — overrides the platform env
+      // GEMINI_API_KEY when set. Write-only: mutations accept it, queries
+      // must never return it (only a boolean hint that it's configured).
+      geminiApiKey: v.optional(v.string()),
+      // Optional per-tenant OpenAI-compatible key (sk-… / sk-proj-…) —
+      // overrides the platform env OPENAI_API_KEY when set. Write-only,
+      // same rules as the Gemini key.
+      openaiApiKey: v.optional(v.string()),
+      // Optional explicit official OpenAI base URL. Empty uses the official
+      // endpoint; custom gateways are rejected to prevent SSRF/key exfiltration.
+      openaiBaseUrl: v.optional(v.string()),
+      aiModel: v.optional(v.string()), // e.g. gemini-flash-latest or gpt-4o-mini
+      aiPromptExtra: v.optional(v.string()), // extra instructions for the vision prompt
+      // ── Distribution zones (drives the cabinet form + map filters) ────
+      zones: v.optional(v.array(v.string())), // e.g. ["Zone A — North", "Zone B — South"]
+      // Once the tenant admin removes a predefined expense category, the
+      // seed must never re-insert it on page load (admin intent wins).
+      expenseTemplateDisabled: v.optional(v.boolean()),
+      // Predefined expense categories have been seeded at least once for this
+      // tenant (guards the StrictMode double-fire ensureTemplate race).
+      expenseTemplateSeeded: v.optional(v.boolean()),
+      // ── Per-tenant WhatsApp (Meta Cloud API) credentials ───────────────
+      // When set, these override the platform env for this tenant's sends.
+      // Write-only: mutations accept them, queries never return them (only
+      // a hasWhatsappCredentials boolean hint).
+      // WhatsApp Business Account phone-number id (numeric) + permanent
+      // access token. Messages are sent from the business number tied to
+      // this phone-number id via graph.facebook.com. The from-number is the
+      // display number for that id (E.164) — shown in the UI for clarity.
+      whatsappPhoneNumberId: v.optional(v.string()),
+      whatsappAccessToken: v.optional(v.string()),
+      whatsappFromNumber: v.optional(v.string()),
+      // ── Appearance ─────────────────────────────────────────────────
+      // Which app theme this tenant uses. Validated in settings.update
+      // against the THEME_IDS whitelist (src/lib/themes.ts); applied
+      // app-wide via <html data-theme> in AppShell.
+      theme: v.optional(v.string()),
     }).index("by_tenant", ["tenantId"]),
 
     // ── Distribution network ─────────────────────────────────────────────────
@@ -98,12 +167,32 @@ const schema = defineSchema(
       name: v.string(),
       code: v.string(),
       location: v.string(),
+      zone: v.optional(v.string()), // distribution zone, e.g. "Zone A — North"
+      parentCabinetId: v.optional(v.id("cabinets")), // upstream cabinet this one is fed from
       gpsLat: v.optional(v.number()),
       gpsLng: v.optional(v.number()),
       status: v.union(v.literal("operational"), v.literal("maintenance"), v.literal("offline")),
+      // Optional photo (meter/cabinet image, e.g. from the AI reading flow)
+      photoStorageId: v.optional(v.id("_storage")),
     })
       .index("by_tenant", ["tenantId"])
-      .index("by_tenant_code", ["tenantId", "code"]),
+      .index("by_tenant_code", ["tenantId", "code"])
+      .index("by_parent", ["parentCabinetId"]),
+
+    // Staff assigned to a distribution ZONE (configured in settings.zones):
+    // collectors (record payments from clients in the zone) and field
+    // operators (maintenance, readings). One row per (zone, user).
+    zoneStaffAssignments: defineTable({
+      tenantId: v.id("tenants"),
+      zone: v.string(), // matches an entry in settings.zones
+      userId: v.id("users"),
+      // "collector" | "field" — what the person does in this zone
+      kind: v.union(v.literal("collector"), v.literal("field")),
+      createdAt: v.number(),
+    })
+      .index("by_tenant_zone", ["tenantId", "zone"])
+      .index("by_user", ["userId"])
+      .index("by_tenant", ["tenantId"]),
 
     clients: defineTable({
       tenantId: v.id("tenants"),
@@ -113,8 +202,10 @@ const schema = defineSchema(
       building: v.optional(v.string()),
       street: v.optional(v.string()),
       code: v.string(), // client account code, e.g. CL-000123
+      phone: v.optional(v.string()), // contact phone (E.164 when provided)
       status: v.union(v.literal("active"), v.literal("suspended"), v.literal("archived")),
       userId: v.optional(v.id("users")), // linked portal user (customer role)
+      waived: v.optional(v.boolean()), // true = exempt from bill generation entirely
       // denormalized realtime balances, kept in sync with bills/payments
       balanceDue: v.number(),
       createdAt: v.number(),
@@ -130,6 +221,9 @@ const schema = defineSchema(
       clientId: v.id("clients"),
       code: v.string(),
       price: v.optional(v.number()), // cents; falls back to settings.defaultCablePrice
+      priceMode: v.optional(v.union(v.literal("official"), v.literal("fixed"), v.literal("percent"))),
+      percentOf: v.optional(v.number()), // when priceMode=percent: % of official price
+      waived: v.optional(v.boolean()), // true = excluded from billing
       status: v.union(v.literal("active"), v.literal("suspended"), v.literal("archived")),
     })
       .index("by_tenant", ["tenantId"])
@@ -144,9 +238,12 @@ const schema = defineSchema(
       clientId: v.id("clients"),
       code: v.string(),
       cableCode: v.string(),
-      type: switchTypeValidator, // 5A | 10A | 15A | 20A | TRIPHASE
+      type: v.string(), // canonical label from settings.switchTypes, e.g. "10A" / "30A-3Φ"
       billingMode: switchBillingModeValidator, // fixed | consumption
       price: v.optional(v.number()), // override cents for fixed mode
+      priceMode: v.optional(v.union(v.literal("official"), v.literal("fixed"), v.literal("percent"))),
+      percentOf: v.optional(v.number()), // when priceMode=percent: % of official price
+      waived: v.optional(v.boolean()), // true = excluded from billing
       status: v.union(v.literal("active"), v.literal("suspended"), v.literal("archived")),
     })
       .index("by_tenant", ["tenantId"])
@@ -166,6 +263,9 @@ const schema = defineSchema(
       kwh: v.number(),
       recordedBy: v.id("users"),
       createdAt: v.number(),
+      // How this reading was captured: manual entry or AI-extracted from a photo
+      via: v.optional(v.union(v.literal("manual"), v.literal("ai"))),
+      uploadId: v.optional(v.id("uploads")),
     })
       .index("by_switch_period", ["switchId", "year", "month"])
       .index("by_tenant_period", ["tenantId", "year", "month"])
@@ -177,6 +277,12 @@ const schema = defineSchema(
       clientId: v.id("clients"),
       year: v.number(),
       month: v.number(), // 1..12
+      /**
+       * Government-shared sequential bill number (per-tenant, monotonic).
+       * Optional: bills created before this feature (or by legacy seeds) may
+       * lack one until the numbering backfill assigns them.
+       */
+      number: v.optional(v.number()),
       currency: currencyValidator,
       lines: v.array(
         v.object({
@@ -190,13 +296,27 @@ const schema = defineSchema(
       total: v.number(),
       kwh: v.optional(v.number()),
       status: billStatusValidator, // draft -> open -> paid (void)
+      /**
+       * Payment deadline in ms since epoch, stamped at generation from
+       * settings.billDueDays. Used to flag/collect overdue bills.
+       */
+      dueDate: v.optional(v.number()),
       createdAt: v.number(),
       updatedAt: v.number(),
     })
+      .index("by_tenant", ["tenantId"])
       .index("by_client_period", ["clientId", "year", "month"])
       .index("by_tenant_period_status", ["tenantId", "year", "month", "status"])
       .index("by_client_status", ["clientId", "status"])
-      .index("by_tenant_status", ["tenantId", "status"]),
+      .index("by_tenant_status", ["tenantId", "status"])
+      .index("by_tenant_number", ["tenantId", "number"])
+      .index("by_tenant_due", ["tenantId", "dueDate"]),
+
+    // Atomic per-tenant counters (bill number sequence, …)
+    counters: defineTable({
+      key: v.string(), // `${tenantId}:bill_number`
+      value: v.number(), // last allocated value
+    }).index("by_key", ["key"]),
 
     // Payments recorded by collectors; approved/rejected by admins
     payments: defineTable({
@@ -221,13 +341,242 @@ const schema = defineSchema(
     // Outbox-style audit log; consumers tail it for realtime updates
     events: defineTable({
       tenantId: v.id("tenants"),
-      type: v.string(), // bill.created, bill.updated, payment.created, ...
-      entity: v.string(),
-      entityId: v.union(v.id("bills"), v.id("payments")),
+      type: v.string(), // bill.created, cabinet.status_changed, switch.updated, ...
+      entity: v.string(), // "bills" | "payments" | "cabinets" | "clients" | "switches" | "tvCables" | ...
+      entityId: v.string(), // generic: the _id of the entity row (any table)
       clientId: v.optional(v.id("clients")),
+      actorId: v.optional(v.id("users")), // who made the change
       at: v.number(),
       summary: v.optional(v.string()),
-    }).index("by_tenant_recent", ["tenantId"]),
+    })
+      .index("by_tenant_recent", ["tenantId"])
+      // History page: price-change events are queried per (tenant, type) so
+      // heavy bill.created traffic can't crowd them out of a recent-N scan.
+      .index("by_tenant_type", ["tenantId", "type"])
+      .index("by_entity", ["entity", "entityId"]),
+
+    // ── AI meter-reading uploads ────────────────────────────────────────────
+    // Field operators photograph/screenshot a cabinet and tag it to a month.
+    // A scheduled job sends pending uploads to Gemini (vision) one-by-one,
+    // extracts per-switch meter values, and inserts readings automatically.
+    uploads: defineTable({
+      tenantId: v.id("tenants"),
+      cabinetId: v.id("cabinets"),
+      year: v.number(),
+      month: v.number(), // 1..12 — the period the photo is tagged to
+      storageId: v.id("_storage"),
+      mimeType: v.string(),
+      status: v.union(
+        v.literal("pending"),
+        v.literal("processing"),
+        v.literal("done"),
+        v.literal("failed"),
+      ),
+      error: v.optional(v.string()),
+      uploadedBy: v.id("users"),
+      processedAt: v.optional(v.number()),
+      // number of readings the AI parse inserted
+      readingsCreated: v.optional(v.number()),
+      createdAt: v.number(),
+    })
+      .index("by_tenant", ["tenantId"])
+      .index("by_status", ["status"]) // cron picks up `pending`
+      .index("by_cabinet", ["cabinetId"]),
+
+    // ── Tenant expenses ─────────────────────────────────────────────────────
+    // Categories come from a predefined template (src/lib/expenses.ts),
+    // seeded per tenant; tenants can add custom ones on top.
+    expenseCategories: defineTable({
+      tenantId: v.id("tenants"),
+      name: v.string(),
+      icon: v.string(), // lucide icon key
+      color: v.string(), // color token key used by the UI
+      isTemplate: v.boolean(), // true = from the predefined template
+      status: v.union(v.literal("active"), v.literal("archived")),
+    })
+      .index("by_tenant", ["tenantId"])
+      .index("by_tenant_name", ["tenantId", "name"]),
+
+    expenses: defineTable({
+      tenantId: v.id("tenants"),
+      categoryId: v.id("expenseCategories"),
+      amount: v.number(), // integer cents, positive
+      currency: currencyValidator,
+      date: v.string(), // ISO "YYYY-MM-DD"
+      description: v.optional(v.string()),
+      refCode: v.optional(v.string()), // receipt/invoice reference
+      dueDate: v.optional(v.string()), // ISO "YYYY-MM-DD", when the bill must be paid
+      status: v.optional(v.union(v.literal("pending"), v.literal("paid"))), // payment state
+      recordedBy: v.id("users"),
+      attachmentId: v.optional(v.id("_storage")), // receipt/invoice file
+      createdAt: v.number(),
+      updatedAt: v.optional(v.number()),
+    })
+      .index("by_tenant", ["tenantId"])
+      .index("by_category", ["categoryId"])
+      .index("by_tenant_date", ["tenantId", "date"]),
+
+    // ── Tasks (Jira-lite) ─────────────────────────────────────────────────
+    // Created by tenant admin / office operator, assigned to staff.
+    // Visibility: assignee + creator + tenant admins only.
+    tasks: defineTable({
+      tenantId: v.id("tenants"),
+      title: v.string(),
+      description: v.optional(v.string()),
+      status: v.union(
+        v.literal("todo"),
+        v.literal("in_progress"),
+        v.literal("done"),
+      ),
+      priority: v.union(
+        v.literal("low"),
+        v.literal("medium"),
+        v.literal("high"),
+        v.literal("urgent"),
+      ),
+      assigneeId: v.optional(v.id("users")), // unassigned => creator's queue
+      creatorId: v.id("users"),
+      dueDate: v.optional(v.string()), // ISO "YYYY-MM-DD"
+      createdAt: v.number(),
+      updatedAt: v.optional(v.number()),
+      completedAt: v.optional(v.number()),
+      // Optional photo evidence (site photo, damaged part, meter state …).
+      imageStorageId: v.optional(v.id("_storage")),
+    })
+      .index("by_tenant", ["tenantId"])
+      .index("by_assignee", ["assigneeId"])
+      .index("by_creator", ["creatorId"])
+      .index("by_tenant_status", ["tenantId", "status"])
+      // Due-date ordering/overdue scans within a tenant (status not included:
+      // the queries filter tenant + a dueDate range and sort by dueDate).
+      .index("by_tenant_due", ["tenantId", "dueDate"]),
+
+    // ── Task templates ───────────────────────────────────────────────────
+    // Reusable task blueprints managed by tenant admins. When a switch, TV
+    // cable or cabinet changes status, the app proposes creating a task from
+    // the template assigned to that status; the actor can skip it.
+    taskTemplates: defineTable({
+      tenantId: v.id("tenants"),
+      name: v.string(),
+      title: v.string(),
+      description: v.optional(v.string()),
+      priority: v.union(
+        v.literal("low"),
+        v.literal("medium"),
+        v.literal("high"),
+        v.literal("urgent"),
+      ),
+      // Entity status this template fires for: cabinets use the cabinet
+      // status vocabulary (operational/maintenance/offline); cables and
+      // switches use active/suspended/archived.
+      triggerStatus: v.string(),
+      // Optional default assignee (e.g. a zone's field operator).
+      defaultAssigneeId: v.optional(v.id("users")),
+      createdAt: v.number(),
+      updatedAt: v.optional(v.number()),
+    })
+      .index("by_tenant", ["tenantId"])
+      .index("by_tenant_status", ["tenantId", "triggerStatus"]),
+
+    // ── WhatsApp / SMS client messaging ─────────────────────────────────
+    // Reusable message templates the tenant admin maintains. Placeholders
+    // like {{name}}, {{code}}, {{balance}} are filled per client at send
+    // time by whatsapp.ts.
+    messageTemplates: defineTable({
+      tenantId: v.id("tenants"),
+      name: v.string(),
+      body: v.string(),
+      createdAt: v.number(),
+      updatedAt: v.optional(v.number()),
+    })
+      .index("by_tenant", ["tenantId"]),
+
+    // One row per send (individual or one recipient of a bulk send) for
+    // auditing and rate awareness. provider: "whatsapp" | "simulated" | "none".
+    // status includes "pending": rows are created pending and flipped on
+    // dispatch, so a mid-bulk-run crash never leaves phantom "sent" rows.
+    messageLog: defineTable({
+      tenantId: v.id("tenants"),
+      clientId: v.optional(v.id("clients")),
+      to: v.string(),
+      body: v.string(),
+      templateName: v.optional(v.string()),
+      status: v.union(
+        v.literal("pending"),
+        v.literal("sent"),
+        v.literal("failed"),
+        v.literal("skipped"),
+      ),
+      provider: v.string(),
+      error: v.optional(v.string()),
+      sentBy: v.id("users"),
+      createdAt: v.number(),
+    })
+      .index("by_tenant", ["tenantId"])
+      .index("by_tenant_time", ["tenantId", "createdAt"])
+      .index("by_status", ["status"]),
+
+    // In-app notifications (bell). One row per recipient per event.
+    notifications: defineTable({
+      tenantId: v.id("tenants"),
+      userId: v.id("users"), // recipient
+      type: v.string(), // task.assigned, task.status, ...
+      title: v.string(),
+      body: v.string(),
+      link: v.string(), // in-app route, e.g. /app/tasks
+      readAt: v.optional(v.number()),
+      createdAt: v.number(),
+    })
+      .index("by_user", ["userId"]),
+
+    // ── AI analyst (financial & technical analysis) ─────────────────────────
+    // One row per analysis request: question, the agent's answer, and the
+    // evidence it gathered (queries it ran + calculations) so every number in
+    // the narrative is traceable. Admin-only.
+    analystRuns: defineTable({
+      tenantId: v.id("tenants"),
+      question: v.string(),
+      // "answering" | "done" | "error"
+      status: v.union(v.literal("answering"), v.literal("done"), v.literal("error")),
+      answer: v.optional(v.string()), // markdown answer
+      error: v.optional(v.string()),
+      model: v.optional(v.string()),
+      toolCalls: v.optional(
+        v.array(
+          v.object({
+            tool: v.string(), // queryData | calculate | overview
+            input: v.string(), // JSON-encoded arguments (compact)
+            summary: v.string(), // one-line human summary of the result
+          }),
+        ),
+      ),
+      startedBy: v.id("users"),
+      createdAt: v.number(),
+      finishedAt: v.optional(v.number()),
+    })
+      .index("by_tenant_recent", ["tenantId"]),
+
+    // ── Background-job telemetry (cron observability) ────────────────────────
+    // Background workers (AI meter reading, …) append one row per run so
+    // admins can watch status, inspect logs, and purge history. Idle
+    // heartbeats are tenant-less (global); real runs carry the tenant.
+    jobLogs: defineTable({
+      tenantId: v.optional(v.id("tenants")),
+      job: v.string(), // "aiMeterReading" | ...
+      level: v.union(
+        v.literal("info"),
+        v.literal("success"),
+        v.literal("warn"),
+        v.literal("error"),
+      ),
+      message: v.string(),
+      detail: v.optional(v.string()),
+      durationMs: v.optional(v.number()),
+      uploadId: v.optional(v.id("uploads")),
+      createdAt: v.number(),
+    })
+      .index("by_tenant_recent", ["tenantId"])
+      .index("by_job", ["job"]),
   },
   {
     schemaValidation: false,
