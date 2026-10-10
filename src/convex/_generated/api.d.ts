@@ -8,10 +8,10 @@
  * @module
  */
 
+import type * as adminSetTempPassword from "../adminSetTempPassword.js";
 import type * as aiReading from "../aiReading.js";
 import type * as analyst from "../analyst.js";
 import type * as auth from "../auth.js";
-import type * as auth_emailOtp from "../auth/emailOtp.js";
 import type * as auth_phonePassword from "../auth/phonePassword.js";
 import type * as billNumbers from "../billNumbers.js";
 import type * as bills from "../bills.js";
@@ -35,6 +35,7 @@ import type * as roles from "../roles.js";
 import type * as seed from "../seed.js";
 import type * as settings from "../settings.js";
 import type * as tasks from "../tasks.js";
+import type * as tenantAdmin from "../tenantAdmin.js";
 import type * as tenants from "../tenants.js";
 import type * as users from "../users.js";
 import type * as whatsapp from "../whatsapp.js";
@@ -46,10 +47,10 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  adminSetTempPassword: typeof adminSetTempPassword;
   aiReading: typeof aiReading;
   analyst: typeof analyst;
   auth: typeof auth;
-  "auth/emailOtp": typeof auth_emailOtp;
   "auth/phonePassword": typeof auth_phonePassword;
   billNumbers: typeof billNumbers;
   bills: typeof bills;
@@ -73,6 +74,7 @@ declare const fullApi: ApiFromModules<{
   seed: typeof seed;
   settings: typeof settings;
   tasks: typeof tasks;
+  tenantAdmin: typeof tenantAdmin;
   tenants: typeof tenants;
   users: typeof users;
   whatsapp: typeof whatsapp;

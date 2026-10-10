@@ -17,6 +17,7 @@ import {
 } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ROLES } from "./schema";
+import { assertTenantActive } from "./roles";
 import type { Id } from "./_generated/dataModel";
 import {
   computeJobStats,
@@ -41,6 +42,7 @@ async function requireAdmin(ctx: QueryCtx | MutationCtx) {
   if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) {
     throw new Error("Forbidden: admins only");
   }
+  await assertTenantActive(ctx, user);
   return user;
 }
 

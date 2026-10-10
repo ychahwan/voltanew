@@ -23,6 +23,7 @@ import { cronJobs } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Id } from "./_generated/dataModel";
 import { ROLES } from "./schema";
+import { assertTenantActive } from "./roles";
 import { buildPrompt, parseAiMeters } from "../lib/ai-meter";
 import { callAi, normalizeProvider, resolveModel } from "../lib/ai-providers";
 import { shouldLogIdle } from "../lib/job-status";
@@ -61,6 +62,7 @@ export const generateUploadUrl = mutation({
     if (!allowed.includes(user.role as (typeof allowed)[number])) {
       throw new Error("Forbidden: operators/admins only");
     }
+    await assertTenantActive(ctx, user);
     return await ctx.storage.generateUploadUrl();
   },
 });
@@ -88,6 +90,7 @@ export const createUpload = mutation({
     if (!allowed.includes(user.role as (typeof allowed)[number])) {
       throw new Error("Forbidden: operators/admins only");
     }
+    await assertTenantActive(ctx, user);
     if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
 
     const file = await ctx.db.system.get("_storage", args.storageId);
@@ -124,6 +127,7 @@ export const listUploads = query({
     if (!userId) return [];
     const user = await ctx.db.get(userId);
     if (!user || !user.tenantId) return [];
+    await assertTenantActive(ctx, user);
     const uploads = await ctx.db
       .query("uploads")
       .withIndex("by_tenant", (q) => q.eq("tenantId", user.tenantId!))

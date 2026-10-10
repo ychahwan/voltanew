@@ -11,3 +11,4 @@ convex_local_backend.sqlite3
 pnpm-lock.yaml
 public/assets/*.apk
 artifacts/
+.agents/

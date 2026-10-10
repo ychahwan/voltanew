@@ -166,6 +166,15 @@ export const NAV_ITEMS: NavItem[] = [
     roles: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
   },
   {
+    // Platform-console only: tenant list, archive + full deletion. The route
+    // guard in main.tsx is also platform_admin-only; other roles never see
+    // this item and get /403 on direct navigation.
+    to: "/app/tenants",
+    label: "Tenants",
+    icon: "Building",
+    roles: [ROLES.PLATFORM_ADMIN],
+  },
+  {
     to: "/app/settings",
     label: "Settings",
     icon: "Settings",

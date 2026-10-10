@@ -144,8 +144,8 @@ export default function CabinetDetail() {
       toast.error(t("Please choose an image file"));
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      toast.error(t("Image must be 8 MB or smaller"));
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error(t("Image must be 15 MB or smaller"));
       return;
     }
     setPhotoBusy(true);

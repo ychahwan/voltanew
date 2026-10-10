@@ -65,6 +65,7 @@ const SettingsPage = lazy(() => import("./pages/app/Settings.tsx"));
 const HistoryPage = lazy(() => import("./pages/app/History.tsx"));
 const AnalystPage = lazy(() => import("./pages/app/Analyst.tsx"));
 const JobStatusPage = lazy(() => import("./pages/app/JobStatus.tsx"));
+const TenantsPage = lazy(() => import("./pages/app/Tenants.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 const Forbidden = lazy(() => import("./pages/Forbidden.tsx"));
 
@@ -345,6 +346,16 @@ function AppRoutes() {
           <RequireAuth roles={["tenant_admin", "platform_admin"]}>
             <AppShell>
               <JobStatusPage />
+            </AppShell>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/tenants"
+        element={
+          <RequireAuth roles={["platform_admin"]}>
+            <AppShell>
+              <TenantsPage />
             </AppShell>
           </RequireAuth>
         }

@@ -29,6 +29,7 @@ import {
   type Dataset as InsightsDataset,
 } from "../lib/analyst-insights";
 import { ROLES } from "./schema";
+import { assertTenantActive } from "./roles";
 import {
   callAi,
   normalizeProvider,
@@ -312,6 +313,7 @@ export const listRuns = query({
     const user = await ctx.db.get(userId);
     if (!user) throw new Error("Not authenticated");
     requireAdminRole(user.role);
+    await assertTenantActive(ctx, user);
     if (!user.tenantId) return [];
     return await ctx.db
       .query("analystRuns")
@@ -329,6 +331,7 @@ export const clearHistory = mutation({
     const user = await ctx.db.get(userId);
     if (!user) throw new Error("Not authenticated");
     requireAdminRole(user.role);
+    await assertTenantActive(ctx, user);
     if (!user.tenantId) return;
     const runs = await ctx.db
       .query("analystRuns")
@@ -347,6 +350,7 @@ export const deleteRun = mutation({
     const user = await ctx.db.get(userId);
     if (!user) throw new Error("Not authenticated");
     requireAdminRole(user.role);
+    await assertTenantActive(ctx, user);
     const run = await ctx.db.get(args.id);
     if (!run || run.tenantId !== user.tenantId) {
       throw new Error("Analysis run not found");
@@ -412,8 +416,19 @@ export const ask = action({
     } | null;
     if (!viewer) throw new Error("Not authenticated");
     requireAdminRole(viewer.role);
+    // Archive gate (action ctx has no db — probe via internal query).
+    if (viewer.tenantId) {
+      const archived = (await ctx.runQuery(internal.tenants.isArchivedInternal, {
+        tenantId: viewer.tenantId,
+      })) as boolean;
+      if (archived) {
+        throw new Error(
+          "This workspace has been archived by the platform administrator. Access is disabled.",
+        );
+      }
+    }
     if (!viewer.tenantId) throw new Error("No tenant assigned");
-    const tenantId = viewer.tenantId;
+    const tenantId: Id<"tenants"> = viewer.tenantId;
 
     const question = args.question.trim().slice(0, 2000);
     const runId = (await ctx.runMutation(internal.analyst.createRun, {

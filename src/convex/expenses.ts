@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { requireTenantId, requireUser, canManageSettings, canManageExpenses, requireStaff } from "./roles";
+import { requireTenantId, requireUser, canManageSettings, canManageExpenses, requireStaff, assertTenantActive } from "./roles";
 import { ROLES } from "./schema";
 import { EXPENSE_TEMPLATE } from "../lib/expenses";
 import { assertAllowedUpload } from "../lib/security";
@@ -436,6 +436,7 @@ export const generateUploadUrl = mutation({
   handler: async (ctx) => {
     const user = await requireUser(ctx);
     canManageExpenses(user);
+    await assertTenantActive(ctx, user);
     return await ctx.storage.generateUploadUrl();
   },
 });

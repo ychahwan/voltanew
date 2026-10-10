@@ -4,7 +4,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Redirect, Tabs } from "expo-router";
 import { useAuthActions } from "@convex-dev/auth/react";
+import { useQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
+import { api } from "@/lib/api";
 import { typeScale } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
 import { useCurrentUser } from "@/lib/useCurrentUser";
@@ -40,12 +42,18 @@ export default function AppLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
+  // Realtime archive probe: flipping the tenant's archived flag on the web
+  // immediately lands affected mobile users on the blocked screen.
+  const tenantArchived = useQuery(api.tenants.myTenantArchived, isAuthenticated ? {} : "skip");
 
   if (isLoading) return <Loading label="Loading workspace…" />;
   if (!isAuthenticated) return <Redirect href="/(auth)/login" />;
   if (user?.mustChangePassword) return <Redirect href="/(auth)/change-password" />;
   // Platform admins are web-only: the mobile app is tenant-scoped field work.
   if (!mobileAllowed(user?.role)) return <MobileBlocked role={user?.role} />;
+  // Archived workspace: the platform admin paused this tenant. Data access is
+  // also blocked server-side (sign-in + every tenant-scoped query).
+  if (tenantArchived) return <ArchivedBlocked />;
 
   const tabs = tabsForRole(user?.role);
   const visible = new Map(tabs.map((tab) => [tab.href.replace("/(app)/", ""), tab]));
@@ -203,6 +211,35 @@ const picker = StyleSheet.create({
   },
   optText: { fontSize: typeScale.sm, fontWeight: "700" },
 });
+
+/**
+ * Shown when the user's tenant has been archived by the platform admin.
+ * The server also blocks every query and new sign-ins — this screen just
+ * explains why the app suddenly stopped working. Sign out is offered so a
+ * shared device can switch accounts.
+ */
+function ArchivedBlocked() {
+  const { signOut } = useAuthActions();
+  const { t } = useTheme();
+  return (
+    <View style={[blocked.wrap, { backgroundColor: t.bg }]}>
+      <View style={[blocked.badge, { backgroundColor: t.warningSoft }]}>
+        <Ionicons name="archive-outline" size={30} color={t.warning} />
+      </View>
+      <Text style={[blocked.title, { color: t.text }]}>Workspace archived</Text>
+      <Text style={[blocked.body, { color: t.textMuted }]}>
+        This workspace has been archived by the platform administrator.
+        Access is disabled — contact them if you believe this is a mistake.
+      </Text>
+      <Pressable
+        style={[blocked.signOut, { borderColor: t.danger }]}
+        onPress={() => void signOutAndReset(signOut)}
+      >
+        <Text style={[blocked.signOutText, { color: t.danger }]}>Sign out</Text>
+      </Pressable>
+    </View>
+  );
+}
 
 /**
  * Shown to platform admins who sign in on mobile: their role is web-only.

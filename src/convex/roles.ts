@@ -36,6 +36,11 @@ export function isStaffRole(role: Role | undefined): boolean {
  * Resolve the tenant scope for the current request.
  * - Staff: their own tenant, or (platform admin only) any tenant they pass.
  * - Customers: always their linked client's tenant.
+ *
+ * ARCHIVED TENANTS: staff/customers of an archived tenant are blocked from
+ * every tenant-scoped read/write (this function is the gate all app queries
+ * and mutations pass through). Platform admins are exempt — they are the
+ * ones managing the archive toggle and may still operate the workspace.
  */
 export async function requireTenantId(
   ctx: QueryCtx | MutationCtx,
@@ -45,7 +50,32 @@ export async function requireTenantId(
   if (overrideTenantId && user.role === ROLES.PLATFORM_ADMIN) {
     return { user, tenantId: overrideTenantId };
   }
-  return { user, tenantId: user.tenantId ?? null };
+  const tenantId = user.tenantId ?? null;
+  if (tenantId && user.role !== ROLES.PLATFORM_ADMIN) {
+    const tenant = await ctx.db.get(tenantId);
+    if (tenant?.archived) {
+      throw new Error(
+        "This workspace has been archived by the platform administrator. Access is disabled.",
+      );
+    }
+  }
+  return { user, tenantId };
+}
+
+/**
+ * Throw when the caller is a non-platform-admin member of an archived tenant.
+ * For functions that authenticate with their own checks (admin-role gates,
+ * storage upload URLs) instead of requireTenantId — archive must still block
+ * them. Platform admins are exempt: they manage the archive toggle.
+ */
+export async function assertTenantActive(ctx: QueryCtx | MutationCtx, user: AppUser): Promise<void> {
+  if (user.role === ROLES.PLATFORM_ADMIN || !user.tenantId) return;
+  const tenant = await ctx.db.get(user.tenantId);
+  if (tenant?.archived) {
+    throw new Error(
+      "This workspace has been archived by the platform administrator. Access is disabled.",
+    );
+  }
 }
 
 export function requireRole(

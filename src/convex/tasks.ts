@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { requireTenantId, requireRole, requireUser } from "./roles";
+import { requireTenantId, requireRole, requireUser, assertTenantActive } from "./roles";
 import { ROLES } from "./schema";
 import { notifyTaskEvent, displayName } from "./notifications";
 import { assertAllowedUpload } from "../lib/security";
@@ -225,6 +225,7 @@ export const generateUploadUrl = mutation({
     if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN && user.role !== ROLES.OFFICE_OPERATOR) {
       throw new Error("Forbidden: only task managers can upload task images");
     }
+    await assertTenantActive(ctx, user);
     return await ctx.storage.generateUploadUrl();
   },
 });

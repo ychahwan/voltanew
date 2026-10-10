@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
 import { Redirect } from "expo-router";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useAction } from "convex/react";
 import { Button, ErrorText, Loading, TextField } from "@/components/ui";
-import { typeScale } from "@/lib/theme";
+import { Ionicons } from "@expo/vector-icons";
+import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
 import { api } from "@/lib/api";
 import { homeRouteForRole } from "@/lib/roles";
@@ -63,54 +64,94 @@ export default function ChangePassword() {
   }
 
   return (
-    <View style={[s.wrap, { backgroundColor: t.bg }]}>
-      <Text style={[s.title, { color: t.text }]}>Set your password</Text>
-      <Text style={[s.sub, { color: t.textMuted }]}>
-        Your account uses a temporary password. Choose a new one to continue.
-      </Text>
-      <TextField
-        label="Temporary password"
-        secureTextEntry
-        value={current}
-        onChangeText={setCurrent}
-        autoCapitalize="none"
-      />
-      <TextField
-        label="New password"
-        secureTextEntry
-        value={next}
-        onChangeText={setNext}
-        autoCapitalize="none"
-      />
-      <TextField
-        label="Confirm new password"
-        secureTextEntry
-        value={confirm}
-        onChangeText={setConfirm}
-        onSubmitEditing={submit}
-      />
-      {error ? <ErrorText>{error}</ErrorText> : null}
-      <Button title="Save and continue" onPress={submit} loading={busy} disabled={busy} />
-      <Button
-        title="Sign out instead"
-        variant="ghost"
-        onPress={() => void signOutAndReset(signOut)}
-        small
-      />
-    </View>
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: t.bg }}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      <View style={s.center}>
+        {/* Card — mirrors the web /auth change-password screen */}
+        <View style={[s.card, { backgroundColor: t.surface, borderColor: t.border }]}>
+          <View style={[s.iconWrap, { backgroundColor: t.primarySoft }]}>
+            <Ionicons name="key-outline" size={30} color={t.primary} />
+          </View>
+          <Text style={[s.title, { color: t.text }]}>Set a new password</Text>
+          <Text style={[s.sub, { color: t.textMuted }]}>
+            You signed in with a temporary password. Choose a new one to
+            continue.
+          </Text>
+          <TextField
+            label="Current (temporary) password"
+            secureTextEntry
+            value={current}
+            onChangeText={setCurrent}
+            autoCapitalize="none"
+            icon="lock-closed-outline"
+          />
+          <TextField
+            label="New password"
+            placeholder="At least 8 characters"
+            secureTextEntry
+            value={next}
+            onChangeText={setNext}
+            autoCapitalize="none"
+            icon="lock-closed-outline"
+          />
+          <TextField
+            label="Confirm new password"
+            secureTextEntry
+            value={confirm}
+            onChangeText={setConfirm}
+            onSubmitEditing={submit}
+            icon="lock-closed-outline"
+          />
+          {error ? <ErrorText>{error}</ErrorText> : null}
+          <Button
+            title="Save & continue"
+            icon="shield-checkmark-outline"
+            onPress={submit}
+            loading={busy}
+            disabled={busy}
+          />
+          <Button
+            title="Cancel and sign out"
+            variant="ghost"
+            onPress={() => void signOutAndReset(signOut)}
+          />
+        </View>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const s = StyleSheet.create({
-  wrap: {
+  center: {
     flex: 1,
-    padding: 24,
     justifyContent: "center",
+    padding: 24,
+  },
+  card: {
     alignSelf: "center",
     width: "100%" as const,
     maxWidth: 420,
-    gap: 14,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 28,
+    alignItems: "center",
+    gap: 16,
   },
-  title: { fontSize: 26, fontWeight: "800" },
-  sub: { fontSize: typeScale.sm, marginBottom: 12, lineHeight: 20 },
+  iconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 2,
+  },
+  title: { fontSize: 26, fontWeight: "800", textAlign: "center" },
+  sub: {
+    fontSize: typeScale.sm,
+    textAlign: "center",
+    lineHeight: 20,
+    marginBottom: 6,
+  },
 });

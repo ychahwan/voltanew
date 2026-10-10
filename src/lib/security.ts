@@ -23,7 +23,7 @@ export function normalizeApprovedOpenAiBaseUrl(value?: string): string {
   return OFFICIAL_OPENAI_BASE_URL;
 }
 
-export const MAX_IMAGE_UPLOAD_BYTES = 8 * 1024 * 1024;
+export const MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024;
 export const MAX_EXPENSE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 const IMAGE_CONTENT_TYPES = new Set([

@@ -18,8 +18,14 @@ describe("approved OpenAI endpoint", () => {
 describe("attachment validation", () => {
   it("rejects an oversized image upload", () => {
     expect(() =>
-      assertAllowedUpload("image/png", 8 * 1024 * 1024 + 1, { kind: "image" }),
-    ).toThrow("Upload must be smaller than 8 MB");
+      assertAllowedUpload("image/png", 15 * 1024 * 1024 + 1, { kind: "image" }),
+    ).toThrow("Upload must be smaller than 15 MB");
+  });
+
+  it("accepts an image exactly at the size limit", () => {
+    expect(() =>
+      assertAllowedUpload("image/png", 15 * 1024 * 1024, { kind: "image" }),
+    ).not.toThrow();
   });
 
   it("accepts a PDF expense attachment within the size limit", () => {

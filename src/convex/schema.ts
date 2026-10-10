@@ -94,6 +94,10 @@ const schema = defineSchema(
     tenants: defineTable({
       name: v.string(),
       createdAt: v.number(),
+      // Soft-archive flag (platform admin only). Cosmetic: archived tenants
+      // keep working; only the Tenants console highlights them.
+      archived: v.optional(v.boolean()),
+      archivedAt: v.optional(v.number()),
     }).index("by_name", ["name"]),
 
     // ── Settings (one row per tenant) ────────────────────────────────────────

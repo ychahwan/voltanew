@@ -9,6 +9,7 @@ import {
 } from "@convex-dev/auth/server";
 import { normalizePhone } from "./auth/phonePassword";
 import { ROLES, roleValidator, type Role } from "./schema";
+import { assertTenantActive } from "./roles";
 import { audit } from "./events";
 import type { Id } from "./_generated/dataModel";
 
@@ -57,6 +58,7 @@ export const list = query({
     if (!caller || (caller.role !== ROLES.TENANT_ADMIN && caller.role !== ROLES.PLATFORM_ADMIN)) {
       throw new Error("Forbidden: admins only");
     }
+    await assertTenantActive(ctx, caller);
     const users = await ctx.db
       .query("users")
       .withIndex("phone", (q) => q.gte("phone", ""))

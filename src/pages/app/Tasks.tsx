@@ -283,11 +283,11 @@ export default function Tasks() {
   // `perms.status` gates the drop; the column highlights when hovered.
   const draggingRef = useRef<TaskRow | null>(null);
 
-  const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+  const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
   const pickImage = (file: File | null) => {
     if (file && file.size > MAX_IMAGE_BYTES) {
-      toast.error(tr("Image must be 8 MB or smaller"));
+      toast.error(tr("Image must be 15 MB or smaller"));
       return;
     }
     setImage(file);

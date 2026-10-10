@@ -31,6 +31,7 @@ import {
   UserCog,
   Users,
   Wallet,
+  Building,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Link, NavLink, useNavigate } from "react-router";
@@ -38,6 +39,7 @@ import { Link, NavLink, useNavigate } from "react-router";
 export const ICONS: Record<string, LucideIcon> = {
   LayoutDashboard,
   Boxes,
+  Building,
   Users,
   UserCog,
   Cable,

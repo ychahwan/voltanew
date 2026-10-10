@@ -1,5 +1,6 @@
 import { ConvexCredentials } from "@convex-dev/auth/providers/ConvexCredentials";
 import { retrieveAccount, modifyAccountCredentials } from "@convex-dev/auth/server";
+import { anyApi } from "convex/server";
 import { Scrypt } from "lucia";
 
 /**
@@ -69,6 +70,24 @@ export const PhonePassword = ConvexCredentials({
     }
     if (retrieved === null) {
       throw new Error("Invalid phone number or password");
+    }
+    // ARCHIVED TENANT: block sign-in for non-platform-admin members of an
+    // archived workspace. The user row carries tenantId + role; platform
+    // admins (tenant-less or operating-as) pass — they manage the archive.
+    // authorize() runs in an action context, hence runQuery (anyApi: the
+    // generated barrel would be circular here — same as users.ts).
+    const user = await ctx.runQuery(anyApi.users.meInternal, {
+      userId: retrieved.user._id,
+    });
+    if (user?.tenantId && user.role !== "platform_admin") {
+      const archived = (await ctx.runQuery(anyApi.tenants.isArchivedInternal, {
+        tenantId: user.tenantId,
+      })) as boolean;
+      if (archived) {
+        throw new Error(
+          "This workspace has been archived. Contact the platform administrator.",
+        );
+      }
     }
     return { userId: retrieved.user._id };
   },

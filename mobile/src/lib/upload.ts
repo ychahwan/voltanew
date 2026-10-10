@@ -22,7 +22,7 @@ const MAX_EDGE = 1600;
 /** JPEG quality 0–1. 0.75 keeps meter digits crisp. */
 const JPEG_QUALITY = 0.75;
 /** Client-side hard cap — server is the authority, this is UX. */
-export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 export interface UploadTarget {
   cabinetId: string;

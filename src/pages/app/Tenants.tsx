@@ -1,0 +1,399 @@
+import { useAction, useMutation, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { useState } from "react";
+import { toast } from "sonner";
+import { friendlyError } from "@/lib/auth-error";
+import { useAuth } from "@/hooks/use-auth";
+import { ROLES } from "@/convex/schema";
+import { useLanguage } from "@/lib/i18n";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { LIMITS } from "@/lib/limits";
+import { Building2, Archive, ArchiveRestore, Plus, Trash2, Users as UsersIcon } from "lucide-react";
+
+type TenantRow = {
+  _id: string;
+  name: string;
+  createdAt: number;
+  archived?: boolean;
+};
+
+type TenantStats = {
+  name: string;
+  archived: boolean;
+  createdAt: number;
+  counts: Record<string, number>;
+} | null;
+
+const STAT_KEYS = [
+  "users",
+  "clients",
+  "bills",
+  "payments",
+  "readings",
+  "switches",
+  "tvCables",
+  "cabinets",
+  "tasks",
+  "expenses",
+] as const;
+
+export default function Tenants() {
+  const { user } = useAuth();
+  const { t } = useLanguage();
+  const isPlatformAdmin = user?.role === ROLES.PLATFORM_ADMIN;
+
+  const tenants = useQuery(
+    api.tenants.list,
+    isPlatformAdmin ? {} : "skip",
+  ) as TenantRow[] | undefined;
+  const setArchived = useMutation(api.tenantAdmin.setArchived);
+  const deleteTenant = useAction(api.tenantAdmin.deleteTenant);
+  // Tenant creation lives on THIS page (platform console): it spins up a
+  // workspace + its tenant-admin account in one step.
+  const createTenant = useAction(api.users.createTenant);
+
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TenantRow | null>(null);
+  const [statsTarget, setStatsTarget] = useState<TenantRow | null>(null);
+  const [confirmText, setConfirmText] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    name: "",
+    adminName: "",
+    adminPhone: "",
+    adminPassword: "",
+  });
+
+  const generateTemp = () =>
+    `temp-${Math.random().toString(36).slice(2, 8)}${Math.floor(Math.random() * 90 + 10)}`;
+
+  if (!isPlatformAdmin) {
+    return (
+      <Card className="card-layered rounded-2xl">
+        <CardContent className="p-10 text-center text-sm text-muted-foreground">
+          {t("Only platform admins can manage tenants.")}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // The user types the tenant name to confirm deletion — same pattern as a
+  // GitHub repo delete, so a mis-click can never wipe a workspace.
+  const confirmMatches = !!deleteTarget && confirmText.trim() === deleteTarget.name;
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setBusyId(deleteTarget._id);
+    try {
+      const res = (await deleteTenant({ tenantId: deleteTarget._id as any })) as {
+        deletedTotal: number;
+      };
+      toast.success(
+        t("Tenant {name} deleted ({count} rows removed)", {
+          name: deleteTarget.name,
+          count: res.deletedTotal,
+        }),
+      );
+      setDeleteTarget(null);
+      setConfirmText("");
+    } catch (e) {
+      toast.error(friendlyError(e, t("Failed")));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("Tenants")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("All workspaces on this platform. Deleting a tenant permanently removes every client, bill, payment, account and file — there is no undo.")}
+          </p>
+        </div>
+        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          <DialogTrigger asChild>
+            <Button>
+              <Plus className="size-4" /> {t("New tenant")}
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>{t("New tenant + admin")}</DialogTitle>
+              <DialogDescription>
+                {t("Creates the workspace and its tenant admin account. The admin signs in with this phone + temp password.")}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label>{t("Tenant name")}</Label>
+                <Input
+                  maxLength={LIMITS.name}
+                  value={createForm.name}
+                  onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
+                  placeholder="Beirut Cable Co."
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>{t("Admin name")}</Label>
+                  <Input
+                    maxLength={LIMITS.name}
+                    value={createForm.adminName}
+                    onChange={(e) => setCreateForm({ ...createForm, adminName: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>{t("Admin phone")}</Label>
+                  <Input
+                    type="tel"
+                    maxLength={LIMITS.phone}
+                    value={createForm.adminPhone}
+                    onChange={(e) => setCreateForm({ ...createForm, adminPhone: e.target.value })}
+                    placeholder="+961 3 123 456"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Temporary password")}</Label>
+                <div className="flex gap-2">
+                  <Input
+                    maxLength={LIMITS.password}
+                    value={createForm.adminPassword}
+                    onChange={(e) => setCreateForm({ ...createForm, adminPassword: e.target.value })}
+                    placeholder={t("min 8 chars")}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setCreateForm({ ...createForm, adminPassword: generateTemp() })
+                    }
+                  >
+                    {t("Generate")}
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button
+                disabled={
+                  !createForm.name ||
+                  !createForm.adminName ||
+                  !createForm.adminPhone ||
+                  createForm.adminPassword.length < 8
+                }
+                onClick={async () => {
+                  try {
+                    await createTenant(createForm);
+                    toast.success(t("Tenant created"));
+                    setCreateOpen(false);
+                    setCreateForm({ name: "", adminName: "", adminPhone: "", adminPassword: "" });
+                  } catch (e) {
+                    toast.error(friendlyError(e, t("Failed")));
+                  }
+                }}
+              >
+                {t("Create tenant")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {!tenants ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : tenants.length === 0 ? (
+        <div className="rounded-2xl border bg-card p-10 text-center shadow-sm">
+          <Building2 className="mx-auto size-8 text-muted-foreground" />
+          <p className="mt-3 text-sm text-muted-foreground">
+            {t("No tenants yet. Create one from the Users page.")}
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          {tenants.map((tenant) => (
+            <div
+              key={tenant._id}
+              className="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Building2 className="size-4 shrink-0 text-muted-foreground" />
+                  <p className="truncate font-medium">{tenant.name}</p>
+                  {tenant.archived && (
+                    <Badge
+                      variant="secondary"
+                      className="border-0 bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                    >
+                      {t("Archived")}
+                    </Badge>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {t("Created {date}", {
+                    date: new Date(tenant.createdAt).toLocaleDateString(),
+                  })}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setStatsTarget(tenant)}
+                >
+                  <UsersIcon className="size-4" /> {t("Data")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busyId === tenant._id}
+                  onClick={async () => {
+                    setBusyId(tenant._id);
+                    try {
+                      await setArchived({
+                        tenantId: tenant._id as any,
+                        archived: !tenant.archived,
+                      });
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Failed")));
+                    } finally {
+                      setBusyId(null);
+                    }
+                  }}
+                >
+                  {tenant.archived ? (
+                    <>
+                      <ArchiveRestore className="size-4" /> {t("Restore")}
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="size-4" /> {t("Archive")}
+                    </>
+                  )}
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={busyId === tenant._id}
+                  onClick={() => {
+                    setConfirmText("");
+                    setDeleteTarget(tenant);
+                  }}
+                >
+                  <Trash2 className="size-4" /> {t("Delete")}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Data stats dialog */}
+      <Dialog open={!!statsTarget} onOpenChange={(o) => !o && setStatsTarget(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{statsTarget?.name}</DialogTitle>
+            <DialogDescription>
+              {t("Row counts across this tenant's data.")}
+            </DialogDescription>
+          </DialogHeader>
+          {statsTarget && <TenantStats tenantId={statsTarget._id} />}
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete confirmation dialog */}
+      <Dialog
+        open={!!deleteTarget}
+        onOpenChange={(o) => {
+          if (!o) {
+            setDeleteTarget(null);
+            setConfirmText("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-destructive">
+              {t("Delete tenant {name}?", { name: deleteTarget?.name ?? "" })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("This permanently deletes all clients, bills, payments, readings, switches, cables, cabinets, tasks, expenses, uploads, staff accounts and their sign-ins. Archived data is deleted too. This cannot be undone.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <p className="text-sm text-muted-foreground">
+              {t("Type the tenant name to confirm:")}
+            </p>
+            <Input
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder={deleteTarget?.name ?? ""}
+              autoFocus
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={!confirmMatches || busyId === deleteTarget?._id}
+              onClick={handleDelete}
+            >
+              <Trash2 className="size-4" /> {t("Delete forever")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/** Loads per-table counts for one tenant (backend enforces platform admin). */
+function TenantStats({ tenantId }: { tenantId: string }) {
+  const stats = useQuery(api.tenantAdmin.stats, {
+    tenantId: tenantId as any,
+  }) as TenantStats | undefined;
+
+  if (!stats) {
+    return <p className="py-4 text-sm text-muted-foreground">Loading…</p>;
+  }
+  if (stats === null) {
+    return (
+      <p className="py-4 text-sm text-muted-foreground">
+        Tenant not found.
+      </p>
+    );
+  }
+  return (
+    <div className="grid grid-cols-2 gap-2 py-1">
+      {STAT_KEYS.map((key) => (
+        <div
+          key={key}
+          className="flex items-center justify-between rounded-lg border bg-muted/40 px-3 py-1.5 text-sm"
+        >
+          <span className="text-muted-foreground">{key}</span>
+          <span className="font-medium tabular-nums">
+            {(stats.counts[key] ?? 0).toLocaleString()}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}

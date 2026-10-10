@@ -83,8 +83,8 @@ export default function Uploads() {
       toast.error(t("Pick a photo and a cabinet first"));
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      toast.error(t("Image must be under 8 MB"));
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error(t("Image must be under 15 MB"));
       return;
     }
     setBusy(true);
@@ -267,7 +267,7 @@ export default function Uploads() {
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <Label>{t("Photo (JPG/PNG, ≤ 8 MB)")}</Label>
+                  <Label>{t("Photo (JPG/PNG, ≤ 15 MB)")}</Label>
                   <Input
                     ref={fileInput}
                     type="file"

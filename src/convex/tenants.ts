@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
 import { requireTenantId } from "./roles";
 import { ROLES } from "./schema";
@@ -15,6 +16,27 @@ export const list = query({
     const { user } = await requireTenantId(ctx);
     if (user.role !== ROLES.PLATFORM_ADMIN) return [];
     return await ctx.db.query("tenants").collect();
+  },
+});
+
+/**
+ * Is the caller's own tenant archived? Lightweight status probe for the
+ * mobile app's (app)-layout guard: archived-tenant members get a dedicated
+ * "workspace archived" screen instead of silent query failures. Returns
+ * false for platform admins / tenant-less accounts (never blocked).
+ *
+ * NOTE: deliberately does NOT call requireTenantId — that now throws for
+ * archived-tenant members, which would make this probe unusable.
+ */
+export const myTenantArchived = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return false;
+    const user = await ctx.db.get(userId);
+    if (!user?.tenantId || user.role === ROLES.PLATFORM_ADMIN) return false;
+    const tenant = await ctx.db.get(user.tenantId);
+    return tenant?.archived ?? false;
   },
 });
 
@@ -46,5 +68,18 @@ export const listInternal = internalQuery({
   args: {},
   handler: async (ctx) => {
     return await ctx.db.query("tenants").collect();
+  },
+});
+
+/**
+ * Internal: is this tenant archived? Called from the phonepassword provider's
+ * authorize() (action context — no direct db access) to block sign-in for
+ * members of archived workspaces. Platform admins are never blocked.
+ */
+export const isArchivedInternal = internalQuery({
+  args: { tenantId: v.id("tenants") },
+  handler: async (ctx, args) => {
+    const tenant = await ctx.db.get(args.tenantId);
+    return tenant?.archived ?? false;
   },
 });

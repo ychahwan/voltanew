@@ -68,10 +68,6 @@ export default function Users() {
 
   const createUser = useAction(api.users.createUser);
   const resetPassword = useAction(api.users.resetPassword);
-  // Tenant creation is platform-admin-only. Tenant admins see and manage
-  // only their own workspace — the tenancy layer is platform-managed.
-  const createTenant = useAction(api.users.createTenant);
-  const canCreateTenants = isPlatformAdmin;
 
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
@@ -83,14 +79,6 @@ export default function Users() {
   });
   const [resetTarget, setResetTarget] = useState<AppUser | null>(null);
   const [resetPasswordValue, setResetPasswordValue] = useState("");
-
-  const [tenantOpen, setTenantOpen] = useState(false);
-  const [tenantForm, setTenantForm] = useState({
-    name: "",
-    adminName: "",
-    adminPhone: "",
-    adminPassword: "",
-  });
 
   const tenantName = (id?: string | null) =>
     (tenants ?? []).find((t) => t._id === id)?.name ?? "—";
@@ -204,99 +192,6 @@ export default function Users() {
           </p>
         </div>
         <div className="flex gap-2">
-          {/* Platform admins only — tenant admins never create workspaces. */}
-          {canCreateTenants && (
-            <Dialog open={tenantOpen} onOpenChange={setTenantOpen}>
-              <DialogTrigger asChild>
-                <Button variant="outline">
-                  <Plus className="size-4" /> {t("New tenant")}
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-md">
-                <DialogHeader>
-                  <DialogTitle>{t("New tenant + admin")}</DialogTitle>
-                  <DialogDescription>
-                    {t("Creates the workspace and its tenant admin account. The admin signs in with this phone + temp password.")}
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-3">
-                  <div className="space-y-1.5">
-                    <Label>{t("Tenant name")}</Label>
-                    <Input
-                      maxLength={LIMITS.name}
-                      value={tenantForm.name}
-                      onChange={(e) => setTenantForm({ ...tenantForm, name: e.target.value })}
-                      placeholder="Beirut Cable Co."
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label>{t("Admin name")}</Label>
-                      <Input
-                        maxLength={LIMITS.name}
-                        value={tenantForm.adminName}
-                        onChange={(e) => setTenantForm({ ...tenantForm, adminName: e.target.value })}
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label>{t("Admin phone")}</Label>
-                      <Input
-                        type="tel"
-                        maxLength={LIMITS.phone}
-                        value={tenantForm.adminPhone}
-                        onChange={(e) => setTenantForm({ ...tenantForm, adminPhone: e.target.value })}
-                        placeholder="+961 3 123 456"
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>{t("Temporary password")}</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        maxLength={LIMITS.password}
-                        value={tenantForm.adminPassword}
-                        onChange={(e) => setTenantForm({ ...tenantForm, adminPassword: e.target.value })}
-                        placeholder={t("min 8 chars")}
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          setTenantForm({ ...tenantForm, adminPassword: generateTemp() })
-                        }
-                      >
-                        {t("Generate")}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-                <DialogFooter>
-                  <Button
-                    disabled={
-                      !tenantForm.name ||
-                      !tenantForm.adminName ||
-                      !tenantForm.adminPhone ||
-                      tenantForm.adminPassword.length < 8
-                    }
-                    onClick={async () => {
-                      try {
-                        await createTenant(tenantForm);
-                        toast.success(t("Tenant created"));
-                        setTenantOpen(false);
-                        setTenantForm({ name: "", adminName: "", adminPhone: "", adminPassword: "" });
-                      } catch (e) {
-                        toast.error(friendlyError(e, t("Failed")));
-                      }
-                    }}
-                  >
-                    {t("Create tenant")}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
-          )}
-
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button>
