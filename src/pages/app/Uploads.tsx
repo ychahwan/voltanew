@@ -8,11 +8,13 @@ import {
   Loader2,
   Radio,
   Sparkles,
+  Trash2,
   UploadCloud,
   Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -21,6 +23,16 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -67,6 +79,8 @@ export default function Uploads() {
   const generateUploadUrl = useMutation(api.aiReading.generateUploadUrl);
   const createUpload = useMutation(api.aiReading.createUpload);
   const processNow = useAction(api.aiReading.processNow);
+  const removeUpload = useMutation(api.aiReading.removeUpload);
+  const removeUploadMany = useMutation(api.aiReading.removeUploadMany);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -75,6 +89,14 @@ export default function Uploads() {
   const [year, setYear] = useState(period.year);
   const [month, setMonth] = useState(period.month);
   const [busy, setBusy] = useState(false);
+
+  // ── Delete (single + bulk) ─────────────────────────────────────────────
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectionResetKey, setSelectionResetKey] = useState(0);
+  const [deleteTarget, setDeleteTarget] = useState<Upload | null>(null); // single-row confirm
+  const [bulkConfirm, setBulkConfirm] = useState(false);
+  const [deleteReadings, setDeleteReadings] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const elecCabinets = (cabinets ?? []).filter((c) => c.kind === "electricity");
 
@@ -123,6 +145,61 @@ export default function Uploads() {
       toast.success(t("Processing triggered"));
     } catch (e) {
       toast.error(friendlyError(e, t("Processing failed")));
+    }
+  };
+
+  // Delete one upload (confirm dialog). Readings made from the photo are
+  // removed too only when the checkbox was ticked.
+  const doDeleteOne = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await removeUpload({
+        id: deleteTarget._id,
+        deleteReadings,
+      });
+      toast.success(
+        t("Photo deleted{readings}", {
+          readings:
+            deleteReadings && res.readingsDeleted > 0
+              ? t(" — {count} reading(s) removed", { count: res.readingsDeleted })
+              : "",
+        }),
+      );
+      setDeleteTarget(null);
+      setDeleteReadings(false);
+    } catch (e) {
+      toast.error(friendlyError(e, t("Delete failed")));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // Bulk delete (selection). Skips (processing rows etc.) are reported.
+  const doDeleteSelected = async () => {
+    if (selectedIds.length === 0) return;
+    setDeleting(true);
+    try {
+      const res = await removeUploadMany({
+        ids: selectedIds as any,
+        deleteReadings,
+      });
+      const parts: string[] = [t("{count} deleted", { count: res.deleted })];
+      if (res.skipped > 0) {
+        parts.push(t("{count} skipped (processing or already removed)", { count: res.skipped }));
+      }
+      if (deleteReadings && res.readingsDeleted > 0) {
+        parts.push(t("{count} reading(s) removed", { count: res.readingsDeleted }));
+      }
+      toast.success(parts.join(" · "));
+      setBulkConfirm(false);
+      setSelectedIds([]);
+      setSelectionResetKey((k) => k + 1);
+      setDeleteReadings(false);
+    } catch (e) {
+      toast.error(friendlyError(e, t("Delete failed")));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -200,6 +277,31 @@ export default function Uploads() {
       value: (u) => u.createdAt,
       render: (u) => new Date(u.createdAt).toLocaleString(),
     },
+    {
+      key: "actions",
+      header: t("Actions"),
+      sortable: false,
+      align: "right",
+      render: (u) => (
+        // rows mid-processing are owned by the worker right now — hide the
+        // delete affordance rather than fight the cron for the row
+        u.status === "processing" ? null : (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-destructive hover:text-destructive"
+            onClick={() => {
+              setDeleteReadings(false);
+              setDeleteTarget(u);
+            }}
+            title={t("Delete photo")}
+            aria-label={t("Delete photo")}
+          >
+            <Trash2 className="size-4" />
+          </Button>
+        )
+      ),
+    },
   ];
 
   return (
@@ -211,9 +313,18 @@ export default function Uploads() {
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {t("Photograph a cabinet, tag the month — the AI reads every switch's meter value and inserts the readings automatically (one photo per minute is processed).")}
-          </p>
-        </div>
+          </p>        </div>
         <div className="flex gap-2">
+          {selectedIds.length > 0 && (
+            <Button
+              variant="destructive"
+              onClick={() => setBulkConfirm(true)}
+              disabled={deleting}
+              data-testid="uploads-delete-selected"
+            >
+              <Trash2 className="size-4" /> {t("Delete selected ({count})", { count: selectedIds.length })}
+            </Button>
+          )}
           <Button variant="outline" onClick={runNow}>
             <Zap className="size-4" /> {t("Process now")}
           </Button>
@@ -315,6 +426,9 @@ export default function Uploads() {
               rows={uploads}
               rowKey={(u) => u._id}
               pageSize={10}
+              selectable
+              onSelectionChange={setSelectedIds}
+              selectionResetKey={selectionResetKey}
               searchPlaceholder={t("Search cabinet, status…")}
               filters={[
                 {
@@ -337,6 +451,80 @@ export default function Uploads() {
           </CardContent>
         </Card>
       )}
+
+      {/* ── Single delete confirm ─────────────────────────────────────────── */}
+      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("Delete this meter photo?")}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2">
+              {t("The stored photo and its record are permanently removed. It cannot be undone.")}
+              {deleteTarget?.status === "done" && (deleteTarget?.readingsCreated ?? 0) > 0 && (
+                <span className="mt-3 flex items-center gap-2 text-sm font-normal text-foreground">
+                  <Checkbox
+                    id="delete-readings-single"
+                    checked={deleteReadings}
+                    onCheckedChange={(v) => setDeleteReadings(v === true)}
+                  />
+                  <label htmlFor="delete-readings-single" className="cursor-pointer">
+                    {t("Also delete the {count} reading(s) the AI inserted from this photo", {
+                      count: deleteTarget?.readingsCreated ?? 0,
+                    })}
+                  </label>
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={doDeleteOne}
+              disabled={deleting}
+            >
+              {deleting ? t("Deleting…") : t("Delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ── Bulk delete confirm ───────────────────────────────────────────── */}
+      <AlertDialog open={bulkConfirm} onOpenChange={setBulkConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("Delete {count} meter photo(s)?", { count: selectedIds.length })}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2">
+              {t("The stored photos and their records are permanently removed. It cannot be undone.")}
+              {(selectedIds.some((id) => uploads?.find((u) => u._id === id)?.status === "done")) && (
+                <span className="mt-3 flex items-center gap-2 text-sm font-normal text-foreground">
+                  <Checkbox
+                    id="delete-readings-bulk"
+                    checked={deleteReadings}
+                    onCheckedChange={(v) => setDeleteReadings(v === true)}
+                  />
+                  <label htmlFor="delete-readings-bulk" className="cursor-pointer">
+                    {t("Also delete the AI-inserted readings from these photos")}
+                  </label>
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={doDeleteSelected}
+              disabled={deleting}
+            >
+              {deleting ? t("Deleting…") : t("Delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -30,10 +30,10 @@ describe("nav ↔ router consistency", () => {
     expect(unregistered.map((i) => `${i.label}: ${i.icon}`)).toEqual([]);
   });
 
-  it("keeps Settings last and Users directly above it", () => {
+  it("keeps Settings last, with the platform Tenants entry directly above it", () => {
     const labels = NAV_ITEMS.map((i) => i.label);
     expect(labels[labels.length - 1]).toBe("Settings");
-    expect(labels[labels.length - 2]).toBe("Users");
+    expect(labels.slice(-3)).toEqual(["Users", "Tenants", "Settings"]);
   });
 
   it("has no duplicate nav paths or labels", () => {

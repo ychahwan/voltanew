@@ -424,11 +424,14 @@ export default function ClientDetail() {
     kind: "cable" | "switch",
     row: { _id: string; status: string; code: string; waived?: boolean },
   ) => {
-    const next = row.status === "active" ? "suspended" : "active";
     try {
-      if (kind === "cable") await updateCable({ id: row._id as any, status: next });
-      else await updateSwitch({ id: row._id as any, status: next });
-      toast.success(tr("{code} {state}", { code: row.code, state: next === "active" ? tr("enabled") : tr("disabled") }));
+      if (kind === "cable") await updateCable({ id: row._id as any, waived: !row.waived });
+      else await updateSwitch({ id: row._id as any, waived: !row.waived });
+      toast.success(
+        !row.waived
+          ? tr("{code} waived — excluded from billing", { code: row.code })
+          : tr("{code} back on normal billing", { code: row.code }),
+      );
     } catch (e) {
       toast.error(friendlyError(e, tr("Update failed")));
     }

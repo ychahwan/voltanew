@@ -1,9 +1,13 @@
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import {
   Cable,
   Gauge,
+  Pencil,
   ReceiptText,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -14,8 +18,20 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { MONTH_NAMES, fmtMoney } from "@/lib/format";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { MONTH_NAMES, fmtMoney, parseMoneyToCents } from "@/lib/format";
+import { friendlyError } from "@/lib/auth-error";
+import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -25,6 +41,11 @@ interface SwitchDetailsDialogProps {
   switchId: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** When true (admins + office operators), the dialog offers an edit form. */
+  canManage?: boolean;
+  /** Client picker options for the type select (tenant catalog + legacy labels). */
+  typeOptions?: string[];
+  currency?: string;
 }
 
 /** Pop-up details view for a single switch: identity, billing, readings. */
@@ -32,6 +53,9 @@ export function SwitchDetailsDialog({
   switchId,
   open,
   onOpenChange,
+  canManage = false,
+  typeOptions = [],
+  currency = "USD",
 }: SwitchDetailsDialogProps) {
   const { t } = useLanguage();
   const sw = useQuery(
@@ -44,6 +68,85 @@ export function SwitchDetailsDialog({
   ) as
     | { _id: string; year: number; month: number; prevValue: number; currValue: number; kwh: number; via?: string }[]
     | undefined;
+  const updateSwitch = useMutation(api.network.updateSwitch);
+
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    cableCode: "",
+    type: "",
+    billingMode: "fixed" as "fixed" | "consumption",
+    status: "active" as string,
+    priceMode: "official" as "official" | "fixed" | "percent",
+    price: "",
+    percentOf: "",
+  });
+
+  // Re-seed the form from the live doc whenever it arrives or edit opens —
+  // keeps the form accurate if the reactive doc changed since it was opened.
+  useEffect(() => {
+    if (sw && open) {
+      setForm({
+        cableCode: sw.cableCode ?? "",
+        type: sw.type ?? "",
+        billingMode: sw.billingMode ?? "fixed",
+        status: sw.status ?? "active",
+        priceMode: sw.priceMode ?? "official",
+        price: sw.price !== undefined ? (sw.price / 100).toFixed(2) : "",
+        percentOf: sw.percentOf !== undefined ? String(sw.percentOf) : "",
+      });
+      setEditing(false);
+    }
+  }, [sw, open]);
+
+  if (!switchId) return null;
+
+  const save = async () => {
+    if (!sw) return;
+    if (!form.cableCode.trim()) {
+      toast.error(t("Cable code is required"));
+      return;
+    }
+    if (!form.type.trim()) {
+      toast.error(t("Select a switch type first"));
+      return;
+    }
+    setSaving(true);
+    try {
+      // Billing amount must be a whole number of cents; percent a whole 1..1000.
+      let priceCents: number | undefined;
+      if (form.priceMode === "fixed") {
+        if (form.price.trim() === "") {
+          priceCents = undefined; // clear the per-switch override
+        } else {
+          priceCents = parseMoneyToCents(form.price);
+        }
+      }
+      const percentOf =
+        form.priceMode === "percent" && form.percentOf.trim() !== ""
+          ? Number(form.percentOf)
+          : undefined;
+      if (form.priceMode === "percent" && (!percentOf || !Number.isInteger(percentOf))) {
+        throw new Error(t("Percent must be a whole number"));
+      }
+      await updateSwitch({
+        id: sw._id,
+        cableCode: form.cableCode,
+        type: form.type,
+        billingMode: form.billingMode,
+        status: form.status as "active" | "suspended" | "archived",
+        priceMode: form.priceMode,
+        ...(form.priceMode === "fixed" ? { price: priceCents } : {}),
+        ...(form.priceMode === "percent" ? { percentOf } : {}),
+      });
+      toast.success(t("Switch {code} updated", { code: sw.code }));
+      setEditing(false);
+    } catch (e) {
+      toast.error(friendlyError(e, t("Failed to save switch")));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -54,7 +157,9 @@ export function SwitchDetailsDialog({
             {t("Switch {code}", { code: sw?.code ?? "…" })}
           </DialogTitle>
           <DialogDescription>
-            {t("Full details, billing configuration and reading history.")}
+            {editing
+              ? t("Change the billing configuration, wiring or status of this switch.")
+              : t("Full details, billing configuration and reading history.")}
           </DialogDescription>
         </DialogHeader>
         {sw === undefined ? (
@@ -63,6 +168,127 @@ export function SwitchDetailsDialog({
           <p className="py-6 text-center text-sm text-muted-foreground">
             {t("Switch not found.")}
           </p>
+        ) : editing ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>{t("Cable code")}</Label>
+                <Input
+                  maxLength={LIMITS.code}
+                  value={form.cableCode}
+                  onChange={(e) => setForm({ ...form, cableCode: e.target.value })}
+                  placeholder={t("e.g. CB-101")}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Status")}</Label>
+                <Select
+                  value={form.status}
+                  onValueChange={(v) => setForm({ ...form, status: v })}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="active">{t("Active")}</SelectItem>
+                    <SelectItem value="suspended">{t("Suspended")}</SelectItem>
+                    <SelectItem value="archived">{t("Archived")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>{t("Type")}</Label>
+                <Select
+                  value={form.type || undefined}
+                  onValueChange={(v) => setForm({ ...form, type: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder={t("Select type…")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(typeOptions.length > 0 ? typeOptions : [form.type]).map((ty) => (
+                      <SelectItem key={ty} value={ty}>{ty}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Billing")}</Label>
+                <Select
+                  value={form.billingMode}
+                  onValueChange={(v) =>
+                    setForm({ ...form, billingMode: v as "fixed" | "consumption" })
+                  }
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="fixed">{t("Fixed sum")}</SelectItem>
+                    <SelectItem value="consumption">{t("By consumption")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>{t("Pricing")}</Label>
+                <Select
+                  value={form.priceMode}
+                  onValueChange={(v) =>
+                    setForm({
+                      ...form,
+                      priceMode: v as "official" | "fixed" | "percent",
+                      price: v === "fixed" ? form.price : "",
+                      percentOf: v === "percent" ? form.percentOf : "",
+                    })
+                  }
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="official">{t("Official price")}</SelectItem>
+                    <SelectItem value="fixed">{t("Fixed override")}</SelectItem>
+                    <SelectItem value="percent">{t("% of official")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {form.priceMode === "fixed" && (
+                <div className="space-y-1.5">
+                  <Label>{t("Fixed price (blank = type default)")}</Label>
+                  <Input
+                    maxLength={LIMITS.numeric}
+                    value={form.price}
+                    onChange={(e) => setForm({ ...form, price: e.target.value })}
+                    placeholder={t("e.g. 3.00")}
+                    inputMode="decimal"
+                  />
+                </div>
+              )}
+              {form.priceMode === "percent" && (
+                <div className="space-y-1.5">
+                  <Label>{t("Percent of official")}</Label>
+                  <Input
+                    maxLength={5}
+                    value={form.percentOf}
+                    onChange={(e) => setForm({ ...form, percentOf: e.target.value })}
+                    placeholder={t("e.g. 50")}
+                    inputMode="numeric"
+                  />
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-between pt-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setEditing(false)}
+                disabled={saving}
+              >
+                <X className="mr-1.5 size-4" /> {t("Cancel")}
+              </Button>
+              <Button onClick={save} disabled={saving}>
+                {saving ? t("Saving…") : t("Save changes")}
+              </Button>
+            </div>
+          </div>
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3 text-sm">
@@ -88,13 +314,24 @@ export function SwitchDetailsDialog({
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t("Price override")}</p>
-                <p>{sw.price !== undefined ? fmtMoney(sw.price, "USD") : t("official")}</p>
+                <p>
+                  {sw.priceMode === "fixed" && sw.price !== undefined
+                    ? fmtMoney(sw.price, currency)
+                    : t(sw.priceMode ?? "official")}
+                </p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t("Status")}</p>
                 <p className="font-medium">{t(sw.status)}</p>
               </div>
             </div>
+            {canManage && (
+              <div className="flex justify-end">
+                <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+                  <Pencil className="mr-1.5 size-3.5" /> {t("Edit switch")}
+                </Button>
+              </div>
+            )}
             <Separator />
             <div>
               <p className="mb-2 flex items-center gap-1.5 text-sm font-medium">

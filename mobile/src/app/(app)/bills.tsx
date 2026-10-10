@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { FlatList, StyleSheet, Text, View } from "react-native";
 import { useQuery } from "convex/react";
-import { Card, Chip, Empty, Loading, Row, ScreenHeader, SectionTitle, statusTone } from "@/components/ui";
+import { Ionicons } from "@expo/vector-icons";
+import { Card, Chip, ChipTone, Empty, Loading, Row, ScreenHeader, SectionTitle, statusTone } from "@/components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/api";
 import { typeScale } from "@/lib/theme";
@@ -28,6 +29,7 @@ export default function MyBills() {
     api.bills.listForClientWithState,
     clientId ? { clientId } : "skip",
   );
+  const profile = useQuery(api.clients.myProfile, {});
 
   const current = useMemo(
     () =>
@@ -58,6 +60,7 @@ export default function MyBills() {
       ListHeaderComponent={
         <View style={{ gap: 12, marginBottom: 6 }}>
           <ScreenHeader title="My bills" />
+          {profile ? <ClientProfileCard profile={profile} /> : null}
           <Card style={{ backgroundColor: t.primarySoft, borderColor: t.primary }}>
             <Text style={[s.balanceLabel, { color: t.textMuted }]}>Outstanding balance</Text>
             <Text style={[s.balance, { color: t.primary }]}>{formatMoney(balanceDue, currency)}</Text>
@@ -128,7 +131,111 @@ function TabBtn({
   );
 }
 
+type NetworkStatus = "up" | "down" | "maintenance";
+
+interface ClientProfile {
+  client: {
+    _id: string;
+    code: string;
+    name: string;
+    family?: string;
+    address: string;
+    status: string;
+  };
+  services: { cable: boolean; electricity: boolean };
+  serviceStatus: { cable: NetworkStatus; electricity: NetworkStatus };
+  networkStatus: NetworkStatus;
+}
+
+const STATUS_META: Record<NetworkStatus, { label: string; icon: "checkmark" | "close" | "build"; tone: ChipTone }> = {
+  up: { label: "Up", icon: "checkmark", tone: "success" },
+  down: { label: "Down", icon: "close", tone: "danger" },
+  maintenance: { label: "Maintenance", icon: "build", tone: "warning" },
+};
+
+/**
+ * Who the logged-in customer is, which services (TV cable, electricity) are
+ * on their account, and the realtime connection status. The status cascade
+ * (tenant outage → cabinet → per-service) is derived server-side in
+ * clients.myProfile; this card only renders it.
+ */
+function ClientProfileCard({ profile }: { profile: ClientProfile }) {
+  const { t } = useTheme();
+  const overall = STATUS_META[profile.networkStatus];
+  const services: { key: "cable" | "electricity"; label: string; icon: "tv-outline" | "flash-outline"; has: boolean; status: NetworkStatus }[] = [
+    { key: "cable", label: "TV Cable", icon: "tv-outline", has: profile.services.cable, status: profile.serviceStatus.cable },
+    { key: "electricity", label: "Electricity", icon: "flash-outline", has: profile.services.electricity, status: profile.serviceStatus.electricity },
+  ];
+  return (
+    <Card>
+      <View style={[s.profileRow, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={[s.profileName, { color: t.text }]} numberOfLines={1}>
+            {profile.client.name} {profile.client.family ?? ""}
+          </Text>
+          <Text style={[s.muted, { color: t.textMuted }]} numberOfLines={1}>
+            {profile.client.code} · {profile.client.address}
+          </Text>
+        </View>
+        <Chip label={overall.label} tone={overall.tone} icon={overall.icon} />
+      </View>
+      <View style={s.serviceRow}>
+        {services.map((svc) => (
+          <View
+            key={svc.key}
+            style={[
+              s.servicePill,
+              {
+                borderColor: t.border,
+                backgroundColor: t.surfaceAlt,
+              },
+            ]}
+          >
+            <Ionicons name={svc.icon} size={16} color={svc.has ? t.primary : t.textMuted} />
+            <Text style={[s.serviceLabel, { color: svc.has ? t.text : t.textMuted }]} numberOfLines={1}>
+              {svc.label}
+            </Text>
+            {svc.has ? (
+              <View
+                style={[
+                  s.serviceDot,
+                  {
+                    backgroundColor:
+                      svc.status === "up"
+                        ? t.success
+                        : svc.status === "maintenance"
+                          ? t.warning
+                          : t.danger,
+                  },
+                ]}
+              />
+            ) : (
+              <Text style={[s.serviceNone, { color: t.textMuted }]}>—</Text>
+            )}
+          </View>
+        ))}
+      </View>
+    </Card>
+  );
+}
+
 const s = StyleSheet.create({
+  profileRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingBottom: 10 },
+  profileName: { fontSize: typeScale.md, fontWeight: "800" },
+  serviceRow: { flexDirection: "row", gap: 8, marginTop: 10 },
+  servicePill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  serviceLabel: { fontSize: typeScale.xs, fontWeight: "700", flex: 1 },
+  serviceDot: { width: 8, height: 8, borderRadius: 4 },
+  serviceNone: { fontSize: typeScale.xs, fontWeight: "700" },
   balanceLabel: { fontSize: typeScale.sm, fontWeight: "600" },
   balance: { fontSize: 30, fontWeight: "800", marginTop: 2 },
   tabs: { flexDirection: "row", gap: 8 },

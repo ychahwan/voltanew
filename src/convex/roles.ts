@@ -109,55 +109,51 @@ export async function requireTenantAdmin(
   return { user, tenantId };
 }
 
-/** Office operator (or admin): manages client accounts. */
-export function canManageClients(user: AppUser): boolean {
-  return (
-    user.role === ROLES.OFFICE_OPERATOR ||
-    user.role === ROLES.TENANT_ADMIN ||
-    user.role === ROLES.PLATFORM_ADMIN
-  );
+/** Throws unless the user is an office operator or administrator. */
+export function canManageClients(user: AppUser): void {
+  requireRole(user, [ROLES.OFFICE_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
 }
 
-/** Office operator (or admin): records tenant expenses (bookkeeping). */
-export function canManageExpenses(user: AppUser): boolean {
-  return (
-    user.role === ROLES.OFFICE_OPERATOR ||
-    user.role === ROLES.TENANT_ADMIN ||
-    user.role === ROLES.PLATFORM_ADMIN
-  );
+/** Throws unless the user is an office operator or administrator. */
+export function canManageExpenses(user: AppUser): void {
+  requireRole(user, [ROLES.OFFICE_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
 }
 
-/** Field operator (or admin): records readings. */
-export function canRecordReadings(user: AppUser): boolean {
-  return (
-    user.role === ROLES.FIELD_OPERATOR ||
-    user.role === ROLES.TENANT_ADMIN ||
-    user.role === ROLES.PLATFORM_ADMIN
-  );
+/** Throws unless the user is a field operator or administrator. */
+export function canRecordReadings(user: AppUser): void {
+  requireRole(user, [ROLES.FIELD_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
 }
 
-/** Collector (or admin): records payments. */
-export function canCollect(user: AppUser): boolean {
-  return (
-    user.role === ROLES.COLLECTOR ||
-    user.role === ROLES.TENANT_ADMIN ||
-    user.role === ROLES.PLATFORM_ADMIN
-  );
+/** Throws unless the user is a collector or administrator. */
+export function canCollect(user: AppUser): void {
+  requireRole(user, [ROLES.COLLECTOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
 }
 
-/** Tenant admin (or platform admin): approves payments, edits settings. */
-export function canApprovePayments(user: AppUser): boolean {
-  return user.role === ROLES.TENANT_ADMIN || user.role === ROLES.PLATFORM_ADMIN;
+/** Throws unless the user is a tenant or platform administrator. */
+export function canApprovePayments(user: AppUser): void {
+  requireRole(user, [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
 }
 
-export function canManageSettings(user: AppUser): boolean {
-  return user.role === ROLES.TENANT_ADMIN || user.role === ROLES.PLATFORM_ADMIN;
+/** Throws unless the user is a tenant or platform administrator. */
+export function canManageSettings(user: AppUser): void {
+  requireRole(user, [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
 }
 
-export function canManageNetwork(user: AppUser): boolean {
-  return (
-    user.role === ROLES.TENANT_ADMIN ||
-    user.role === ROLES.PLATFORM_ADMIN ||
-    user.role === ROLES.OFFICE_OPERATOR
-  );
+/** Throws unless the user manages network records. */
+export function canManageNetwork(user: AppUser): void {
+  requireRole(user, [ROLES.OFFICE_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
+}
+
+/**
+ * Field operators may REPORT device state: a cabinet's operational status
+ * (their daily task — "the fuse box is down") without editing the record
+ * itself. Administrators and office operators manage everything.
+ */
+export function canReportCabinetStatus(user: AppUser): void {
+  requireRole(user, [
+    ROLES.FIELD_OPERATOR,
+    ROLES.OFFICE_OPERATOR,
+    ROLES.TENANT_ADMIN,
+    ROLES.PLATFORM_ADMIN,
+  ]);
 }

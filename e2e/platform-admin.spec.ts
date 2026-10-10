@@ -53,12 +53,13 @@ test.describe("platform admin workspace switching", () => {
 
   test("creating a tenant auto-enters it and it appears in the switcher", async ({ page }) => {
     await signIn(page, PLATFORM.phone, PLATFORM.password);
-    await gotoApp(page, "/app/users", /users/i);
+    // Tenant creation lives on the Tenants console page.
+    await gotoApp(page, "/app/tenants", /tenants/i);
 
     const tenantName = `E2E WS ${Date.now() % 100000}`;
     await page.getByRole("button", { name: "New tenant" }).click();
     await page.getByPlaceholder("Beirut Cable Co.").fill(tenantName);
-    await page.getByRole("textbox").nth(1).fill("WS Admin");
+    await page.getByLabel("Admin name").fill("WS Admin");
     await page.getByPlaceholder("+961 3 123 456").fill(uniquePhone("+96139"));
     await page.getByPlaceholder("min 8 chars").fill("min 8 chars pass");
     await page.getByRole("button", { name: "Create tenant" }).click();

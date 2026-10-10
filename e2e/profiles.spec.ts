@@ -129,7 +129,7 @@ test.describe("Tenant Admin profile", () => {
     await expect(page.getByText("Station status", { exact: true })).toBeVisible();
     await expect(page.getByText("USD ($)")).toBeVisible();
     // AI agent customization (Gemini) — model is free text, default shown.
-    await expect(page.getByText(/AI agent \(meter photo reading\)/i)).toBeVisible();
+    await expect(page.getByText(/AI agent \(meter photo reading/i)).toBeVisible();
     await expect(page.getByTestId("ai-model")).toBeVisible();
     // WhatsApp (Meta Cloud API) credentials card exists and starts unsaved.
     await expect(page.getByText("WhatsApp messages (Meta Cloud API)")).toBeVisible();

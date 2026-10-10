@@ -409,7 +409,7 @@ export function CabinetTree({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-start gap-3">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         {focusMode && focusCabinetId && (
           <ToolCaption label={t("Scope")}>
             <Button
@@ -433,7 +433,7 @@ export function CabinetTree({
         )}
         <ToolCaption label={t("Type filter")}>
           <Select value={kindFilter} onValueChange={setKindFilter}>
-            <SelectTrigger className="w-44">
+            <SelectTrigger size="sm" className="h-7 w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -444,13 +444,13 @@ export function CabinetTree({
           </Select>
         </ToolCaption>
         <ToolCaption label={t("Find & highlight")}>
-          <div className="relative w-56">
-            <Search className="absolute start-2.5 top-2.5 size-4 text-muted-foreground" />
+          <div className="relative w-48">
+            <Search className="absolute start-2.5 top-2 size-3.5 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t("Highlight code or name…")}
-              className="ps-8"
+              className="h-7 ps-8 text-xs"
             />
           </div>
         </ToolCaption>
@@ -513,12 +513,17 @@ export function CabinetTree({
             </Button>
           </ToolCaption>
         )}
-        <span className="pt-4 text-xs text-muted-foreground">
+      </div>
+
+      {/* Second row: contextual info + full-screen toggle, kept off the
+          control row so the toolbar wraps cleanly at any width. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="text-xs text-muted-foreground">
           {focusMode && !wholeNetwork
             ? t("{count} in view (of {total}) — centered on {code}", { count: scoped.length, total: cabinets.length, code: cabinetById(cabinets, focusCabinetId!)?.code ?? t("cabinet") })
             : t("{count} cabinets · {unlinked} fed directly from the grid", { count: cabinets.length, unlinked })}
         </span>
-        <span className="ml-auto flex items-center gap-1.5 pt-4 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <ArrowDownUp className="size-3.5 rotate-90" /> {t("flow: left → right")}
         </span>
         <ToolCaption label={t("Full screen (Esc exits)")}>

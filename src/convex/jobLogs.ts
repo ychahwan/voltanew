@@ -18,7 +18,7 @@ import {
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ROLES } from "./schema";
 import { assertTenantActive } from "./roles";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   computeJobStats,
   jobHealth,
@@ -41,6 +41,9 @@ async function requireAdmin(ctx: QueryCtx | MutationCtx) {
   if (!user) throw new Error("Not authenticated");
   if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) {
     throw new Error("Forbidden: admins only");
+  }
+  if (user.role === ROLES.TENANT_ADMIN && !user.tenantId) {
+    throw new Error("No tenant assigned");
   }
   await assertTenantActive(ctx, user);
   return user;
@@ -101,45 +104,60 @@ export const jobStatus = query({
 export const deleteLog = mutation({
   args: { id: v.id("jobLogs") },
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const user = await requireAdmin(ctx);
+    const log = await ctx.db.get(args.id);
+    if (!log) return;
+    if (user.role !== ROLES.PLATFORM_ADMIN && log.tenantId !== user.tenantId) {
+      throw new Error("Forbidden: log not in your tenant");
+    }
     await ctx.db.delete(args.id);
   },
 });
 
-/** Delete every log entry of one job (e.g. clear the AI reader history). */
+/** Clear one job within the admin's scope (platform admins have global scope). */
 export const clearJob = mutation({
   args: { job: v.string() },
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    await clearJobLogs(ctx, args.job);
+    const user = await requireAdmin(ctx);
+    await clearJobLogs(ctx, args.job, user);
   },
 });
 
-/** Purge ALL job logs (all jobs). */
+/** Purge registered jobs within the admin's authorized scope. */
 export const purgeAll = mutation({
   args: {},
   handler: async (ctx) => {
-    await requireAdmin(ctx);
-    // Stream by job via the by_job index so deletes stay indexed even when
-    // the table grows large (bounded per call by the mutation budget).
+    const user = await requireAdmin(ctx);
     for (const job of KNOWN_JOBS.map((j) => j.id)) {
-      await clearJobLogs(ctx, job);
+      await clearJobLogs(ctx, job, user);
     }
   },
 });
 
 /**
- * Delete a job's log rows via the by_job index, respecting a per-mutation
- * document budget so a huge backlog can't exceed mutation limits (the page
+ * Select by tenant for tenant admins, or by job for platform admins, respecting
+ * a per-mutation document budget so a huge backlog can't exceed mutation limits (the page
  * keeps pressing the button).
  */
-async function clearJobLogs(ctx: MutationCtx, job: string, budget = 4000): Promise<number> {
-  const rows = await ctx.db
-    .query("jobLogs")
-    .withIndex("by_job", (q) => q.eq("job", job))
-    .collect();
+async function clearJobLogs(
+  ctx: MutationCtx,
+  job: string,
+  user: Doc<"users">,
+  budget = 4000,
+): Promise<number> {
+  const rows =
+    user.role === ROLES.PLATFORM_ADMIN
+      ? await ctx.db
+          .query("jobLogs")
+          .withIndex("by_job", (q) => q.eq("job", job))
+          .collect()
+      : await ctx.db
+          .query("jobLogs")
+          .withIndex("by_tenant_recent", (q) => q.eq("tenantId", user.tenantId!))
+          .collect();
   let deleted = 0;
   for (const row of rows) {
+    if (row.job !== job) continue;
     if (deleted >= budget) break;
     await ctx.db.delete(row._id);
     deleted++;

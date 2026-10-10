@@ -13,9 +13,13 @@ import {
   GitFork,
   Link2,
   MapPin,
+  Pencil,
   Plus,
+  Power,
+  PowerOff,
   Radio,
   Search,
+  Trash2,
   Tv,
   Upload,
   UploadCloud,
@@ -35,6 +39,7 @@ import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { HistoryTimeline } from "@/components/HistoryTimeline";
 import { SwitchDetailsDialog } from "@/components/SwitchDetailsDialog";
+import { StatusTaskPrompt, type StatusTaskContext } from "@/components/StatusTaskPrompt";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -47,6 +52,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { MONTH_NAMES, fmtMoney } from "@/lib/format";
+import { switchTypeLabels } from "@/lib/switch-types";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 
@@ -210,8 +216,26 @@ export default function CabinetDetail() {
   const settings = useQuery(api.settings.get, {});
   const currency = settings?.currency ?? "USD";
 
+  // Type options from the tenant's catalog (Settings → Electricity), plus any
+  // label still present on this cabinet's switches so old rows stay editable
+  // (same rule as the Network page's editor).
+  const switchTypeOptions = useMemo(() => {
+    const fromCatalog = switchTypeLabels(settings?.switchTypes ?? []);
+    const seen = new Set<string>(fromCatalog);
+    for (const s of data?.switches ?? []) {
+      if (!seen.has(s.type)) {
+        seen.add(s.type);
+        fromCatalog.push(s.type);
+      }
+    }
+    return fromCatalog;
+  }, [settings?.switchTypes, data?.switches]);
+
   // Items attached to OTHER cabinets, for the map-into-this-cabinet dialog.
   // Must live above the early returns: hooks can never run conditionally.
+  const removeSwitch = useMutation(api.network.removeSwitch);
+  // After a status change, offer the follow-up task (same flow as Network).
+  const [taskCtx, setTaskCtx] = useState<StatusTaskContext | null>(null);
   const cabId = data?.cabinet?._id;
   const mapItems = useMemo(() => {
     if (mapKind === null || !cabId) return [];
@@ -329,7 +353,8 @@ export default function CabinetDetail() {
     { key: "code", header: t("Switch"), value: (s) => s.code, render: (s) => <button type="button" onClick={() => setSelectedSwitch(s._id)} className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline" title={t("View switch details")}><Zap className="size-3.5" /> {s.code}</button> },
     { key: "type", header: t("Type"), value: (s) => s.type, render: (s) => <Badge className="border-0 bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">{s.type}</Badge> },
     { key: "client", header: t("Client"), value: (s) => s.clientName, render: (s) => <Link className="text-primary hover:underline" to={`/app/clients/${s.clientId}`}>{s.clientName} <span className="text-muted-foreground">{s.clientCode}</span></Link> },
-    { key: "mode", header: t("Billing"), value: (s) => s.billingMode, render: (s) => (s.billingMode === "consumption" ? t("Per kWh") : t("Fixed")) },
+    { key: "billing", header: t("Billing"), value: (s) => s.billingMode, render: (s) => (s.billingMode === "consumption" ? t("Per kWh") : t("Fixed")) },
+    { key: "cable", header: t("Cable code"), value: (s) => s.cableCode, render: (s) => <span className="font-mono text-xs">{s.cableCode}</span> },
     {
       key: "latest",
       header: t("Latest reading"),
@@ -353,35 +378,100 @@ export default function CabinetDetail() {
       align: "right",
     },
     { key: "status", header: t("Status"), value: (s) => `${s.status}${s.waived ? " (waived)" : ""}`, render: (s) => <span className="inline-flex items-center gap-1.5"><StatusBadge status={s.status} />{s.waived && <Badge className="border-0 bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300"><BadgePercent className="size-3" /> {t("waived")}</Badge>}</span> },
+    { key: "latest", header: t("Latest reading"), value: (s) => (s.latestReading ? s.latestReading.currValue : -1), render: (s) =>
+        s.latestReading ? (
+          <span className="flex items-center justify-end gap-2">
+            <span>{s.latestReading.currValue.toLocaleString()}</span>
+            <span className="hidden text-xs text-muted-foreground lg:inline">
+              ({MONTH_NAMES[s.latestReading.month - 1].slice(0, 3)} {s.latestReading.year} · {s.latestReading.kwh} kWh)
+            </span>
+            {s.latestReading.via === "ai" && (
+              <span className="inline-flex items-center gap-0.5 text-xs text-violet-600 dark:text-violet-300">
+                <Zap className="size-3" /> AI
+              </span>
+            )}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+      align: "right" as const,
+    },
     ...(canManageNetwork
       ? [
           {
-            key: "waive",
-            header: "",
+            key: "actions",
+            header: t("Actions"),
             sortable: false,
             align: "right" as const,
             render: (s: Detail) => (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={async () => {
-                  try {
-                    await updateSwitchMut({ id: s._id as any, waived: !s.waived });
-                    toast.success(
-                      !s.waived
-                        ? t("{code} waived — excluded from billing", { code: s.code })
-                        : t("{code} back on normal billing", { code: s.code }),
-                    );
-                  } catch (e) {
-                    toast.error(friendlyError(e, t("Update failed")));
-                  }
-                }}
-                className={s.waived ? "text-violet-600 dark:text-violet-300" : ""}
-                title={s.waived ? t("Remove waiver (resume billing)") : t("Waive from billing")}
-                aria-label={s.waived ? t("Remove waiver from switch {code}", { code: s.code }) : t("Waive switch {code} from billing", { code: s.code })}
-              >
-                <BadgePercent className="size-3.5" />
-              </Button>
+              <div className="flex items-center justify-end gap-0.5">
+                <Button variant="ghost" size="sm" className="size-8 p-0 text-primary hover:text-primary/80" onClick={() => setSelectedSwitch(s._id)} title={t("Edit switch")} aria-label={t("Edit switch {code}", { code: s.code })}>
+                  <Pencil className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={s.waived ? "size-8 p-0 text-violet-600 dark:text-violet-300" : "size-8 p-0 text-muted-foreground hover:text-foreground"}
+                  onClick={async () => {
+                    try {
+                      await updateSwitchMut({ id: s._id as any, waived: !s.waived });
+                      toast.success(
+                        !s.waived
+                          ? t("{code} waived — excluded from billing", { code: s.code })
+                          : t("{code} back on normal billing", { code: s.code }),
+                      );
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Update failed")));
+                    }
+                  }}
+                  title={s.waived ? t("Remove waiver (resume billing)") : t("Waive from billing")}
+                  aria-label={s.waived ? t("Remove waiver from switch {code}", { code: s.code }) : t("Waive switch {code} from billing", { code: s.code })}
+                >
+                  <BadgePercent className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="size-8 p-0 text-muted-foreground hover:text-foreground"
+                  onClick={async () => {
+                    const next = s.status === "active" ? "suspended" : "active";
+                    try {
+                      await updateSwitchMut({ id: s._id as any, status: next });
+                      toast.success(t("{code} {state}", { code: s.code, state: next === "active" ? t("enabled") : t("disabled") }));
+                      setTaskCtx({
+                        entityLabel: `${t("Switch")} ${s.code}`,
+                        status: next,
+                        zone: cab.zone,
+                        tenantId: user?.tenantId as string,
+                      });
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Update failed")));
+                    }
+                  }}
+                  title={s.status === "active" ? t("Disable switch") : t("Enable switch")}
+                  aria-label={s.status === "active" ? t("Disable switch {code}", { code: s.code }) : t("Enable switch {code}", { code: s.code })}
+                >
+                  {s.status === "active" ? <PowerOff className="size-3.5" /> : <Power className="size-3.5" />}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="size-8 p-0 text-destructive hover:text-destructive"
+                  onClick={async () => {
+                    if (!confirm(t("Delete {code}? It archives automatically if it has readings.", { code: s.code }))) return;
+                    try {
+                      await removeSwitch({ id: s._id as any });
+                      toast.success(t("Switch removed"));
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Failed")));
+                    }
+                  }}
+                  title={t("Delete switch (archives if it has readings)")}
+                  aria-label={t("Delete switch {code}", { code: s.code })}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </div>
             ),
           },
         ]
@@ -395,32 +485,58 @@ export default function CabinetDetail() {
     ...(canManageNetwork
       ? [
           {
-            key: "waive",
-            header: "",
+            key: "actions",
+            header: t("Actions"),
             sortable: false,
             align: "right" as const,
             render: (c: Detail) => (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={async () => {
-                  try {
-                    await updateCable({ id: c._id as any, waived: !c.waived });
-                    toast.success(
-                      !c.waived
-                        ? t("{code} waived — excluded from billing", { code: c.code })
-                        : t("{code} back on normal billing", { code: c.code }),
-                    );
-                  } catch (e) {
-                    toast.error(friendlyError(e, t("Update failed")));
-                  }
-                }}
-                className={c.waived ? "text-violet-600 dark:text-violet-300" : ""}
-                title={c.waived ? t("Remove waiver (resume billing)") : t("Waive from billing")}
-                aria-label={c.waived ? t("Remove waiver from cable {code}", { code: c.code }) : t("Waive cable {code} from billing", { code: c.code })}
-              >
-                <BadgePercent className="size-3.5" />
-              </Button>
+              <div className="flex items-center justify-end gap-0.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={c.waived ? "size-8 p-0 text-violet-600 dark:text-violet-300" : "size-8 p-0 text-muted-foreground hover:text-foreground"}
+                  onClick={async () => {
+                    try {
+                      await updateCable({ id: c._id as any, waived: !c.waived });
+                      toast.success(
+                        !c.waived
+                          ? t("{code} waived — excluded from billing", { code: c.code })
+                          : t("{code} back on normal billing", { code: c.code }),
+                      );
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Update failed")));
+                    }
+                  }}
+                  title={c.waived ? t("Remove waiver (resume billing)") : t("Waive from billing")}
+                  aria-label={c.waived ? t("Remove waiver from cable {code}", { code: c.code }) : t("Waive cable {code} from billing", { code: c.code })}
+                >
+                  <BadgePercent className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="size-8 p-0 text-muted-foreground hover:text-foreground"
+                  onClick={async () => {
+                    const next = c.status === "active" ? "suspended" : "active";
+                    try {
+                      await updateCable({ id: c._id as any, status: next });
+                      toast.success(t("{code} {state}", { code: c.code, state: next === "active" ? t("enabled") : t("disabled") }));
+                      setTaskCtx({
+                        entityLabel: `${t("TV cable")} ${c.code}`,
+                        status: next,
+                        zone: cab.zone,
+                        tenantId: user?.tenantId as string,
+                      });
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Update failed")));
+                    }
+                  }}
+                  title={c.status === "active" ? t("Disable cable") : t("Enable cable")}
+                  aria-label={c.status === "active" ? t("Disable cable {code}", { code: c.code }) : t("Enable cable {code}", { code: c.code })}
+                >
+                  {c.status === "active" ? <PowerOff className="size-3.5" /> : <Power className="size-3.5" />}
+                </Button>
+              </div>
             ),
           },
         ]
@@ -669,12 +785,23 @@ export default function CabinetDetail() {
       {/* Full change history for this cabinet */}
       <HistoryTimeline entity="cabinets" entityId={cab._id} title={t("Cabinet history")} />
 
-      {/* Switch details popup */}
+      {/* Switch details popup (admins + office operators get an edit form) */}
       <SwitchDetailsDialog
         switchId={selectedSwitch}
         open={selectedSwitch !== null}
+        canManage={canManageNetwork}
+        typeOptions={switchTypeOptions}
+        currency={currency}
         onOpenChange={(o) => {
           if (!o) setSelectedSwitch(null);
+        }}
+      />
+
+      {/* After a status change, offer to create the follow-up task */}
+      <StatusTaskPrompt
+        ctx={taskCtx}
+        onOpenChange={(o) => {
+          if (!o) setTaskCtx(null);
         }}
       />
 

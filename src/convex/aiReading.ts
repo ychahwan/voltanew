@@ -17,13 +17,14 @@ import {
   internalQuery,
   mutation,
   query,
+  type MutationCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { cronJobs } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { ROLES } from "./schema";
-import { assertTenantActive } from "./roles";
+import { assertTenantActive, requireUser } from "./roles";
 import { buildPrompt, parseAiMeters } from "../lib/ai-meter";
 import { callAi, normalizeProvider, resolveModel } from "../lib/ai-providers";
 import { shouldLogIdle } from "../lib/job-status";
@@ -119,6 +120,149 @@ export const createUpload = mutation({
   },
 });
 
+/**
+ * Roles allowed to manage (delete) uploads — same set as createUpload /
+ * listUploads: field/office operators and admins. Collectors and customers
+ * are excluded (they never upload or process photos).
+ */
+const UPLOAD_MANAGER_ROLES: readonly string[] = [
+  ROLES.FIELD_OPERATOR,
+  ROLES.TENANT_ADMIN,
+  ROLES.OFFICE_OPERATOR,
+  ROLES.PLATFORM_ADMIN,
+];
+
+function assertUploadManager(user: Doc<"users">): void {
+  if (!UPLOAD_MANAGER_ROLES.includes(user.role ?? "")) {
+    throw new Error("Forbidden: operators/admins only");
+  }
+}
+
+/**
+ * Core delete for one upload row (public mutation path). Deletes the stored
+ * photo, and optionally the readings the AI inserted from it (readings carry
+ * `uploadId`, so they are traceable). Readings already billed are NOT
+ * recomputed — removing a billed reading does not change generated bills;
+ * regenerate/void-and-regenerate is the explicit admin path for that.
+ */
+async function deleteUploadCore(
+  ctx: MutationCtx,
+  user: Doc<"users">,
+  uploadId: Id<"uploads">,
+  opts: { deleteReadings: boolean },
+): Promise<{ ok: boolean; reason?: string; readingsDeleted: number }> {
+  const upload = await ctx.db.get(uploadId);
+  if (!upload) return { ok: false, reason: "missing", readingsDeleted: 0 };
+  if (user.role !== ROLES.PLATFORM_ADMIN && upload.tenantId !== user.tenantId) {
+    return { ok: false, reason: "foreign-tenant", readingsDeleted: 0 };
+  }
+  // In-progress rows are owned by the cron worker right now — deleting one
+  // mid-run would make the worker's markUpload patch a vanished document and
+  // crash the tick. Skip them; the UI reports them as skipped.
+  if (upload.status === "processing") {
+    return { ok: false, reason: "processing", readingsDeleted: 0 };
+  }
+
+  let readingsDeleted = 0;
+  if (opts.deleteReadings) {
+    // Readings link back to their source photo via `uploadId`; there is no
+    // dedicated index, so a small filtered scan is used (values per photo are
+    // a handful of rows).
+    const byUpload = await ctx.db
+      .query("readings")
+      .filter((q) => q.eq(q.field("uploadId"), uploadId))
+      .collect();
+    for (const r of byUpload) {
+      await ctx.db.delete(r._id);
+      readingsDeleted++;
+    }
+  }
+
+  // Remove the stored photo so storage doesn't accumulate orphans (same
+  // policy as task image deletion in tasks.ts). Older uploads (or partially
+  // cleaned rows) can reference files that are already gone — the delete
+  // must keep going instead of failing the whole batch.
+  try {
+    await ctx.storage.delete(upload.storageId);
+  } catch {
+    // blob already absent — the row deletion below is still complete
+  }
+  await ctx.db.delete(uploadId);
+  return { ok: true, readingsDeleted };
+}
+
+/**
+ * Delete one meter-photo upload (and its stored photo). Option:
+ * `deleteReadings` also removes the readings the AI inserted from this photo
+ * (billed bills are not recomputed — see deleteUploadCore).
+ */
+export const removeUpload = mutation({
+  args: {
+    id: v.id("uploads"),
+    deleteReadings: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    assertUploadManager(user);
+    await assertTenantActive(ctx, user);
+    const res = await deleteUploadCore(ctx, user, args.id, {
+      deleteReadings: args.deleteReadings ?? false,
+    });
+    if (!res.ok) {
+      throw new Error(
+        res.reason === "foreign-tenant"
+          ? "Not found in your workspace"
+          : res.reason === "processing"
+            ? "This photo is being processed right now — try again when it finishes"
+            : "Upload not found",
+      );
+    }
+    return res;
+  },
+});
+
+/**
+ * Bulk delete of meter-photo uploads. Rows that vanish mid-call or are
+ * being processed are skipped and reported, so a partial pass never throws
+ * away the whole batch (matches the expenses bulk-delete UX).
+ */
+export const removeUploadMany = mutation({
+  args: {
+    ids: v.array(v.id("uploads")),
+    deleteReadings: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    assertUploadManager(user);
+    await assertTenantActive(ctx, user);
+    if (args.ids.length > 200) {
+      throw new Error("Too many uploads at once (max 200)");
+    }
+    let deleted = 0;
+    let skipped = 0;
+    let readingsDeleted = 0;
+    for (const id of args.ids) {
+      // A previous id in the batch may have raced the worker; a vanished row
+      // counts as deleted (the goal state — the row is gone).
+      const row = await ctx.db.get(id);
+      if (!row) {
+        deleted++;
+        continue;
+      }
+      const res = await deleteUploadCore(ctx, user, id, {
+        deleteReadings: args.deleteReadings ?? false,
+      });
+      if (res.ok) {
+        deleted++;
+        readingsDeleted += res.readingsDeleted;
+      } else {
+        skipped++;
+      }
+    }
+    return { deleted, skipped, readingsDeleted };
+  },
+});
+
 /** Recent uploads with cabinet + image URL for the UI. */
 export const listUploads = query({
   args: {},
@@ -127,6 +271,15 @@ export const listUploads = query({
     if (!userId) return [];
     const user = await ctx.db.get(userId);
     if (!user || !user.tenantId) return [];
+    const allowed = [
+      ROLES.FIELD_OPERATOR,
+      ROLES.TENANT_ADMIN,
+      ROLES.OFFICE_OPERATOR,
+      ROLES.PLATFORM_ADMIN,
+    ] as const;
+    if (!allowed.includes(user.role as (typeof allowed)[number])) {
+      throw new Error("Forbidden: operators/admins only");
+    }
     await assertTenantActive(ctx, user);
     const uploads = await ctx.db
       .query("uploads")
@@ -411,7 +564,14 @@ export const processOneUpload = internalAction({
     try {
       const blob = await ctx.storage.get(upload.storageId);
       if (!blob) throw new Error("Stored image not found");
-      const base64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
+      // The default Convex runtime has Web APIs but no Node.js Buffer.
+      // Chunk the conversion to avoid exceeding argument limits on large photos.
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      const base64 = btoa(binary);
 
       const visionMessages = [
         {

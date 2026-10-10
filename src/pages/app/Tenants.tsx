@@ -150,8 +150,9 @@ export default function Tenants() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label>{t("Admin name")}</Label>
+                  <Label htmlFor="new-admin-name">{t("Admin name")}</Label>
                   <Input
+                    id="new-admin-name"
                     maxLength={LIMITS.name}
                     value={createForm.adminName}
                     onChange={(e) => setCreateForm({ ...createForm, adminName: e.target.value })}

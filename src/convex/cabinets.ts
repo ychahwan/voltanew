@@ -1,6 +1,11 @@
 import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
-import { requireStaff, requireTenantId, canManageNetwork } from "./roles";
+import {
+  requireStaff,
+  requireTenantId,
+  canManageNetwork,
+  canReportCabinetStatus,
+} from "./roles";
 import { ROLES } from "./schema";
 import { audit } from "./events";
 import { assertAllowedUpload } from "../lib/security";
@@ -159,6 +164,7 @@ export const detail = query({
             billingMode: sw.billingMode,
             cableCode: sw.cableCode,
             status: sw.status,
+            waived: sw.waived,
             clientId: sw.clientId,
             clientName: clientName(sw.clientId),
             clientCode: clientCode(sw.clientId),
@@ -176,6 +182,7 @@ export const detail = query({
         code: c.code,
         price: c.price,
         status: c.status,
+        waived: c.waived,
         clientName: clientName(c.clientId),
         clientCode: clientCode(c.clientId),
       }));
@@ -342,7 +349,17 @@ export const update = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireTenantId(ctx).then((r) => r.user);
-    canManageNetwork(user);
+    // Field operators may report the cabinet's operational status (their
+    // core field duty) but not edit any other field.
+    const othersEmpty =
+      args.name === undefined &&
+      args.location === undefined &&
+      args.zone === undefined &&
+      args.parentCabinetId === undefined &&
+      args.gpsLat === undefined &&
+      args.gpsLng === undefined;
+    if (othersEmpty && args.status !== undefined) canReportCabinetStatus(user);
+    else canManageNetwork(user);
     const cabinet = await ctx.db.get(args.id);
     if (!cabinet) throw new Error("Cabinet not found");
     await requireStaff(ctx, cabinet.tenantId);

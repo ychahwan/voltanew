@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import {
+  canApprovePayments,
+  canCollect,
+  canManageClients,
+  canManageExpenses,
+  canManageNetwork,
+  canManageSettings,
+  canRecordReadings,
+  type AppUser,
+} from "../roles";
+import { ROLES, type Role } from "../schema";
+
+const userWithRole = (role: Role | undefined): AppUser => ({ role }) as AppUser;
+
+const guards = [
+  {
+    name: "client management",
+    guard: canManageClients,
+    allowed: [ROLES.OFFICE_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    name: "expense management",
+    guard: canManageExpenses,
+    allowed: [ROLES.OFFICE_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    name: "reading recording",
+    guard: canRecordReadings,
+    allowed: [ROLES.FIELD_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    name: "payment collection",
+    guard: canCollect,
+    allowed: [ROLES.COLLECTOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    name: "payment approval",
+    guard: canApprovePayments,
+    allowed: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    name: "settings management",
+    guard: canManageSettings,
+    allowed: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+  {
+    name: "network management",
+    guard: canManageNetwork,
+    allowed: [ROLES.OFFICE_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
+  },
+] as const;
+
+describe("role authorization guards", () => {
+  for (const { name, guard, allowed } of guards) {
+    it(`permits the intended roles to perform ${name}`, () => {
+      for (const role of allowed) {
+        expect(() => guard(userWithRole(role))).not.toThrow();
+      }
+    });
+
+    it(`rejects customer and unassigned users from ${name}`, () => {
+      for (const role of [ROLES.CUSTOMER, undefined]) {
+        expect(() => guard(userWithRole(role))).toThrow(/^Forbidden:/);
+      }
+    });
+  }
+});

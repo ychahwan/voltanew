@@ -109,6 +109,102 @@ async function withNetworkMeta<
   });
 }
 
+/**
+ * Client profile for the customer-portal home (mobile). Returns the linked
+ * client's service types (TV cable and/or electricity switch) and a derived
+ * connection status with the strictest-first cascade:
+ *   1. tenant stationStatus offline/maintenance → down/maintenance
+ *   2. any assigned cabinet offline/maintenance → down/maintenance
+ *   3. every active service row suspended → down
+ *   4. otherwise up
+ * All data is tenant-scoped and the customer may only read their own account.
+ */
+export const myProfile = query({
+  args: {},
+  handler: async (ctx) => {
+    const { user, tenantId } = await requireTenantId(ctx);
+    if (!tenantId) return null;
+    const client = await ctx.db
+      .query("clients")
+      .withIndex("by_user", (q) => q.eq("userId", user._id))
+      .first();
+    if (!client) return null;
+
+    const [settings, cables, switches, cabinets] = await Promise.all([
+      ctx.db
+        .query("settings")
+        .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+        .first(),
+      ctx.db.query("tvCables").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
+      ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
+      ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
+    ]);
+
+    const hasCable = cables.some((c) => c.status !== "archived");
+    const hasElectricity = switches.some((s) => s.status !== "archived");
+
+    const cabById = new Map(cabinets.map((c) => [c._id, c]));
+    const station = settings?.stationStatus ?? "operational";
+
+    // Tenant-level outage dominates, then any cabinet the client's services
+    // hang from, then the per-service (switch/cable) suspended state.
+    let status: "up" | "down" | "maintenance" = "up";
+    if (station === "offline") status = "down";
+    else if (station === "maintenance") status = "maintenance";
+    if (status === "up") {
+      const relevantCabs = [
+        ...cables.map((c) => cabById.get(c.cabinetId)),
+        ...switches.map((s) => cabById.get(s.cabinetId)),
+      ].filter((c): c is NonNullable<typeof c> => !!c);
+      if (relevantCabs.some((c) => c.status === "offline")) status = "down";
+      else if (relevantCabs.some((c) => c.status === "maintenance")) status = "maintenance";
+    }
+    if (status === "up") {
+      const anyActive = hasCable || hasElectricity;
+      const allSuspended =
+        anyActive &&
+        (!hasCable || cables.every((c) => c.status === "suspended")) &&
+        (!hasElectricity || switches.every((s) => s.status === "suspended"));
+      if (allSuspended) status = "down";
+    }
+
+    // Per-service status follows the same cascade scoped to that service:
+    // tenant outage → that service's cabinet → that service's own rows.
+    const serviceStatus = (
+      rows: (typeof cables)[number][] | (typeof switches)[number][],
+    ): "up" | "down" | "maintenance" => {
+      const active = rows.filter((r) => r.status !== "archived");
+      if (active.length === 0) return "down"; // service not present
+      if (station === "offline") return "down";
+      if (station === "maintenance") return "maintenance";
+      const cabs = active
+        .map((r) => cabById.get(r.cabinetId))
+        .filter((c): c is NonNullable<typeof c> => !!c);
+      if (cabs.some((c) => c.status === "offline")) return "down";
+      if (cabs.some((c) => c.status === "maintenance")) return "maintenance";
+      if (active.every((r) => r.status === "suspended")) return "down";
+      return "up";
+    };
+
+    return {
+      client: {
+        _id: client._id,
+        code: client.code,
+        name: client.name,
+        family: client.family,
+        address: client.address,
+        status: client.status,
+      },
+      services: { cable: hasCable, electricity: hasElectricity },
+      serviceStatus: {
+        cable: serviceStatus(cables),
+        electricity: serviceStatus(switches),
+      },
+      networkStatus: status,
+    };
+  },
+});
+
 export const get = query({
   args: { id: v.id("clients") },
   handler: async (ctx, args) => {
