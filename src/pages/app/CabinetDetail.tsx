@@ -1,5 +1,7 @@
 import { useQuery, useMutation } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useParams, Link } from "react-router";
 import { useState, useMemo, useRef } from "react";
 import { toast } from "sonner";
@@ -11,6 +13,7 @@ import {
   Camera,
   Gauge,
   GitFork,
+  History,
   Link2,
   MapPin,
   Pencil,
@@ -34,7 +37,6 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CabinetTree } from "@/components/CabinetTree";
-import { CabinetNetworkSheet } from "@/components/CabinetNetworkSheet";
 import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { HistoryTimeline } from "@/components/HistoryTimeline";
@@ -44,6 +46,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -51,13 +63,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { MONTH_NAMES, fmtMoney } from "@/lib/format";
+import { MONTH_NAMES, fmtMoney, parseMoneyToCents } from "@/lib/format";
 import { switchTypeLabels } from "@/lib/switch-types";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Detail = any;
+type CabinetDetailData = Exclude<FunctionReturnType<typeof api.cabinets.detail>, null>;
+type SwitchRow = CabinetDetailData["switches"][number];
+type CableRow = CabinetDetailData["cables"][number];
+type UploadRow = CabinetDetailData["uploads"][number];
+type PricingMode = "official" | "fixed" | "percent";
+const isPricingMode = (value: string): value is PricingMode =>
+  value === "official" || value === "fixed" || value === "percent";
+const isStorageIdResponse = (value: unknown): value is { storageId: string } =>
+  typeof value === "object" && value !== null && "storageId" in value &&
+  typeof value.storageId === "string";
+type MappingItem = FunctionReturnType<typeof api.network.mappingCandidates>[number];
 
 function StatusBadge({ status }: { status: string }) {
   const { t } = useLanguage();
@@ -90,50 +111,24 @@ export default function CabinetDetail() {
     user?.role === ROLES.TENANT_ADMIN ||
     user?.role === ROLES.PLATFORM_ADMIN ||
     user?.role === ROLES.OFFICE_OPERATOR;
-  const data = useQuery(api.cabinets.detail, { id: id as any }) as Detail | undefined;
-  const clients = useQuery(api.clients.list, {}) as
-    | { _id: string; name: string; family?: string; code: string }[]
-    | undefined;
+  const canClearHistory =
+    user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+  const data = useQuery(api.cabinets.detail, { id: id ?? "" });
+  const clients = useQuery(api.clients.list, {});
   // All cabinets — powers the connected-topology graph tab.
-  const allCabinets = useQuery(api.cabinets.list, {}) as
-    | ({
-        _id: string;
-        kind: "tv" | "electricity";
-        name: string;
-        code: string;
-        zone?: string;
-        parentCabinetId?: string;
-        status: "operational" | "maintenance" | "offline";
-      }[])
-    | undefined;
-  const allCables = useQuery(
-    api.network.listTvCables,
-    canManageNetwork ? {} : "skip",
-  ) as { _id: string; code: string; clientId: string; cabinetId: string; status: string }[] | undefined;
-  const allSwitches = useQuery(
-    api.network.listSwitches,
-    canManageNetwork ? {} : "skip",
-  ) as { _id: string; code: string; type: string; clientId: string; cabinetId: string; status: string }[] | undefined;
+  const allCabinets = useQuery(api.cabinets.list, {});
+  const suspendedSwitchCounts = useQuery(api.network.suspendedSwitchCounts, {});
 
   // Per-cabinet count of switches that are not functioning (suspended only —
   // archived switches are removed from service, not faults). Drives the red
   // alert icons in the topology graph.
-  const downSwitchesByCabinet = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const s of allSwitches ?? []) {
-      if (s.status === "suspended") {
-        m.set(s.cabinetId, (m.get(s.cabinetId) ?? 0) + 1);
-      }
-    }
-    return m;
-  }, [allSwitches]);
   const treeCabinets = useMemo(
     () =>
       (allCabinets ?? []).map((c) => ({
         ...c,
-        alertSwitches: downSwitchesByCabinet.get(c._id) ?? 0,
+        alertSwitches: suspendedSwitchCounts?.[c._id] ?? 0,
       })),
-    [allCabinets, downSwitchesByCabinet],
+    [allCabinets, suspendedSwitchCounts],
   );
   const createCable = useMutation(api.network.createTvCable);
   const createSwitchMut = useMutation(api.network.createSwitch);
@@ -144,10 +139,12 @@ export default function CabinetDetail() {
   const generateUploadUrl = useMutation(api.aiReading.generateUploadUrl);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [pendingAssetActions, setPendingAssetActions] = useState<Set<string>>(new Set());
+  const pendingAssetActionIds = useRef(new Set<string>());
 
   const onPhotoPicked = async (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      toast.error(t("Please choose an image file"));
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type.toLowerCase())) {
+      toast.error(t("Only JPEG, PNG, and WebP images are allowed"));
       return;
     }
     if (file.size > 15 * 1024 * 1024) {
@@ -164,8 +161,12 @@ export default function CabinetDetail() {
         body: file,
       });
       if (!res.ok) throw new Error(t("Image upload failed"));
-      const { storageId } = (await res.json()) as { storageId: string };
-      await setPhoto({ id: id as any, storageId: storageId as any });
+      const uploadResult: unknown = await res.json();
+      if (!isStorageIdResponse(uploadResult)) throw new Error(t("Image upload failed"));
+      const { storageId } = uploadResult;
+      const cabinetId = data?.cabinet._id;
+      if (!cabinetId) throw new Error(t("Cabinet not found."));
+      await setPhoto({ id: cabinetId, storageId });
       toast.success(t("Photo updated"));
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to upload photo")));
@@ -177,7 +178,9 @@ export default function CabinetDetail() {
   const onPhotoRemoved = async () => {
     setPhotoBusy(true);
     try {
-      await clearPhotoMut({ id: id as any });
+      const cabinetId = data?.cabinet._id;
+      if (!cabinetId) throw new Error(t("Cabinet not found."));
+      await clearPhotoMut({ id: cabinetId });
       toast.success(t("Photo removed"));
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to remove photo")));
@@ -189,38 +192,60 @@ export default function CabinetDetail() {
   const [addCableOpen, setAddCableOpen] = useState(false);
   const [addSwitchOpen, setAddSwitchOpen] = useState(false);
   const [mapKind, setMapKind] = useState<"cable" | "switch" | null>(null);
-  // Cabinet network sheet is no longer opened from the topology tab —
-  // connected cabinets just highlight/locate (click-through sheet removed).
-  const [sheetCabinetId, setSheetCabinetId] = useState<string | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
 
   // New-cable form
   const [ncClientId, setNcClientId] = useState("");
   const [ncCode, setNcCode] = useState("");
   const [ncPrice, setNcPrice] = useState("");
-  const [ncMode, setNcMode] = useState("official");
+  const [ncMode, setNcMode] = useState<PricingMode>("official");
   const [ncPercent, setNcPercent] = useState("");
   // New-switch form
   const [nsClientId, setNsClientId] = useState("");
   const [nsCode, setNsCode] = useState("");
   const [nsCableCode, setNsCableCode] = useState("");
-  const [nsType, setNsType] = useState("10A");
-  const [nsMode, setNsMode] = useState("fixed");
+  const [nsType, setNsType] = useState("");
+  const [nsMode, setNsMode] = useState<"fixed" | "consumption">("fixed");
   const [nsPrice, setNsPrice] = useState("");
-  const [nsPriceMode, setNsPriceMode] = useState("official");
+  const [nsPriceMode, setNsPriceMode] = useState<PricingMode>("official");
   const [nsPercent, setNsPercent] = useState("");
   const [busy, setBusy] = useState(false);
   const [mapSearch, setMapSearch] = useState("");
+  const [mappingId, setMappingId] = useState<Id<"tvCables"> | Id<"switches"> | null>(null);
   const [selectedSwitch, setSelectedSwitch] = useState<string | null>(null);
+  const [switchToRemove, setSwitchToRemove] = useState<SwitchRow | null>(null);
+  const [switchHistoryToClear, setSwitchHistoryToClear] = useState<SwitchRow | null>(null);
+  const [assetActionPending, setAssetActionPending] = useState(false);
 
   const settings = useQuery(api.settings.get, {});
   const currency = settings?.currency ?? "USD";
 
+  const resetCableForm = () => {
+    setNcClientId("");
+    setNcCode("");
+    setNcPrice("");
+    setNcMode("official");
+    setNcPercent("");
+  };
+  const resetSwitchForm = () => {
+    setNsClientId("");
+    setNsCode("");
+    setNsCableCode("");
+    setNsType("");
+    setNsMode("fixed");
+    setNsPrice("");
+    setNsPriceMode("official");
+    setNsPercent("");
+  };
+
   // Type options from the tenant's catalog (Settings → Electricity), plus any
   // label still present on this cabinet's switches so old rows stay editable
   // (same rule as the Network page's editor).
+  const configuredSwitchTypeOptions = useMemo(
+    () => switchTypeLabels(settings?.switchTypes ?? []),
+    [settings?.switchTypes],
+  );
   const switchTypeOptions = useMemo(() => {
-    const fromCatalog = switchTypeLabels(settings?.switchTypes ?? []);
+    const fromCatalog = [...configuredSwitchTypeOptions];
     const seen = new Set<string>(fromCatalog);
     for (const s of data?.switches ?? []) {
       if (!seen.has(s.type)) {
@@ -229,28 +254,24 @@ export default function CabinetDetail() {
       }
     }
     return fromCatalog;
-  }, [settings?.switchTypes, data?.switches]);
+  }, [configuredSwitchTypeOptions, data?.switches]);
+
+  // Default the new-switch type to the first valid catalog option (never a
+  // hardcoded ampere that the tenant may not have configured).
+  const defaultNsType = configuredSwitchTypeOptions[0] ?? "";
+  const selectedNsType = configuredSwitchTypeOptions.includes(nsType) ? nsType : defaultNsType;
 
   // Items attached to OTHER cabinets, for the map-into-this-cabinet dialog.
   // Must live above the early returns: hooks can never run conditionally.
   const removeSwitch = useMutation(api.network.removeSwitch);
+  const clearSwitchHistory = useMutation(api.network.clearSwitchHistory);
   // After a status change, offer the follow-up task (same flow as Network).
   const [taskCtx, setTaskCtx] = useState<StatusTaskContext | null>(null);
   const cabId = data?.cabinet?._id;
-  const mapItems = useMemo(() => {
-    if (mapKind === null || !cabId) return [];
-    const source =
-      mapKind === "cable"
-        ? (allCables ?? []).map((c) => ({ id: c._id, code: c.code, meta: t("TV cable") }))
-        : (allSwitches ?? []).map((s) => ({ id: s._id, code: s.code, meta: s.type }));
-    const others =
-      mapKind === "cable"
-        ? source.filter((i) => (allCables ?? []).find((c) => c._id === i.id)?.cabinetId !== cabId)
-        : source.filter((i) => (allSwitches ?? []).find((s) => s._id === i.id)?.cabinetId !== cabId);
-    const q = mapSearch.trim().toLowerCase();
-    const filtered = q ? others.filter((i) => i.code.toLowerCase().includes(q) || i.meta.toLowerCase().includes(q)) : others;
-    return filtered.slice(0, 30);
-  }, [mapKind, allCables, allSwitches, cabId, mapSearch, t]);
+  const mapItems = useQuery(
+    api.network.mappingCandidates,
+    mapKind && cabId ? { kind: mapKind, cabinetId: cabId, search: mapSearch } : "skip",
+  );
 
   if (data === undefined) {
     return (
@@ -281,25 +302,53 @@ export default function CabinetDetail() {
   }));
 
   const submitNewCable = async () => {
-    if (!ncClientId || !ncCode.trim()) {
+    const client = clients?.find((item) => item._id === ncClientId);
+    if (!client || !ncCode.trim()) {
       toast.error(t("Client and cable code are required"));
       return;
+    }
+    // Pricing validation: reject empty/invalid/negative numbers up front so
+    // we never send NaN or a negative price to the backend.
+    let price: number | undefined;
+    if (ncPrice.trim() !== "") {
+      try {
+        price = parseMoneyToCents(ncPrice);
+      } catch {
+        toast.error(t("Enter a valid price with up to two decimal places"));
+        return;
+      }
+      if (!Number.isSafeInteger(price) || price < 0) {
+        toast.error(t("Price must be a non-negative number"));
+        return;
+      }
+    }
+    if (ncMode === "fixed" && price === undefined) {
+      toast.error(t("A fixed price is required"));
+      return;
+    }
+    let percentOf: number | undefined;
+    if (ncMode === "percent") {
+      percentOf = Number(ncPercent);
+      if (ncPercent.trim() === "" || !Number.isInteger(percentOf) || percentOf <= 0 || percentOf > 1000) {
+        toast.error(t("Percent must be a whole number between 1 and 1000"));
+        return;
+      }
     }
     setBusy(true);
     try {
       await createCable({
-        clientId: ncClientId as any,
+        clientId: client._id,
         cabinetId: cab._id,
         code: ncCode,
-        price: ncPrice ? Number(ncPrice) : undefined,
-        priceMode: ncMode as any,
-        percentOf: ncMode === "percent" ? Number(ncPercent) : undefined,
+        price: ncMode === "fixed" ? price : undefined,
+        priceMode: ncMode,
+        percentOf: ncMode === "percent" ? percentOf : undefined,
       });
       toast.success(t("Cable {code} added", { code: ncCode.toUpperCase() }));
       setAddCableOpen(false);
-      setNcClientId("");
-      setNcCode("");
-      setNcPrice("");
+      // Reset ALL form fields (pricing mode and percent included) so the
+      // dialog opens clean next time.
+      resetCableForm();
     } catch (e) {
       toast.error(friendlyError(e, t("Could not add cable")));
     } finally {
@@ -308,29 +357,64 @@ export default function CabinetDetail() {
   };
 
   const submitNewSwitch = async () => {
-    if (!nsClientId || !nsCode.trim() || !nsCableCode.trim()) {
+    const client = clients?.find((item) => item._id === nsClientId);
+    if (!client || !nsCode.trim() || !nsCableCode.trim()) {
       toast.error(t("Client, switch code and cable code are required"));
       return;
+    }
+    if (!settings) {
+      toast.error(t("Switch type settings are still loading"));
+      return;
+    }
+    if (!selectedNsType) {
+      toast.error(configuredSwitchTypeOptions.length ? t("Switch type is required") : t("Configure switch types in Settings → Electricity first"));
+      return;
+    }
+    // Pricing validation: reject empty/invalid/negative numbers up front so
+    // we never send NaN or a negative price to the backend.
+    let price: number | undefined;
+    if (nsPrice.trim() !== "") {
+      try {
+        price = parseMoneyToCents(nsPrice);
+      } catch {
+        toast.error(t("Enter a valid price with up to two decimal places"));
+        return;
+      }
+      if (!Number.isSafeInteger(price) || price < 0) {
+        toast.error(t("Price must be a non-negative number"));
+        return;
+      }
+    }
+    if (nsPriceMode === "fixed" && price === undefined) {
+      toast.error(t("A fixed price is required"));
+      return;
+    }
+    let percentOf: number | undefined;
+    if (nsPriceMode === "percent") {
+      percentOf = Number(nsPercent);
+      if (nsPercent.trim() === "" || !Number.isInteger(percentOf) || percentOf <= 0 || percentOf > 1000) {
+        toast.error(t("Percent must be a whole number between 1 and 1000"));
+        return;
+      }
     }
     setBusy(true);
     try {
       await createSwitchMut({
-        clientId: nsClientId as any,
+        clientId: client._id,
         cabinetId: cab._id,
         code: nsCode,
         cableCode: nsCableCode,
-        type: nsType as any,
-        billingMode: nsMode as "fixed" | "consumption",
-        price: nsPrice ? Number(nsPrice) : undefined,
-        priceMode: nsPriceMode as any,
-        percentOf: nsPriceMode === "percent" ? Number(nsPercent) : undefined,
+        type: selectedNsType,
+        billingMode: nsMode,
+        price: nsPriceMode === "fixed" ? price : undefined,
+        priceMode: nsPriceMode,
+        percentOf: nsPriceMode === "percent" ? percentOf : undefined,
       });
       toast.success(t("Switch {code} added", { code: nsCode.toUpperCase() }));
       setAddSwitchOpen(false);
-      setNsClientId("");
-      setNsCode("");
-      setNsCableCode("");
-      setNsPrice("");
+      // Reset ALL form fields (pricing mode and percent included) so the
+      // dialog opens clean next time.
+      resetSwitchForm();
     } catch (e) {
       toast.error(friendlyError(e, t("Could not add switch")));
     } finally {
@@ -338,21 +422,42 @@ export default function CabinetDetail() {
     }
   };
 
-  const mapExisting = async (itemId: string, kind: "cable" | "switch") => {
+  const mapExisting = async (item: MappingItem) => {
+    // Guard against double-submission while a mapping mutation is still
+    // running (the dialog list stays mounted).
+    if (mappingId !== null) return;
+    setMappingId(item.id);
     try {
-      if (kind === "cable") await updateCable({ id: itemId as any, cabinetId: cab._id });
-      else await updateSwitchMut({ id: itemId as any, cabinetId: cab._id });
+      if (item.kind === "cable") {
+        await updateCable({ id: item.id, cabinetId: cab._id, expectedCabinetId: item.currentCabinetId });
+      } else {
+        await updateSwitchMut({ id: item.id, cabinetId: cab._id, expectedCabinetId: item.currentCabinetId });
+      }
       toast.success(t("Attached to this cabinet"));
       setMapKind(null);
     } catch (e) {
       toast.error(friendlyError(e, t("Mapping failed")));
+    } finally {
+      setMappingId(null);
     }
   };
 
-  const switchCols: Column<Detail>[] = [
+  const performAssetAction = async (id: string, action: () => Promise<void>) => {
+    if (pendingAssetActionIds.current.has(id)) return;
+    pendingAssetActionIds.current.add(id);
+    setPendingAssetActions(new Set(pendingAssetActionIds.current));
+    try {
+      await action();
+    } finally {
+      pendingAssetActionIds.current.delete(id);
+      setPendingAssetActions(new Set(pendingAssetActionIds.current));
+    }
+  };
+
+  const switchCols: Column<SwitchRow>[] = [
     { key: "code", header: t("Switch"), value: (s) => s.code, render: (s) => <button type="button" onClick={() => setSelectedSwitch(s._id)} className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline" title={t("View switch details")}><Zap className="size-3.5" /> {s.code}</button> },
     { key: "type", header: t("Type"), value: (s) => s.type, render: (s) => <Badge className="border-0 bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">{s.type}</Badge> },
-    { key: "client", header: t("Client"), value: (s) => s.clientName, render: (s) => <Link className="text-primary hover:underline" to={`/app/clients/${s.clientId}`}>{s.clientName} <span className="text-muted-foreground">{s.clientCode}</span></Link> },
+    { key: "client", header: t("Client"), value: (s) => s.clientName, render: (s) => s.clientId ? <Link className="text-primary hover:underline" to={`/app/clients/${s.clientId}`}>{s.clientName}</Link> : <span>{s.clientName}</span> },
     { key: "billing", header: t("Billing"), value: (s) => s.billingMode, render: (s) => (s.billingMode === "consumption" ? t("Per kWh") : t("Fixed")) },
     { key: "cable", header: t("Cable code"), value: (s) => s.cableCode, render: (s) => <span className="font-mono text-xs">{s.cableCode}</span> },
     {
@@ -378,24 +483,6 @@ export default function CabinetDetail() {
       align: "right",
     },
     { key: "status", header: t("Status"), value: (s) => `${s.status}${s.waived ? " (waived)" : ""}`, render: (s) => <span className="inline-flex items-center gap-1.5"><StatusBadge status={s.status} />{s.waived && <Badge className="border-0 bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300"><BadgePercent className="size-3" /> {t("waived")}</Badge>}</span> },
-    { key: "latest", header: t("Latest reading"), value: (s) => (s.latestReading ? s.latestReading.currValue : -1), render: (s) =>
-        s.latestReading ? (
-          <span className="flex items-center justify-end gap-2">
-            <span>{s.latestReading.currValue.toLocaleString()}</span>
-            <span className="hidden text-xs text-muted-foreground lg:inline">
-              ({MONTH_NAMES[s.latestReading.month - 1].slice(0, 3)} {s.latestReading.year} · {s.latestReading.kwh} kWh)
-            </span>
-            {s.latestReading.via === "ai" && (
-              <span className="inline-flex items-center gap-0.5 text-xs text-violet-600 dark:text-violet-300">
-                <Zap className="size-3" /> AI
-              </span>
-            )}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        ),
-      align: "right" as const,
-    },
     ...(canManageNetwork
       ? [
           {
@@ -403,7 +490,7 @@ export default function CabinetDetail() {
             header: t("Actions"),
             sortable: false,
             align: "right" as const,
-            render: (s: Detail) => (
+            render: (s: SwitchRow) => (
               <div className="flex items-center justify-end gap-0.5">
                 <Button variant="ghost" size="sm" className="size-8 p-0 text-primary hover:text-primary/80" onClick={() => setSelectedSwitch(s._id)} title={t("Edit switch")} aria-label={t("Edit switch {code}", { code: s.code })}>
                   <Pencil className="size-3.5" />
@@ -412,18 +499,15 @@ export default function CabinetDetail() {
                   variant="ghost"
                   size="sm"
                   className={s.waived ? "size-8 p-0 text-violet-600 dark:text-violet-300" : "size-8 p-0 text-muted-foreground hover:text-foreground"}
-                  onClick={async () => {
+                  disabled={pendingAssetActions.has(s._id)}
+                  onClick={() => void performAssetAction(s._id, async () => {
                     try {
-                      await updateSwitchMut({ id: s._id as any, waived: !s.waived });
-                      toast.success(
-                        !s.waived
-                          ? t("{code} waived — excluded from billing", { code: s.code })
-                          : t("{code} back on normal billing", { code: s.code }),
-                      );
+                      await updateSwitchMut({ id: s._id, waived: !s.waived });
+                      toast.success(!s.waived ? t("{code} waived — excluded from billing", { code: s.code }) : t("{code} back on normal billing", { code: s.code }));
                     } catch (e) {
                       toast.error(friendlyError(e, t("Update failed")));
                     }
-                  }}
+                  })}
                   title={s.waived ? t("Remove waiver (resume billing)") : t("Waive from billing")}
                   aria-label={s.waived ? t("Remove waiver from switch {code}", { code: s.code }) : t("Waive switch {code} from billing", { code: s.code })}
                 >
@@ -433,21 +517,26 @@ export default function CabinetDetail() {
                   variant="ghost"
                   size="sm"
                   className="size-8 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={async () => {
+                  disabled={s.status === "archived" || pendingAssetActions.has(s._id)}
+                  onClick={() => void performAssetAction(s._id, async () => {
+                    // Archived switches are out of service for good; don't
+                    // offer the enable/disable toggle (valid transitions
+                    // only: active ↔ suspended).
+                    if (s.status !== "active" && s.status !== "suspended") return;
                     const next = s.status === "active" ? "suspended" : "active";
                     try {
-                      await updateSwitchMut({ id: s._id as any, status: next });
+                      await updateSwitchMut({ id: s._id, status: next });
                       toast.success(t("{code} {state}", { code: s.code, state: next === "active" ? t("enabled") : t("disabled") }));
                       setTaskCtx({
                         entityLabel: `${t("Switch")} ${s.code}`,
                         status: next,
                         zone: cab.zone,
-                        tenantId: user?.tenantId as string,
+                        tenantId: user?.tenantId ?? "",
                       });
                     } catch (e) {
                       toast.error(friendlyError(e, t("Update failed")));
                     }
-                  }}
+                  })}
                   title={s.status === "active" ? t("Disable switch") : t("Enable switch")}
                   aria-label={s.status === "active" ? t("Disable switch {code}", { code: s.code }) : t("Enable switch {code}", { code: s.code })}
                 >
@@ -457,20 +546,22 @@ export default function CabinetDetail() {
                   variant="ghost"
                   size="sm"
                   className="size-8 p-0 text-destructive hover:text-destructive"
-                  onClick={async () => {
-                    if (!confirm(t("Delete {code}? It archives automatically if it has readings.", { code: s.code }))) return;
-                    try {
-                      await removeSwitch({ id: s._id as any });
-                      toast.success(t("Switch removed"));
-                    } catch (e) {
-                      toast.error(friendlyError(e, t("Failed")));
-                    }
-                  }}
+                  onClick={() => setSwitchToRemove(s)}
                   title={t("Delete switch (archives if it has readings)")}
                   aria-label={t("Delete switch {code}", { code: s.code })}
                 >
                   <Trash2 className="size-3.5" />
                 </Button>
+                {canClearHistory && <Button
+                  variant="ghost"
+                  size="sm"
+                  className="size-8 p-0 text-muted-foreground hover:text-foreground"
+                  onClick={() => setSwitchHistoryToClear(s)}
+                  title={t("Delete history only (switch is kept)")}
+                  aria-label={t("Delete history of switch {code}", { code: s.code })}
+                >
+                  <History className="size-3.5" />
+                </Button>}
               </div>
             ),
           },
@@ -478,9 +569,9 @@ export default function CabinetDetail() {
       : []),
   ];
 
-  const cableCols: Column<Detail>[] = [
+  const cableCols: Column<CableRow>[] = [
     { key: "code", header: t("Cable"), value: (c) => c.code, render: (c) => <span className="font-mono text-xs">{c.code}</span> },
-    { key: "client", header: t("Client"), value: (c) => c.clientName, render: (c) => <Link className="text-primary hover:underline" to={`/app/clients/${c.clientId}`}>{c.clientName}</Link> },
+    { key: "client", header: t("Client"), value: (c) => c.clientName, render: (c) => c.clientId ? <Link className="text-primary hover:underline" to={`/app/clients/${c.clientId}`}>{c.clientName}</Link> : <span>{c.clientName}</span> },
     { key: "status", header: t("Status"), value: (c) => `${c.status}${c.waived ? " (waived)" : ""}`, render: (c) => <span className="inline-flex items-center gap-1.5"><StatusBadge status={c.status} />{c.waived && <Badge className="border-0 bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300"><BadgePercent className="size-3" /> {t("waived")}</Badge>}</span> },
     ...(canManageNetwork
       ? [
@@ -489,15 +580,16 @@ export default function CabinetDetail() {
             header: t("Actions"),
             sortable: false,
             align: "right" as const,
-            render: (c: Detail) => (
+            render: (c: CableRow) => (
               <div className="flex items-center justify-end gap-0.5">
                 <Button
                   variant="ghost"
                   size="sm"
                   className={c.waived ? "size-8 p-0 text-violet-600 dark:text-violet-300" : "size-8 p-0 text-muted-foreground hover:text-foreground"}
-                  onClick={async () => {
+                  disabled={pendingAssetActions.has(c._id)}
+                  onClick={() => void performAssetAction(c._id, async () => {
                     try {
-                      await updateCable({ id: c._id as any, waived: !c.waived });
+                      await updateCable({ id: c._id, waived: !c.waived });
                       toast.success(
                         !c.waived
                           ? t("{code} waived — excluded from billing", { code: c.code })
@@ -506,7 +598,7 @@ export default function CabinetDetail() {
                     } catch (e) {
                       toast.error(friendlyError(e, t("Update failed")));
                     }
-                  }}
+                  })}
                   title={c.waived ? t("Remove waiver (resume billing)") : t("Waive from billing")}
                   aria-label={c.waived ? t("Remove waiver from cable {code}", { code: c.code }) : t("Waive cable {code} from billing", { code: c.code })}
                 >
@@ -516,21 +608,26 @@ export default function CabinetDetail() {
                   variant="ghost"
                   size="sm"
                   className="size-8 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={async () => {
+                  disabled={c.status === "archived" || pendingAssetActions.has(c._id)}
+                  onClick={() => void performAssetAction(c._id, async () => {
+                    // Archived cables are out of service for good; don't
+                    // offer the enable/disable toggle (valid transitions
+                    // only: active ↔ suspended).
+                    if (c.status !== "active" && c.status !== "suspended") return;
                     const next = c.status === "active" ? "suspended" : "active";
                     try {
-                      await updateCable({ id: c._id as any, status: next });
+                      await updateCable({ id: c._id, status: next });
                       toast.success(t("{code} {state}", { code: c.code, state: next === "active" ? t("enabled") : t("disabled") }));
                       setTaskCtx({
                         entityLabel: `${t("TV cable")} ${c.code}`,
                         status: next,
                         zone: cab.zone,
-                        tenantId: user?.tenantId as string,
+                        tenantId: user?.tenantId ?? "",
                       });
                     } catch (e) {
                       toast.error(friendlyError(e, t("Update failed")));
                     }
-                  }}
+                  })}
                   title={c.status === "active" ? t("Disable cable") : t("Enable cable")}
                   aria-label={c.status === "active" ? t("Disable cable {code}", { code: c.code }) : t("Enable cable {code}", { code: c.code })}
                 >
@@ -543,7 +640,7 @@ export default function CabinetDetail() {
       : []),
   ];
 
-  const uploadCols: Column<Detail>[] = [
+  const uploadCols: Column<UploadRow>[] = [
     { key: "period", header: t("Period"), value: (u) => `${u.year}-${String(u.month).padStart(2, "0")}`, render: (u) => `${MONTH_NAMES[u.month - 1]} ${u.year}` },
     {
       key: "image",
@@ -564,19 +661,21 @@ export default function CabinetDetail() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
-      <div className="flex items-center gap-3">
-        <Button asChild variant="ghost" size="icon">
+    <div className="mx-auto w-full max-w-6xl px-4 space-y-5 py-1 sm:px-6">
+      {/* SECTION A — cabinet identity. Compact header strip, not a tall card:
+          back affordance, prominent title (§6.1), grouped metadata chips. */}
+      <div className="flex flex-wrap items-center gap-3 border-b pb-4">
+        <Button asChild variant="ghost" size="icon" className="shrink-0">
           <Link to="/app/cabinets" aria-label={t("Back to cabinets")}>
             <ArrowLeft className="size-4" />
           </Link>
         </Button>
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-            <Radio className="size-6 text-primary" />
-            {cab.name}
+        <div className="min-w-0 flex-1">
+          <h1 className="flex min-w-0 items-center gap-2 truncate text-xl font-semibold tracking-tight sm:text-2xl">
+            <Radio className="size-6 shrink-0 text-primary" />
+            <span className="truncate">{cab.name}</span>
           </h1>
-          <p className="mt-0.5 flex items-center gap-2 text-sm text-muted-foreground">
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
             <span className="font-mono">{cab.code}</span>
             <Badge variant="outline" className="gap-1">
               {cab.kind === "tv" ? <Tv className="size-3" /> : <Zap className="size-3" />}
@@ -587,41 +686,52 @@ export default function CabinetDetail() {
         </div>
       </div>
 
+      {/* SECTION B — overview: 2/3 location+metrics, 1/3 photo (§7.1). */}
       <div className="grid gap-4 md:grid-cols-3">
-        <Card className="card-layered md:col-span-2">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
+        <Card className="card-layered md:col-span-2 self-start">
+          <CardHeader className="pb-1">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
               <MapPin className="size-4 text-primary" /> {t("Location")}
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            <p>{cab.location}</p>
+          <CardContent className="space-y-2.5 text-sm">
+            <p className="font-medium">{cab.location}</p>
             {cab.gpsLat != null && cab.gpsLng != null && (
               <p className="text-xs text-muted-foreground">
                 {t("GPS:")} {cab.gpsLat.toFixed(5)}, {cab.gpsLng.toFixed(5)}
               </p>
             )}
-            <Separator className="my-3" />
-            <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+            <Separator className="my-2" />
+            {/* §7.5 — compact metric blocks: icon + dynamic count + label. */}
+            <div className="flex flex-wrap gap-5">
               {cab.kind === "tv" ? (
-                <span className="flex items-center gap-1.5">
-                  <Cable className="size-3.5" /> {t("{count} cable(s)", { count: data.counts.cables })}
+                <span className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-1.5 text-base font-semibold text-foreground">
+                    <Cable className="size-4 text-sky-600 dark:text-sky-300" /> {data.counts.cables}
+                  </span>
+                  <span className="text-[11px] uppercase tracking-wide text-muted-foreground">{t("Cables")}</span>
                 </span>
               ) : (
-                <span className="flex items-center gap-1.5">
-                  <Zap className="size-3.5" /> {t("{count} switch(es)", { count: data.counts.switches })}
+                <span className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-1.5 text-base font-semibold text-foreground">
+                    <Zap className="size-4 text-amber-600 dark:text-amber-300" /> {data.counts.switches}
+                  </span>
+                  <span className="text-[11px] uppercase tracking-wide text-muted-foreground">{t("Switches")}</span>
                 </span>
               )}
-              <span className="flex items-center gap-1.5">
-                <Users className="size-3.5" /> {t("{count} client(s)", { count: data.counts.clients })}
+              <span className="flex flex-col gap-0.5">
+                <span className="flex items-center gap-1.5 text-base font-semibold text-foreground">
+                  <Users className="size-4 text-primary" /> {data.counts.clients}
+                </span>
+                <span className="text-[11px] uppercase tracking-wide text-muted-foreground">{t("Clients")}</span>
               </span>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="card-layered overflow-hidden">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
+        <Card className="card-layered overflow-hidden self-start">
+          <CardHeader className="pb-1">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
               <Camera className="size-4 text-primary" /> {t("Cabinet photo")}
             </CardTitle>
           </CardHeader>
@@ -630,11 +740,12 @@ export default function CabinetDetail() {
               <img
                 src={cab.photoUrl}
                 alt={t("{name} photo", { name: cab.name })}
-                className="max-h-40 w-full rounded-lg border object-cover"
+                className="max-h-44 w-full rounded-lg border object-cover"
               />
             ) : (
-              <div className="flex h-28 flex-col items-center justify-center gap-1 rounded-lg border border-dashed text-xs text-muted-foreground">
-                <Camera className="size-5" />
+              // §8.2 — compact empty state.
+              <div className="flex h-20 flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed text-xs text-muted-foreground">
+                <Camera className="size-4" />
                 {t("No photo yet")}
               </div>
             )}
@@ -679,31 +790,46 @@ export default function CabinetDetail() {
 
       {/* Tabs follow the cabinet kind: electricity → switches + AI meter
           photos; TV → cables only. */}
-      <Tabs defaultValue={cab.kind === "tv" ? "cables" : "switches"}>
-        <TabsList>
+      <Tabs key={cab._id} defaultValue={cab.kind === "tv" ? "cables" : "switches"}>
+        {/* §9 — compact tab bar: clear active state, count badges, no giant pills. */}
+        {/* §9.6 — controlled horizontal scroll on narrow screens instead of
+            overflowing the page. */}
+        <div className="max-w-full overflow-x-auto">
+        <TabsList className="h-9 w-fit max-w-none p-1">
           {cab.kind === "electricity" && (
-            <TabsTrigger value="switches" className="gap-1.5">
-              <Zap className="size-4" /> {t("Switches")} ({data.switches.length})
+            <TabsTrigger value="switches" className="h-7 gap-1.5 px-3 text-sm">
+              <Zap className="size-3.5" /> {t("Switches")}
+              <Badge variant="secondary" className="rounded-full px-1.5 py-0 text-[10px] font-normal">
+                {data.switches.length}
+              </Badge>
             </TabsTrigger>
           )}
           {cab.kind === "tv" && (
-            <TabsTrigger value="cables" className="gap-1.5">
-              <Cable className="size-4" /> {t("Cables")} ({data.cables.length})
+            <TabsTrigger value="cables" className="h-7 gap-1.5 px-3 text-sm">
+              <Cable className="size-3.5" /> {t("Cables")}
+              <Badge variant="secondary" className="rounded-full px-1.5 py-0 text-[10px] font-normal">
+                {data.cables.length}
+              </Badge>
             </TabsTrigger>
           )}
           {cab.kind === "electricity" && (
-            <TabsTrigger value="uploads" className="gap-1.5">
-              <UploadCloud className="size-4" /> {t("AI meter photos")} ({data.uploads.length})
+            <TabsTrigger value="uploads" className="h-7 gap-1.5 px-3 text-sm">
+              <UploadCloud className="size-3.5" /> {t("AI meter photos")}
+              <Badge variant="secondary" className="rounded-full px-1.5 py-0 text-[10px] font-normal">
+                {data.uploads.length}
+              </Badge>
             </TabsTrigger>
           )}
-          <TabsTrigger value="connected" className="gap-1.5">
-            <GitFork className="size-4" /> {t("Connected cabinets")}
+          <TabsTrigger value="connected" className="h-7 gap-1.5 px-3 text-sm">
+            <GitFork className="size-3.5" /> {t("Connected cabinets")}
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="connected" className="mt-4">
-          <Card className="card-layered rounded-2xl">
-            <CardContent className="p-4">
-              {allCabinets === undefined ? (
+        </div>
+        <TabsContent value="connected" className="mt-3">
+          {/* §12.1 — clean canvas container: subtle border, tight padding. */}
+          <Card className="card-layered rounded-xl">
+            <CardContent className="p-3">
+              {allCabinets === undefined || suspendedSwitchCounts === undefined ? (
                 <p className="text-sm text-muted-foreground">{t("Loading topology…")}</p>
               ) : (
                 <CabinetTree
@@ -783,7 +909,12 @@ export default function CabinetDetail() {
       </Tabs>
 
       {/* Full change history for this cabinet */}
-      <HistoryTimeline entity="cabinets" entityId={cab._id} title={t("Cabinet history")} />
+      <HistoryTimeline
+        entity="cabinets"
+        entityId={cab._id}
+        title={t("Cabinet history")}
+        canClear={canClearHistory}
+      />
 
       {/* Switch details popup (admins + office operators get an edit form) */}
       <SwitchDetailsDialog
@@ -806,7 +937,13 @@ export default function CabinetDetail() {
       />
 
       {/* Add cable dialog */}
-      <Dialog open={addCableOpen} onOpenChange={setAddCableOpen}>
+      <Dialog
+        open={addCableOpen}
+        onOpenChange={(open) => {
+          setAddCableOpen(open);
+          if (!open && !busy) resetCableForm();
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -831,23 +968,31 @@ export default function CabinetDetail() {
               <Label>{t("Cable code")}</Label>
               <Input maxLength={LIMITS.code} value={ncCode} onChange={(e) => setNcCode(e.target.value)} placeholder={t("e.g. TV-014")} />
             </div>
-            <div className="space-y-1.5">
-              <Label>{t("Monthly price override ({currency})", { currency })}</Label>
-              <Input maxLength={LIMITS.numeric} value={ncPrice} onChange={(e) => setNcPrice(e.target.value)} placeholder={t("Default: {money}", { money: fmtMoney(settings?.defaultCablePrice ?? 0, currency) })} inputMode="decimal" />
-            </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>{t("Pricing")}</Label>
                 <select
                   className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
                   value={ncMode}
-                  onChange={(e) => setNcMode(e.target.value)}
+                  onChange={(e) => {
+                    if (isPricingMode(e.target.value)) {
+                      setNcMode(e.target.value);
+                      if (e.target.value !== "fixed") setNcPrice("");
+                      if (e.target.value !== "percent") setNcPercent("");
+                    }
+                  }}
                 >
                   <option value="official">{t("Official price")}</option>
                   <option value="fixed">{t("Fixed override")}</option>
                   <option value="percent">{t("% of official")}</option>
                 </select>
               </div>
+              {ncMode === "fixed" && (
+                <div className="space-y-1.5">
+                  <Label>{t("Monthly price override ({currency})", { currency })}</Label>
+                  <Input maxLength={LIMITS.numeric} value={ncPrice} onChange={(e) => setNcPrice(e.target.value)} placeholder={t("Default: {money}", { money: fmtMoney(settings?.defaultCablePrice ?? 0, currency) })} inputMode="decimal" />
+                </div>
+              )}
               {ncMode === "percent" && (
                 <div className="space-y-1.5">
                   <Label>{t("Percent")}</Label>
@@ -857,14 +1002,20 @@ export default function CabinetDetail() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAddCableOpen(false)}>{t("Cancel")}</Button>
+            <Button variant="outline" onClick={() => { setAddCableOpen(false); resetCableForm(); }}>{t("Cancel")}</Button>
             <Button onClick={submitNewCable} disabled={busy}>{t("Add cable")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Add switch dialog */}
-      <Dialog open={addSwitchOpen} onOpenChange={setAddSwitchOpen}>
+      <Dialog
+        open={addSwitchOpen}
+        onOpenChange={(open) => {
+          setAddSwitchOpen(open);
+          if (!open && !busy) resetSwitchForm();
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -900,29 +1051,40 @@ export default function CabinetDetail() {
                 <Label>{t("Type")}</Label>
                 <select
                   className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
-                  value={nsType}
+                  value={selectedNsType}
+                  disabled={settings === undefined || configuredSwitchTypeOptions.length === 0}
                   onChange={(e) => setNsType(e.target.value)}
                 >
-                  {["5A", "10A", "15A", "triphase"].map((ty) => (
+                  <option value="">{t("Select switch type…")}</option>
+                  {configuredSwitchTypeOptions.map((ty) => (
                     <option key={ty} value={ty}>{ty}</option>
                   ))}
                 </select>
+                {settings && configuredSwitchTypeOptions.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {t("Configure switch types in Settings → Electricity first")}
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label>{t("Billing mode")}</Label>
                 <select
                   className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
                   value={nsMode}
-                  onChange={(e) => setNsMode(e.target.value)}
+                  onChange={(e) => {
+                    if (e.target.value === "fixed" || e.target.value === "consumption") {
+                      setNsMode(e.target.value);
+                    }
+                  }}
                 >
                   <option value="fixed">{t("Fixed sum")}</option>
                   <option value="consumption">{t("Per kWh")}</option>
                 </select>
               </div>
             </div>
-            {nsMode === "fixed" && (
+            {nsPriceMode === "fixed" && (
               <div className="space-y-1.5">
-                <Label>{t("Fixed price override ({currency})", { currency })}</Label>
+                <Label>{t(nsMode === "consumption" ? "Fixed price per kWh ({currency})" : "Fixed price override ({currency})", { currency })}</Label>
                 <Input maxLength={LIMITS.numeric} value={nsPrice} onChange={(e) => setNsPrice(e.target.value)} placeholder={t("Leave empty for default")} inputMode="decimal" />
               </div>
             )}
@@ -932,7 +1094,13 @@ export default function CabinetDetail() {
                 <select
                   className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
                   value={nsPriceMode}
-                  onChange={(e) => setNsPriceMode(e.target.value)}
+                  onChange={(e) => {
+                    if (isPricingMode(e.target.value)) {
+                      setNsPriceMode(e.target.value);
+                      if (e.target.value !== "fixed") setNsPrice("");
+                      if (e.target.value !== "percent") setNsPercent("");
+                    }
+                  }}
                 >
                   <option value="official">{t("Official price")}</option>
                   <option value="fixed">{t("Fixed override")}</option>
@@ -948,14 +1116,22 @@ export default function CabinetDetail() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAddSwitchOpen(false)}>{t("Cancel")}</Button>
+            <Button variant="outline" onClick={() => { setAddSwitchOpen(false); resetSwitchForm(); }}>{t("Cancel")}</Button>
             <Button onClick={submitNewSwitch} disabled={busy}>{t("Add switch")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Map an existing cable/switch into this cabinet */}
-      <Dialog open={mapKind !== null} onOpenChange={(o) => !o && setMapKind(null)}>
+      <Dialog
+        open={mapKind !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setMapKind(null);
+            setMapSearch("");
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -972,20 +1148,25 @@ export default function CabinetDetail() {
           </div>
           <ScrollArea className="h-64 rounded-md border">
             <div className="p-1">
-              {mapItems.length === 0 ? (
+              {mapItems === undefined ? (
+                <p className="p-4 text-center text-sm text-muted-foreground">{t("Loading items…")}</p>
+              ) : mapItems.length === 0 ? (
                 <p className="p-4 text-center text-sm text-muted-foreground">{t("No items found")}</p>
               ) : (
-                mapItems.map((item) => (
+                mapItems?.map((item) => (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => mapExisting(item.id, mapKind!)}
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left hover:bg-muted"
+                    disabled={mappingId !== null}
+                    onClick={() => mapExisting(item)}
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       {mapKind === "cable" ? <Cable className="size-4 shrink-0 text-sky-600 dark:text-sky-300" /> : <Zap className="size-4 shrink-0 text-amber-600 dark:text-amber-300" />}
                       <span className="truncate font-mono text-xs font-medium">{item.code}</span>
                       <span className="text-xs text-muted-foreground">{item.meta}</span>
+                      <span className="truncate text-xs text-muted-foreground">{item.clientName}</span>
+                      <span className="truncate text-xs text-muted-foreground">{item.currentCabinetCode}</span>
                     </span>
                     <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
                   </button>
@@ -996,16 +1177,69 @@ export default function CabinetDetail() {
         </DialogContent>
       </Dialog>
 
-      {/* Topology click-through: all switches/cables on the clicked cabinet */}
-      <CabinetNetworkSheet
-        cabinetId={sheetCabinetId}
-        open={sheetOpen}
-        isCurrent={cab._id}
-        onOpenChange={(o) => {
-          setSheetOpen(o);
-          if (!o) setSheetCabinetId(null);
-        }}
-      />
+      <AlertDialog open={switchToRemove !== null} onOpenChange={(open) => !open && setSwitchToRemove(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Remove switch {code}?", { code: switchToRemove?.code ?? "" })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("Switches with meter readings are archived to preserve billing history.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={assetActionPending}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={assetActionPending}
+              onClick={async () => {
+                if (!switchToRemove) return;
+                setAssetActionPending(true);
+                try {
+                  await removeSwitch({ id: switchToRemove._id });
+                  toast.success(t("Switch removed"));
+                  setSwitchToRemove(null);
+                } catch (e) {
+                  toast.error(friendlyError(e, t("Failed")));
+                } finally {
+                  setAssetActionPending(false);
+                }
+              }}
+            >
+              {t("Remove switch")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={switchHistoryToClear !== null} onOpenChange={(open) => !open && setSwitchHistoryToClear(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete the history of {code}?", { code: switchHistoryToClear?.code ?? "" })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("This permanently removes this switch's past history. The removal itself will be recorded.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={assetActionPending}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={assetActionPending}
+              onClick={async () => {
+                if (!switchHistoryToClear) return;
+                setAssetActionPending(true);
+                try {
+                  const res = await clearSwitchHistory({ id: switchHistoryToClear._id });
+                  toast.success(t("Deleted {count} history entry(ies)", { count: res.removed }));
+                  setSwitchHistoryToClear(null);
+                } catch (e) {
+                  toast.error(friendlyError(e, t("Delete failed")));
+                } finally {
+                  setAssetActionPending(false);
+                }
+              }}
+            >
+              {t("Delete history")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

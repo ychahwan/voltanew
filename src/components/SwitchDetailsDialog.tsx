@@ -34,8 +34,6 @@ import { friendlyError } from "@/lib/auth-error";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type SwitchDoc = any;
 
 interface SwitchDetailsDialogProps {
   switchId: string | null;
@@ -46,6 +44,22 @@ interface SwitchDetailsDialogProps {
   /** Client picker options for the type select (tenant catalog + legacy labels). */
   typeOptions?: string[];
   currency?: string;
+}
+
+type SwitchStatus = "active" | "suspended" | "archived";
+type BillingMode = "fixed" | "consumption";
+type PricingMode = "official" | "fixed" | "percent";
+
+function isSwitchStatus(value: string): value is SwitchStatus {
+  return value === "active" || value === "suspended" || value === "archived";
+}
+
+function isBillingMode(value: string): value is BillingMode {
+  return value === "fixed" || value === "consumption";
+}
+
+function isPricingMode(value: string): value is PricingMode {
+  return value === "official" || value === "fixed" || value === "percent";
 }
 
 /** Pop-up details view for a single switch: identity, billing, readings. */
@@ -60,14 +74,12 @@ export function SwitchDetailsDialog({
   const { t } = useLanguage();
   const sw = useQuery(
     api.network.getSwitch,
-    switchId ? { id: switchId as any } : "skip",
-  ) as SwitchDoc | null | undefined;
+    switchId ? { id: switchId } : "skip",
+  );
   const readings = useQuery(
     api.readings.forSwitch,
-    switchId ? { switchId: switchId as any } : "skip",
-  ) as
-    | { _id: string; year: number; month: number; prevValue: number; currValue: number; kwh: number; via?: string }[]
-    | undefined;
+    switchId ? { switchId } : "skip",
+  );
   const updateSwitch = useMutation(api.network.updateSwitch);
 
   const [editing, setEditing] = useState(false);
@@ -75,9 +87,9 @@ export function SwitchDetailsDialog({
   const [form, setForm] = useState({
     cableCode: "",
     type: "",
-    billingMode: "fixed" as "fixed" | "consumption",
-    status: "active" as string,
-    priceMode: "official" as "official" | "fixed" | "percent",
+    billingMode: "fixed" as BillingMode,
+    status: "active" as SwitchStatus,
+    priceMode: "official" as PricingMode,
     price: "",
     percentOf: "",
   });
@@ -129,12 +141,15 @@ export function SwitchDetailsDialog({
       if (form.priceMode === "percent" && (!percentOf || !Number.isInteger(percentOf))) {
         throw new Error(t("Percent must be a whole number"));
       }
+      if (form.priceMode === "percent" && percentOf !== undefined && (percentOf < 1 || percentOf > 1000)) {
+        throw new Error(t("Percent must be a whole number between 1 and 1000"));
+      }
       await updateSwitch({
         id: sw._id,
         cableCode: form.cableCode,
         type: form.type,
         billingMode: form.billingMode,
-        status: form.status as "active" | "suspended" | "archived",
+        status: form.status,
         priceMode: form.priceMode,
         ...(form.priceMode === "fixed" ? { price: priceCents } : {}),
         ...(form.priceMode === "percent" ? { percentOf } : {}),
@@ -184,7 +199,9 @@ export function SwitchDetailsDialog({
                 <Label>{t("Status")}</Label>
                 <Select
                   value={form.status}
-                  onValueChange={(v) => setForm({ ...form, status: v })}
+                  onValueChange={(v) => {
+                    if (isSwitchStatus(v)) setForm({ ...form, status: v });
+                  }}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -217,7 +234,7 @@ export function SwitchDetailsDialog({
                 <Select
                   value={form.billingMode}
                   onValueChange={(v) =>
-                    setForm({ ...form, billingMode: v as "fixed" | "consumption" })
+                    isBillingMode(v) && setForm({ ...form, billingMode: v })
                   }
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -234,12 +251,15 @@ export function SwitchDetailsDialog({
                 <Select
                   value={form.priceMode}
                   onValueChange={(v) =>
-                    setForm({
-                      ...form,
-                      priceMode: v as "official" | "fixed" | "percent",
-                      price: v === "fixed" ? form.price : "",
-                      percentOf: v === "percent" ? form.percentOf : "",
-                    })
+                    {
+                      if (!isPricingMode(v)) return;
+                      setForm({
+                        ...form,
+                        priceMode: v,
+                        price: v === "fixed" ? form.price : "",
+                        percentOf: v === "percent" ? form.percentOf : "",
+                      });
+                    }
                   }
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -326,7 +346,7 @@ export function SwitchDetailsDialog({
               </div>
             </div>
             {canManage && (
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
                   <Pencil className="mr-1.5 size-3.5" /> {t("Edit switch")}
                 </Button>

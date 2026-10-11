@@ -1,6 +1,8 @@
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
+import { toast } from "sonner";
 import {
   Activity,
   ArrowRightLeft,
@@ -22,16 +24,20 @@ import {
   type Column,
 } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
+import { friendlyError } from "@/lib/auth-error";
 import { useLanguage } from "@/lib/i18n";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
-type HistoryEvent = {
-  _id: string;
-  type: string;
-  entity: string;
-  at: number;
-  summary?: string;
-  actorName?: string | null;
-};
+type HistoryEvent = FunctionReturnType<typeof api.events.forEntity>[number];
 
 const TYPE_META: Record<
   string,
@@ -91,6 +97,9 @@ interface HistoryTimelineProps {
   entityId: string;
   title?: string;
   className?: string;
+  /** Admin-only: shows a "Delete history" button that wipes this entity's
+   *  events without touching the entity itself. */
+  canClear?: boolean;
 }
 
 /**
@@ -102,12 +111,28 @@ export function HistoryTimeline({
   entityId,
   title = "History",
   className,
+  canClear = false,
 }: HistoryTimelineProps) {
   const { t } = useLanguage();
   const [view, setView] = useState<"timeline" | "table">("timeline");
-  const events = useQuery(api.events.forEntity, { entity, entityId }) as
-    | HistoryEvent[]
-    | undefined;
+  const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const events = useQuery(api.events.forEntity, { entity, entityId });
+  const clearEntityHistory = useMutation(
+    entity === "switches" ? api.network.clearSwitchHistory : api.cabinets.clearHistory,
+  );
+
+  const [clearing, setClearing] = useState(false);
+  const clearHistory = async () => {
+    setClearing(true);
+    try {
+      const res = await clearEntityHistory({ id: entityId });
+      toast.success(t("Deleted {count} history entry(ies)", { count: res.removed }));
+    } catch (e) {
+      toast.error(friendlyError(e, t("Delete failed")));
+    } finally {
+      setClearing(false);
+    }
+  };
 
   const columns: Column<HistoryEvent>[] = [
     {
@@ -156,6 +181,7 @@ export function HistoryTimeline({
   ];
 
   return (
+    <>
     <Card className={className}>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
         <CardTitle className="flex items-center gap-2 text-base font-semibold">
@@ -166,25 +192,39 @@ export function HistoryTimeline({
             </Badge>
           )}
         </CardTitle>
-        <div className="flex rounded-md border p-0.5">
-          <Button
-            variant={view === "timeline" ? "secondary" : "ghost"}
-            size="sm"
-            className="h-7 px-2"
-            onClick={() => setView("timeline")}
-            title={t("Timeline view")}
-          >
-            <Activity className="size-3.5" />
-          </Button>
-          <Button
-            variant={view === "table" ? "secondary" : "ghost"}
-            size="sm"
-            className="h-7 px-2"
-            onClick={() => setView("table")}
-            title={t("Table view")}
-          >
-            <LayoutList className="size-3.5" />
-          </Button>
+        <div className="flex items-center gap-2">
+          {canClear && (events?.length ?? 0) > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-destructive hover:text-destructive"
+              disabled={clearing}
+              onClick={() => setClearDialogOpen(true)}
+              title={t("Delete history only (entity is kept)")}
+            >
+              <Trash2 className="size-3.5" /> {t("Delete history")}
+            </Button>
+          )}
+          <div className="flex rounded-md border p-0.5">
+            <Button
+              variant={view === "timeline" ? "secondary" : "ghost"}
+              size="sm"
+              className="h-7 px-2"
+              onClick={() => setView("timeline")}
+              title={t("Timeline view")}
+            >
+              <Activity className="size-3.5" />
+            </Button>
+            <Button
+              variant={view === "table" ? "secondary" : "ghost"}
+              size="sm"
+              className="h-7 px-2"
+              onClick={() => setView("table")}
+              title={t("Table view")}
+            >
+              <LayoutList className="size-3.5" />
+            </Button>
+          </div>
         </div>
       </CardHeader>
       <CardContent>
@@ -242,5 +282,22 @@ export function HistoryTimeline({
         )}
       </CardContent>
     </Card>
+    <AlertDialog open={clearDialogOpen} onOpenChange={setClearDialogOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("Delete this history?")}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("This permanently removes the visible history for this record. The action will be recorded.")}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={clearing}>{t("Cancel")}</AlertDialogCancel>
+          <AlertDialogAction disabled={clearing} onClick={() => void clearHistory()}>
+            {clearing ? t("Deleting…") : t("Delete history")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }

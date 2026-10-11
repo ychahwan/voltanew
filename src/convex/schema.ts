@@ -545,6 +545,9 @@ const schema = defineSchema(
       answer: v.optional(v.string()), // markdown answer
       error: v.optional(v.string()),
       model: v.optional(v.string()),
+      // Analysis level chosen for this run ("auto" | ANALYSIS_LEVELS id) so
+      // retry reproduces the original configuration.
+      level: v.optional(v.string()),
       toolCalls: v.optional(
         v.array(
           v.object({
@@ -557,6 +560,9 @@ const schema = defineSchema(
       startedBy: v.id("users"),
       createdAt: v.number(),
       finishedAt: v.optional(v.number()),
+      // Heartbeat, touched by the ask action between agent rounds so the
+      // stale-run reaper can distinguish "still working" from "crashed".
+      updatedAt: v.optional(v.number()),
     })
       .index("by_tenant_recent", ["tenantId"]),
 

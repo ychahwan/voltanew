@@ -277,6 +277,27 @@ function runTool(tool: string, args: any, tctx: ToolContext): { result: unknown;
   return { result: { ok: false, error: `Unknown tool "${tool}"` }, summary: `unknown tool ${tool}` };
 }
 
+/**
+ * True when the SAME user already has a run that started within maxAgeMs and
+ * is still answering. Duplicate-submit guard only — deliberately per-user so
+ * concurrent analyses by different admins of one tenant never block each
+ * other. Tenant-wide caps, if introduced, belong here as a separate check.
+ */
+export const hasActiveRunForUser = internalQuery({
+  args: { tenantId: v.id("tenants"), userId: v.id("users"), maxAgeMs: v.number() },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("analystRuns")
+      .withIndex("by_tenant_recent", (q) => q.eq("tenantId", args.tenantId))
+      .order("desc")
+      .take(8);
+    const cutoff = Date.now() - args.maxAgeMs;
+    return rows.some(
+      (r) => r.status === "answering" && r.startedBy === args.userId && r.createdAt >= cutoff,
+    );
+  },
+});
+
 /** Resolve the caller inside a query context (actions have no db handle). */
 export const viewer = internalQuery({
   args: { userId: v.id("users") },
@@ -284,6 +305,20 @@ export const viewer = internalQuery({
     const u = await ctx.db.get(args.userId);
     if (!u) return null;
     return { role: u.role, tenantId: u.tenantId ?? null };
+  },
+});
+
+/** Does this tenant already have a run that started within maxAgeMs and is still answering? */
+export const activeRunForTenant = internalQuery({
+  args: { tenantId: v.id("tenants"), maxAgeMs: v.number() },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("analystRuns")
+      .withIndex("by_tenant_recent", (q) => q.eq("tenantId", args.tenantId))
+      .order("desc")
+      .take(5);
+    const cutoff = Date.now() - args.maxAgeMs;
+    return rows.some((r) => r.status === "answering" && r.createdAt >= cutoff);
   },
 });
 
@@ -386,20 +421,88 @@ export const updateRunStatus = internalMutation({
     // run) — completing into a deleted row would crash the action.
     const run = await ctx.db.get(args.runId);
     if (!run) return;
+    // Terminal-state safety: if the run was already reaped as "error" by the
+    // stale sweep, a very late completion from the original action must not
+    // resurrect it with stale content.
+    if (run.status !== "answering") return;
     await ctx.db.patch(args.runId, patch);
   },
 });
 
 export const createRun = internalMutation({
-  args: { tenantId: v.id("tenants"), userId: v.id("users"), question: v.string() },
+  args: {
+    tenantId: v.id("tenants"),
+    userId: v.id("users"),
+    question: v.string(),
+    level: v.optional(v.string()),
+  },
   handler: async (ctx, args) => {
     return await ctx.db.insert("analystRuns", {
       tenantId: args.tenantId,
       question: args.question.trim().slice(0, 2000),
       status: "answering",
       startedBy: args.userId,
+      level: args.level,
       createdAt: Date.now(),
     });
+  },
+});
+
+/**
+ * Finalize runs wedged in "answering": the covering action crashed without
+ * reaching its catch (OOM, deploy restart) or a timeout exceeded any sane
+ * model duration. Such runs would otherwise spin "analyzing…" forever.
+ *
+ * Freshness is measured against a run's LAST HEARTBEAT (`updatedAt`), not
+ * `createdAt`: the action heartbeats between rounds, so a legitimately
+ * long-running analysis (slow multi-round agent loop, 12 steps × slow model)
+ * is never reaped while it is still making progress. A run is stale only
+ * when NO heartbeat arrived within STALE_RUN_MS — far longer than any round
+ * — which can only mean the action is gone (crash, deploy restart).
+ *
+ * Terminal-state safety: `updateRunStatus` (the action's completion path)
+ * ignores runs whose status is no longer "answering", so a late completion
+ * for a run already reaped as failed can never overwrite the terminal state
+ * with stale content. This reap is likewise re-run-safe (idempotent).
+ */
+const STALE_RUN_MS = 10 * 60 * 1000; // no-heartbeat window; >> per-round time
+
+export const reapStaleRuns = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user) throw new Error("Not authenticated");
+    requireAdminRole(user.role);
+    if (!user.tenantId) return { reaped: 0 };
+    const tenantId: Id<"tenants"> = user.tenantId;
+    const cutoff = Date.now() - STALE_RUN_MS;
+    const stale = await ctx.db
+      .query("analystRuns")
+      .withIndex("by_tenant_recent", (q) => q.eq("tenantId", tenantId))
+      .order("desc")
+      .take(50)
+      .then((rows) => rows.filter((r) => r.status === "answering" && (r.updatedAt ?? r.createdAt) < cutoff));
+    for (const run of stale) {
+      await ctx.db.patch(run._id, {
+        status: "error",
+        error: "This analysis was interrupted and did not finish — press retry to run it again.",
+        finishedAt: Date.now(),
+      });
+    }
+    return { reaped: stale.length };
+  },
+});
+
+/**
+ * Heartbeat: the ask action touches `updatedAt` between rounds so the
+ * reaper can tell "still working" from "gone". Internal-only.
+ */
+export const heartbeat = internalMutation({
+  args: { runId: v.id("analystRuns") },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.runId, { updatedAt: Date.now() });
   },
 });
 
@@ -430,11 +533,27 @@ export const ask = action({
     if (!viewer.tenantId) throw new Error("No tenant assigned");
     const tenantId: Id<"tenants"> = viewer.tenantId;
 
+    // Duplicate-request prevention, scoped to the CALLING USER: the same
+    // admin double-submitting is rejected, but two different admins in one
+    // tenant may analyze independently in parallel. Deduplication here is
+    // not a concurrency limit — each user may have exactly one in-flight run
+    // in the fresh window; parallel analyses across users are allowed.
+    const duplicate = (await ctx.runQuery(internal.analyst.hasActiveRunForUser, {
+      tenantId,
+      userId,
+      maxAgeMs: 60_000,
+    })) as boolean;
+    if (duplicate) {
+      throw new Error("You already have an analysis running — wait for it to finish before submitting another.");
+    }
+
     const question = args.question.trim().slice(0, 2000);
+    const level = typeof args.level === "string" && args.level.trim() ? args.level.trim() : undefined;
     const runId = (await ctx.runMutation(internal.analyst.createRun, {
       tenantId,
       userId,
       question,
+      level,
     })) as Id<"analystRuns">;
 
     const { settings, tenantName } = (await ctx.runQuery(internal.analyst.runContext, {
@@ -517,7 +636,7 @@ export const ask = action({
       zones: (settings.zones as string[] | undefined) ?? [],
       vatEnabled: Boolean(settings.vatEnabled),
       vatRatePercent: typeof settings.vatRatePercent === "number" ? settings.vatRatePercent : undefined,
-      level: typeof args.level === "string" && args.level.trim() ? args.level.trim() : undefined,
+      level,
       extraInstructions: typeof settings.aiPromptExtra === "string" ? settings.aiPromptExtra : undefined,
     });
 
@@ -617,6 +736,15 @@ export const ask = action({
 
     try {
       for (let step = 0; step < MAX_STEPS; step++) {
+        // Heartbeat so the stale reaper knows this run is alive. Fire and
+        // forget — a heartbeat failure must never break the analysis, but it
+        // IS an operational signal, so log it (Convex dashboard) without
+        // exposing anything to the user.
+        await ctx
+          .runMutation(internal.analyst.heartbeat, { runId })
+          .catch((e) => {
+            console.warn(`analyst heartbeat failed for run ${runId}: ${e instanceof Error ? e.message : String(e)}`);
+          });
         const turn = await callTurn(contents, true);
 
         if (turn.toolCalls.length === 0) {

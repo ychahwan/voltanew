@@ -20,16 +20,18 @@ export const listByPeriod = query({
 
 /** Reading history for one switch (details popup). */
 export const forSwitch = query({
-  args: { switchId: v.id("switches") },
+  args: { switchId: v.string() },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return [];
     if (!tenantId) return [];
-    const sw = await ctx.db.get(args.switchId);
+    const switchId = ctx.db.normalizeId("switches", args.switchId);
+    if (!switchId) return [];
+    const sw = await ctx.db.get(switchId);
     if (!sw || sw.tenantId !== tenantId) return [];
     return await ctx.db
       .query("readings")
-      .withIndex("by_switch_period", (q) => q.eq("switchId", args.switchId))
+      .withIndex("by_switch_period", (q) => q.eq("switchId", switchId))
       .order("desc")
       .collect();
   },

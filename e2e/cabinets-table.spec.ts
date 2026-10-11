@@ -27,12 +27,16 @@ test.describe("cabinets table", () => {
     // Devices column: count must match the cabinet detail page's tabs.
     // (Pick a cabinet deterministically via its detail view; the demo seed
     // guarantees switch-rich electricity cabinets like EL-003.)
+    // Search first: leftover e2e cabinets from other specs sort ahead of the
+    // seeded rows, pushing EL-003 past page 1 of the paginated table.
+    await page.getByPlaceholder("Search code, name, location…").fill("EL-003");
     const codeLink = page.locator("tr").filter({ hasText: "EL-003" }).locator("a").first();
     await codeLink.click();
     const switchesTab = page.getByRole("tab", { name: /Switches/ });
     await expect(switchesTab).toBeVisible();
     const detailCount = Number((await switchesTab.textContent())!.match(/\d+/)![0]);
     await gotoApp(page, "/app/cabinets", /cabinets/i);
+    await page.getByPlaceholder("Search code, name, location…").fill("EL-003");
     const row3 = page.locator("tr").filter({ hasText: "EL-003" }).first();
     await expect(row3).toBeVisible();
     const cellText = await row3

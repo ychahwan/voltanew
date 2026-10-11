@@ -12,3 +12,4 @@ pnpm-lock.yaml
 public/assets/*.apk
 artifacts/
 .agents/
+.playwright-cli/

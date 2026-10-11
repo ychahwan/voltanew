@@ -91,9 +91,9 @@ export const deviceCounts = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER) return {} as Record<string, number>; // internal network data
-    if (!tenantId) return {} as Record<string, number>;
     const counts: Record<string, number> = {};
+    if (user.role === ROLES.CUSTOMER) return counts; // internal network data
+    if (!tenantId) return counts;
     for (const c of await ctx.db
       .query("tvCables")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
@@ -126,37 +126,47 @@ export const get = query({
  * latest reading per switch, uploads, and aggregate counts.
  */
 export const detail = query({
-  args: { id: v.id("cabinets") },
+  // Keep the route value as a string at this seam so malformed URLs can
+  // resolve to the not-found state instead of failing Convex argument
+  // validation before the page can render it.
+  args: { id: v.string() },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return null; // internal network data
     if (!tenantId) return null;
-    const cabinet = await ctx.db.get(args.id);
+    const cabinetId = ctx.db.normalizeId("cabinets", args.id);
+    if (!cabinetId) return null;
+    const cabinet = await ctx.db.get(cabinetId);
     if (!cabinet || cabinet.tenantId !== tenantId) return null;
 
-    const [cables, switches, clients, uploads] = await Promise.all([
+    const [cables, switches, uploads] = await Promise.all([
       ctx.db.query("tvCables").withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id)).collect(),
       ctx.db.query("switches").withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id)).collect(),
-      ctx.db.query("clients").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
       ctx.db.query("uploads").withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id)).collect(),
     ]);
 
-    const clientName = (id: string) => {
-      const c = clients.find((cl) => cl._id === id);
+    const clientIds = new Set([...cables.map((c) => c.clientId), ...switches.map((s) => s.clientId)]);
+    const clients = await Promise.all([...clientIds].map((clientId) => ctx.db.get(clientId)));
+    const clientsById = new Map(
+      clients.flatMap((client) =>
+        client && client.tenantId === tenantId ? [[client._id, client] as const] : [],
+      ),
+    );
+    const clientName = (id: (typeof cables)[number]["clientId"]) => {
+      const c = clientsById.get(id);
       return c ? `${c.name} ${c.family ?? ""}`.replace(/\s+/g, " ").trim() : "—";
     };
-    const clientCode = (id: string) => clients.find((c) => c._id === id)?.code ?? "";
+    const clientCode = (id: (typeof cables)[number]["clientId"]) => clientsById.get(id)?.code ?? "";
 
     const switchRows = await Promise.all(
       switches
         .sort((a, b) => a.code.localeCompare(b.code))
         .map(async (sw) => {
-          const latest = await ctx.db
+          const last = await ctx.db
             .query("readings")
             .withIndex("by_switch_period", (q) => q.eq("switchId", sw._id))
-            .collect();
-          latest.sort((a, b) => b.year - a.year || b.month - a.month);
-          const last = latest[0];
+            .order("desc")
+            .first();
           return {
             _id: sw._id,
             code: sw.code,
@@ -183,6 +193,7 @@ export const detail = query({
         price: c.price,
         status: c.status,
         waived: c.waived,
+        clientId: c.clientId,
         clientName: clientName(c.clientId),
         clientCode: clientCode(c.clientId),
       }));
@@ -287,7 +298,7 @@ export const create = mutation({
 export const setPhoto = mutation({
   args: {
     id: v.id("cabinets"),
-    storageId: v.id("_storage"),
+    storageId: v.string(),
     mimeType: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -296,10 +307,12 @@ export const setPhoto = mutation({
     const cabinet = await ctx.db.get(args.id);
     if (!cabinet) throw new Error("Cabinet not found");
     await requireStaff(ctx, cabinet.tenantId);
-    const file = await ctx.db.system.get("_storage", args.storageId);
+    const storageId = ctx.db.system.normalizeId("_storage", args.storageId);
+    if (!storageId) throw new Error("Uploaded image not found");
+    const file = await ctx.db.system.get("_storage", storageId);
     assertAllowedUpload(file?.contentType, file?.size ?? 0, { kind: "image" });
 
-    await ctx.db.patch(args.id, { photoStorageId: args.storageId });
+    await ctx.db.patch(args.id, { photoStorageId: storageId });
     await audit(ctx, {
       tenantId: cabinet.tenantId,
       type: "cabinet.photo_set",
@@ -479,6 +492,66 @@ export const remove = mutation({
       actorId: user._id,
       summary: `Cabinet ${cabinet.code} (${cabinet.name}) removed`,
     });
+    // Keep prior history and the removal event as audit records.
     await ctx.db.delete(args.id);
+  },
+});
+
+/**
+ * Delete only this cabinet's history (its own timeline events). Admin-only:
+ * the audit log drives compliance, so operators can't wipe it. The cabinet
+ * itself is untouched.
+ */
+export const clearHistory = mutation({
+  args: { id: v.string() },
+  handler: async (ctx, args) => {
+    const user = await requireTenantId(ctx).then((r) => r.user);
+    if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) {
+      throw new Error("Forbidden: only admins can delete history");
+    }
+    const cabinetId = ctx.db.normalizeId("cabinets", args.id);
+    if (!cabinetId) return { removed: 0 };
+    const cabinet = await ctx.db.get(cabinetId);
+    if (!cabinet) return { removed: 0 };
+    await requireStaff(ctx, cabinet.tenantId);
+    // Purge the ENTIRE visible timeline, mirroring events.forEntity's
+    // expansion: the cabinet's own events plus the events of every cable and
+    // switch currently attached. Deleting only entity="cabinets" rows left
+    // child-item events in place, so the timeline appeared unchanged.
+    const cables = await ctx.db
+      .query("tvCables")
+      .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
+      .collect();
+    const switches = await ctx.db
+      .query("switches")
+      .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
+      .collect();
+    const entitySets: { entity: string; ids: string[] }[] = [
+      { entity: "cabinets", ids: [cabinetId] },
+      { entity: "tvCables", ids: cables.map((c) => c._id) },
+      { entity: "switches", ids: switches.map((s) => s._id) },
+    ];
+    let removed = 0;
+    for (const { entity, ids } of entitySets) {
+      for (const id of ids) {
+        const events = await ctx.db
+          .query("events")
+          .withIndex("by_entity", (q) => q.eq("entity", entity).eq("entityId", id))
+          .collect();
+        for (const e of events) {
+          await ctx.db.delete(e._id);
+          removed += 1;
+        }
+      }
+    }
+    await audit(ctx, {
+      tenantId: cabinet.tenantId,
+      type: "cabinet.history_cleared",
+      entity: "cabinets",
+      entityId: cabinetId,
+      actorId: user._id,
+      summary: `History cleared for cabinet ${cabinet.code}; ${removed} event(s) removed`,
+    });
+    return { removed };
   },
 });

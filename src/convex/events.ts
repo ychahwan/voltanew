@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { query, mutation, type MutationCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { requireTenantId, requireRole } from "./roles";
 import { ROLES } from "./schema";
 
@@ -88,11 +89,12 @@ export const removeAll = mutation({
     const { tenantId, user } = await requireTenantId(ctx);
     requireRole(user, [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
     if (!tenantId) throw new Error("No tenant assigned");
-    const events = args.type
+    const eventType = args.type;
+    const events = eventType
       ? await ctx.db
           .query("events")
           .withIndex("by_tenant_type", (q) =>
-            q.eq("tenantId", tenantId).eq("type", args.type as string),
+            q.eq("tenantId", tenantId).eq("type", eventType),
           )
           .collect()
       : await ctx.db
@@ -133,43 +135,49 @@ export const forEntity = query({
     // attached to this cabinet, so attaching/renumbering/waiving items shows
     // up in the cabinet's timeline (retroactively — no data migration needed).
     if (args.entity === "cabinets") {
-      const cables = await ctx.db
-        .query("tvCables")
-        .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.entityId as any))
-        .collect();
-      const switches = await ctx.db
-        .query("switches")
-        .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.entityId as any))
-        .collect();
-      const itemEvents = [];
-      for (const item of cables) {
-        itemEvents.push(...(await collect("tvCables", item._id)));
+      const cabinetId = ctx.db.normalizeId("cabinets", args.entityId);
+      if (cabinetId) {
+        const cables = await ctx.db
+          .query("tvCables")
+          .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
+          .collect();
+        const switches = await ctx.db
+          .query("switches")
+          .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
+          .collect();
+        const itemEvents = [];
+        for (const item of cables) {
+          itemEvents.push(...(await collect("tvCables", item._id)));
+        }
+        for (const item of switches) {
+          itemEvents.push(...(await collect("switches", item._id)));
+        }
+        raw = [...raw, ...itemEvents];
       }
-      for (const item of switches) {
-        itemEvents.push(...(await collect("switches", item._id)));
-      }
-      raw = [...raw, ...itemEvents];
     }
 
     // Clients: same idea — include the history of the cables/switches this
     // client currently owns (status changes, re-maps, waivers, pricing…).
     if (args.entity === "clients") {
-      const cables = await ctx.db
-        .query("tvCables")
-        .withIndex("by_client", (q) => q.eq("clientId", args.entityId as any))
-        .collect();
-      const switches = await ctx.db
-        .query("switches")
-        .withIndex("by_client", (q) => q.eq("clientId", args.entityId as any))
-        .collect();
-      const itemEvents = [];
-      for (const item of cables) {
-        itemEvents.push(...(await collect("tvCables", item._id)));
+      const clientId = ctx.db.normalizeId("clients", args.entityId);
+      if (clientId) {
+        const cables = await ctx.db
+          .query("tvCables")
+          .withIndex("by_client", (q) => q.eq("clientId", clientId))
+          .collect();
+        const switches = await ctx.db
+          .query("switches")
+          .withIndex("by_client", (q) => q.eq("clientId", clientId))
+          .collect();
+        const itemEvents = [];
+        for (const item of cables) {
+          itemEvents.push(...(await collect("tvCables", item._id)));
+        }
+        for (const item of switches) {
+          itemEvents.push(...(await collect("switches", item._id)));
+        }
+        raw = [...raw, ...itemEvents];
       }
-      for (const item of switches) {
-        itemEvents.push(...(await collect("switches", item._id)));
-      }
-      raw = [...raw, ...itemEvents];
     }
 
     // SECURITY: events are fetched by (entity, entityId) with no tenant in
@@ -200,22 +208,22 @@ export const forEntity = query({
 export async function audit(
   ctx: MutationCtx,
   opts: {
-    tenantId: string;
+    tenantId: Id<"tenants">;
     type: string; // e.g. "cabinet.status_changed"
     entity: string; // table name, e.g. "cabinets"
     entityId: string;
-    actorId?: string | null;
-    clientId?: string | null;
+    actorId?: Id<"users"> | null;
+    clientId?: Id<"clients"> | null;
     summary: string;
   },
 ) {
   await ctx.db.insert("events", {
-    tenantId: opts.tenantId as any,
+    tenantId: opts.tenantId,
     type: opts.type,
     entity: opts.entity,
     entityId: opts.entityId,
-    actorId: (opts.actorId ?? undefined) as any,
-    clientId: (opts.clientId ?? undefined) as any,
+    actorId: opts.actorId ?? undefined,
+    clientId: opts.clientId ?? undefined,
     at: Date.now(),
     summary: opts.summary,
   });

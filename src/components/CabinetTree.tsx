@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import Tree, { type CustomNodeElementProps } from "react-d3-tree";
+import Tree, { type CustomNodeElementProps, type TreeLinkDatum, type Orientation } from "react-d3-tree";
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,8 +30,6 @@ import {
   Tv,
   Zap,
   Search,
-  FoldHorizontal,
-  UnfoldHorizontal,
   Maximize2,
   Minimize2,
   ZoomIn,
@@ -48,15 +46,12 @@ const STATUS_DOT: Record<string, string> = {
   offline: "bg-rose-500",
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type NodeDatum = any;
-
 /**
  * Smooth cubic-bezier connector: leaves each card horizontally and eases
  * into the next, reading as a natural cable/feed route. Animated dash
  * styling lives in index.css under `.cabinet-tree-link`.
  */
-function smoothPath(linkDatum: NodeDatum, orientation: string): string {
+function smoothPath(linkDatum: TreeLinkDatum, orientation: Orientation): string {
   const s = linkDatum.source;
   const t = linkDatum.target;
   return orientation === "horizontal"
@@ -125,9 +120,9 @@ function CabinetNode({
               onOpen?.(id);
             }}
             className={cn(
-              "flex h-16 w-36 cursor-pointer items-center gap-2 rounded-xl border bg-card px-2.5 shadow-sm transition-shadow hover:shadow-md",
+              "flex h-14 w-36 cursor-pointer items-center gap-2 rounded-lg border bg-card px-2 shadow-sm transition-shadow hover:shadow-md",
               highlighted
-                ? "border-primary ring-2 ring-primary/60"
+                ? "border-primary ring-2 ring-primary/50 shadow-md"
                 : isMatch
                   ? "border-sky-400 ring-1 ring-sky-300/60 dark:border-sky-600"
                   : status === "offline"
@@ -140,7 +135,7 @@ function CabinetNode({
           >
             <span
               className={cn(
-                "flex size-7 shrink-0 items-center justify-center rounded-lg text-white",
+                "flex size-7 shrink-0 items-center justify-center rounded-md text-white",
                 isGrid ? "bg-foreground" : isTv ? "bg-sky-500" : "bg-amber-500",
               )}
             >
@@ -153,8 +148,9 @@ function CabinetNode({
               )}
             </span>
             <span className="min-w-0 flex-1">
+              {/* §14.2 — code is the primary text. */}
               <span className="flex items-center gap-1">
-                <span className="block truncate font-mono text-xs font-semibold">
+                <span className="block truncate font-mono text-xs font-semibold leading-tight text-foreground">
                   {nodeDatum.name}
                 </span>
                 {hasAlert && (
@@ -165,8 +161,8 @@ function CabinetNode({
                 )}
               </span>
               <span className="flex items-center gap-1">
-                <span className={cn("size-1.5 rounded-full", STATUS_DOT[status])} />
-                <span className="truncate text-[10px] text-muted-foreground">
+                <span className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[status])} />
+                <span className="truncate text-[10px] leading-tight text-muted-foreground">
                   {alertSwitches > 0
                     ? `${alertSwitches} down · ${zone || status}`
                     : zone || status}
@@ -359,10 +355,11 @@ export function CabinetTree({
 
   // The graph itself — rendered inline normally, or inside the full-screen
   // overlay when maximized (same Tree instance shape, both keep zoom state).
+  // §12.1: clean white canvas, subtle border, compact toolbar area.
   const graph = (
     <div
       className={cn(
-        "relative overflow-auto rounded-xl border bg-card/50 p-2",
+        "relative overflow-auto rounded-lg border bg-background p-2",
         maximized ? "h-full w-full" : large ? "h-[560px]" : "h-[380px]",
       )}
     >
@@ -408,166 +405,186 @@ export function CabinetTree({
   );
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        {focusMode && focusCabinetId && (
-          <ToolCaption label={t("Scope")}>
+    <div className="space-y-2.5">
+      {/* §12.2 — toolbar row: LEFT = data controls, RIGHT = view controls. */}
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+        {/* LEFT — scope / type filter / search */}
+        <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+          {focusMode && focusCabinetId && (
+            <ToolCaption label={t("Scope")}>
+              <Button
+                variant={wholeNetwork ? "secondary" : "outline"}
+                size="sm"
+                className="h-7"
+                onClick={() => setWholeNetwork((v) => !v)}
+                title={
+                  wholeNetwork
+                    ? t("Back to this cabinet's neighborhood")
+                    : t("Show every cabinet in the network")
+                }
+              >
+                {wholeNetwork ? (
+                  <LocateFixed className="size-3.5" />
+                ) : (
+                  <Network className="size-3.5" />
+                )}
+                {wholeNetwork ? t("This cabinet") : t("Whole network")}
+              </Button>
+            </ToolCaption>
+          )}
+          <ToolCaption label={t("Type filter")}>
+            <Select value={kindFilter} onValueChange={setKindFilter}>
+              <SelectTrigger size="sm" className="h-7 w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("All types")}</SelectItem>
+                <SelectItem value="tv">{t("TV cabinets")}</SelectItem>
+                <SelectItem value="electricity">{t("Electricity cabinets")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </ToolCaption>
+          <ToolCaption label={t("Find & highlight")}>
+            <div className="relative w-44">
+              <Search className="absolute start-2.5 top-1.5 size-3.5 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t("Highlight code or name…")}
+                className="h-7 ps-8 text-xs"
+              />
+            </div>
+          </ToolCaption>
+        </div>
+
+        {/* RIGHT — expand-all (full page only) / canvas size / zoom / maximize */}
+        <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+          {!focusMode && (
+            <ToolCaption label={t("Show or hide every branch")}>
+              <Button
+                variant={showAll ? "secondary" : "outline"}
+                size="sm"
+                className="h-7"
+                onClick={() => {
+                  setShowAll((v) => !v);
+                  if (showAll) setCollapsed(new Set()); // collapse-all resets chevrons
+                }}
+                title={showAll ? t("Show first children only") : t("Show every child")}
+              >
+                {showAll ? <Shrink className="size-3.5" /> : <Expand className="size-3.5" />}
+                {showAll ? t("Collapse all") : t("Expand all")}
+              </Button>
+            </ToolCaption>
+          )}
+          <ToolCaption label={t("Bigger or smaller canvas")}>
             <Button
-              variant={wholeNetwork ? "secondary" : "outline"}
+              variant="outline"
               size="sm"
-              onClick={() => setWholeNetwork((v) => !v)}
-              title={
-                wholeNetwork
-                  ? t("Back to this cabinet's neighborhood")
-                  : t("Show every cabinet in the network")
-              }
+              className="h-7"
+              onClick={() => setLarge((v) => !v)}
+              title={large ? t("Compact view") : t("Expanded view")}
             >
-              {wholeNetwork ? (
-                <LocateFixed className="size-4" />
-              ) : (
-                <Network className="size-4" />
-              )}
-              {wholeNetwork ? t("This cabinet") : t("Whole network")}
+              {large ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              {large ? t("Compact") : t("Expanded")}
             </Button>
           </ToolCaption>
-        )}
-        <ToolCaption label={t("Type filter")}>
-          <Select value={kindFilter} onValueChange={setKindFilter}>
-            <SelectTrigger size="sm" className="h-7 w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("All types")}</SelectItem>
-              <SelectItem value="tv">{t("TV cabinets")}</SelectItem>
-              <SelectItem value="electricity">{t("Electricity cabinets")}</SelectItem>
-            </SelectContent>
-          </Select>
-        </ToolCaption>
-        <ToolCaption label={t("Find & highlight")}>
-          <div className="relative w-48">
-            <Search className="absolute start-2.5 top-2 size-3.5 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t("Highlight code or name…")}
-              className="h-7 ps-8 text-xs"
-            />
-          </div>
-        </ToolCaption>
-        <ToolCaption label={t("Zoom (or scroll on the graph)")}>
-          <div className="flex items-center gap-1 rounded-lg border bg-background p-0.5">
+          <ToolCaption label={t("Zoom (or scroll on the graph)")}>
+            {/* §12.7 — compact grouped zoom: − % + in one bordered pill. */}
+            <div className="flex items-center gap-0.5 rounded-md border bg-background p-0.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-6"
+                title={t("Zoom out")}
+                disabled={zoom <= 0.4}
+                onClick={() => setZoom((z) => Math.max(0.4, Math.round((z - 0.2) * 10) / 10))}
+              >
+                <ZoomOut className="size-3" />
+              </Button>
+              <button
+                type="button"
+                className="min-w-9 text-center text-[11px] font-medium tabular-nums text-muted-foreground hover:text-foreground"
+                title={t("Reset zoom")}
+                onClick={() => setZoom(1)}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-6"
+                title={t("Zoom in")}
+                disabled={zoom >= 1.6}
+                onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.2) * 10) / 10))}
+              >
+                <ZoomIn className="size-3" />
+              </Button>
+            </div>
+          </ToolCaption>
+          <ToolCaption label={t("Full screen (Esc exits)")}>
             <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title={t("Zoom out")}
-              disabled={zoom <= 0.4}
-              onClick={() => setZoom((z) => Math.max(0.4, Math.round((z - 0.2) * 10) / 10))}
-            >
-              <ZoomOut className="size-3.5" />
-            </Button>
-            <button
-              type="button"
-              className="min-w-10 text-center text-[11px] font-medium text-muted-foreground hover:text-foreground"
-              title={t("Reset zoom")}
-              onClick={() => setZoom(1)}
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title={t("Zoom in")}
-              disabled={zoom >= 1.6}
-              onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.2) * 10) / 10))}
-            >
-              <ZoomIn className="size-3.5" />
-            </Button>
-          </div>
-        </ToolCaption>
-        <ToolCaption label={t("Bigger or smaller canvas")}>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setLarge((v) => !v)}
-            title={large ? t("Compact view") : t("Expanded view")}
-          >
-            {large ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-            {large ? t("Compact") : t("Expanded")}
-          </Button>
-        </ToolCaption>
-        {!focusMode && (
-          <ToolCaption label={t("Show or hide every branch")}>
-            <Button
-              variant={showAll ? "secondary" : "outline"}
+              variant="outline"
               size="sm"
-              onClick={() => {
-                setShowAll((v) => !v);
-                if (showAll) setCollapsed(new Set()); // collapse-all resets chevrons
-              }}
-              title={showAll ? t("Show first children only") : t("Show every child")}
+              className="h-7"
+              onClick={() => setMaximized((v) => !v)}
+              title={maximized ? t("Exit full screen") : t("Maximize the graph")}
             >
-              {showAll ? <Shrink className="size-4" /> : <Expand className="size-4" />}
-              {showAll ? t("Collapse all") : t("Expand all")}
+              {maximized ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              {maximized ? t("Exit full screen") : t("Maximize")}
             </Button>
           </ToolCaption>
-        )}
+        </div>
       </div>
 
-      {/* Second row: contextual info + full-screen toggle, kept off the
-          control row so the toolbar wraps cleanly at any width. */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="text-xs text-muted-foreground">
+      {/* Info strip: node count (easy to scan) + flow hint, secondary type. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
+        <span className="text-xs font-medium text-foreground">
           {focusMode && !wholeNetwork
             ? t("{count} in view (of {total}) — centered on {code}", { count: scoped.length, total: cabinets.length, code: cabinetById(cabinets, focusCabinetId!)?.code ?? t("cabinet") })
             : t("{count} cabinets · {unlinked} fed directly from the grid", { count: cabinets.length, unlinked })}
         </span>
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <ArrowDownUp className="size-3.5 rotate-90" /> {t("flow: left → right")}
+        <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <ArrowDownUp className="size-3 rotate-90" /> {t("flow: left → right")}
         </span>
-        <ToolCaption label={t("Full screen (Esc exits)")}>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setMaximized((v) => !v)}
-            title={maximized ? t("Exit full screen") : t("Maximize the graph")}
-          >
-            {maximized ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-            {maximized ? t("Exit full screen") : t("Maximize")}
-          </Button>
-        </ToolCaption>
       </div>
 
-      {/* Legend — its own wrapped row in a bordered chip container so it can
-          never collide with the toolbar above or overflow the canvas. */}
+      {/* Legend — grouped: TYPES | STATUS | CONNECTIONS | located action.
+          Same meanings, same colors; only grouping/typography improved (§13). */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-3 rounded bg-sky-500" /> {t("TV cabinet")}
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-[10px] font-semibold uppercase tracking-wide">{t("Types")}</span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-3 rounded bg-sky-500" /> {t("TV cabinet")}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-3 rounded bg-foreground" /> {t("Grid feed")}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-3 rounded bg-amber-500" /> {t("Electricity cabinet")}
+          </span>
         </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-3 rounded bg-foreground" /> {t("Grid feed")}
+        <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-[10px] font-semibold uppercase tracking-wide">{t("Status")}</span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-2 rounded-full bg-emerald-500" /> {t("operational")}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-2 rounded-full bg-amber-500" /> {t("maintenance")}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-2 rounded-full bg-rose-500" /> {t("offline")}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="size-3 text-rose-500" /> {t("not functioning")}
+          </span>
         </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-3 rounded bg-amber-500" /> {t("Electricity cabinet")}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-2 rounded-full bg-emerald-500" /> {t("operational")}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-2 rounded-full bg-amber-500" /> {t("maintenance")}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-2 rounded-full bg-rose-500" /> {t("offline")}
-        </span>
+        <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
         <span className="flex items-center gap-1.5">
           <svg width="26" height="8" aria-hidden>
             <line x1="0" y1="4" x2="26" y2="4" stroke="var(--primary)" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" />
           </svg>
           {t("feed (animated)")}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <AlertTriangle className="size-3.5 text-rose-500" /> {t("not functioning")}
         </span>
         {located && cabinetById(cabinets, located) && (
           <span className="ml-auto flex items-center gap-2">
