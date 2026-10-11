@@ -16,8 +16,8 @@ import { action, internalMutation, internalQuery, mutation, query } from "./_gen
 import { internal } from "./_generated/api";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import {
-  ANALYST_RESOURCES,
   executeQuery,
+  parseQuerySpec,
   summarizeQuery,
   type QueryResult,
   type QuerySpec,
@@ -115,8 +115,7 @@ export const collectPage = internalQuery({
         case "zoneStaffAssignments":
           return ctx.db.query("zoneStaffAssignments").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
         case "users":
-          // Users have no by_tenant index — scan the phone index and filter.
-          return ctx.db.query("users").withIndex("phone", (q) => q.gte("phone", "")).paginate({ cursor, numItems });
+          return ctx.db.query("users").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
         default:
           throw new Error(`Unknown analyst table: ${args.table}`);
       }
@@ -132,17 +131,17 @@ export const collectPage = internalQuery({
 // ── Lookups (resolve ids → labels in results) ────────────────────────────────
 
 function buildLookups(data: Record<AnalystTable, Record<string, unknown>[]>) {
-  const map = (rows: Record<string, unknown>[], labelOf: (r: Record<string, unknown>) => string) => {
+  const map = (rows: Record<string, unknown>[], labelOf: (r: Record<string, unknown>, index: number) => string) => {
     const m = new Map<string, string>();
-    for (const r of rows) {
-      if (typeof r._id === "string") m.set(r._id, labelOf(r));
+    for (const [index, r] of rows.entries()) {
+      if (typeof r._id === "string") m.set(r._id, labelOf(r, index));
     }
     return m;
   };
   return {
-    users: map(data.users, (u) => String(u.name ?? u.phone ?? "—")),
-    clients: map(data.clients, (c) => String([c.name, c.family].filter(Boolean).join(" ") || c.code || "—")),
-    cabinets: map(data.cabinets, (c) => String(c.name ?? c.code ?? "—")),
+    users: map(data.users, (u, index) => `${String(u.role ?? "staff")} ${index + 1}`),
+    clients: map(data.clients, (c) => String(c.code ?? "client")),
+    cabinets: map(data.cabinets, (c) => String(c.code ?? "cabinet")),
     switches: map(data.switches, (s) => String(s.code ?? "—")),
     bills: map(data.bills, (b) => `${b.year}-${String(b.month).padStart(2, "0")}#${b.number ?? ""}`),
     expenseCategories: map(data.expenseCategories, (c) => String(c.name ?? "—")),
@@ -239,16 +238,38 @@ interface ToolContext {
   now: number;
 }
 
-function runTool(tool: string, args: any, tctx: ToolContext): { result: unknown; summary: string } {
+function runTool(tool: string, args: unknown, tctx: ToolContext): { result: unknown; summary: string } {
   if (tool === "overview") {
     return { result: buildOverview(tctx.data, tctx.settings, tctx.now), summary: "tenant overview snapshot" };
   }
   if (tool === "insights") {
     const dataset = tctx.data as unknown as InsightsDataset;
+    // Insights need identity links to aggregate by staff, but provider-facing
+    // output does not need employee names or cabinet street addresses.
+    const privacySafeDataset = {
+      ...dataset,
+      users: dataset.users.map((u, index) => ({
+        ...u,
+        name: `${String(u.role ?? "staff")} ${index + 1}`,
+        phone: undefined,
+      })),
+      cabinets: dataset.cabinets.map((cabinet) => ({
+        ...cabinet,
+        name: cabinet.code ?? "Cabinet",
+        location: undefined,
+      })),
+    };
     const insights = computeInsights(
-      { ...dataset, settings: tctx.settings },
+      { ...privacySafeDataset, settings: tctx.settings },
       tctx.now,
-    );
+    ).map((insight) => ({
+      domain: insight.domain,
+      title: insight.title,
+      detail: insight.detail,
+      severity: insight.severity,
+      implication: insight.implication,
+      action: insight.action,
+    }));
     const counts = {
       critical: insights.filter((i) => i.severity === "critical").length,
       warning: insights.filter((i) => i.severity === "warning").length,
@@ -260,14 +281,23 @@ function runTool(tool: string, args: any, tctx: ToolContext): { result: unknown;
     };
   }
   if (tool === "queryData") {
-    const spec = args as QuerySpec;
+    const parsed = parseQuerySpec(args);
+    if (!parsed.ok) {
+      const result: QueryResult = { ok: false, error: parsed.error };
+      return { result, summary: `query failed: ${parsed.error}` };
+    }
+    const spec: QuerySpec = parsed.spec;
     const rowsFor = tctx.data[spec.resource] ?? [];
     const result: QueryResult = executeQuery(spec, rowsFor, tctx.lookups);
     if (!result.ok) return { result, summary: `query failed: ${result.error}` };
     return { result, summary: summarizeQuery(spec, result) };
   }
   if (tool === "calculate") {
-    const expression = String(args?.expression ?? "");
+    const expression =
+      typeof args === "object" && args !== null && "expression" in args &&
+      typeof args.expression === "string"
+        ? args.expression
+        : "";
     const r = calculate(expression);
     return {
       result: r,
@@ -475,6 +505,7 @@ export const reapStaleRuns = mutation({
     const user = await ctx.db.get(userId);
     if (!user) throw new Error("Not authenticated");
     requireAdminRole(user.role);
+    await assertTenantActive(ctx, user);
     if (!user.tenantId) return { reaped: 0 };
     const tenantId: Id<"tenants"> = user.tenantId;
     const cutoff = Date.now() - STALE_RUN_MS;
@@ -615,10 +646,7 @@ export const ask = action({
           if (page.isDone) break;
           cursor = page.continueCursor;
         }
-        data[table] =
-          table === "users"
-            ? docs.filter((u) => u.tenantId === tenantId)
-            : docs;
+        data[table] = docs;
       }
     } catch (e) {
       const msg = `Failed to load tenant data: ${e instanceof Error ? e.message : String(e)}`;
@@ -770,7 +798,7 @@ export const ask = action({
           const name = String(call.name ?? "");
           const { result, summary } = runTool(name, call.args ?? {}, tctx);
           if (toolLog.length < MAX_TOOL_LOG) {
-            toolLog.push({ tool: name, input: JSON.stringify(call.args ?? {}).slice(0, 200), summary });
+            toolLog.push({ tool: name, input: (JSON.stringify(call.args ?? {}) ?? "").slice(0, 200), summary });
           }
           resultParts.push({ toolResult: { name, result } });
         }

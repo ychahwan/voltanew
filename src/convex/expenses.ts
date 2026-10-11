@@ -5,7 +5,7 @@ import type { Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, canManageSettings, canManageExpenses, requireStaff, assertTenantActive } from "./roles";
 import { ROLES } from "./schema";
 import { EXPENSE_TEMPLATE } from "../lib/expenses";
-import { assertAllowedUpload } from "../lib/security";
+import { createUploadIntent, consumeUploadIntent } from "./storageUploads";
 
 // ── Categories ───────────────────────────────────────────────────────────────
 
@@ -321,8 +321,8 @@ export const list = query({
   },
 });
 
-const requireCents = (n: number) => {
-  if (!Number.isInteger(n) || n <= 0) {
+export const requireCents = (n: number) => {
+  if (!Number.isSafeInteger(n) || n <= 0) {
     throw new Error("Amount must be a positive integer of cents");
   }
 };
@@ -338,6 +338,7 @@ export const create = mutation({
     dueDate: v.optional(v.string()),
     status: v.optional(v.union(v.literal("pending"), v.literal("paid"))),
     attachmentId: v.optional(v.id("_storage")),
+    attachmentIntentId: v.optional(v.id("uploadIntents")),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -356,8 +357,16 @@ export const create = mutation({
     if (!cat || cat.tenantId !== tenantId) throw new Error("Category not found in your tenant");
     if (cat.status !== "active") throw new Error("Category is archived");
     if (args.attachmentId) {
-      const attachment = await ctx.db.system.get("_storage", args.attachmentId);
-      assertAllowedUpload(attachment?.contentType, attachment?.size ?? 0, { kind: "expense" });
+      if (!args.attachmentIntentId) throw new Error("Upload authorization is required");
+      await consumeUploadIntent(ctx, {
+        intentId: args.attachmentIntentId,
+        storageId: args.attachmentId,
+        tenantId,
+        userId: user._id,
+        kind: "expenseAttachment",
+      });
+    } else if (args.attachmentIntentId) {
+      throw new Error("Upload intent has no attachment");
     }
 
     return await ctx.db.insert("expenses", {
@@ -389,6 +398,7 @@ export const update = mutation({
     dueDate: v.optional(v.string()),
     status: v.optional(v.union(v.literal("pending"), v.literal("paid"))),
     attachmentId: v.optional(v.id("_storage")),
+    attachmentIntentId: v.optional(v.id("uploadIntents")),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -422,9 +432,17 @@ export const update = mutation({
     }
     if (args.status !== undefined) patch.status = args.status;
     if (args.attachmentId !== undefined) {
-      const attachment = await ctx.db.system.get("_storage", args.attachmentId);
-      assertAllowedUpload(attachment?.contentType, attachment?.size ?? 0, { kind: "expense" });
+      if (!args.attachmentIntentId) throw new Error("Upload authorization is required");
+      await consumeUploadIntent(ctx, {
+        intentId: args.attachmentIntentId,
+        storageId: args.attachmentId,
+        tenantId: row.tenantId,
+        userId: user._id,
+        kind: "expenseAttachment",
+      });
       patch.attachmentId = args.attachmentId;
+    } else if (args.attachmentIntentId) {
+      throw new Error("Upload intent has no attachment");
     }
     await ctx.db.patch(args.id, patch);
   },
@@ -437,7 +455,12 @@ export const generateUploadUrl = mutation({
     const user = await requireUser(ctx);
     canManageExpenses(user);
     await assertTenantActive(ctx, user);
-    return await ctx.storage.generateUploadUrl();
+    if (!user.tenantId) throw new Error("No tenant assigned to this account");
+    return await createUploadIntent(ctx, {
+      tenantId: user.tenantId,
+      userId: user._id,
+      kind: "expenseAttachment",
+    });
   },
 });
 

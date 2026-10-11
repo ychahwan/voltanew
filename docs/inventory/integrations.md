@@ -1,0 +1,8 @@
+# Integrations
+
+- Convex Auth and database/storage: implemented and used throughout.
+- Gemini/OpenAI-compatible provider requests: implemented in AI meter reading and Analyst paths; tenant/provider configuration is in settings. Never expose API keys or send unscoped tenant data.
+- WhatsApp Cloud API: source sends requests to Graph API in `src/convex/whatsapp.ts`; verify webhook/signature behavior separately before changes.
+- Render scripts/config: present; no deployment was run for this audit.
+- Payment gateway: none identified in package dependencies or searched backend paths during this pass. This does not prove no external operational integration exists outside the repository.
+- Maps, device control, SMS/email, spreadsheet import/export: inspect actual page/functions before claiming a specific provider or control capability.

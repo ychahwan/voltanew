@@ -1,0 +1,263 @@
+import { expect, it } from "vitest";
+import { approveAiProposal, claimUpload, rejectAiProposal, removeUpload } from "../aiReading";
+
+type Row = Record<string, unknown> & { _id: string };
+
+function fixture(role = "field_operator", uploadTenant = "tenant-a") {
+  const tables: Record<string, Row[]> = {
+    users: [{ _id: "user-a", role, tenantId: "tenant-a" }],
+    tenants: [{ _id: "tenant-a", archived: false }],
+    clients: [{ _id: "client-a", tenantId: "tenant-a" }],
+    switches: [{
+      _id: "switch-a",
+      tenantId: "tenant-a",
+      cabinetId: "cabinet-a",
+      clientId: "client-a",
+      code: "SW-1",
+    }],
+    uploads: [{
+      _id: "upload-a",
+      tenantId: uploadTenant,
+      cabinetId: "cabinet-a",
+      year: 2026,
+      month: 3,
+      uploadedBy: "user-a",
+      status: "review",
+      storageId: "photo-a",
+      readingsCreated: 0,
+      proposals: [{
+        switchId: "switch-a",
+        switchCode: "SW-1",
+        meterValue: 125,
+        confidence: 0.9,
+        status: "pending",
+      }],
+    }],
+    readings: [{
+      _id: "reading-prior",
+      switchId: "switch-a",
+      tenantId: "tenant-a",
+      year: 2026,
+      month: 2,
+      currValue: 100,
+    }],
+    events: [],
+  };
+
+  const ctx = {
+    auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+    db: {
+      get: async (id: string) =>
+        Object.values(tables).flat().find((row) => row._id === id) ?? null,
+      query: (table: string) => {
+        let rows = [...(tables[table] ?? [])];
+        const cursor = {
+          withIndex: (_name: string, select: (q: unknown) => unknown) => {
+            const filters: Array<(row: Row) => boolean> = [];
+            const q = {
+              eq: (field: string, value: unknown) => {
+                filters.push((row) => row[field] === value);
+                return q;
+              },
+              lt: (field: string, value: number) => {
+                filters.push((row) => typeof row[field] === "number" && row[field] < value);
+                return q;
+              },
+            };
+            select(q);
+            rows = rows.filter((row) => filters.every((filter) => filter(row)));
+            return cursor;
+          },
+          filter: (predicate: (q: unknown) => unknown) => {
+            const q = {
+              field: (field: string) => ({ field }),
+              eq: (left: { field: string }, right: unknown) => (row: Row) => row[left.field] === right,
+            };
+            const test = predicate(q);
+            if (typeof test === "function") rows = rows.filter(test as (row: Row) => boolean);
+            return cursor;
+          },
+          order: (direction: "asc" | "desc") => {
+            rows.sort((a, b) =>
+              Number(a.year ?? 0) - Number(b.year ?? 0) ||
+              Number(a.month ?? 0) - Number(b.month ?? 0),
+            );
+            if (direction === "desc") rows.reverse();
+            return cursor;
+          },
+          first: async () => rows[0] ?? null,
+          collect: async () => rows,
+        };
+        return cursor;
+      },
+      insert: async (table: string, value: Record<string, unknown>) => {
+        const id = `${table}-new-${tables[table].length}`;
+        tables[table].push({ ...value, _id: id });
+        return id;
+      },
+      patch: async (id: string, patch: Record<string, unknown>) => {
+        const row = Object.values(tables).flat().find((item) => item._id === id);
+        if (!row) throw new Error("not found");
+        Object.assign(row, patch);
+      },
+      delete: async (id: string) => {
+        for (const rows of Object.values(tables)) {
+          const index = rows.findIndex((row) => row._id === id);
+          if (index >= 0) rows.splice(index, 1);
+        }
+      },
+    },
+    storage: { delete: async () => undefined },
+  };
+  return { ctx, tables };
+}
+
+async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown>) {
+  const registered = fn as {
+    _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
+  };
+  return registered._handler(ctx, args);
+}
+
+it("creates a billable reading only after an authorized proposal approval", async () => {
+  const { ctx, tables } = fixture();
+  const result = await invoke(approveAiProposal, ctx, {
+    uploadId: "upload-a",
+    switchId: "switch-a",
+  });
+
+  expect(result).toEqual({ readingId: "readings-new-1", kwh: 25 });
+  expect(tables.readings).toHaveLength(2);
+  expect(tables.readings[1]).toMatchObject({
+    tenantId: "tenant-a",
+    currValue: 125,
+    prevValue: 100,
+    kwh: 25,
+    recordedBy: "user-a",
+    via: "ai",
+  });
+  expect(tables.uploads[0]).toMatchObject({ status: "done", readingsCreated: 1 });
+  expect(tables.events).toHaveLength(1);
+  expect(tables.events[0]).toMatchObject({ type: "reading.ai_approved", actorId: "user-a" });
+});
+
+it("recalculates later readings when an earlier AI reading is approved", async () => {
+  const { ctx, tables } = fixture();
+  tables.readings.push({
+    _id: "reading-next",
+    switchId: "switch-a",
+    tenantId: "tenant-a",
+    year: 2026,
+    month: 4,
+    prevValue: 100,
+    currValue: 160,
+    kwh: 60,
+  });
+
+  await invoke(approveAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a" });
+
+  expect(tables.readings.find((row) => row._id === "reading-next")).toMatchObject({
+    prevValue: 125,
+    kwh: 35,
+  });
+});
+
+it("rebases later meter readings when an upload's readings are removed", async () => {
+  const { ctx, tables } = fixture();
+  tables.readings.push(
+    {
+      _id: "reading-from-upload",
+      switchId: "switch-a",
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      year: 2026,
+      month: 3,
+      prevValue: 100,
+      currValue: 125,
+      kwh: 25,
+      uploadId: "upload-a",
+    },
+    {
+      _id: "reading-after-upload",
+      switchId: "switch-a",
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      year: 2026,
+      month: 4,
+      prevValue: 125,
+      currValue: 160,
+      kwh: 35,
+    },
+  );
+  const fn = removeUpload as unknown as {
+    _handler: (context: unknown, args: { id: "upload-a"; deleteReadings: true }) => Promise<unknown>;
+  };
+
+  await fn._handler(ctx, { id: "upload-a", deleteReadings: true });
+
+  expect(tables.readings.find((row) => row._id === "reading-from-upload")).toBeUndefined();
+  expect(tables.readings.find((row) => row._id === "reading-after-upload")).toMatchObject({
+    prevValue: 100,
+    kwh: 60,
+  });
+});
+
+it("rejects proposals without creating a reading", async () => {
+  const { ctx, tables } = fixture();
+  await invoke(rejectAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a" });
+
+  expect(tables.readings).toHaveLength(1);
+  expect(tables.uploads[0]).toMatchObject({ status: "done" });
+  expect(tables.uploads[0].proposals).toMatchObject([
+    { status: "rejected", reviewedBy: "user-a" },
+  ]);
+});
+
+it("rejects cross-tenant upload review", async () => {
+  const { ctx, tables } = fixture("field_operator", "tenant-b");
+  await expect(
+    invoke(approveAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a" }),
+  ).rejects.toThrow("Review item not found");
+  expect(tables.readings).toHaveLength(1);
+});
+
+it("rejects proposal approval for a role without upload-review authority", async () => {
+  const { ctx, tables } = fixture("collector");
+  await expect(
+    invoke(approveAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a" }),
+  ).rejects.toThrow(/Forbidden/);
+  expect(tables.readings).toHaveLength(1);
+});
+
+it("does not allow an already-approved proposal to create a second reading", async () => {
+  const { ctx, tables } = fixture();
+  await invoke(approveAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a" });
+  await expect(
+    invoke(approveAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a" }),
+  ).rejects.toThrow(/Review item not found|no longer pending/);
+  expect(tables.readings).toHaveLength(2);
+});
+
+it("rejects a duplicate reading for the same switch and period", async () => {
+  const { ctx, tables } = fixture();
+  tables.readings.push({
+    _id: "reading-current",
+    switchId: "switch-a",
+    year: 2026,
+    month: 3,
+    currValue: 120,
+  });
+  await expect(
+    invoke(approveAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a" }),
+  ).rejects.toThrow("A reading already exists");
+  expect(tables.readings).toHaveLength(2);
+});
+
+it("claims a pending upload once so overlapping workers cannot process it twice", async () => {
+  const { ctx, tables } = fixture();
+  tables.uploads[0].status = "pending";
+
+  await expect(invoke(claimUpload, ctx, { uploadId: "upload-a" })).resolves.toBe(true);
+  await expect(invoke(claimUpload, ctx, { uploadId: "upload-a" })).resolves.toBe(false);
+  expect(tables.uploads[0].status).toBe("processing");
+});

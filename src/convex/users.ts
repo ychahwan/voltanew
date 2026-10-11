@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { query, mutation, action, internalMutation, internalQuery } from "./_generated/server";
+import { query, mutation, action, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { anyApi } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import {
@@ -11,7 +11,7 @@ import { normalizePhone } from "./auth/phonePassword";
 import { ROLES, roleValidator, type Role } from "./schema";
 import { assertTenantActive } from "./roles";
 import { audit } from "./events";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
 const api = anyApi;
@@ -59,10 +59,6 @@ export const list = query({
       throw new Error("Forbidden: admins only");
     }
     await assertTenantActive(ctx, caller);
-    const users = await ctx.db
-      .query("users")
-      .withIndex("phone", (q) => q.gte("phone", ""))
-      .collect();
     if (caller.role === ROLES.PLATFORM_ADMIN) {
       // Follow the ACTIVE WORKSPACE: while operating as a tenant (tenantId on
       // the admin row, set by the header switcher) list only that tenant's
@@ -71,8 +67,12 @@ export const list = query({
       const scope: Id<"tenants"> | null =
         args.tenantId ?? caller.tenantId ?? null;
       const scoped = scope
-        ? users.filter((u) => u.tenantId === scope)
-        : users;
+        ? await ctx.db.query("users")
+            .withIndex("by_tenant", (q) => q.eq("tenantId", scope))
+            .collect()
+        : await ctx.db.query("users")
+            .withIndex("phone", (q) => q.gte("phone", ""))
+            .collect();
       return scoped.map((u) => ({
         _id: u._id,
         name: u.name,
@@ -83,8 +83,13 @@ export const list = query({
         tenantId: u.tenantId ?? null,
       }));
     }
+    const tenantId = caller.tenantId;
+    if (!tenantId) return [];
+    const users = await ctx.db
+      .query("users")
+      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+      .collect();
     return users
-      .filter((u) => u.tenantId && u.tenantId === caller.tenantId)
       // Platform-admin accounts are invisible outside the platform console:
       // an admin operating a workspace (their row carries that tenantId) must
       // never surface in a tenant's directory or role filters.
@@ -138,11 +143,13 @@ export const myPermissions = query({
     }
     const user = await ctx.db.get(userId);
     if (!user) return { canManageClients: false, canManageSettings: false };
-    const staff = [ROLES.TENANT_ADMIN, ROLES.OFFICE_OPERATOR, ROLES.PLATFORM_ADMIN];
-    const admins = [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN];
     return {
-      canManageClients: staff.includes(user.role as any),
-      canManageSettings: admins.includes(user.role as any),
+      canManageClients:
+        user.role === ROLES.TENANT_ADMIN ||
+        user.role === ROLES.OFFICE_OPERATOR ||
+        user.role === ROLES.PLATFORM_ADMIN,
+      canManageSettings:
+        user.role === ROLES.TENANT_ADMIN || user.role === ROLES.PLATFORM_ADMIN,
     };
   },
 });
@@ -226,14 +233,26 @@ export const bootstrapAdmin = mutation({
 // ── Actions (createAccount needs an action context) ─────────────────────────
 
 async function requireCaller(
-  ctx: any,
-): Promise<{ userId: any; user: any } | null> {
+  ctx: ActionCtx,
+): Promise<{ userId: Id<"users">; user: Doc<"users"> } | null> {
   const userId = await getAuthUserId(ctx);
   if (!userId) return null;
   // Note: internal functions are called via the untyped anyApi refs — the
   // generated api barrel would create circular type inference (see file top).
   const user = await ctx.runQuery(api.users.meInternal, { userId });
   return user ? { userId, user } : null;
+}
+
+/** Action contexts have no db handle; resolve tenant state through an internal query. */
+async function requireActiveTenantForAdminAction(
+  ctx: ActionCtx,
+  tenantId: Id<"tenants">,
+): Promise<void> {
+  const tenant = await ctx.runQuery(api.tenantAdmin.getTenantInternal, { tenantId });
+  if (!tenant) throw new Error("Tenant not found");
+  if (tenant.archived) {
+    throw new Error("This workspace has been archived by the platform administrator. Access is disabled.");
+  }
 }
 
 /**
@@ -372,6 +391,8 @@ export const createUser = action({
     }
     if (!tenantId) throw new Error("No tenant assigned to your account");
 
+    await requireActiveTenantForAdminAction(ctx, tenantId);
+
     if (args.tempPassword.length < 8) {
       throw new Error("Temporary password must be at least 8 characters");
     }
@@ -412,6 +433,10 @@ export const resetPassword = action({
       caller.user.role !== ROLES.PLATFORM_ADMIN
     ) {
       throw new Error("Forbidden");
+    }
+    if (caller.user.role === ROLES.TENANT_ADMIN) {
+      if (!caller.user.tenantId) throw new Error("No tenant assigned to your account");
+      await requireActiveTenantForAdminAction(ctx, caller.user.tenantId);
     }
     if (args.tempPassword.length < 8) {
       throw new Error("Temporary password must be at least 8 characters");

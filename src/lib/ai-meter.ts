@@ -69,22 +69,30 @@ export function parseAiMeters(text: string): AiMeter[] {
   }
   if (!Array.isArray(arr)) return [];
   return arr
-    .filter(
-      (m: any) =>
-        m &&
-        typeof m.switchCode === "string" &&
-        (typeof m.meterValue === "number" || typeof m.meterValue === "string"),
+    .filter((value): value is Record<string, unknown> =>
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      typeof value.switchCode === "string" &&
+      (typeof value.meterValue === "number" || typeof value.meterValue === "string"),
     )
-    .map((m: any) => {
+    .map((m) => {
       const raw = m.meterValue;
       const value =
         typeof raw === "number"
           ? raw
           : Number(String(raw).replace(/[^\d.]/g, ""));
+      const confidence = m.confidence;
       return {
         switchCode: String(m.switchCode),
         meterValue: value,
-        confidence: typeof m.confidence === "number" ? m.confidence : undefined,
+        confidence:
+          typeof confidence === "number" &&
+          Number.isFinite(confidence) &&
+          confidence >= 0 &&
+          confidence <= 1
+            ? confidence
+            : undefined,
       };
     })
     .filter((m) => isFinite(m.meterValue));

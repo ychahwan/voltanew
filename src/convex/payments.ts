@@ -3,6 +3,7 @@ import { query, mutation, internalMutation, type MutationCtx } from "./_generate
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, requireStaff, canCollect, canApprovePayments } from "./roles";
 import { ROLES, currencyValidator } from "./schema";
+import { recalculateClientBalance } from "./clientBalance";
 
 // ── Queries ──────────────────────────────────────────────────────────────────
 
@@ -208,13 +209,17 @@ export const record = mutation({
     const bill = await ctx.db.get(args.billId);
     if (!bill) throw new Error("Bill not found");
     await requireStaff(ctx, bill.tenantId);
+    const client = await ctx.db.get(bill.clientId);
+    if (!client || client.tenantId !== bill.tenantId || bill.tenantId !== tenantId) {
+      throw new Error("Bill/client relationship is invalid for this tenant");
+    }
     if (bill.status !== "open" && bill.status !== "partial") {
       throw new Error(
         `Bill is ${bill.status}; only open or partially paid bills can be collected`,
       );
     }
 
-    if (!Number.isInteger(args.amount) || args.amount <= 0) {
+    if (!Number.isSafeInteger(args.amount) || args.amount <= 0) {
       throw new Error("Amount must be a positive integer of cents");
     }
     // Remaining due counts BOTH approved and pending payments — a pending
@@ -284,6 +289,27 @@ async function approvedAmountForBill(
   return payments.filter((p) => p.status === "approved").reduce((s, p) => s + p.amount, 0);
 }
 
+async function assertPaymentMatchesBill(
+  ctx: MutationCtx,
+  payment: Doc<"payments">,
+  bill: Doc<"bills">,
+): Promise<void> {
+  const client = await ctx.db.get(bill.clientId);
+  if (
+    payment.tenantId !== bill.tenantId ||
+    payment.clientId !== bill.clientId ||
+    payment.currency !== bill.currency ||
+    !Number.isSafeInteger(payment.amount) ||
+    payment.amount <= 0 ||
+    !Number.isSafeInteger(bill.total) ||
+    bill.total <= 0 ||
+    !client ||
+    client.tenantId !== bill.tenantId
+  ) {
+    throw new Error("Payment, bill, and client relationship is inconsistent");
+  }
+}
+
 /** Approved + pending — the amount "spoken for" on a bill. */
 async function reservedAmountForBill(
   ctx: MutationCtx,
@@ -298,7 +324,7 @@ async function reservedAmountForBill(
     .reduce((s, p) => s + p.amount, 0);
 }
 
-/** Tenant admin approves a pending collection; bill flips to paid when fully covered. */
+/** Tenant admin approves a pending collection and refreshes bill/client balances. */
 export const approve = mutation({
   args: { id: v.id("payments") },
   handler: async (ctx, args) => {
@@ -311,6 +337,7 @@ export const approve = mutation({
 
     const bill = await ctx.db.get(payment.billId);
     if (!bill) throw new Error("Bill no longer exists");
+    await assertPaymentMatchesBill(ctx, payment, bill);
     // Voided bills keep PENDING collections (voidBill only refuses approved
     // ones). Approving one would resurrect the voided bill to "paid" and
     // subtract its total from balanceDue a second time (void already did),
@@ -319,22 +346,23 @@ export const approve = mutation({
       throw new Error("This bill was voided — reject the payment instead of approving it");
     }
 
+    const paidBefore = await approvedAmountForBill(ctx, payment.billId);
+    if (paidBefore + payment.amount > bill.total) {
+      throw new Error("Approving this collection would exceed the bill total");
+    }
+
     await ctx.db.patch(args.id, {
       status: "approved",
       reviewedBy: user._id,
       reviewedAt: Date.now(),
     });
 
-    const paidSoFar = await approvedAmountForBill(ctx, payment.billId);
-    if (paidSoFar >= bill.total && bill.status !== "paid") {
-      await ctx.db.patch(bill._id, { status: "paid", updatedAt: Date.now() });
-      const client = await ctx.db.get(bill.clientId);
-      if (client) {
-        await ctx.db.patch(client._id, {
-          balanceDue: Math.max(0, client.balanceDue - bill.total),
-        });
-      }
+    const paidSoFar = paidBefore + payment.amount;
+    const nextStatus = paidSoFar >= bill.total ? "paid" : "partial";
+    if (bill.status !== nextStatus) {
+      await ctx.db.patch(bill._id, { status: nextStatus, updatedAt: Date.now() });
     }
+    await recalculateClientBalance(ctx, bill.tenantId, bill.clientId);
 
     await ctx.db.insert("events", {
       tenantId: payment.tenantId,
@@ -367,7 +395,10 @@ export const approveAll = mutation({
       .withIndex("by_tenant_status", (q) =>
         q.eq("tenantId", tenantId).eq("status", "pending"),
       )
-      .collect();
+      .take(APPROVE_MANY_MAX + 1);
+    if (pending.length > APPROVE_MANY_MAX) {
+      throw new Error(`Too many pending collections; use selective approval in batches of ${APPROVE_MANY_MAX}`);
+    }
     return doApproveMany(ctx, user, pending);
   },
 });
@@ -393,7 +424,10 @@ export const approveMany = mutation({
       throw new Error(`Too many collections at once (max ${APPROVE_MANY_MAX})`);
     }
     const targets: Doc<"payments">[] = [];
+    const seen = new Set<Id<"payments">>();
     for (const id of args.ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
       const p = await ctx.db.get(id);
       if (p && p.tenantId === tenantId && p.status === "pending") targets.push(p);
     }
@@ -433,7 +467,7 @@ async function doApproveMany(
     let approvedTotal = 0;
     let rejectedCount = 0;
     const now = Date.now();
-    const billsFullyPaid = new Set<Id<"bills">>();
+    const billsChanged = new Set<Id<"bills">>();
 
     for (const p of pending) {
       const bill = await getBill(p.billId);
@@ -446,6 +480,7 @@ async function doApproveMany(
         rejectedCount++;
         continue;
       }
+      await assertPaymentMatchesBill(ctx, p, bill);
       const alreadyApproved = approvedPerBill.get(p.billId) ?? 0;
       if (alreadyApproved + p.amount <= bill.total) {
         await ctx.db.patch(p._id, {
@@ -454,11 +489,9 @@ async function doApproveMany(
           reviewedAt: now,
         });
         approvedPerBill.set(p.billId, alreadyApproved + p.amount);
+        billsChanged.add(p.billId);
         approvedCount++;
         approvedTotal += p.amount;
-        if (alreadyApproved + p.amount >= bill.total) {
-          billsFullyPaid.add(p.billId);
-        }
         await ctx.db.insert("events", {
           tenantId: p.tenantId,
           type: "payment.approved",
@@ -487,20 +520,21 @@ async function doApproveMany(
       }
     }
 
-    // Flip fully-covered bills to paid and fix client balances.
-    for (const billId of billsFullyPaid) {
+    // Keep bill states and cached client balances aligned with approved funds.
+    const clientsChanged = new Set<Id<"clients">>();
+    for (const billId of billsChanged) {
       const bill = await getBill(billId);
-      if (!bill || bill.status === "paid" || bill.status === "void") continue;
-      await ctx.db.patch(billId, { status: "paid", updatedAt: now });
-      const client = (await ctx.db.get(bill.clientId)) as {
-        _id: Id<"clients">;
-        balanceDue: number;
-      } | null;
-      if (client) {
-        await ctx.db.patch(client._id, {
-          balanceDue: Math.max(0, client.balanceDue - bill.total),
-        });
-      }
+      if (!bill || bill.status === "void") continue;
+      const paid = approvedPerBill.get(billId) ?? 0;
+      const status = paid >= bill.total ? "paid" : "partial";
+      if (bill.status !== status) await ctx.db.patch(billId, { status, updatedAt: now });
+      clientsChanged.add(bill.clientId);
+    }
+    for (const clientId of clientsChanged) {
+      const bill = [...billsChanged]
+        .map((id) => billCache.get(id))
+        .find((row) => row?.clientId === clientId);
+      if (bill) await recalculateClientBalance(ctx, bill.tenantId, clientId);
     }
 
     return { approved: approvedCount, rejected: rejectedCount, total: approvedTotal };
@@ -554,9 +588,16 @@ export const approveInternal = internalMutation({
     if (!payment || payment.status !== "pending") return;
     const bill = await ctx.db.get(payment.billId);
     if (!bill) return;
+    await assertPaymentMatchesBill(ctx, payment, bill);
     // Never approve against a voided bill (same corruption as the public
     // approve path): mark the payment rejected instead of resurrecting it.
     if (bill.status === "void") {
+      await ctx.db.patch(args.paymentId, { status: "rejected", reviewedAt: Date.now() });
+      return;
+    }
+
+    const paidBefore = await approvedAmountForBill(ctx, bill._id);
+    if (paidBefore + payment.amount > bill.total) {
       await ctx.db.patch(args.paymentId, { status: "rejected", reviewedAt: Date.now() });
       return;
     }
@@ -565,23 +606,12 @@ export const approveInternal = internalMutation({
       status: "approved",
       reviewedAt: Date.now(),
     });
-
-    const payments = await ctx.db
-      .query("payments")
-      .withIndex("by_bill", (q) => q.eq("billId", bill._id))
-      .collect();
-    const paidSoFar = payments
-      .filter((p) => p.status === "approved")
-      .reduce((s, p) => s + p.amount, 0);
-    if (paidSoFar >= bill.total && bill.status !== "paid") {
-      await ctx.db.patch(bill._id, { status: "paid", updatedAt: Date.now() });
-      const client = await ctx.db.get(bill.clientId);
-      if (client) {
-        await ctx.db.patch(client._id, {
-          balanceDue: Math.max(0, client.balanceDue - bill.total),
-        });
-      }
+    const paidSoFar = paidBefore + payment.amount;
+    const nextStatus = paidSoFar >= bill.total ? "paid" : "partial";
+    if (bill.status !== nextStatus) {
+      await ctx.db.patch(bill._id, { status: nextStatus, updatedAt: Date.now() });
     }
+    await recalculateClientBalance(ctx, bill.tenantId, bill.clientId);
     await ctx.db.insert("events", {
       tenantId: payment.tenantId,
       type: "payment.approved",

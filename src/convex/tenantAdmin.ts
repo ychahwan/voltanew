@@ -9,6 +9,7 @@ import {
   query,
 } from "./_generated/server";
 import { ROLES } from "./schema";
+import { deleteStorageIfUnreferenced } from "./storageReferences";
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
 const api = anyApi;
@@ -46,6 +47,7 @@ export const TENANT_TABLES = [
   { table: "taskTemplates", index: "by_tenant" },
   { table: "messageTemplates", index: "by_tenant" },
   { table: "uploads", index: "by_tenant" },
+  { table: "uploadIntents", index: "by_tenant" },
   { table: "tvCables", index: "by_tenant" },
   { table: "switches", index: "by_tenant" },
   { table: "bills", index: "by_tenant" },
@@ -164,15 +166,6 @@ export const getTenantInternal = internalQuery({
   },
 });
 
-async function deleteStorageSafe(ctx: any, storageId: unknown) {
-  if (!storageId) return;
-  try {
-    await ctx.storage.delete(storageId);
-  } catch {
-    // Already gone (or not a storage id) — deletion must keep going.
-  }
-}
-
 /**
  * Delete ONE chunk (up to `limit` rows total) of a tenant's data:
  * tenant-scoped tables, prefixed counters, then tenant users together with
@@ -197,8 +190,10 @@ export const deleteTenantChunkInternal = internalMutation({
             .take(perTable);
       const storageField = STORAGE_FIELDS[table];
       for (const row of rows) {
-        if (storageField) await deleteStorageSafe(ctx, row[storageField]);
         await ctx.db.delete(row._id);
+        if (storageField && row[storageField]) {
+          await deleteStorageIfUnreferenced(ctx, row[storageField]);
+        }
         deleted++;
       }
     }

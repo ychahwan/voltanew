@@ -408,7 +408,7 @@ export const zoneStaff = query({
     );
     const staff = await ctx.db
       .query("users")
-      .withIndex("phone", (q) => q.gte("phone", ""))
+      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .collect();
     return {
       assignments: rows.sort(
@@ -417,7 +417,7 @@ export const zoneStaff = query({
           a.userName.localeCompare(b.userName),
       ),
       staff: staff
-        .filter((u) => u.tenantId === tenantId && u.role !== ROLES.CUSTOMER)
+        .filter((u) => u.role !== ROLES.CUSTOMER)
         .map((u) => ({
           _id: u._id,
           name: u.name ?? u.phone ?? "—",

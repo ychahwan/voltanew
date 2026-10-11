@@ -1,7 +1,115 @@
 import { v } from "convex/values";
-import { query, mutation, internalMutation } from "./_generated/server";
+import { query, mutation, internalMutation, type MutationCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, canRecordReadings, requireStaff } from "./roles";
 import { ROLES } from "./schema";
+import { calculateReadingChain } from "../lib/reading-chain";
+
+interface ReadingWriteInput {
+  tenantId: Id<"tenants">;
+  switchId: Id<"switches">;
+  clientId: Id<"clients">;
+  year: number;
+  month: number;
+  currValue: number;
+  recordedBy: Id<"users">;
+  via?: "manual" | "ai";
+  uploadId?: Id<"uploads">;
+  allowUpdate?: boolean;
+}
+
+/** Persist a reading and recalculate later deltas in the same transaction. */
+export async function writeReadingWithChain(
+  ctx: MutationCtx,
+  input: ReadingWriteInput,
+): Promise<{ id: Id<"readings">; created: boolean; kwh: number }> {
+  const all = await ctx.db
+    .query("readings")
+    .withIndex("by_switch_period", (q) => q.eq("switchId", input.switchId))
+    .collect();
+  const existing = all.find((row) => row.year === input.year && row.month === input.month);
+  if (existing && !input.allowUpdate) {
+    throw new Error(`A reading already exists for ${input.month}/${input.year} on this switch`);
+  }
+
+  const temporaryId = "__pending_reading__";
+  const chain = calculateReadingChain([
+    ...all.map((row) => ({
+      id: row._id,
+      year: row.year,
+      month: row.month,
+      currValue: row.year === input.year && row.month === input.month
+        ? input.currValue
+        : row.currValue,
+    })).filter((row) => !existing || row.id !== existing._id),
+    ...(existing
+      ? [{ id: existing._id, year: input.year, month: input.month, currValue: input.currValue }]
+      : [{ id: temporaryId, year: input.year, month: input.month, currValue: input.currValue }]),
+  ]);
+  const target = chain.find((row) => row.year === input.year && row.month === input.month);
+  if (!target) throw new Error("Could not calculate reading period");
+
+  let id: Id<"readings">;
+  const created = !existing;
+  if (existing) {
+    id = existing._id;
+  } else {
+    id = await ctx.db.insert("readings", {
+      tenantId: input.tenantId,
+      switchId: input.switchId,
+      clientId: input.clientId,
+      year: input.year,
+      month: input.month,
+      prevValue: target.prevValue,
+      currValue: input.currValue,
+      kwh: target.kwh,
+      recordedBy: input.recordedBy,
+      createdAt: Date.now(),
+      via: input.via,
+      uploadId: input.uploadId,
+    });
+  }
+
+  for (const row of chain) {
+    if (row.id === temporaryId || row.id === id) continue;
+    const previous = all.find((item) => item._id === row.id);
+    if (previous && (previous.prevValue !== row.prevValue || previous.kwh !== row.kwh)) {
+      await ctx.db.patch(previous._id, { prevValue: row.prevValue, kwh: row.kwh });
+    }
+  }
+  if (existing) {
+    await ctx.db.patch(id, {
+      currValue: input.currValue,
+      prevValue: target.prevValue,
+      kwh: target.kwh,
+      via: input.via ?? "manual",
+    });
+  }
+  return { id, created, kwh: target.kwh };
+}
+
+/** Rebase all retained periods after a reading is removed. */
+export async function recalculateSwitchReadingChain(
+  ctx: MutationCtx,
+  switchId: Id<"switches">,
+): Promise<void> {
+  const rows = await ctx.db
+    .query("readings")
+    .withIndex("by_switch_period", (q) => q.eq("switchId", switchId))
+    .collect();
+  const chain = calculateReadingChain(rows.map((row) => ({
+    id: row._id,
+    year: row.year,
+    month: row.month,
+    currValue: row.currValue,
+  })));
+  for (const row of chain) {
+    const previous = rows.find((item) => item._id === row.id);
+    if (previous && (previous.prevValue !== row.prevValue || previous.kwh !== row.kwh)) {
+      await ctx.db.patch(previous._id, { prevValue: row.prevValue, kwh: row.kwh });
+    }
+  }
+}
 
 export const listByPeriod = query({
   args: { year: v.number(), month: v.number() },
@@ -69,38 +177,18 @@ export const record = mutation({
     const sw = await ctx.db.get(args.switchId);
     if (!sw || sw.tenantId !== tenantId) throw new Error("Switch not found in your tenant");
     if (sw.status !== "active") throw new Error("Switch is not active");
-    if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
-
-    // find previous reading (latest before this period)
-    const all = await ctx.db
-      .query("readings")
-      .withIndex("by_switch_period", (q) => q.eq("switchId", args.switchId))
-      .collect();
-    const prior = all
-      .filter((r) => r.year < args.year || (r.year === args.year && r.month < args.month))
-      .sort((a, b) => b.year - a.year || b.month - a.month)[0];
-
-    const prevValue = prior?.currValue ?? 0;
-    const kwh = args.currValue - prevValue;
-    if (kwh < 0) throw new Error(
-      `Current value (${args.currValue}) is below previous reading (${prevValue})`,
-    );
-
-    const dup = all.find((r) => r.year === args.year && r.month === args.month);
-    if (dup) throw new Error(`A reading for ${args.month}/${args.year} already exists for this switch`);
-
-    return await ctx.db.insert("readings", {
+    if (!Number.isInteger(args.currValue) || args.currValue < 0) {
+      throw new Error("Reading must be a non-negative whole number");
+    }
+    return (await writeReadingWithChain(ctx, {
       tenantId,
       switchId: args.switchId,
       clientId: sw.clientId,
       year: args.year,
       month: args.month,
-      prevValue,
       currValue: args.currValue,
-      kwh,
       recordedBy: user._id,
-      createdAt: Date.now(),
-    });
+    })).id;
   },
 });
 
@@ -144,18 +232,19 @@ export const update = mutation({
     const reading = await ctx.db.get(args.id);
     if (!reading) throw new Error("Reading not found");
     await requireStaff(ctx, reading.tenantId);
-
-    // previous value is unchanged; kWh is derived.
-    const kwh = args.currValue - reading.prevValue;
-    if (kwh < 0) {
-      throw new Error(
-        `Value (${args.currValue}) is below previous reading (${reading.prevValue})`,
-      );
+    if (!Number.isInteger(args.currValue) || args.currValue < 0) {
+      throw new Error("Reading must be a non-negative whole number");
     }
-    await ctx.db.patch(args.id, {
+    await writeReadingWithChain(ctx, {
+      tenantId: reading.tenantId,
+      switchId: reading.switchId,
+      clientId: reading.clientId,
+      year: reading.year,
+      month: reading.month,
       currValue: args.currValue,
-      kwh,
-      via: "manual", // edited by hand from now on
+      recordedBy: reading.recordedBy,
+      via: "manual",
+      allowUpdate: true,
     });
   },
 });
@@ -276,46 +365,17 @@ export const setReading = mutation({
       throw new Error(`Switch ${sw.code} is fixed-billing — no meter reading needed`);
     }
 
-    const all = await ctx.db
-      .query("readings")
-      .withIndex("by_switch_period", (q) => q.eq("switchId", args.switchId))
-      .collect();
-    const prior = all
-      .filter((r) => r.year < args.year || (r.year === args.year && r.month < args.month))
-      .sort((a, b) => b.year - a.year || b.month - a.month)[0];
-    const prevValue = prior?.currValue ?? 0;
-    const kwh = args.currValue - prevValue;
-    if (kwh < 0) {
-      throw new Error(
-        `Value ${args.currValue} is below the previous reading (${prevValue})`,
-      );
-    }
-
-    const existing = all.find(
-      (r) => r.year === args.year && r.month === args.month,
-    );
-    if (existing) {
-      await ctx.db.patch(existing._id, {
-        currValue: args.currValue,
-        kwh,
-        via: "manual",
-      });
-      return { id: existing._id, created: false, kwh };
-    }
-    const id = await ctx.db.insert("readings", {
+    return await writeReadingWithChain(ctx, {
       tenantId,
       switchId: args.switchId,
       clientId: sw.clientId,
       year: args.year,
       month: args.month,
-      prevValue,
       currValue: args.currValue,
-      kwh,
       recordedBy: user._id,
-      createdAt: Date.now(),
       via: "manual",
+      allowUpdate: true,
     });
-    return { id, created: true, kwh };
   },
 });
 
@@ -343,6 +403,16 @@ export const importReadings = mutation({
     if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
     if (args.rows.length > 2000) throw new Error("Import limited to 2000 rows per batch");
 
+    const duplicateCodes = new Set<string>();
+    const codeCounts = new Map<string, number>();
+    for (const row of args.rows) {
+      const code = row.switchCode.trim().toUpperCase();
+      codeCounts.set(code, (codeCounts.get(code) ?? 0) + 1);
+    }
+    for (const [code, count] of codeCounts) {
+      if (count > 1) duplicateCodes.add(code);
+    }
+
     const switches = await ctx.db
       .query("switches")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
@@ -357,6 +427,10 @@ export const importReadings = mutation({
     }[] = [];
     for (const row of args.rows) {
       const code = row.switchCode.trim().toUpperCase();
+      if (duplicateCodes.has(code)) {
+        results.push({ switchCode: code, ok: false, error: "Duplicate switch in this import batch" });
+        continue;
+      }
       const sw = byCode.get(code);
       if (!sw) {
         results.push({ switchCode: code, ok: false, error: "Unknown switch code" });
@@ -374,44 +448,26 @@ export const importReadings = mutation({
         results.push({ switchCode: code, ok: false, error: "Value must be a non-negative whole number" });
         continue;
       }
-      const all = await ctx.db
-        .query("readings")
-        .withIndex("by_switch_period", (q) => q.eq("switchId", sw._id))
-        .collect();
-      const prior = all
-        .filter((r) => r.year < args.year || (r.year === args.year && r.month < args.month))
-        .sort((a, b) => b.year - a.year || b.month - a.month)[0];
-      const prevValue = prior?.currValue ?? 0;
-      const kwh = row.currValue - prevValue;
-      if (kwh < 0) {
-        results.push({
-          switchCode: code,
-          ok: false,
-          error: `Below previous reading (${prevValue})`,
-        });
-        continue;
-      }
-      const existing = all.find(
-        (r) => r.year === args.year && r.month === args.month,
-      );
-      if (existing) {
-        await ctx.db.patch(existing._id, { currValue: row.currValue, kwh, via: "manual" });
-      } else {
-        await ctx.db.insert("readings", {
+      try {
+        const saved = await writeReadingWithChain(ctx, {
           tenantId,
           switchId: sw._id,
           clientId: sw.clientId,
           year: args.year,
           month: args.month,
-          prevValue,
           currValue: row.currValue,
-          kwh,
           recordedBy: user._id,
-          createdAt: Date.now(),
           via: "manual",
+          allowUpdate: true,
+        });
+        results.push({ switchCode: code, ok: true, kwh: saved.kwh });
+      } catch (error) {
+        results.push({
+          switchCode: code,
+          ok: false,
+          error: error instanceof Error ? error.message : "Invalid reading sequence",
         });
       }
-      results.push({ switchCode: code, ok: true, kwh });
     }
     return results;
   },
@@ -426,5 +482,6 @@ export const remove = mutation({
     if (!reading) return;
     await requireStaff(ctx, reading.tenantId);
     await ctx.db.delete(args.id);
+    await recalculateSwitchReadingChain(ctx, reading.switchId);
   },
 });

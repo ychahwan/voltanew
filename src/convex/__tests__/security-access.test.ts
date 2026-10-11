@@ -65,6 +65,12 @@ function fixture(
             select(index);
             return cursor;
           },
+          order: (direction: "asc" | "desc") => {
+            rows.sort((a, b) => Number(a.createdAt ?? 0) - Number(b.createdAt ?? 0));
+            if (direction === "desc") rows.reverse();
+            return cursor;
+          },
+          take: async (count: number) => rows.slice(0, count),
           collect: async () => rows,
         };
         return cursor;

@@ -26,6 +26,7 @@ import {
   canApprovePayments,
 } from "./roles";
 import { ROLES } from "./schema";
+import { recalculateClientBalance } from "./clientBalance";
 
 // ── Queries ──────────────────────────────────────────────────────────────────
 
@@ -707,7 +708,8 @@ export const firstOpenBill = internalQuery({
 export const firstFreshPeriod = query({
   args: {},
   handler: async (ctx) => {
-    const { tenantId } = await requireTenantId(ctx);
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER) return null;
     if (!tenantId) return null;
     const bills = await ctx.db
       .query("bills")
@@ -831,6 +833,10 @@ export const settlePrevious = mutation({
     const bill = await ctx.db.get(args.billId);
     if (!bill) throw new Error("Bill not found");
     await requireStaff(ctx, bill.tenantId);
+    const billClient = await ctx.db.get(bill.clientId);
+    if (!billClient || billClient.tenantId !== bill.tenantId) {
+      throw new Error("Bill/client relationship is inconsistent");
+    }
 
     const all = await ctx.db
       .query("bills")
@@ -841,12 +847,22 @@ export const settlePrevious = mutation({
     // Unpaid bills oldest → newest, up to and including the selected one.
     const targets = [];
     for (const b of all) {
+      if (b.tenantId !== bill.tenantId) continue;
       if (b.status === "void") continue;
       const payments = await ctx.db
         .query("payments")
         .withIndex("by_bill", (q) => q.eq("billId", b._id))
         .collect();
+      if (payments.some((p) => p.status === "pending")) {
+        throw new Error("Resolve pending collections before settling this bill period");
+      }
       const paid = payments.filter((p) => p.status === "approved").reduce((s, p) => s + p.amount, 0);
+      if (payments.some((p) =>
+        p.status === "approved" &&
+        (p.tenantId !== b.tenantId || p.clientId !== b.clientId || p.currency !== b.currency)
+      )) {
+        throw new Error("Payment, bill, and client relationship is inconsistent");
+      }
       if (paid >= b.total) continue; // already settled
       if (b.year > bill.year || (b.year === bill.year && b.month > bill.month)) continue;
       targets.push({ bill: b, paid, due: b.total - paid });
@@ -865,7 +881,6 @@ export const settlePrevious = mutation({
       lines: Doc<"bills">["lines"];
       kwh?: number;
     }[] = [];
-    let balanceAdjust = 0;
 
     for (const { bill: b, paid, due } of targets) {
       if (b.status === "paid") continue;
@@ -889,7 +904,6 @@ export const settlePrevious = mutation({
         });
       }
       await ctx.db.patch(b._id, { status: "paid", updatedAt: now });
-      balanceAdjust += b.total;
       await logEvent(
         ctx,
         b.tenantId,
@@ -911,10 +925,8 @@ export const settlePrevious = mutation({
       void paid;
     }
 
-    if (client && balanceAdjust > 0) {
-      await ctx.db.patch(client._id, {
-        balanceDue: Math.max(0, client.balanceDue - balanceAdjust),
-      });
+    if (client && settled.length > 0) {
+      await recalculateClientBalance(ctx, bill.tenantId, bill.clientId);
     }
 
     return { settled, count: settled.length };
@@ -1257,26 +1269,7 @@ async function recalcClientBalance(
   tenantId: Id<"tenants">,
   clientId: Id<"clients">,
 ) {
-  const bills = await ctx.db
-    .query("bills")
-    .withIndex("by_client_period", (q) => q.eq("clientId", clientId))
-    .collect();
-  // The due amount of each bill = total − approved payments.
-  let balance = 0;
-  for (const b of bills) {
-    if (b.status === "void") continue;
-    const pays = await ctx.db
-      .query("payments")
-      .withIndex("by_bill", (q) => q.eq("billId", b._id))
-      .collect();
-    const approved = pays.filter((p) => p.status === "approved").reduce((s, p) => s + p.amount, 0);
-    balance += Math.max(0, b.total - approved);
-  }
-  const client = await ctx.db.get(clientId);
-  if (client) {
-    await ctx.db.patch(client._id, { balanceDue: balance });
-  }
-  void tenantId;
+  await recalculateClientBalance(ctx, tenantId, clientId);
 }
 
 // ── Analytics ────────────────────────────────────────────────────────────────

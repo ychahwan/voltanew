@@ -1,5 +1,6 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
@@ -310,9 +311,10 @@ export default function Tasks() {
       // Upload the image first (if a new file was picked) so create can
       // reference its storage id — same pattern as expense attachments.
       let imageStorageId: string | undefined;
+      let imageUploadIntentId: Id<"uploadIntents"> | undefined;
       if (image) {
-        const url = await generateUploadUrl({});
-        const res = await fetch(url, {
+        const upload = await generateUploadUrl({});
+        const res = await fetch(upload.uploadUrl, {
           method: "POST",
           headers: { "Content-Type": image.type || "application/octet-stream" },
           body: image,
@@ -320,23 +322,10 @@ export default function Tasks() {
         if (!res.ok) throw new Error(tr("Image upload failed"));
         const { storageId } = (await res.json()) as { storageId: string };
         imageStorageId = storageId;
+        imageUploadIntentId = upload.intentId;
       }
       if (editing) {
-        // Resolve the image edit intent before patching details: a newly
-        // picked file is uploaded and replaces the old one; the × removal
-        // clears it. Otherwise the existing image is left untouched.
-        let editImageStorageId: string | undefined;
-        if (image) {
-          const url = await generateUploadUrl({});
-          const res = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": image.type || "application/octet-stream" },
-            body: image,
-          });
-          if (!res.ok) throw new Error(tr("Image upload failed"));
-          const { storageId } = (await res.json()) as { storageId: string };
-          editImageStorageId = storageId;
-        }
+        // A newly picked file replaces the old one; the × removal clears it.
         await updateDetails({
           id: editing._id as any,
           title: form.title,
@@ -345,8 +334,11 @@ export default function Tasks() {
           assigneeId: (form.assigneeId || undefined) as any,
           dueDate: form.dueDate || undefined,
           ...(removeImage && !image ? { removeImage: true } : {}),
-          ...(editImageStorageId
-            ? { imageStorageId: editImageStorageId as any }
+          ...(imageStorageId && imageUploadIntentId
+            ? {
+                imageStorageId: imageStorageId as any,
+                imageUploadIntentId,
+              }
             : {}),
         });
         toast.success(tr("Task updated"));
@@ -357,7 +349,12 @@ export default function Tasks() {
           priority: form.priority,
           assigneeId: (form.assigneeId || undefined) as any,
           dueDate: form.dueDate || undefined,
-          ...(imageStorageId ? { imageStorageId: imageStorageId as any } : {}),
+          ...(imageStorageId && imageUploadIntentId
+            ? {
+                imageStorageId: imageStorageId as any,
+                imageUploadIntentId,
+              }
+            : {}),
         });
         toast.success(tr("Task created") + (form.assigneeId ? tr(" and assigned") : ""));
       }

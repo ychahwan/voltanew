@@ -58,7 +58,7 @@ it.each([
               tenantOpenaiKey: "test-only",
             };
           case "aiReading:switchByCode":
-            return { _id: "switch-2a", clientId: "client-a" };
+            return { _id: "switch-2a", clientId: "client-a", code: "2A" };
           default:
             throw new Error(`Unexpected query ${getFunctionName(ref)}`);
         }
@@ -69,7 +69,8 @@ it.each([
       ) => {
         const name = getFunctionName(ref);
         mutations.push({ name, args });
-        return name === "aiReading:insertAiReading";
+        if (name === "aiReading:claimUpload") return true;
+        return name === "aiReading:saveAiProposals" ? 1 : undefined;
       },
       storage: { get: async () => new Blob([bytes], { type: "image/jpeg" }) },
     };
@@ -84,7 +85,7 @@ it.each([
       failure,
       `Processing failed: ${failure?.args.error}`,
     ).toBeUndefined();
-    expect(result).toEqual({ processed: true, created: 1 });
+    expect(result).toEqual({ processed: true, proposed: 1 });
     expect(callAi).toHaveBeenCalledWith(
       expect.objectContaining({
         messages: [
@@ -98,12 +99,22 @@ it.each([
       }),
     );
     expect(mutations).toContainEqual({
-      name: "aiReading:markUpload",
+      name: "aiReading:claimUpload",
+      args: { uploadId: "upload-2" },
+    });
+    expect(mutations).toContainEqual({
+      name: "aiReading:saveAiProposals",
       args: expect.objectContaining({
         uploadId: "upload-2",
-        status: "done",
-        readingsCreated: 1,
+        proposals: [
+          expect.objectContaining({
+            switchId: "switch-2a",
+            switchCode: "2A",
+            meterValue: 123,
+          }),
+        ],
       }),
     });
+    expect(mutations.some((m) => m.name === "aiReading:insertAiReading")).toBe(false);
   },
 );

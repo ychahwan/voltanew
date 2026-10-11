@@ -8,9 +8,9 @@ import {
 import { calculate } from "./analyst-calculator";
 
 const clients = [
-  { _id: "c1", name: "Ali", status: "active", balanceDue: 1500 },
-  { _id: "c2", name: "Sara", status: "suspended", balanceDue: 0 },
-  { _id: "c3", name: "Omar", status: "active", balanceDue: 4200 },
+  { _id: "c1", code: "CL-1", name: "Ali", status: "active", balanceDue: 1500 },
+  { _id: "c2", code: "CL-2", name: "Sara", status: "suspended", balanceDue: 0 },
+  { _id: "c3", code: "CL-3", name: "Omar", status: "active", balanceDue: 4200 },
 ];
 
 const lookups = {
@@ -38,6 +38,23 @@ describe("validateSpec", () => {
     ).toMatch(/unknown field/);
   });
 
+  it("excludes direct personal and internal fields from provider-facing queries", () => {
+    for (const [resource, field] of [
+      ["clients", "name"],
+      ["clients", "family"],
+      ["clients", "phone"],
+      ["cabinets", "location"],
+      ["payments", "note"],
+      ["expenses", "description"],
+      ["users", "name"],
+      ["users", "phone"],
+      ["tasks", "title"],
+      ["bills", "_id"],
+    ]) {
+      expect(validateSpec({ resource, select: [`${resource}.${field}`] })).toMatch(/unknown field/);
+    }
+  });
+
   it("rejects groupBy without aggregate", () => {
     expect(
       validateSpec({ resource: "clients", groupBy: "clients.status" }),
@@ -59,7 +76,7 @@ describe("filterRows", () => {
     expect(rows).toHaveLength(2);
     expect(filterRows(clients, "clients", { "clients.status": { ne: "active" } })).toHaveLength(1);
     expect(
-      filterRows(clients, "clients", { "clients.name": { in: ["Ali", "Omar"] } }),
+      filterRows(clients, "clients", { "clients.code": { in: ["CL-1", "CL-3"] } }),
     ).toHaveLength(2);
   });
 });
@@ -67,12 +84,12 @@ describe("filterRows", () => {
 describe("executeQuery", () => {
   it("returns capped rows with resolved id labels", () => {
     const res = executeQuery(
-      { resource: "clients", select: ["clients.name", "clients.balanceDue"], sort: { by: "clients.balanceDue", dir: "desc" } },
+      { resource: "clients", select: ["clients.code", "clients.balanceDue"], sort: { by: "clients.balanceDue", dir: "desc" } },
       clients,
       lookups,
     );
     expect(res.ok).toBe(true);
-    expect(res.rows?.[0]).toEqual({ name: "Omar", balanceDue: 4200 });
+    expect(res.rows?.[0]).toEqual({ code: "CL-3", balanceDue: 4200 });
     expect(res.totalMatching).toBe(3);
   });
 

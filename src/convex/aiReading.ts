@@ -3,9 +3,8 @@
  *
  * Field operators upload a photo/screenshot of a cabinet (tagged to a month).
  * A scheduled job processes pending uploads one-by-one: the image is sent to
- * Gemini (vision) with a strict JSON prompt, the response is matched against
- * the cabinet's switches, and readings are inserted automatically
- * (kWh = AI value − previous reading).
+ * the configured vision provider, extracted values become review proposals,
+ * and only explicit authorized approval creates a reading.
  *
  * Requires GEMINI_API_KEY in the Convex deployment environment.
  */
@@ -24,20 +23,18 @@ import { cronJobs } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ROLES } from "./schema";
-import { assertTenantActive, requireUser } from "./roles";
+import { recalculateSwitchReadingChain, writeReadingWithChain } from "./readings";
+import { assertTenantActive, requireTenantId, requireUser } from "./roles";
+import { audit } from "./events";
 import { buildPrompt, parseAiMeters } from "../lib/ai-meter";
 import { callAi, normalizeProvider, resolveModel } from "../lib/ai-providers";
 import { shouldLogIdle } from "../lib/job-status";
-import { assertAllowedUpload, normalizeApprovedOpenAiBaseUrl } from "../lib/security";
+import { normalizeApprovedOpenAiBaseUrl } from "../lib/security";
+import { createUploadIntent, consumeUploadIntent } from "./storageUploads";
+import { deleteStorageIfUnreferenced } from "./storageReferences";
 
 /** Registered job id — matches jobLogs.KNOWN_JOBS. */
 const JOB_ID = "aiMeterReading";
-
-// Auto-tracking alias: always resolves to Google's current flash model
-// (fixed snapshots like gemini-2.0-flash get retired and return 404).
-const GEMINI_MODEL = "gemini-flash-latest";
-const GEMINI_ENDPOINT = (model: string) =>
-  `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 const VISION_SYSTEM_PROMPT =
   "You are a precise meter-reading assistant. Return ONLY the requested JSON array — no markdown, no prose.";
@@ -48,8 +45,8 @@ const VISION_SYSTEM_PROMPT =
 
 /** Short-lived upload URL for direct browser → Convex storage upload. */
 export const generateUploadUrl = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { kind: v.union(v.literal("meterPhoto"), v.literal("cabinetPhoto")) },
+  handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
     const user = await ctx.db.get(userId);
@@ -64,16 +61,21 @@ export const generateUploadUrl = mutation({
       throw new Error("Forbidden: operators/admins only");
     }
     await assertTenantActive(ctx, user);
-    return await ctx.storage.generateUploadUrl();
+    return await createUploadIntent(ctx, {
+      tenantId: user.tenantId,
+      userId: user._id,
+      kind: args.kind,
+    });
   },
 });
 
 /** Store an uploaded cabinet photo, tagged to a period. */
 export const createUpload = mutation({
   args: {
-    storageId: v.id("_storage"),
+    storageId: v.string(),
+    uploadIntentId: v.id("uploadIntents"),
     mimeType: v.string(),
-    cabinetId: v.id("cabinets"),
+    cabinetId: v.string(),
     year: v.number(),
     month: v.number(),
   },
@@ -93,24 +95,33 @@ export const createUpload = mutation({
     }
     await assertTenantActive(ctx, user);
     if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
-
-    const file = await ctx.db.system.get("_storage", args.storageId);
-    assertAllowedUpload(file?.contentType, file?.size ?? 0, { kind: "image" });
-    if (file!.contentType !== args.mimeType.toLowerCase()) {
-      throw new Error("Upload content type does not match the selected image type");
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999) {
+      throw new Error("Invalid year");
     }
 
-    const cabinet = await ctx.db.get(args.cabinetId);
+    const storageId = ctx.db.system.normalizeId("_storage", args.storageId);
+    const cabinetId = ctx.db.normalizeId("cabinets", args.cabinetId);
+    if (!storageId) throw new Error("Invalid uploaded file reference");
+    if (!cabinetId) throw new Error("Invalid cabinet reference");
+    const cabinet = await ctx.db.get(cabinetId);
     if (!cabinet || cabinet.tenantId !== user.tenantId) {
       throw new Error("Cabinet not found in your tenant");
     }
+    await consumeUploadIntent(ctx, {
+      intentId: args.uploadIntentId,
+      storageId,
+      tenantId: user.tenantId,
+      userId: user._id,
+      kind: "meterPhoto",
+      mimeType: args.mimeType,
+    });
 
     const uploadId = await ctx.db.insert("uploads", {
       tenantId: user.tenantId,
-      cabinetId: args.cabinetId,
+      cabinetId,
       year: args.year,
       month: args.month,
-      storageId: args.storageId,
+      storageId,
       mimeType: args.mimeType,
       status: "pending",
       uploadedBy: userId,
@@ -172,22 +183,19 @@ async function deleteUploadCore(
       .query("readings")
       .filter((q) => q.eq(q.field("uploadId"), uploadId))
       .collect();
+    const affectedSwitches = new Set<Id<"switches">>();
     for (const r of byUpload) {
       await ctx.db.delete(r._id);
+      affectedSwitches.add(r.switchId);
       readingsDeleted++;
+    }
+    for (const switchId of affectedSwitches) {
+      await recalculateSwitchReadingChain(ctx, switchId);
     }
   }
 
-  // Remove the stored photo so storage doesn't accumulate orphans (same
-  // policy as task image deletion in tasks.ts). Older uploads (or partially
-  // cleaned rows) can reference files that are already gone — the delete
-  // must keep going instead of failing the whole batch.
-  try {
-    await ctx.storage.delete(upload.storageId);
-  } catch {
-    // blob already absent — the row deletion below is still complete
-  }
   await ctx.db.delete(uploadId);
+  await deleteStorageIfUnreferenced(ctx, upload.storageId);
   return { ok: true, readingsDeleted };
 }
 
@@ -228,7 +236,7 @@ export const removeUpload = mutation({
  */
 export const removeUploadMany = mutation({
   args: {
-    ids: v.array(v.id("uploads")),
+    ids: v.array(v.string()),
     deleteReadings: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
@@ -241,7 +249,12 @@ export const removeUploadMany = mutation({
     let deleted = 0;
     let skipped = 0;
     let readingsDeleted = 0;
-    for (const id of args.ids) {
+    for (const rawId of args.ids) {
+      const id = ctx.db.normalizeId("uploads", rawId);
+      if (!id) {
+        skipped++;
+        continue;
+      }
       // A previous id in the batch may have raced the worker; a vanished row
       // counts as deleted (the goal state — the row is gone).
       const row = await ctx.db.get(id);
@@ -271,21 +284,14 @@ export const listUploads = query({
     if (!userId) return [];
     const user = await ctx.db.get(userId);
     if (!user || !user.tenantId) return [];
-    const allowed = [
-      ROLES.FIELD_OPERATOR,
-      ROLES.TENANT_ADMIN,
-      ROLES.OFFICE_OPERATOR,
-      ROLES.PLATFORM_ADMIN,
-    ] as const;
-    if (!allowed.includes(user.role as (typeof allowed)[number])) {
-      throw new Error("Forbidden: operators/admins only");
-    }
+    assertUploadManager(user);
     await assertTenantActive(ctx, user);
     const uploads = await ctx.db
       .query("uploads")
       .withIndex("by_tenant", (q) => q.eq("tenantId", user.tenantId!))
-      .collect();
-    const sorted = uploads.sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
+      .order("desc")
+      .take(50);
+    const sorted = uploads;
     return await Promise.all(
       sorted.map(async (u) => ({
         _id: u._id,
@@ -295,6 +301,7 @@ export const listUploads = query({
         status: u.status,
         error: u.error,
         readingsCreated: u.readingsCreated,
+        proposals: u.proposals,
         createdAt: u.createdAt,
         imageUrl: await ctx.storage.getUrl(u.storageId),
       })),
@@ -309,7 +316,13 @@ export const viewerRole = internalQuery({
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
     const user = await ctx.db.get(userId);
-    return user?.role ?? null;
+    if (!user) return null;
+    const tenant = user.tenantId ? await ctx.db.get(user.tenantId) : null;
+    return {
+      role: user.role,
+      tenantId: user.tenantId ?? null,
+      tenantActive: !tenant?.archived,
+    };
   },
 });
 
@@ -317,13 +330,17 @@ export const viewerRole = internalQuery({
 export const processNow = action({
   args: {},
   handler: async (ctx) => {
-    const role = await ctx.runQuery(internal.aiReading.viewerRole, {});
-    if (!role) throw new Error("Not authenticated");
-    // Non-customers can trigger processing (matches page-level access).
-    if (role === ROLES.CUSTOMER) {
-      throw new Error("Forbidden: customers cannot trigger processing");
+    const viewer = await ctx.runQuery(internal.aiReading.viewerRole, {});
+    if (!viewer) throw new Error("Not authenticated");
+    if (!viewer.role || !UPLOAD_MANAGER_ROLES.includes(viewer.role)) {
+      throw new Error("Forbidden: operators/admins only");
     }
-    await ctx.runAction(internal.aiReading.processOneUpload, {});
+    if (viewer.role !== ROLES.PLATFORM_ADMIN && (!viewer.tenantId || !viewer.tenantActive)) {
+      throw new Error("No active tenant assigned to this account");
+    }
+    await ctx.runAction(internal.aiReading.processOneUpload, {
+      ...(viewer.role === ROLES.PLATFORM_ADMIN ? {} : { tenantId: viewer.tenantId! }),
+    });
   },
 });
 
@@ -331,14 +348,33 @@ export const processNow = action({
 
 /** One pending upload id (FIFO). */
 export const nextPendingUpload = internalQuery({
-  args: {},
-  handler: async (ctx) => {
-    const pending = await ctx.db
-      .query("uploads")
-      .withIndex("by_status", (q) => q.eq("status", "pending"))
-      .collect();
-    pending.sort((a, b) => a.createdAt - b.createdAt);
-    return pending[0]?._id ?? null;
+  args: { tenantId: v.optional(v.id("tenants")) },
+  handler: async (ctx, args) => {
+    const pending = args.tenantId
+      ? await ctx.db
+          .query("uploads")
+          .withIndex("by_tenant_status", (q) =>
+            q.eq("tenantId", args.tenantId!).eq("status", "pending"),
+          )
+          .order("asc")
+          .first()
+      : await ctx.db
+          .query("uploads")
+          .withIndex("by_status", (q) => q.eq("status", "pending"))
+          .order("asc")
+          .first();
+    return pending?._id ?? null;
+  },
+});
+
+/** Atomically claim a pending upload so cron and manual processing cannot race. */
+export const claimUpload = internalMutation({
+  args: { uploadId: v.id("uploads") },
+  handler: async (ctx, args) => {
+    const upload = await ctx.db.get(args.uploadId);
+    if (!upload || upload.status !== "pending") return false;
+    await ctx.db.patch(upload._id, { status: "processing" });
+    return true;
   },
 });
 
@@ -349,7 +385,7 @@ export const uploadContext = internalQuery({
     const upload = await ctx.db.get(args.uploadId);
     if (!upload) return null;
     const cabinet = await ctx.db.get(upload.cabinetId);
-    if (!cabinet) return null;
+    if (!cabinet || cabinet.tenantId !== upload.tenantId) return null;
     const switches = await ctx.db
       .query("switches")
       .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id))
@@ -373,13 +409,14 @@ export const uploadContext = internalQuery({
   },
 });
 
-/** Transition an upload's status (claim / complete / fail). */
+/** Transition an upload's status (claim / review / complete / fail). */
 export const markUpload = internalMutation({
   args: {
     uploadId: v.id("uploads"),
     status: v.union(
       v.literal("pending"),
       v.literal("processing"),
+      v.literal("review"),
       v.literal("done"),
       v.literal("failed"),
     ),
@@ -413,55 +450,151 @@ export const switchByCode = internalQuery({
   },
 });
 
-/** Insert an AI-generated reading (bypasses role checks; duplicate-safe). */
-export const insertAiReading = internalMutation({
+/** Persist AI output as untrusted proposals, never as readings. */
+export const saveAiProposals = internalMutation({
   args: {
-    tenantId: v.id("tenants"),
-    switchId: v.id("switches"),
-    clientId: v.id("clients"),
-    year: v.number(),
-    month: v.number(),
-    meterValue: v.number(),
     uploadId: v.id("uploads"),
+    proposals: v.array(v.object({
+      switchId: v.id("switches"),
+      switchCode: v.string(),
+      meterValue: v.number(),
+      confidence: v.optional(v.number()),
+    })),
   },
   handler: async (ctx, args) => {
-    // Duplicate guard: one reading per switch per period.
-    const dup = await ctx.db
-      .query("readings")
-      .withIndex("by_switch_period", (q) =>
-        q.eq("switchId", args.switchId).eq("year", args.year).eq("month", args.month),
-      )
-      .first();
-    if (dup) return null;
-
-    // Previous value = latest reading strictly before this period.
-    const all = await ctx.db
-      .query("readings")
-      .withIndex("by_switch_period", (q) => q.eq("switchId", args.switchId))
-      .collect();
-    const prior = all
-      .filter((r) => r.year < args.year || (r.year === args.year && r.month < args.month))
-      .sort((a, b) => b.year - a.year || b.month - a.month)[0];
-    const prevValue = prior?.currValue ?? 0;
-
-    const meterValue = Math.round(args.meterValue * 100) / 100;
-    const kwh = meterValue - prevValue;
-    if (kwh < 0) throw new Error("AI value below previous reading");
-
     const upload = await ctx.db.get(args.uploadId);
-    return await ctx.db.insert("readings", {
-      tenantId: args.tenantId,
-      switchId: args.switchId,
-      clientId: args.clientId,
-      year: args.year,
-      month: args.month,
-      prevValue,
-      currValue: meterValue,
-      kwh,
-      recordedBy: upload!.uploadedBy,
+    if (!upload || upload.status !== "processing") {
+      throw new Error("Upload is no longer being processed");
+    }
+    const proposals: NonNullable<Doc<"uploads">["proposals"]> = [];
+    const seen = new Set<string>();
+    for (const proposal of args.proposals) {
+      if (seen.has(proposal.switchId)) continue;
+      seen.add(proposal.switchId);
+      const sw = await ctx.db.get(proposal.switchId);
+      if (
+        !sw ||
+        sw.tenantId !== upload.tenantId ||
+        sw.cabinetId !== upload.cabinetId ||
+        sw.code.toLowerCase() !== proposal.switchCode.toLowerCase().trim()
+      ) {
+        continue;
+      }
+      if (!Number.isFinite(proposal.meterValue) || proposal.meterValue < 0) continue;
+      proposals.push({
+        switchId: proposal.switchId,
+        switchCode: proposal.switchCode,
+        meterValue: proposal.meterValue,
+        ...(proposal.confidence !== undefined ? { confidence: proposal.confidence } : {}),
+        status: "pending",
+      });
+    }
+    await ctx.db.patch(args.uploadId, {
+      proposals,
+      readingsCreated: 0,
+      status: proposals.length ? "review" : "done",
+      processedAt: Date.now(),
+    });
+    return proposals.length;
+  },
+});
+
+async function getReviewContext(ctx: MutationCtx, uploadId: Id<"uploads">) {
+  const user = await requireUser(ctx);
+  assertUploadManager(user);
+  await assertTenantActive(ctx, user);
+  const { tenantId } = await requireTenantId(ctx);
+  if (!tenantId) throw new Error("No tenant assigned");
+  const upload = await ctx.db.get(uploadId);
+  if (!upload || upload.tenantId !== tenantId || upload.status !== "review") {
+    throw new Error("Review item not found");
+  }
+  return { user, tenantId, upload };
+}
+
+/** Approve one AI proposal; only this explicit action creates a reading. */
+export const approveAiProposal = mutation({
+  args: { uploadId: v.id("uploads"), switchId: v.id("switches") },
+  handler: async (ctx, args) => {
+    const { user, tenantId, upload } = await getReviewContext(ctx, args.uploadId);
+    const proposals = upload.proposals ?? [];
+    const index = proposals.findIndex((p) => p.switchId === args.switchId);
+    const proposal = proposals[index];
+    if (!proposal || proposal.status !== "pending") {
+      throw new Error("Proposal is no longer pending review");
+    }
+    const sw = await ctx.db.get(proposal.switchId);
+    if (!sw || sw.tenantId !== tenantId || sw.cabinetId !== upload.cabinetId || !sw.clientId) {
+      throw new Error("Switch is no longer assigned to this cabinet and tenant");
+    }
+    const client = await ctx.db.get(sw.clientId);
+    if (!client || client.tenantId !== tenantId) {
+      throw new Error("Client is no longer in this tenant");
+    }
+    const currValue = Math.round(proposal.meterValue * 100) / 100;
+    const saved = await writeReadingWithChain(ctx, {
+      tenantId,
+      switchId: sw._id,
+      clientId: sw.clientId,
+      year: upload.year,
+      month: upload.month,
+      currValue,
+      recordedBy: user._id,
       via: "ai",
-      uploadId: args.uploadId,
-      createdAt: Date.now(),
+      uploadId: upload._id,
+    });
+    const { id: readingId, kwh } = saved;
+    const reviewedAt = Date.now();
+    const updated = proposals.map((p, i) => i === index
+      ? { ...p, status: "approved" as const, reviewedBy: user._id, reviewedAt, readingId }
+      : p);
+    const allReviewed = updated.every((p) => p.status !== "pending");
+    await ctx.db.patch(upload._id, {
+      proposals: updated,
+      readingsCreated: (upload.readingsCreated ?? 0) + 1,
+      status: allReviewed ? "done" : "review",
+      processedAt: allReviewed ? reviewedAt : upload.processedAt,
+    });
+    await audit(ctx, {
+      tenantId,
+      type: "reading.ai_approved",
+      entity: "readings",
+      entityId: readingId,
+      actorId: user._id,
+      clientId: sw.clientId,
+      summary: `AI meter reading approved for ${proposal.switchCode}, ${upload.month}/${upload.year}`,
+    });
+    return { readingId, kwh };
+  },
+});
+
+/** Reject one AI proposal without creating a reading. */
+export const rejectAiProposal = mutation({
+  args: { uploadId: v.id("uploads"), switchId: v.id("switches") },
+  handler: async (ctx, args) => {
+    const { user, tenantId, upload } = await getReviewContext(ctx, args.uploadId);
+    const proposals = upload.proposals ?? [];
+    const index = proposals.findIndex((p) => p.switchId === args.switchId);
+    if (index < 0 || proposals[index].status !== "pending") {
+      throw new Error("Proposal is no longer pending review");
+    }
+    const reviewedAt = Date.now();
+    const updated = proposals.map((p, i) => i === index
+      ? { ...p, status: "rejected" as const, reviewedBy: user._id, reviewedAt }
+      : p);
+    const allReviewed = updated.every((p) => p.status !== "pending");
+    await ctx.db.patch(upload._id, {
+      proposals: updated,
+      status: allReviewed ? "done" : "review",
+      processedAt: allReviewed ? reviewedAt : upload.processedAt,
+    });
+    await audit(ctx, {
+      tenantId,
+      type: "reading.ai_rejected",
+      entity: "uploads",
+      entityId: upload._id,
+      actorId: user._id,
+      summary: `AI meter reading rejected for ${proposals[index].switchCode}, ${upload.month}/${upload.year}`,
     });
   },
 });
@@ -471,12 +604,14 @@ export const insertAiReading = internalMutation({
  * The cron calls this every minute; pending uploads drain one-by-one.
  */
 export const processOneUpload = internalAction({
-  args: {},
-  handler: async (ctx): Promise<{ processed: boolean; created?: number }> => {
+  args: { tenantId: v.optional(v.id("tenants")) },
+  handler: async (ctx, args): Promise<{ processed: boolean; proposed?: number }> => {
     const startedAt = Date.now();
     // Retention housekeeping first (bounded; keeps the log table small).
     await ctx.runMutation(internal.jobLogs.pruneOld, {});
-    const uploadId = await ctx.runQuery(internal.aiReading.nextPendingUpload, {});
+    const uploadId = await ctx.runQuery(internal.aiReading.nextPendingUpload, {
+      tenantId: args.tenantId,
+    });
     if (!uploadId) {
       // Heartbeat: log the idle tick at most ~once per 5 minutes so the Cron
       // Jobs page can show liveness without flooding the log.
@@ -489,55 +624,60 @@ export const processOneUpload = internalAction({
       }
       return { processed: false };
     }
+    const claimed = await ctx.runMutation(internal.aiReading.claimUpload, { uploadId });
+    if (!claimed) return { processed: false };
 
     const contextData = await ctx.runQuery(internal.aiReading.uploadContext, {
       uploadId,
     });
     if (!contextData) {
+      await ctx.runMutation(internal.aiReading.markUpload, {
+        uploadId,
+        status: "failed",
+        error: "Upload or cabinet missing",
+      });
       await ctx.runMutation(internal.jobLogsInternal.appendLog, {
         job: JOB_ID,
         level: "error",
         message: "Upload or cabinet missing",
         uploadId,
       });
-      await ctx.runMutation(internal.aiReading.markUpload, {
-        uploadId,
-        status: "failed",
-        error: "Upload or cabinet missing",
-      });
       return { processed: false };
     }
 
-    const { upload, switchCodes, aiModel, aiPromptExtra, aiProvider, tenantGeminiKey, tenantOpenaiKey, tenantOpenaiBaseUrl } = contextData as typeof contextData & {
-      aiModel?: string;
-      aiPromptExtra?: string;
-      aiProvider?: string;
-      tenantGeminiKey?: string;
-      tenantOpenaiKey?: string;
-      tenantOpenaiBaseUrl?: string;
-    };
-    const log = (
+    const {
+      upload,
+      switchCodes,
+      aiModel,
+      aiPromptExtra,
+      aiProvider,
+      tenantGeminiKey,
+      tenantOpenaiKey,
+      tenantOpenaiBaseUrl,
+    } = contextData;
+    const log = async (
       level: "info" | "success" | "warn" | "error",
       message: string,
       extra?: { detail?: string; readingsCreated?: number },
-    ) =>
-      ctx.runMutation(internal.jobLogsInternal.appendLog, {
-        job: JOB_ID,
-        level,
-        message,
-        detail: extra?.detail,
-        uploadId,
-        tenantId: upload.tenantId,
-        durationMs: Date.now() - startedAt,
-      });
+    ) => {
+      try {
+        await ctx.runMutation(internal.jobLogsInternal.appendLog, {
+          job: JOB_ID,
+          level,
+          message,
+          detail: extra?.detail,
+          uploadId,
+          tenantId: upload.tenantId,
+          durationMs: Date.now() - startedAt,
+        });
+      } catch {
+        // Logging is best effort and must not change the upload's state.
+      }
+    };
     // Tenant-customized model (free-text in Settings). Empty/whitespace
     // falls back to the provider default; anything else is used as-is.
     const provider = normalizeProvider(aiProvider);
     const model: string = resolveModel(provider, aiModel);
-    await ctx.runMutation(internal.aiReading.markUpload, {
-      uploadId,
-      status: "processing",
-    });
     await log("info", `Processing ${upload.year}/${upload.month} photo (${model})`);
 
     // Tenant key (Settings) wins; platform env key is the fallback.
@@ -550,13 +690,13 @@ export const processOneUpload = internalAction({
         provider === "openai"
           ? "OpenAI API key not configured — set it in Settings → AI reading, or the platform Keys panel."
           : "Gemini API key not configured — set it in Settings → AI reading, or the platform Keys panel.";
-      await log("error", provider === "openai" ? "OpenAI API key not configured" : "Gemini API key not configured", {
-        detail: msg,
-      });
       await ctx.runMutation(internal.aiReading.markUpload, {
         uploadId,
         status: "failed",
         error: msg,
+      });
+      await log("error", provider === "openai" ? "OpenAI API key not configured" : "Gemini API key not configured", {
+        detail: msg,
       });
       return { processed: false };
     }
@@ -605,8 +745,14 @@ export const processOneUpload = internalAction({
             });
       const meters = parseAiMeters(turn.text);
 
-      let created = 0;
+      const proposals: {
+        switchId: Id<"switches">;
+        switchCode: string;
+        meterValue: number;
+        confidence?: number;
+      }[] = [];
       const errors: string[] = [];
+      const seenSwitches = new Set<string>();
       for (const m of meters) {
         const sw = await ctx.runQuery(internal.aiReading.switchByCode, {
           cabinetId: upload.cabinetId,
@@ -616,48 +762,45 @@ export const processOneUpload = internalAction({
           errors.push(`Unknown switch "${m.switchCode}"`);
           continue;
         }
+        if (seenSwitches.has(sw._id)) continue;
+        seenSwitches.add(sw._id);
         if (typeof m.meterValue !== "number" || !isFinite(m.meterValue)) {
           errors.push(`Invalid value for "${m.switchCode}"`);
           continue;
         }
-        try {
-          const inserted = await ctx.runMutation(internal.aiReading.insertAiReading, {
-            tenantId: upload.tenantId,
-            switchId: sw._id,
-            clientId: sw.clientId,
-            year: upload.year,
-            month: upload.month,
-            meterValue: m.meterValue,
-            uploadId,
-          });
-          if (inserted) created++;
-        } catch (e) {
-          errors.push(
-            `${m.switchCode}: ${e instanceof Error ? e.message : "insert failed"}`,
-          );
-        }
+        proposals.push({
+          switchId: sw._id,
+          switchCode: sw.code,
+          meterValue: m.meterValue,
+          ...(m.confidence !== undefined ? { confidence: m.confidence } : {}),
+        });
       }
 
-      await ctx.runMutation(internal.aiReading.markUpload, {
+      const proposed = await ctx.runMutation(internal.aiReading.saveAiProposals, {
         uploadId,
-        status: "done",
-        readingsCreated: created,
-        error: errors.length ? errors.join("; ").slice(0, 500) : undefined,
+        proposals,
       });
+      if (errors.length) {
+        await ctx.runMutation(internal.aiReading.markUpload, {
+          uploadId,
+          status: proposed ? "review" : "done",
+          error: errors.join("; ").slice(0, 500),
+        });
+      }
       await log(
         errors.length ? "warn" : "success",
-        `Read ${created} meter${created === 1 ? "" : "s"} from ${upload.year}/${upload.month} photo`,
+        `Prepared ${proposed} meter reading proposal${proposed === 1 ? "" : "s"} for ${upload.year}/${upload.month} photo`,
         errors.length ? { detail: errors.join("; ").slice(0, 500) } : undefined,
       );
-      return { processed: true, created };
+      return { processed: true, proposed };
     } catch (e) {
       const msg = (e instanceof Error ? e.message : "Unknown error").slice(0, 500);
-      await log("error", "Processing failed", { detail: msg });
       await ctx.runMutation(internal.aiReading.markUpload, {
         uploadId,
         status: "failed",
         error: msg,
       });
+      await log("error", "Processing failed", { detail: msg });
       return { processed: false };
     }
   },

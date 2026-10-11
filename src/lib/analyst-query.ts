@@ -35,18 +35,21 @@ const MAX_CELL_CHARS = 220;
 
 /** Fields the agent may reference (per resource). "_" = internal id fields. */
 export const RESOURCE_FIELDS: Record<AnalystResource, string[]> = {
-  clients: ["_id", "name", "family", "code", "phone", "status", "waived", "balanceDue", "createdAt"],
-  cabinets: ["_id", "kind", "name", "code", "location", "zone", "status", "parentCabinetId"],
-  tvCables: ["_id", "cabinetId", "clientId", "code", "price", "status", "waived"],
-  switches: ["_id", "cabinetId", "clientId", "code", "cableCode", "type", "billingMode", "price", "status", "waived"],
-  readings: ["_id", "switchId", "clientId", "year", "month", "prevValue", "currValue", "kwh", "via", "createdAt"],
-  bills: ["_id", "clientId", "year", "month", "number", "currency", "lines", "total", "kwh", "status", "dueDate", "createdAt"],
-  payments: ["_id", "billId", "clientId", "amount", "currency", "method", "note", "status", "collectedBy", "createdAt", "reviewedAt"],
-  expenses: ["_id", "categoryId", "amount", "currency", "date", "description", "status", "createdAt"],
+  // The provider receives only fields explicitly selected through this
+  // whitelist. Exclude direct identity/contact and precise-location fields;
+  // account codes remain available for staff to resolve results in Volta.
+  clients: ["code", "status", "waived", "balanceDue", "createdAt"],
+  cabinets: ["kind", "code", "zone", "status"],
+  tvCables: ["cabinetId", "clientId", "code", "price", "status", "waived"],
+  switches: ["cabinetId", "clientId", "code", "cableCode", "type", "billingMode", "price", "status", "waived"],
+  readings: ["switchId", "clientId", "year", "month", "prevValue", "currValue", "kwh", "via", "createdAt"],
+  bills: ["clientId", "year", "month", "number", "currency", "lines", "total", "kwh", "status", "dueDate", "createdAt"],
+  payments: ["billId", "clientId", "amount", "currency", "method", "status", "collectedBy", "createdAt", "reviewedAt"],
+  expenses: ["categoryId", "amount", "currency", "date", "status", "createdAt"],
   expenseCategories: ["_id", "name", "status"],
-  users: ["_id", "name", "phone", "role"],
-  tasks: ["_id", "title", "status", "priority", "assigneeId", "creatorId", "dueDate", "createdAt", "completedAt"],
-  zoneStaffAssignments: ["_id", "zone", "userId", "kind"],
+  users: ["role"],
+  tasks: ["status", "priority", "assigneeId", "creatorId", "dueDate", "createdAt", "completedAt"],
+  zoneStaffAssignments: ["zone", "userId", "kind"],
 };
 
 /** Labels for id-fields the UI/agent should see resolved (kept tiny on purpose). */
@@ -95,13 +98,25 @@ export interface QueryResult {
   totalMatching?: number;
 }
 
+export type ParsedQuerySpec =
+  | { ok: true; spec: QuerySpec }
+  | { ok: false; error: string };
+
 // ── Validation ───────────────────────────────────────────────────────────────
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isAnalystResource(value: string): value is AnalystResource {
+  return ANALYST_RESOURCES.some((resource) => resource === value);
+}
 
 function resourceOf(field: string): string | null {
   const dot = field.indexOf(".");
   if (dot === -1) return null;
   const res = field.slice(0, dot);
-  return ANALYST_RESOURCES.includes(res as AnalystResource) ? res : null;
+  return isAnalystResource(res) ? res : null;
 }
 
 function plainField(field: string): string {
@@ -109,8 +124,69 @@ function plainField(field: string): string {
   return dot === -1 ? field : field.slice(dot + 1);
 }
 
-export function validateSpec(spec: QuerySpec): string | null {
-  if (!ANALYST_RESOURCES.includes(spec.resource)) {
+function parseShape(input: unknown): ParsedQuerySpec {
+  if (!isRecord(input)) return { ok: false, error: "Query spec must be an object" };
+  if (typeof input.resource !== "string" || !isAnalystResource(input.resource)) {
+    return {
+      ok: false,
+      error: `Unknown resource "${String(input.resource)}". Allowed: ${ANALYST_RESOURCES.join(", ")}`,
+    };
+  }
+  if (input.filters !== undefined && !isRecord(input.filters)) {
+    return { ok: false, error: "filters must be an object" };
+  }
+  if (input.select !== undefined &&
+    (!Array.isArray(input.select) || !input.select.every((field) => typeof field === "string"))) {
+    return { ok: false, error: "select must be an array of field names" };
+  }
+  if (input.groupBy !== undefined && typeof input.groupBy !== "string") {
+    return { ok: false, error: "groupBy must be a field name" };
+  }
+  if (input.aggregate !== undefined && !Array.isArray(input.aggregate)) {
+    return { ok: false, error: "aggregate must be an array" };
+  }
+  const aggregate: NonNullable<QuerySpec["aggregate"]> = [];
+  for (const item of input.aggregate ?? []) {
+    if (!isRecord(item) ||
+      (item.fn !== "sum" && item.fn !== "count" && item.fn !== "avg" && item.fn !== "min" && item.fn !== "max") ||
+      (item.field !== undefined && typeof item.field !== "string")) {
+      return { ok: false, error: "aggregate entries require a supported fn and optional field" };
+    }
+    aggregate.push({ fn: item.fn, ...(typeof item.field === "string" ? { field: item.field } : {}) });
+  }
+  if (input.sort !== undefined &&
+    (!isRecord(input.sort) || typeof input.sort.by !== "string" ||
+      (input.sort.dir !== undefined && input.sort.dir !== "asc" && input.sort.dir !== "desc"))) {
+    return { ok: false, error: "sort requires a field and optional asc/desc direction" };
+  }
+  if (input.limit !== undefined && typeof input.limit !== "number") {
+    return { ok: false, error: "limit must be a number" };
+  }
+
+  const select: string[] | undefined = Array.isArray(input.select)
+    ? input.select.filter((field): field is string => typeof field === "string")
+    : undefined;
+  const sort = isRecord(input.sort) && typeof input.sort.by === "string"
+    ? {
+        by: input.sort.by,
+        ...(input.sort.dir === "asc" ? { dir: "asc" as const } :
+          input.sort.dir === "desc" ? { dir: "desc" as const } : {}),
+      }
+    : undefined;
+  const spec: QuerySpec = {
+    resource: input.resource,
+    ...(isRecord(input.filters) ? { filters: input.filters } : {}),
+    ...(select ? { select } : {}),
+    ...(typeof input.groupBy === "string" ? { groupBy: input.groupBy } : {}),
+    ...(aggregate.length ? { aggregate } : input.aggregate !== undefined ? { aggregate } : {}),
+    ...(sort ? { sort } : {}),
+    ...(typeof input.limit === "number" ? { limit: input.limit } : {}),
+  };
+  return { ok: true, spec };
+}
+
+function validateParsedSpec(spec: QuerySpec): string | null {
+  if (!isAnalystResource(spec.resource)) {
     return `Unknown resource "${String(spec.resource)}". Allowed: ${ANALYST_RESOURCES.join(", ")}`;
   }
   const fields = RESOURCE_FIELDS[spec.resource];
@@ -130,7 +206,7 @@ export function validateSpec(spec: QuerySpec): string | null {
       const err = checkField(k, "filters");
       if (err) return err;
       if (v && typeof v === "object" && !Array.isArray(v)) {
-        const ops = Object.keys(v as QueryFilter);
+        const ops = Object.keys(v);
         const allowed = ["eq", "ne", "gt", "gte", "lt", "lte", "in"];
         if (ops.some((o) => !allowed.includes(o))) {
           return `filters.${k}: allowed operators are ${allowed.join(", ")}`;
@@ -177,6 +253,18 @@ export function validateSpec(spec: QuerySpec): string | null {
     return `limit: integer 1..${MAX_ROWS}`;
   }
   return null;
+}
+
+export function validateSpec(input: unknown): string | null {
+  const parsed = parseShape(input);
+  return parsed.ok ? validateParsedSpec(parsed.spec) : parsed.error;
+}
+
+export function parseQuerySpec(input: unknown): ParsedQuerySpec {
+  const parsed = parseShape(input);
+  if (!parsed.ok) return parsed;
+  const error = validateParsedSpec(parsed.spec);
+  return error ? { ok: false, error } : parsed;
 }
 
 // ── Filter matching ──────────────────────────────────────────────────────────
@@ -288,12 +376,13 @@ function aggregateValue(rows: Record<string, unknown>[], agg: { field?: string; 
 // ── Executor ─────────────────────────────────────────────────────────────────
 
 export function executeQuery(
-  spec: QuerySpec,
+  input: unknown,
   allRows: Record<string, unknown>[],
   lookups: LookupMaps = {},
 ): QueryResult {
-  const invalid = validateSpec(spec);
-  if (invalid) return { ok: false, error: invalid };
+  const parsed = parseQuerySpec(input);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const spec = parsed.spec;
 
   const filtered = filterRows(allRows, spec.resource, spec.filters);
   const totalMatching = filtered.length;

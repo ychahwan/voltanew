@@ -8,7 +8,7 @@ import {
 } from "./roles";
 import { ROLES } from "./schema";
 import { audit } from "./events";
-import { assertAllowedUpload } from "../lib/security";
+import { consumeUploadIntent } from "./storageUploads";
 
 const cabinetKind = v.union(v.literal("tv"), v.literal("electricity"));
 const cabinetStatus = v.union(
@@ -299,6 +299,7 @@ export const setPhoto = mutation({
   args: {
     id: v.id("cabinets"),
     storageId: v.string(),
+    uploadIntentId: v.id("uploadIntents"),
     mimeType: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -309,8 +310,14 @@ export const setPhoto = mutation({
     await requireStaff(ctx, cabinet.tenantId);
     const storageId = ctx.db.system.normalizeId("_storage", args.storageId);
     if (!storageId) throw new Error("Uploaded image not found");
-    const file = await ctx.db.system.get("_storage", storageId);
-    assertAllowedUpload(file?.contentType, file?.size ?? 0, { kind: "image" });
+    await consumeUploadIntent(ctx, {
+      intentId: args.uploadIntentId,
+      storageId,
+      tenantId: cabinet.tenantId,
+      userId: user._id,
+      kind: "cabinetPhoto",
+      ...(args.mimeType ? { mimeType: args.mimeType } : {}),
+    });
 
     await ctx.db.patch(args.id, { photoStorageId: storageId });
     await audit(ctx, {

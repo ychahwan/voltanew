@@ -141,9 +141,6 @@ function RouteSyncer() {
   return null;
 }
 
-// App routes are role-guarded inside the shell
-const guard = (roles?: string[]) => ({ roles }) as any;
-
 function AppRoutes() {
   return (
     <Routes>

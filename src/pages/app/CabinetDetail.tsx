@@ -154,8 +154,8 @@ export default function CabinetDetail() {
     setPhotoBusy(true);
     try {
       // Browser → Convex storage directly, then attach the storage id.
-      const url = await generateUploadUrl({});
-      const res = await fetch(url, {
+      const { uploadUrl, intentId } = await generateUploadUrl({ kind: "cabinetPhoto" });
+      const res = await fetch(uploadUrl, {
         method: "POST",
         headers: { "Content-Type": file.type || "application/octet-stream" },
         body: file,
@@ -166,7 +166,7 @@ export default function CabinetDetail() {
       const { storageId } = uploadResult;
       const cabinetId = data?.cabinet._id;
       if (!cabinetId) throw new Error(t("Cabinet not found."));
-      await setPhoto({ id: cabinetId, storageId });
+      await setPhoto({ id: cabinetId, storageId, uploadIntentId: intentId });
       toast.success(t("Photo updated"));
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to upload photo")));

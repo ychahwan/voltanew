@@ -1,5 +1,7 @@
 import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
@@ -49,14 +51,15 @@ import { friendlyError } from "@/lib/auth-error";
 import { usePeriod } from "@/hooks/use-period";
 import { useLanguage } from "@/lib/i18n";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Upload = any;
+type Upload = FunctionReturnType<typeof api.aiReading.listUploads>[number];
+type UploadProposal = NonNullable<Upload["proposals"]>[number];
 
 function StatusBadge({ status }: { status: string }) {
   const { t } = useLanguage();
   const style: Record<string, string> = {
     pending: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
     processing: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
+    review: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
     done: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
     failed: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
   };
@@ -72,15 +75,15 @@ function StatusBadge({ status }: { status: string }) {
 export default function Uploads() {
   const { t } = useLanguage();
   const period = usePeriod();
-  const uploads = useQuery(api.aiReading.listUploads, {}) as Upload[] | undefined;
-  const cabinets = useQuery(api.cabinets.list, {}) as
-    | { _id: string; name: string; code: string; kind: string }[]
-    | undefined;
+  const uploads = useQuery(api.aiReading.listUploads, {});
+  const cabinets = useQuery(api.cabinets.list, {});
   const generateUploadUrl = useMutation(api.aiReading.generateUploadUrl);
   const createUpload = useMutation(api.aiReading.createUpload);
   const processNow = useAction(api.aiReading.processNow);
   const removeUpload = useMutation(api.aiReading.removeUpload);
   const removeUploadMany = useMutation(api.aiReading.removeUploadMany);
+  const approveProposal = useMutation(api.aiReading.approveAiProposal);
+  const rejectProposal = useMutation(api.aiReading.rejectAiProposal);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -97,6 +100,7 @@ export default function Uploads() {
   const [bulkConfirm, setBulkConfirm] = useState(false);
   const [deleteReadings, setDeleteReadings] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [reviewingKey, setReviewingKey] = useState<string | null>(null);
 
   const elecCabinets = (cabinets ?? []).filter((c) => c.kind === "electricity");
 
@@ -111,23 +115,32 @@ export default function Uploads() {
     }
     setBusy(true);
     try {
-      const url = await generateUploadUrl({});
-      const res = await fetch(url, {
+      const { uploadUrl, intentId } = await generateUploadUrl({ kind: "meterPhoto" });
+      const res = await fetch(uploadUrl, {
         method: "POST",
         headers: { "Content-Type": file.type },
         body: file,
       });
       if (!res.ok) throw new Error(t("Image upload failed"));
-      const { storageId } = (await res.json()) as { storageId: string };
+      const payload: unknown = await res.json();
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        !("storageId" in payload) ||
+        typeof payload.storageId !== "string"
+      ) {
+        throw new Error(t("Upload response was invalid"));
+      }
       await createUpload({
-        storageId: storageId as any,
+        storageId: payload.storageId,
+        uploadIntentId: intentId,
         mimeType: file.type,
-        cabinetId: cabinetId as any,
+        cabinetId,
         year,
         month,
       });
       toast.success(
-        t("Photo uploaded — the AI will extract readings within a minute"),
+        t("Photo uploaded — AI suggestions will be ready for review shortly"),
       );
       setOpen(false);
       setFile(null);
@@ -145,6 +158,32 @@ export default function Uploads() {
       toast.success(t("Processing triggered"));
     } catch (e) {
       toast.error(friendlyError(e, t("Processing failed")));
+    }
+  };
+
+  const reviewProposal = async (
+    upload: Upload,
+    proposal: UploadProposal,
+    action: "approve" | "reject",
+  ) => {
+    const key = `${upload._id}:${proposal.switchId}`;
+    setReviewingKey(key);
+    try {
+      const args: { uploadId: Id<"uploads">; switchId: Id<"switches"> } = {
+        uploadId: upload._id,
+        switchId: proposal.switchId,
+      };
+      if (action === "approve") {
+        await approveProposal(args);
+        toast.success(t("AI meter proposal approved; reading recorded"));
+      } else {
+        await rejectProposal(args);
+        toast.success(t("AI meter proposal rejected"));
+      }
+    } catch (e) {
+      toast.error(friendlyError(e, t("Could not review AI reading")));
+    } finally {
+      setReviewingKey(null);
     }
   };
 
@@ -181,7 +220,7 @@ export default function Uploads() {
     setDeleting(true);
     try {
       const res = await removeUploadMany({
-        ids: selectedIds as any,
+        ids: selectedIds,
         deleteReadings,
       });
       const parts: string[] = [t("{count} deleted", { count: res.deleted })];
@@ -248,11 +287,11 @@ export default function Uploads() {
     },
     {
       key: "readings",
-      header: t("Readings inserted"),
+      header: t("Readings approved"),
       align: "right",
       value: (u) => u.readingsCreated ?? 0,
       render: (u) =>
-        u.status === "done" ? (
+        (u.readingsCreated ?? 0) > 0 ? (
           <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-300">
             <Zap className="size-3.5" /> {u.readingsCreated ?? 0}
           </span>
@@ -270,6 +309,42 @@ export default function Uploads() {
           {u.error ?? ""}
         </span>
       ),
+    },
+    {
+      key: "proposals",
+      header: t("AI proposals"),
+      sortable: false,
+      render: (u) => {
+        const pending = (u.proposals ?? []).filter((p) => p.status === "pending");
+        if (pending.length === 0) return <span className="text-muted-foreground">—</span>;
+        return (
+          <div className="min-w-56 space-y-2">
+            {pending.map((proposal) => {
+              const key = `${u._id}:${proposal.switchId}`;
+              const busy = reviewingKey === key;
+              return (
+                <div key={proposal.switchId} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="min-w-0 truncate">
+                    <span className="font-mono font-medium">{proposal.switchCode}</span>
+                    {" · "}{proposal.meterValue.toLocaleString()}
+                    {proposal.confidence !== undefined && (
+                      <span className="text-muted-foreground">{" · "}{Math.round(proposal.confidence * 100)}%</span>
+                    )}
+                  </span>
+                  <span className="flex shrink-0 gap-1">
+                    <Button size="sm" className="h-7 px-2" disabled={busy} onClick={() => void reviewProposal(u, proposal, "approve")}>
+                      {t("Approve")}
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-7 px-2" disabled={busy} onClick={() => void reviewProposal(u, proposal, "reject")}>
+                      {t("Reject")}
+                    </Button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        );
+      },
     },
     {
       key: "createdAt",
@@ -312,8 +387,9 @@ export default function Uploads() {
             <Sparkles className="size-6 text-primary" /> {t("AI meter readings")}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {t("Photograph a cabinet, tag the month — the AI reads every switch's meter value and inserts the readings automatically (one photo per minute is processed).")}
-          </p>        </div>
+            {t("Photograph a cabinet and tag the month. AI readings remain suggestions until an authorized operator reviews them.")}
+          </p>
+        </div>
         <div className="flex gap-2">
           {selectedIds.length > 0 && (
             <Button
@@ -434,7 +510,7 @@ export default function Uploads() {
                 {
                   key: "status",
                   label: t("Status"),
-                  options: ["pending", "processing", "done", "failed"].map((s) => ({
+                  options: ["pending", "processing", "review", "done", "failed"].map((s) => ({
                     value: s,
                     label: t(s),
                   })),
@@ -461,7 +537,7 @@ export default function Uploads() {
             </AlertDialogTitle>
             <AlertDialogDescription className="space-y-2">
               {t("The stored photo and its record are permanently removed. It cannot be undone.")}
-              {deleteTarget?.status === "done" && (deleteTarget?.readingsCreated ?? 0) > 0 && (
+              {(deleteTarget?.readingsCreated ?? 0) > 0 && (
                 <span className="mt-3 flex items-center gap-2 text-sm font-normal text-foreground">
                   <Checkbox
                     id="delete-readings-single"
@@ -469,7 +545,7 @@ export default function Uploads() {
                     onCheckedChange={(v) => setDeleteReadings(v === true)}
                   />
                   <label htmlFor="delete-readings-single" className="cursor-pointer">
-                    {t("Also delete the {count} reading(s) the AI inserted from this photo", {
+                    {t("Also delete the {count} approved reading(s) from this photo", {
                       count: deleteTarget?.readingsCreated ?? 0,
                     })}
                   </label>
@@ -499,7 +575,7 @@ export default function Uploads() {
             </AlertDialogTitle>
             <AlertDialogDescription className="space-y-2">
               {t("The stored photos and their records are permanently removed. It cannot be undone.")}
-              {(selectedIds.some((id) => uploads?.find((u) => u._id === id)?.status === "done")) && (
+              {(selectedIds.some((id) => (uploads?.find((u) => u._id === id)?.readingsCreated ?? 0) > 0)) && (
                 <span className="mt-3 flex items-center gap-2 text-sm font-normal text-foreground">
                   <Checkbox
                     id="delete-readings-bulk"
@@ -507,7 +583,7 @@ export default function Uploads() {
                     onCheckedChange={(v) => setDeleteReadings(v === true)}
                   />
                   <label htmlFor="delete-readings-bulk" className="cursor-pointer">
-                    {t("Also delete the AI-inserted readings from these photos")}
+                    {t("Also delete approved readings from these photos")}
                   </label>
                 </span>
               )}

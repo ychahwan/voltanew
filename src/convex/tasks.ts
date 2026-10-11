@@ -5,7 +5,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireRole, requireUser, assertTenantActive } from "./roles";
 import { ROLES } from "./schema";
 import { notifyTaskEvent, displayName } from "./notifications";
-import { assertAllowedUpload } from "../lib/security";
+import { createUploadIntent, consumeUploadIntent } from "./storageUploads";
+import { deleteStorageIfUnreferenced } from "./storageReferences";
 
 // ── Task templates ───────────────────────────────────────────────────────
 
@@ -226,7 +227,12 @@ export const generateUploadUrl = mutation({
       throw new Error("Forbidden: only task managers can upload task images");
     }
     await assertTenantActive(ctx, user);
-    return await ctx.storage.generateUploadUrl();
+    if (!user.tenantId) throw new Error("No tenant assigned to this account");
+    return await createUploadIntent(ctx, {
+      tenantId: user.tenantId,
+      userId: user._id,
+      kind: "taskImage",
+    });
   },
 });
 
@@ -307,6 +313,7 @@ export const create = mutation({
     dueDate: v.optional(v.string()),
     /** Optional image (already uploaded to storage via generateUploadUrl). */
     imageStorageId: v.optional(v.id("_storage")),
+    imageUploadIntentId: v.optional(v.id("uploadIntents")),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -330,6 +337,7 @@ export const create = mutation({
       assigneeId: args.assigneeId,
       dueDate: args.dueDate,
       imageStorageId: args.imageStorageId,
+      imageUploadIntentId: args.imageUploadIntentId,
     });
   },
 });
@@ -347,6 +355,7 @@ async function insertTaskCore(
     assigneeId?: Id<"users">;
     dueDate?: string;
     imageStorageId?: Id<"_storage">;
+    imageUploadIntentId?: Id<"uploadIntents">;
   },
 ): Promise<Id<"tasks">> {
   const title = requirePositiveTitle(opts.title);
@@ -361,8 +370,16 @@ async function insertTaskCore(
     }
   }
   if (opts.imageStorageId) {
-    const meta = await ctx.db.system.get(opts.imageStorageId);
-    assertAllowedUpload(meta?.contentType, meta?.size ?? 0, { kind: "image" });
+    if (!opts.imageUploadIntentId) throw new Error("Upload authorization is required");
+    await consumeUploadIntent(ctx, {
+      intentId: opts.imageUploadIntentId,
+      storageId: opts.imageStorageId,
+      tenantId: opts.tenantId,
+      userId: opts.creatorId,
+      kind: "taskImage",
+    });
+  } else if (opts.imageUploadIntentId) {
+    throw new Error("Upload intent has no task image");
   }
 
   const taskId = await ctx.db.insert("tasks", {
@@ -562,6 +579,7 @@ export const updateDetails = mutation({
     dueDate: v.optional(v.string()),
     /** Replace/attach an image (already uploaded via generateUploadUrl). */
     imageStorageId: v.optional(v.id("_storage")),
+    imageUploadIntentId: v.optional(v.id("uploadIntents")),
     /** Explicit image removal (takes precedence over imageStorageId). */
     removeImage: v.optional(v.boolean()),
   },
@@ -575,6 +593,7 @@ export const updateDetails = mutation({
     if (!mayEdit) throw new Error("Forbidden: only the creator or an admin can edit this task");
 
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
+    const previousImageStorageId = task.imageStorageId;
     if (args.title !== undefined) patch.title = requirePositiveTitle(args.title);
     if (args.description !== undefined) patch.description = args.description.trim() || undefined;
     if (args.priority !== undefined) {
@@ -599,20 +618,30 @@ export const updateDetails = mutation({
       patch.dueDate = args.dueDate || undefined;
     }
     // Image lifecycle: explicit removal wins; otherwise a new storage id
-    // replaces the previous one. Superseded files are deleted so storage
-    // does not accumulate orphans (same policy as task deletion).
+    // replaces the previous one. Old blobs are deleted only after the task
+    // reference is changed and no other asset still uses the same object.
     if (args.removeImage) {
-      if (task.imageStorageId) await ctx.storage.delete(task.imageStorageId);
       patch.imageStorageId = undefined;
     } else if (args.imageStorageId !== undefined) {
-      const meta = await ctx.db.system.get(args.imageStorageId);
-      assertAllowedUpload(meta?.contentType, meta?.size ?? 0, { kind: "image" });
-      if (task.imageStorageId && task.imageStorageId !== args.imageStorageId) {
-        await ctx.storage.delete(task.imageStorageId);
-      }
+      if (!args.imageUploadIntentId) throw new Error("Upload authorization is required");
+      await consumeUploadIntent(ctx, {
+        intentId: args.imageUploadIntentId,
+        storageId: args.imageStorageId,
+        tenantId: task.tenantId,
+        userId: user._id,
+        kind: "taskImage",
+      });
       patch.imageStorageId = args.imageStorageId;
+    } else if (args.imageUploadIntentId) {
+      throw new Error("Upload intent has no task image");
     }
     await ctx.db.patch(args.id, patch);
+    if (
+      previousImageStorageId &&
+      (args.removeImage || (args.imageStorageId && args.imageStorageId !== previousImageStorageId))
+    ) {
+      await deleteStorageIfUnreferenced(ctx, previousImageStorageId);
+    }
 
     // Reassignment notification — same transaction
     if (args.assigneeId !== undefined) {
@@ -637,10 +666,10 @@ export const remove = mutation({
       user.role === ROLES.PLATFORM_ADMIN ||
       task.creatorId === user._id;
     if (!mayManage) throw new Error("Forbidden: only the creator or an admin can delete this task");
-    // Delete the stored image with the task so storage doesn't accumulate
-    // orphans (the row is going away — nothing else references the file).
-    if (task.imageStorageId) await ctx.storage.delete(task.imageStorageId);
     await ctx.db.delete(args.id);
+    if (task.imageStorageId) {
+      await deleteStorageIfUnreferenced(ctx, task.imageStorageId);
+    }
   },
 });
 
@@ -659,8 +688,10 @@ export const removeAll = mutation({
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .collect();
     for (const task of tasks) {
-      if (task.imageStorageId) await ctx.storage.delete(task.imageStorageId);
       await ctx.db.delete(task._id);
+      if (task.imageStorageId) {
+        await deleteStorageIfUnreferenced(ctx, task.imageStorageId);
+      }
     }
     return { removed: tasks.length };
   },

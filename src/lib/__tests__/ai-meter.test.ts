@@ -75,6 +75,15 @@ describe("parseAiMeters", () => {
     expect(parseAiMeters('[{"switchCode":"SW-1","meterValue":"..."}]')).toEqual([]);
   });
 
+  it("does not trust out-of-range or non-finite model confidence", () => {
+    expect(parseAiMeters(
+      '[{"switchCode":"SW-1","meterValue":12,"confidence":1.5},{"switchCode":"SW-2","meterValue":15,"confidence":0.8}]',
+    )).toEqual([
+      { switchCode: "SW-1", meterValue: 12, confidence: undefined },
+      { switchCode: "SW-2", meterValue: 15, confidence: 0.8 },
+    ]);
+  });
+
   it("returns [] for prose, empty strings, or broken JSON", () => {
     expect(parseAiMeters("I could not read the image.")).toEqual([]);
     expect(parseAiMeters("")).toEqual([]);

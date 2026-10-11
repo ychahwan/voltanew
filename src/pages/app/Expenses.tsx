@@ -1,5 +1,6 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
@@ -315,9 +316,10 @@ export default function Expenses() {
     try {
       // Upload attachment first (if a new file was chosen)
       let attachmentId: string | undefined;
+      let attachmentIntentId: Id<"uploadIntents"> | undefined;
       if (attachment) {
-        const url = await generateUploadUrl({});
-        const res = await fetch(url, {
+        const upload = await generateUploadUrl({});
+        const res = await fetch(upload.uploadUrl, {
           method: "POST",
           headers: { "Content-Type": attachment.type || "application/octet-stream" },
           body: attachment,
@@ -325,6 +327,7 @@ export default function Expenses() {
         if (!res.ok) throw new Error(t("Attachment upload failed"));
         const { storageId } = (await res.json()) as { storageId: string };
         attachmentId = storageId;
+        attachmentIntentId = upload.intentId;
       }
       const payload = {
         categoryId: form.categoryId as any,
@@ -336,6 +339,7 @@ export default function Expenses() {
         dueDate: form.dueDate || undefined,
         status: form.status,
         ...(attachmentId ? { attachmentId: attachmentId as any } : {}),
+        ...(attachmentIntentId ? { attachmentIntentId } : {}),
       };
       if (editing) {
         await updateExpense({ id: editing._id as any, ...payload });

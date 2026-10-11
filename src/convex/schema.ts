@@ -181,7 +181,8 @@ const schema = defineSchema(
     })
       .index("by_tenant", ["tenantId"])
       .index("by_tenant_code", ["tenantId", "code"])
-      .index("by_parent", ["parentCabinetId"]),
+      .index("by_parent", ["parentCabinetId"])
+      .index("by_storage", ["photoStorageId"]),
 
     // Staff assigned to a distribution ZONE (configured in settings.zones):
     // collectors (record payments from clients in the zone) and field
@@ -373,6 +374,7 @@ const schema = defineSchema(
       status: v.union(
         v.literal("pending"),
         v.literal("processing"),
+        v.literal("review"),
         v.literal("done"),
         v.literal("failed"),
       ),
@@ -381,11 +383,47 @@ const schema = defineSchema(
       processedAt: v.optional(v.number()),
       // number of readings the AI parse inserted
       readingsCreated: v.optional(v.number()),
+      // AI extraction is a proposal only. An authorized operator approves or
+      // rejects each row before it can become a billable reading.
+      proposals: v.optional(v.array(v.object({
+        switchId: v.id("switches"),
+        switchCode: v.string(),
+        meterValue: v.number(),
+        confidence: v.optional(v.number()),
+        status: v.union(v.literal("pending"), v.literal("approved"), v.literal("rejected")),
+        reviewedBy: v.optional(v.id("users")),
+        reviewedAt: v.optional(v.number()),
+        readingId: v.optional(v.id("readings")),
+      }))),
       createdAt: v.number(),
     })
       .index("by_tenant", ["tenantId"])
       .index("by_status", ["status"]) // cron picks up `pending`
-      .index("by_cabinet", ["cabinetId"]),
+      .index("by_tenant_status", ["tenantId", "status"])
+      .index("by_cabinet", ["cabinetId"])
+      .index("by_storage", ["storageId"]),
+
+    // Short-lived ownership records for browser → Convex storage uploads.
+    // The bearer upload URL itself is not tied to an authenticated identity;
+    // this row binds the subsequent attachment to its authenticated creator,
+    // tenant, intended use, expiry, and one-time storage ID claim.
+    uploadIntents: defineTable({
+      tenantId: v.id("tenants"),
+      userId: v.id("users"),
+      kind: v.union(
+        v.literal("meterPhoto"),
+        v.literal("cabinetPhoto"),
+        v.literal("expenseAttachment"),
+        v.literal("taskImage"),
+      ),
+      createdAt: v.number(),
+      expiresAt: v.number(),
+      storageId: v.optional(v.id("_storage")),
+      consumedAt: v.optional(v.number()),
+    })
+      .index("by_tenant", ["tenantId"])
+      .index("by_expires_at", ["expiresAt"])
+      .index("by_storage", ["storageId"]),
 
     // ── Tenant expenses ─────────────────────────────────────────────────────
     // Categories come from a predefined template (src/lib/expenses.ts),
@@ -418,7 +456,8 @@ const schema = defineSchema(
     })
       .index("by_tenant", ["tenantId"])
       .index("by_category", ["categoryId"])
-      .index("by_tenant_date", ["tenantId", "date"]),
+      .index("by_tenant_date", ["tenantId", "date"])
+      .index("by_storage", ["attachmentId"]),
 
     // ── Tasks (Jira-lite) ─────────────────────────────────────────────────
     // Created by tenant admin / office operator, assigned to staff.
@@ -453,7 +492,8 @@ const schema = defineSchema(
       .index("by_tenant_status", ["tenantId", "status"])
       // Due-date ordering/overdue scans within a tenant (status not included:
       // the queries filter tenant + a dueDate range and sort by dueDate).
-      .index("by_tenant_due", ["tenantId", "dueDate"]),
+      .index("by_tenant_due", ["tenantId", "dueDate"])
+      .index("by_storage", ["imageStorageId"]),
 
     // ── Task templates ───────────────────────────────────────────────────
     // Reusable task blueprints managed by tenant admins. When a switch, TV

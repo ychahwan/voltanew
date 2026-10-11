@@ -30,13 +30,42 @@ describe("validateSpec", () => {
     expect(validateSpec({ resource: "bills", select: ["bills.nope"] })).toMatch(/unknown field/);
   });
 
+  it("rejects PII and internal identifiers from provider-facing fields", () => {
+    for (const [resource, field] of [
+      ["clients", "name"],
+      ["clients", "family"],
+      ["clients", "phone"],
+      ["cabinets", "location"],
+      ["payments", "note"],
+      ["expenses", "description"],
+      ["users", "name"],
+      ["users", "phone"],
+      ["tasks", "title"],
+      ["bills", "_id"],
+    ]) {
+      expect(validateSpec({ resource, select: [`${resource}.${field}`] })).toMatch(/unknown field/);
+    }
+  });
+
   it("rejects disallowed filter operators and groupBy without aggregate", () => {
     expect(validateSpec({ resource: "bills", filters: { "bills.total": { $regex: "x" } } })).toMatch(/allowed operators/);
     expect(validateSpec({ resource: "bills", groupBy: "bills.status" })).toMatch(/groupBy requires aggregate/);
   });
+
+  it("returns a validation error for malformed model output instead of throwing", () => {
+    expect(validateSpec(null)).toMatch(/object/);
+    expect(validateSpec({ resource: "bills", select: [null] })).toMatch(/array of field names/);
+    expect(validateSpec({ resource: "bills", sort: "total" })).toMatch(/sort requires/);
+  });
 });
 
 describe("executeQuery", () => {
+  it("fails closed on malformed untrusted tool input", () => {
+    expect(executeQuery(null, bills)).toMatchObject({ ok: false });
+    expect(executeQuery({ resource: "bills", aggregate: [{ fn: { unexpected: true } }] }, bills))
+      .toMatchObject({ ok: false });
+  });
+
   it("filters and selects rows", () => {
     const r = executeQuery(
       { resource: "bills", filters: { "bills.year": 2026, "bills.month": 9 }, select: ["bills.clientId", "bills.total"] },
@@ -49,10 +78,10 @@ describe("executeQuery", () => {
 
   it("supports comparison operators and ne", () => {
     const r = executeQuery(
-      { resource: "bills", filters: { "bills.total": { gte: 900 }, "bills.status": { ne: "void" } }, select: ["bills._id"] },
+      { resource: "bills", filters: { "bills.total": { gte: 900 }, "bills.status": { ne: "void" } }, select: ["bills.total"] },
       bills,
     );
-    expect(r.rows!.map((x) => x._id).sort()).toEqual(["b1", "b2", "b4"]);
+    expect(r.rows!.map((x) => x.total).sort((a, b) => Number(a) - Number(b))).toEqual([900, 1000, 2500]);
   });
 
   it("groups and aggregates with ranking", () => {

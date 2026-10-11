@@ -83,7 +83,6 @@ export const DATA_DICTIONARY: TableDoc[] = [
     description:
       "Subscribers of the utility. One row per customer account; balances are denormalized and kept in sync.",
     columns: [
-      { name: "name / family", desc: "account holder name" },
       { name: "code", desc: "account code like CL-000123" },
       { name: "status", desc: "active | suspended | archived" },
       { name: "balanceDue", desc: "integer cents, current total outstanding across all open/partial bills" },
@@ -196,7 +195,7 @@ export const DATA_DICTIONARY: TableDoc[] = [
     name: "users",
     description: "App accounts (staff and customers). role field distinguishes them.",
     columns: [
-      { name: "name / phone", desc: "identity" },
+      { name: "role", desc: "role used for anonymized staff analysis; contact details are not sent to the AI provider" },
       { name: "role", desc: "tenant_admin | office_operator | field_operator | collector | customer | platform_admin" },
     ],
   },
@@ -290,7 +289,7 @@ export const METRICS: MetricDoc[] = [
     formula:
       'per collectedBy user: approved amount (sum where status="approved"), approval rate = approved ÷ (approved + rejected), pending backlog (count + sum where status="pending")',
     notes:
-      "Join collectedBy → users.name for display. Rate below ~85% on 5+ decided payments is a red flag; zero collections all-time from an assigned collector is worse.",
+      "Staff identities are anonymized in provider-facing analysis. Match the returned staff role/ordinal to the tenant staff roster in Volta when follow-up is needed. Rate below ~85% on 5+ decided payments is a red flag; zero collections all-time from an assigned collector is worse.",
   },
   {
     name: "Reading coverage",
