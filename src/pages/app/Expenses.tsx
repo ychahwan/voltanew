@@ -43,12 +43,20 @@ import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { fmtMoney, parseMoneyToCents } from "@/lib/format";
 import { MONTH_NAMES } from "@/lib/format";
-import { expenseTotalsByCurrency, expensesByCategory } from "@/lib/expenses";
+import {
+  expenseTotalsByCurrency,
+  expensesByCategory,
+  EXPENSE_CATEGORY_ICONS,
+  EXPENSE_CATEGORY_COLORS,
+  type ExpenseCategoryIcon,
+  type ExpenseCategoryColor,
+} from "@/lib/expenses";
 import { toCsv, downloadCsv } from "@/lib/csv";
 import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { MAX_EXPENSE_ATTACHMENT_BYTES } from "@/lib/security";
 import {
   Archive,
   Building2,
@@ -76,7 +84,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-const CATEGORY_ICONS: Record<string, LucideIcon> = {
+const CATEGORY_ICONS: Record<ExpenseCategoryIcon, LucideIcon> = {
   Fuel,
   Droplets,
   Wrench,
@@ -90,7 +98,7 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   Tag,
 };
 
-const CATEGORY_CHIP: Record<string, string> = {
+const CATEGORY_CHIP: Record<ExpenseCategoryColor, string> = {
   amber: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
   orange: "bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300",
   sky: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
@@ -106,6 +114,30 @@ const CATEGORY_CHIP: Record<string, string> = {
 type ExpenseRow = FunctionReturnType<typeof api.expenses.list>[number];
 type CategoryRow = FunctionReturnType<typeof api.expenses.listCategories>[number];
 type Currency = "USD" | "LBP";
+type CategoryEditForm = { name: string; icon: ExpenseCategoryIcon; color: ExpenseCategoryColor };
+
+function localDateValue(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function isCurrency(value: string): value is Currency {
+  return value === "USD" || value === "LBP";
+}
+
+function isExpenseStatus(value: string): value is ExpenseForm["status"] {
+  return value === "pending" || value === "paid";
+}
+
+function isCategoryIcon(value: string): value is ExpenseCategoryIcon {
+  return EXPENSE_CATEGORY_ICONS.some((icon) => icon === value);
+}
+
+function isCategoryColor(value: string): value is ExpenseCategoryColor {
+  return EXPENSE_CATEGORY_COLORS.some((color) => color === value);
+}
 
 type ExpenseForm = {
   categoryId: Id<"expenseCategories"> | "";
@@ -119,11 +151,12 @@ type ExpenseForm = {
 };
 
 function CategoryIcon({ icon, color }: { icon: string; color: string }) {
-  const Icon = CATEGORY_ICONS[icon] ?? Tag;
+  const Icon = CATEGORY_ICONS[isCategoryIcon(icon) ? icon : "Tag"] ?? Tag;
+  const chip = CATEGORY_CHIP[isCategoryColor(color) ? color : "slate"];
   return (
     <span
       className={`inline-flex size-7 shrink-0 items-center justify-center rounded-lg ${
-        CATEGORY_CHIP[color] ?? CATEGORY_CHIP.slate
+        chip
       }`}
     >
       <Icon className="size-4" />
@@ -143,14 +176,10 @@ export default function Expenses() {
   const canManageCategories =
     user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
 
-  const expenses = useQuery(api.expenses.list, {}) as ExpenseRow[] | undefined;
-  const categories = useQuery(api.expenses.listCategories, {}) as
-    | CategoryRow[]
-    | undefined;
-  const settings = useQuery(api.settings.get, {}) as
-    | { currency?: Currency; expenseTemplateDisabled?: boolean }
-    | undefined;
-  const today = new Date().toISOString().slice(0, 10);
+  const expenses = useQuery(api.expenses.list, {});
+  const categories = useQuery(api.expenses.listCategories, {});
+  const settings = useQuery(api.settings.get, {});
+  const today = localDateValue();
 
   const ensureTemplate = useMutation(api.expenses.ensureTemplate);
   const createExpense = useMutation(api.expenses.create);
@@ -172,6 +201,7 @@ export default function Expenses() {
           ? t("Restored {count} default categories", { count: r.inserted })
           : t("Default categories are already in place"),
       );
+      setRestoreConfirmOpen(false);
     } catch (e) {
       toast.error(friendlyError(e, t("Restore failed")));
     } finally {
@@ -225,15 +255,21 @@ export default function Expenses() {
   }, [expenses, year, month, currencyFilter, statusFilter]);
 
   const totals = expenseTotalsByCurrency(filtered);
-  const topCategory = expensesByCategory(
+  const categoryTotals = expensesByCategory(
     filtered.map((x) => ({
-      id: x._id as string,
+      id: x._id,
       categoryId: x.categoryName,
       amount: x.amount,
       currency: x.currency,
       date: x.date,
     })),
-  ).find((c) => c.count > 0);
+  );
+  const seenCurrencies = new Set<string>();
+  const topCategories = categoryTotals.filter((category) => {
+    if (category.count === 0 || seenCurrencies.has(category.currency)) return false;
+    seenCurrencies.add(category.currency);
+    return true;
+  });
 
   // ── Expense dialog state ───────────────────────────────────────────────────
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -241,16 +277,34 @@ export default function Expenses() {
   const [form, setForm] = useState<ExpenseForm>({
     categoryId: "",
     amount: "",
-    currency: "USD" as Currency,
-    date: new Date().toISOString().slice(0, 10),
+    currency: "USD",
+    date: localDateValue(),
     description: "",
     refCode: "",
     dueDate: "",
-    status: "pending" as "pending" | "paid",
+    status: "pending",
   });
   const [attachment, setAttachment] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const generateUploadUrl = useMutation(api.expenses.generateUploadUrl);
+  const handleAttachmentChange = (file: File | null) => {
+    if (!file) {
+      setAttachment(null);
+      return;
+    }
+    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+    if (!allowedTypes.has(file.type.toLowerCase())) {
+      toast.error(t("Only JPEG, PNG, WebP, and PDF attachments are allowed"));
+      setAttachment(null);
+      return;
+    }
+    if (file.size <= 0 || file.size > MAX_EXPENSE_ATTACHMENT_BYTES) {
+      toast.error(t("Attachment must be smaller than 10 MB"));
+      setAttachment(null);
+      return;
+    }
+    setAttachment(file);
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -258,7 +312,7 @@ export default function Expenses() {
       categoryId: activeCategories[0]?._id ?? "",
       amount: "",
       currency: settings?.currency ?? "USD",
-      date: new Date().toISOString().slice(0, 10),
+      date: localDateValue(),
       description: "",
       refCode: "",
       dueDate: "",
@@ -269,6 +323,8 @@ export default function Expenses() {
   };
 
   const [viewing, setViewing] = useState<ExpenseRow | null>(null);
+  const [expenseDeleteTarget, setExpenseDeleteTarget] = useState<ExpenseRow | null>(null);
+  const [deletingExpense, setDeletingExpense] = useState(false);
 
   const openEdit = (row: ExpenseRow) => {
     setEditing(row);
@@ -294,6 +350,10 @@ export default function Expenses() {
       toast.error(t("Enter a valid amount (e.g. 12.50)"));
       return;
     }
+    if (cents <= 0) {
+      toast.error(t("Amount must be greater than zero"));
+      return;
+    }
     if (!form.categoryId) {
       toast.error(t("Pick a category"));
       return;
@@ -301,7 +361,7 @@ export default function Expenses() {
     setSaving(true);
     try {
       // Upload attachment first (if a new file was chosen)
-      let attachmentId: Id<"_storage"> | undefined;
+      let attachmentId: string | undefined;
       let attachmentIntentId: Id<"uploadIntents"> | undefined;
       if (attachment) {
         const upload = await generateUploadUrl({});
@@ -322,7 +382,7 @@ export default function Expenses() {
         }
         // The upload URL is generated by Convex and its response supplies the
         // opaque storage ID; runtime-check the JSON envelope before branding it.
-        attachmentId = body.storageId as Id<"_storage">;
+        attachmentId = body.storageId;
         attachmentIntentId = upload.intentId;
       }
       const payload = {
@@ -353,11 +413,15 @@ export default function Expenses() {
   };
 
   const handleRemove = async (row: ExpenseRow) => {
+    setDeletingExpense(true);
     try {
       await removeExpense({ id: row._id });
       toast.success(t("Expense deleted"));
+      setExpenseDeleteTarget(null);
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to delete")));
+    } finally {
+      setDeletingExpense(false);
     }
   };
 
@@ -400,15 +464,27 @@ export default function Expenses() {
   const [catOpen, setCatOpen] = useState(false);
   const [newCat, setNewCat] = useState("");
   const [editCat, setEditCat] = useState<CategoryRow | null>(null);
-  const [editCatForm, setEditCatForm] = useState({ name: "", icon: "Tag", color: "slate" });
+  const [editCatForm, setEditCatForm] = useState<CategoryEditForm>({ name: "", icon: "Tag", color: "slate" });
+  const [categoryConfirmation, setCategoryConfirmation] = useState<{
+    category: CategoryRow;
+    action: "archive" | "delete";
+  } | null>(null);
+  const [categoryBusy, setCategoryBusy] = useState(false);
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false);
+  const [categorySaving, setCategorySaving] = useState(false);
 
   const openEditCategory = (cat: CategoryRow) => {
     setEditCat(cat);
-    setEditCatForm({ name: cat.name, icon: cat.icon, color: cat.color });
+    setEditCatForm({
+      name: cat.name,
+      icon: isCategoryIcon(cat.icon) ? cat.icon : "Tag",
+      color: isCategoryColor(cat.color) ? cat.color : "slate",
+    });
   };
 
   const submitEditCategory = async () => {
     if (!editCat || !editCatForm.name.trim()) return;
+    setCategorySaving(true);
     try {
       await updateCategory({
         id: editCat._id,
@@ -420,37 +496,42 @@ export default function Expenses() {
       setEditCat(null);
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to update category")));
+    } finally {
+      setCategorySaving(false);
     }
   };
 
-  const handleDeleteCategory = async (cat: CategoryRow) => {
+  const handleCategoryAction = async () => {
+    if (!categoryConfirmation) return;
+    const { category, action } = categoryConfirmation;
+    setCategoryBusy(true);
     try {
-      await deleteCategory({ id: cat._id });
-      toast.success(t("Category \"{name}\" deleted", { name: cat.name }));
+      if (action === "delete") {
+        await deleteCategory({ id: category._id });
+        toast.success(t("Category \"{name}\" deleted", { name: category.name }));
+      } else {
+        await archiveCategory({ id: category._id });
+        toast.success(t("Category \"{name}\" archived — history kept", { name: category.name }));
+      }
+      setCategoryConfirmation(null);
     } catch (e) {
-      toast.error(
-        friendlyError(e, t("Cannot delete — archive it instead?")),
-      );
+      toast.error(friendlyError(e, action === "delete" ? t("Cannot delete — archive it instead?") : t("Failed to archive category")));
+    } finally {
+      setCategoryBusy(false);
     }
   };
 
   const submitCategory = async () => {
     if (!newCat.trim()) return;
+    setCategorySaving(true);
     try {
       await createCategory({ name: newCat });
       toast.success(t("Category \"{name}\" added", { name: newCat.trim() }));
       setNewCat("");
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to add category")));
-    }
-  };
-
-  const handleArchiveCategory = async (cat: CategoryRow) => {
-    try {
-      await archiveCategory({ id: cat._id });
-      toast.success(t("Category \"{name}\" archived — history kept", { name: cat.name }));
-    } catch (e) {
-      toast.error(friendlyError(e, t("Failed")));
+    } finally {
+      setCategorySaving(false);
     }
   };
 
@@ -480,6 +561,13 @@ export default function Expenses() {
     downloadCsv(`${parts.join("-")}.csv`, csv);
     toast.success(t("Exported {count} expense(s)", { count: filtered.length }));
   };
+
+  const expenseCategoryOptions = [
+    ...activeCategories.map((category) => ({ value: category._id, label: category.name })),
+    ...(editing && !activeCategories.some((category) => category._id === editing.categoryId)
+      ? [{ value: editing.categoryId, label: `${editing.categoryName} (${t("archived")})` }]
+      : []),
+  ];
 
   // ── Table columns ──────────────────────────────────────────────────────────
   const columns: Column<ExpenseRow>[] = [
@@ -594,6 +682,7 @@ export default function Expenses() {
             rel="noreferrer"
             className="inline-flex text-muted-foreground hover:text-primary"
             title={t("View attachment")}
+            aria-label={t("View attachment")}
           >
             <Paperclip className="size-4" />
           </a>
@@ -639,7 +728,7 @@ export default function Expenses() {
                   size="icon"
                   variant="ghost"
                   className="size-8 text-destructive hover:text-destructive"
-                  onClick={() => handleRemove(x)}
+                  onClick={() => setExpenseDeleteTarget(x)}
                   title={t("Delete")}
                   aria-label={t("Delete")}
                 >
@@ -668,10 +757,10 @@ export default function Expenses() {
             <Button variant="outline" onClick={() => setCatOpen(true)}>
               <Settings2 className="size-4" /> {t("Categories")}
             </Button>
-            {settings?.expenseTemplateDisabled && canManageCategories && (
+            {settings && "expenseTemplateDisabled" in settings && settings.expenseTemplateDisabled && canManageCategories && (
               <Button
                 variant="outline"
-                onClick={restoreDefaults}
+                onClick={() => setRestoreConfirmOpen(true)}
                 title={t("Re-add the default categories removed earlier")}
                 data-testid="restore-template"
               >
@@ -703,7 +792,7 @@ export default function Expenses() {
                     </div>
                     <div>
                       <p className="text-xs font-medium text-muted-foreground">
-                        {t("Total spent")} · {tt.currency}
+                        {t("Total expenses")} · {tt.currency}
                       </p>
                       <p className="text-xl font-semibold tracking-tight">
                         {fmtMoney(tt.total, tt.currency)}
@@ -723,22 +812,22 @@ export default function Expenses() {
                 </CardContent>
               </Card>
             )}
-            {topCategory && (
-              <Card className="border shadow-sm">
+            {topCategories.map((topCategory) => (
+              <Card key={topCategory.currency} className="border shadow-sm">
                 <CardContent className="flex items-center gap-3 p-4">
                   <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
                     <Tag className="size-5" />
                   </div>
                   <div>
-                    <p className="text-xs font-medium text-muted-foreground">{t("Top category")}</p>
+                    <p className="text-xs font-medium text-muted-foreground">{t("Top category")} · {topCategory.currency}</p>
                     <p className="text-xl font-semibold tracking-tight">{topCategory.categoryId}</p>
                     <p className="text-[11px] text-muted-foreground">
-                      {t("{count} entry(ies)", { count: topCategory.count })}
+                      {fmtMoney(topCategory.total, topCategory.currency)} · {t("{count} entry(ies)", { count: topCategory.count })}
                     </p>
                   </div>
                 </CardContent>
               </Card>
-            )}
+            ))}
           </div>
 
           {/* Filters + table */}
@@ -832,8 +921,71 @@ export default function Expenses() {
         </>
       )}
 
+      <AlertDialog open={!!expenseDeleteTarget} onOpenChange={(open) => !open && !deletingExpense && setExpenseDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete this expense?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("This permanently removes the selected expense. It cannot be undone.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingExpense}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deletingExpense || !expenseDeleteTarget}
+              onClick={() => expenseDeleteTarget && void handleRemove(expenseDeleteTarget)}
+            >
+              {deletingExpense ? t("Deleting…") : t("Delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!categoryConfirmation} onOpenChange={(open) => !open && !categoryBusy && setCategoryConfirmation(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {categoryConfirmation?.action === "archive" ? t("Archive this category?") : t("Delete this category?")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {categoryConfirmation?.action === "archive"
+                ? t("Archived categories keep their history and cannot be selected for new expenses.")
+                : t("Only categories with no recorded expenses can be deleted. This cannot be undone.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={categoryBusy}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              className={categoryConfirmation?.action === "delete" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
+              disabled={categoryBusy || !categoryConfirmation}
+              onClick={() => void handleCategoryAction()}
+            >
+              {categoryBusy ? t("Saving…") : categoryConfirmation?.action === "archive" ? t("Archive") : t("Delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={restoreConfirmOpen} onOpenChange={(open) => !restoring && setRestoreConfirmOpen(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Restore default expense categories?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("Missing defaults will be added and archived defaults will be restored. Existing expenses remain linked to their categories.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={restoring}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction disabled={restoring} onClick={() => void restoreDefaults()}>
+              {restoring ? t("Restoring…") : t("Restore defaults")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* Add / Edit expense dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialogOpen} onOpenChange={(open) => { if (!saving || open) setDialogOpen(open); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{editing ? t("Edit expense") : t("Add expense")}</DialogTitle>
@@ -847,15 +999,14 @@ export default function Expenses() {
               <SearchCombobox
                 value={form.categoryId}
                 onValueChange={(value) => {
-                  const categoryId = activeCategories.find((category) => category._id === value)?._id ?? "";
+                  const categoryId = expenseCategoryOptions.find((category) => category.value === value)?.value ?? "";
                   setForm((f) => ({ ...f, categoryId }));
                 }}
-                options={activeCategories.map((c) => ({
-                  value: c._id,
-                  label: c.name,
-                }))}
+                options={expenseCategoryOptions}
+                clearable={false}
                 placeholder={t("Pick a category…")}
                 searchPlaceholder={t("Search categories…")}
+                triggerButtonProps={{ "aria-label": t("Category") }}
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -874,7 +1025,9 @@ export default function Expenses() {
                 <Label>{t("Currency")}</Label>
                 <Select
                   value={form.currency}
-                  onValueChange={(v) => setForm((f) => ({ ...f, currency: v as Currency }))}
+                  onValueChange={(v) => {
+                    if (isCurrency(v)) setForm((f) => ({ ...f, currency: v }));
+                  }}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -928,7 +1081,9 @@ export default function Expenses() {
                 <Label>{t("Status")}</Label>
                 <Select
                   value={form.status}
-                  onValueChange={(v) => setForm((f) => ({ ...f, status: v as "pending" | "paid" }))}
+                  onValueChange={(v) => {
+                    if (isExpenseStatus(v)) setForm((f) => ({ ...f, status: v }));
+                  }}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -943,9 +1098,20 @@ export default function Expenses() {
               <Input
                 id="exp-att"
                 type="file"
-                accept="image/*,.pdf"
-                onChange={(e) => setAttachment(e.target.files?.[0] ?? null)}
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                onChange={(e) => {
+                  handleAttachmentChange(e.target.files?.[0] ?? null);
+                  e.currentTarget.value = "";
+                }}
               />
+              {attachment && (
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span className="min-w-0 truncate" title={attachment.name}>{attachment.name}</span>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setAttachment(null)}>
+                    {t("Remove")}
+                  </Button>
+                </div>
+              )}
               {editing?.attachmentUrl && !attachment && (
                 <a
                   href={editing.attachmentUrl}
@@ -959,7 +1125,7 @@ export default function Expenses() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>{t("Cancel")}</Button>
+            <Button variant="outline" disabled={saving} onClick={() => setDialogOpen(false)}>{t("Cancel")}</Button>
             <Button onClick={submitExpense} disabled={saving}>
               {saving ? t("Saving…") : editing ? t("Save changes") : t("Add expense")}
             </Button>
@@ -974,7 +1140,7 @@ export default function Expenses() {
             <DialogTitle>{t("Expense categories")}</DialogTitle>
             <DialogDescription>
               {canManageCategories
-                ? t("Add your own categories or archive ones you don't use. Archived categories keep their history.")
+                ? t("Add categories or archive unused ones. Names of categories with recorded expenses are locked to preserve history.")
                 : t("Categories configured by your admins.")}
             </DialogDescription>
           </DialogHeader>
@@ -987,7 +1153,7 @@ export default function Expenses() {
                 onChange={(e) => setNewCat(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && submitCategory()}
               />
-              <Button onClick={submitCategory} disabled={!newCat.trim()}>
+              <Button onClick={submitCategory} disabled={!newCat.trim() || categorySaving}>
                 <Plus className="size-4" /> {t("Add")}
               </Button>
             </div>
@@ -997,7 +1163,7 @@ export default function Expenses() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={restoreDefaults}
+                onClick={() => setRestoreConfirmOpen(true)}
                 disabled={restoring}
                 title={t("Put the default categories back")}
                 data-testid="restore-defaults-dialog"
@@ -1026,7 +1192,7 @@ export default function Expenses() {
                   </Button>
                   <Button
                     size="sm"
-                    disabled={!editCatForm.name.trim()}
+                    disabled={!editCatForm.name.trim() || categorySaving}
                     onClick={submitEditCategory}
                     data-testid="cat-edit-save"
                   >
@@ -1037,22 +1203,26 @@ export default function Expenses() {
               <div className="grid grid-cols-2 gap-2">
                 <Select
                   value={editCatForm.icon}
-                  onValueChange={(v) => setEditCatForm((f) => ({ ...f, icon: v }))}
+                  onValueChange={(v) => {
+                    if (isCategoryIcon(v)) setEditCatForm((f) => ({ ...f, icon: v }));
+                  }}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {Object.keys(CATEGORY_ICONS).map((k) => (
+                    {EXPENSE_CATEGORY_ICONS.map((k) => (
                       <SelectItem key={k} value={k}>{k}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
                 <Select
                   value={editCatForm.color}
-                  onValueChange={(v) => setEditCatForm((f) => ({ ...f, color: v }))}
+                  onValueChange={(v) => {
+                    if (isCategoryColor(v)) setEditCatForm((f) => ({ ...f, color: v }));
+                  }}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {Object.keys(CATEGORY_CHIP).map((k) => (
+                    {EXPENSE_CATEGORY_COLORS.map((k) => (
                       <SelectItem key={k} value={k}>{k}</SelectItem>
                     ))}
                   </SelectContent>
@@ -1061,7 +1231,11 @@ export default function Expenses() {
             </div>
           )}
           <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-            {(categories ?? [])
+            {categories === undefined ? (
+              <p className="py-3 text-center text-sm text-muted-foreground">{t("Loading categories…")}</p>
+            ) : categories.length === 0 ? (
+              <p className="py-3 text-center text-sm text-muted-foreground">{t("No expense categories configured yet.")}</p>
+            ) : categories
               .slice()
               .sort((a, b) => a.name.localeCompare(b.name))
               .map((c) => (
@@ -1093,7 +1267,7 @@ export default function Expenses() {
                         size="icon"
                         variant="ghost"
                         className="size-7 text-muted-foreground hover:text-destructive"
-                        onClick={() => handleDeleteCategory(c)}
+                        onClick={() => setCategoryConfirmation({ category: c, action: "delete" })}
                         title={t("Delete category")}
                         aria-label={t("Delete category")}
                         data-testid="cat-delete"
@@ -1104,7 +1278,7 @@ export default function Expenses() {
                         size="icon"
                         variant="ghost"
                         className="size-7 text-muted-foreground hover:text-destructive"
-                        onClick={() => handleArchiveCategory(c)}
+                        onClick={() => setCategoryConfirmation({ category: c, action: "archive" })}
                         title={t("Archive (keeps history)")}
                         aria-label={t("Archive category")}
                         data-testid="cat-archive"
@@ -1182,10 +1356,6 @@ export default function Expenses() {
                   <p>{new Date(viewing.createdAt).toLocaleString()}</p>
                 </div>
                 <div className="col-span-2">
-                  <p className="text-xs text-muted-foreground">{t("ID")}</p>
-                  <p className="break-all font-mono text-xs">{viewing._id}</p>
-                </div>
-                <div>
                   <p className="text-xs text-muted-foreground">{t("ID")}</p>
                   <p className="break-all font-mono text-xs">{viewing._id}</p>
                 </div>

@@ -12,10 +12,22 @@ export interface ExpenseLike {
   date: string; // ISO date "YYYY-MM-DD"
 }
 
+export const EXPENSE_CATEGORY_ICONS = [
+  "Fuel", "Droplets", "Wrench", "Package", "Zap", "Cable", "Users",
+  "Building2", "Truck", "CircleEllipsis", "Tag",
+] as const;
+export type ExpenseCategoryIcon = (typeof EXPENSE_CATEGORY_ICONS)[number];
+
+export const EXPENSE_CATEGORY_COLORS = [
+  "amber", "orange", "sky", "violet", "yellow", "cyan", "emerald",
+  "rose", "indigo", "slate",
+] as const;
+export type ExpenseCategoryColor = (typeof EXPENSE_CATEGORY_COLORS)[number];
+
 export interface CategoryTemplate {
   name: string;
-  icon: string; // lucide icon name key used by the Expenses page
-  color: string; // tailwind-ish color token name
+  icon: ExpenseCategoryIcon; // lucide icon name key used by the Expenses page
+  color: ExpenseCategoryColor; // color token name used by the UI
 }
 
 /**
@@ -67,23 +79,31 @@ export function expenseTotalsByCurrency(
 
 export interface CategoryTotals {
   categoryId: string;
+  currency: string;
   total: number; // integer cents — currencies are never mixed in production
   count: number;
 }
 
-/** Aggregate per category, largest total first. */
+/** Aggregate per category and currency, largest total first within each currency. */
 export function expensesByCategory(expenses: ExpenseLike[]): CategoryTotals[] {
   const map = new Map<string, CategoryTotals>();
   for (const x of expenses) {
-    let t = map.get(x.categoryId);
+    const key = `${x.categoryId}\u0000${x.currency}`;
+    let t = map.get(key);
     if (!t) {
-      t = { categoryId: x.categoryId, total: 0, count: 0 };
-      map.set(x.categoryId, t);
+      t = { categoryId: x.categoryId, currency: x.currency, total: 0, count: 0 };
+      map.set(key, t);
     }
     t.total += x.amount;
     t.count += 1;
   }
-  return [...map.values()].sort((a, b) => b.total - a.total);
+  return [...map.values()].sort((a, b) =>
+    a.currency === "USD"
+      ? (b.currency === "USD" ? b.total - a.total : -1)
+      : b.currency === "USD"
+        ? 1
+        : a.currency.localeCompare(b.currency) || b.total - a.total,
+  );
 }
 
 /** Keep expenses within a year/month period; pass undefined to skip a bound. */

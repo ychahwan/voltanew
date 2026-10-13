@@ -67,6 +67,8 @@ function fixture(withForeignReference = false) {
     db: {
       get,
       system: {
+        normalizeId: (table: string, id: string) =>
+          table === "_storage" && (id === "storage-new" || id === "storage-old") ? id : null,
         get: async (_table: string, id: string) =>
           id === "storage-new"
             ? { _id: id, _creationTime: now, contentType: "application/pdf", size: 1024 }

@@ -1,5 +1,13 @@
 # Engineering changes
 
+## 2026-10-14 — Add optional mobile task completion photos
+
+- Mobile task completion now prompts for up to five camera/library photos, permits removal or completion without photos, and leaves task status unchanged on cancel. Photos are stored separately from the task's reference image. A task-visible upload URL and atomic status mutation enforce tenant/task authorization and consume each upload intent; task deletion and shared-storage checks include these photo records. Added backend tests for assignment authorization, cross-tenant denial, skipped photos, invalid references, and preservation of the original image.
+
+## 2026-10-14 — Preserve expense category labels and separate currency totals
+
+- Used categories can no longer be renamed, category icon/color values are backend-validated, and list joins hide category/recorder labels from other tenants. Expense top-category summaries now rank within each currency instead of adding unlike currency values. Client-side money parsing rejects unsafe integer cents, attachment IDs are normalized by Convex, and attachment type/size are checked before upload for faster feedback. Individual expense/category destructive actions and default restoration now require confirmation; the form uses local dates and preserves archived category selection during edits.
+
 ## 2026-10-14 — Restrict Collections collector filter to eligible roles
 
 - The Collections collector filter now offers only recorded actors whose current role is collector or tenant administrator. Platform administrators and all other roles remain visible on historical rows but are excluded from the filter options. Options and row matching use user IDs, avoiding collisions between people with the same display name. The tenant-scoped payment query joins the actor role; no payment, balance, or authorization rule changed.

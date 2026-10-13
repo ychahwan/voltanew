@@ -4,9 +4,14 @@ import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, canManageSettings, canManageExpenses, requireStaff, assertTenantActive } from "./roles";
 import { ROLES } from "./schema";
-import { EXPENSE_TEMPLATE } from "../lib/expenses";
+import {
+  EXPENSE_TEMPLATE,
+  EXPENSE_CATEGORY_ICONS,
+  EXPENSE_CATEGORY_COLORS,
+} from "../lib/expenses";
 import { createUploadIntent, consumeUploadIntent } from "./storageUploads";
 import { deleteStorageIfUnreferenced } from "./storageReferences";
+import { LIMITS } from "../lib/limits";
 
 // ── Categories ───────────────────────────────────────────────────────────────
 
@@ -85,7 +90,8 @@ export const createCategory = mutation({
 
     const name = args.name.trim();
     if (!name) throw new Error("Category name is required");
-    if (name.length > 60) throw new Error("Category name is too long");
+    if (name.length > LIMITS.name) throw new Error("Category name is too long");
+    requireCategoryPresentation(args.icon ?? "Tag", args.color ?? "slate");
 
     const dup = await ctx.db
       .query("expenseCategories")
@@ -129,10 +135,29 @@ export const updateCategory = mutation({
     if (args.name !== undefined) {
       const name = args.name.trim();
       if (!name) throw new Error("Category name is required");
+      if (name.length > LIMITS.name) throw new Error("Category name is too long");
+      if (name !== cat.name) {
+        const used = await ctx.db
+          .query("expenses")
+          .withIndex("by_category", (q) => q.eq("categoryId", args.id))
+          .first();
+        if (used) throw new Error("Categories with recorded expenses cannot be renamed; archive this category and create a new one");
+        const duplicate = await ctx.db
+          .query("expenseCategories")
+          .withIndex("by_tenant_name", (q) => q.eq("tenantId", cat.tenantId).eq("name", name))
+          .first();
+        if (duplicate && duplicate._id !== cat._id) throw new Error(`Category "${name}" already exists`);
+      }
       patch.name = name;
     }
-    if (args.icon !== undefined) patch.icon = args.icon;
-    if (args.color !== undefined) patch.color = args.color;
+    if (args.icon !== undefined) {
+      requireCategoryIcon(args.icon);
+      patch.icon = args.icon;
+    }
+    if (args.color !== undefined) {
+      requireCategoryColor(args.color);
+      patch.color = args.color;
+    }
     await ctx.db.patch(args.id, patch);
   },
 });
@@ -295,21 +320,24 @@ export const list = query({
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .collect();
 
-    const out = [];
-    for (const x of rows) {
-      const category = await ctx.db.get(x.categoryId);
-      const recorder = await ctx.db.get(x.recordedBy);
-      out.push({
-        ...enrich(
-          x,
-          category,
-          recorder,
-        ),
-        dueDate: x.dueDate,
-        status: x.status ?? "pending",
-        attachmentUrl: x.attachmentId ? await ctx.storage.getUrl(x.attachmentId) : undefined,
-      });
-    }
+    const categoryIds = [...new Set(rows.map((row) => row.categoryId))];
+    const recorderIds = [...new Set(rows.map((row) => row.recordedBy))];
+    const [categoryRows, recorderRows] = await Promise.all([
+      Promise.all(categoryIds.map((id) => ctx.db.get(id))),
+      Promise.all(recorderIds.map((id) => ctx.db.get(id))),
+    ]);
+    const categoriesById = new Map(categoryRows
+      .filter((row): row is Doc<"expenseCategories"> => row !== null && row.tenantId === tenantId)
+      .map((row) => [row._id, row]));
+    const recordersById = new Map(recorderRows
+      .filter((row): row is Doc<"users"> => row !== null && (row.tenantId === tenantId || row.role === ROLES.PLATFORM_ADMIN))
+      .map((row) => [row._id, row]));
+    const out = await Promise.all(rows.map(async (x) => ({
+      ...enrich(x, categoriesById.get(x.categoryId) ?? null, recordersById.get(x.recordedBy) ?? null),
+      dueDate: x.dueDate,
+      status: x.status ?? "pending",
+      attachmentUrl: x.attachmentId ? await ctx.storage.getUrl(x.attachmentId) : undefined,
+    })));
     out.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
     return out;
   },
@@ -320,6 +348,35 @@ export const requireCents = (n: number) => {
     throw new Error("Amount must be a positive integer of cents");
   }
 };
+
+function requireCategoryPresentation(icon: string, color: string): void {
+  requireCategoryIcon(icon);
+  requireCategoryColor(color);
+}
+
+function requireCategoryIcon(icon: string): void {
+  if (!EXPENSE_CATEGORY_ICONS.some((allowed) => allowed === icon)) {
+    throw new Error("Unsupported expense category icon");
+  }
+}
+
+function requireCategoryColor(color: string): void {
+  if (!EXPENSE_CATEGORY_COLORS.some((allowed) => allowed === color)) {
+    throw new Error("Unsupported expense category color");
+  }
+}
+
+function requireExpenseTextLengths(input: {
+  description?: string;
+  refCode?: string;
+}): void {
+  if (input.description !== undefined && input.description.length > LIMITS.shortText) {
+    throw new Error(`Description is too long (max ${LIMITS.shortText} characters)`);
+  }
+  if (input.refCode !== undefined && input.refCode.length > LIMITS.refCode) {
+    throw new Error(`Reference is too long (max ${LIMITS.refCode} characters)`);
+  }
+}
 
 export function requireExpenseDate(value: string, label = "Date"): void {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -348,7 +405,7 @@ export const create = mutation({
     refCode: v.optional(v.string()),
     dueDate: v.optional(v.string()),
     status: v.optional(v.union(v.literal("pending"), v.literal("paid"))),
-    attachmentId: v.optional(v.id("_storage")),
+    attachmentId: v.optional(v.string()),
     attachmentIntentId: v.optional(v.id("uploadIntents")),
   },
   handler: async (ctx, args) => {
@@ -360,14 +417,18 @@ export const create = mutation({
     requireCents(args.amount);
     requireExpenseDate(args.date);
     if (args.dueDate) requireExpenseDate(args.dueDate, "Due date");
+    requireExpenseTextLengths(args);
     const cat = await ctx.db.get(args.categoryId);
     if (!cat || cat.tenantId !== tenantId) throw new Error("Category not found in your tenant");
     if (cat.status !== "active") throw new Error("Category is archived");
-    if (args.attachmentId) {
+    let attachmentId: Id<"_storage"> | undefined;
+    if (args.attachmentId !== undefined) {
+      attachmentId = ctx.db.system.normalizeId("_storage", args.attachmentId) ?? undefined;
+      if (!attachmentId) throw new Error("Invalid expense attachment reference");
       if (!args.attachmentIntentId) throw new Error("Upload authorization is required");
       await consumeUploadIntent(ctx, {
         intentId: args.attachmentIntentId,
-        storageId: args.attachmentId,
+        storageId: attachmentId,
         tenantId,
         userId: user._id,
         kind: "expenseAttachment",
@@ -386,7 +447,7 @@ export const create = mutation({
       refCode: args.refCode?.trim() || undefined,
       dueDate: args.dueDate || undefined,
       status: args.status ?? "pending",
-      attachmentId: args.attachmentId,
+      attachmentId,
       recordedBy: user._id,
       createdAt: Date.now(),
     });
@@ -404,7 +465,7 @@ export const update = mutation({
     refCode: v.optional(v.string()),
     dueDate: v.optional(v.string()),
     status: v.optional(v.union(v.literal("pending"), v.literal("paid"))),
-    attachmentId: v.optional(v.id("_storage")),
+    attachmentId: v.optional(v.string()),
     attachmentIntentId: v.optional(v.id("uploadIntents")),
   },
   handler: async (ctx, args) => {
@@ -416,6 +477,7 @@ export const update = mutation({
 
     const patch: Partial<typeof row> = { updatedAt: Date.now() };
     const previousAttachmentId = row.attachmentId;
+    requireExpenseTextLengths(args);
     if (args.categoryId !== undefined) {
       const cat = await ctx.db.get(args.categoryId);
       if (!cat || cat.tenantId !== row.tenantId) throw new Error("Category not found in your tenant");
@@ -441,15 +503,17 @@ export const update = mutation({
     }
     if (args.status !== undefined) patch.status = args.status;
     if (args.attachmentId !== undefined) {
+      const nextAttachmentId = ctx.db.system.normalizeId("_storage", args.attachmentId);
+      if (!nextAttachmentId) throw new Error("Invalid expense attachment reference");
       if (!args.attachmentIntentId) throw new Error("Upload authorization is required");
       await consumeUploadIntent(ctx, {
         intentId: args.attachmentIntentId,
-        storageId: args.attachmentId,
+        storageId: nextAttachmentId,
         tenantId: row.tenantId,
         userId: user._id,
         kind: "expenseAttachment",
       });
-      patch.attachmentId = args.attachmentId;
+      patch.attachmentId = nextAttachmentId;
     } else if (args.attachmentIntentId) {
       throw new Error("Upload intent has no attachment");
     }

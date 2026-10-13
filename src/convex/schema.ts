@@ -501,6 +501,18 @@ const schema = defineSchema(
       .index("by_tenant_due", ["tenantId", "dueDate"])
       .index("by_storage", ["imageStorageId"]),
 
+    // Photos captured when an assigned staff member completes a task.
+    // Kept separate from the task's editable site/reference image.
+    taskCompletionPhotos: defineTable({
+      tenantId: v.id("tenants"),
+      taskId: v.id("tasks"),
+      storageId: v.id("_storage"),
+      createdBy: v.id("users"),
+      createdAt: v.number(),
+    })
+      .index("by_task", ["taskId"])
+      .index("by_storage", ["storageId"]),
+
     // ── Task templates ───────────────────────────────────────────────────
     // Reusable task blueprints managed by tenant admins. When a switch, TV
     // cable or cabinet changes status, the app proposes creating a task from

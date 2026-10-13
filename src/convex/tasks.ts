@@ -219,11 +219,18 @@ async function enrichTask(ctx: QueryCtx, task: Doc<"tasks">) {
   const assignee = task.assigneeId ? await ctx.db.get(task.assigneeId) : null;
   const creator = await ctx.db.get(task.creatorId);
   const imageUrl = task.imageStorageId ? await ctx.storage.getUrl(task.imageStorageId) : null;
+  const completionPhotos = await ctx.db.query("taskCompletionPhotos")
+    .withIndex("by_task", (q) => q.eq("taskId", task._id))
+    .collect();
+  const completionPhotoUrls = (await Promise.all(
+    completionPhotos.map((photo) => ctx.storage.getUrl(photo.storageId)),
+  )).filter((url): url is string => url !== null);
   return {
     ...task,
     assigneeName: assignee ? (assignee.name ?? assignee.phone ?? "Unnamed") : null,
     creatorName: creator ? (creator.name ?? creator.phone ?? "Unnamed") : "—",
     imageUrl,
+    completionPhotoUrls,
   };
 }
 
@@ -232,10 +239,13 @@ async function enrichTask(ctx: QueryCtx, task: Doc<"tasks">) {
  * passes the returned storageId to tasks.create. Same pattern as expenses.
  */
 export const generateUploadUrl = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { taskId: v.optional(v.id("tasks")) },
+  handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN && user.role !== ROLES.OFFICE_OPERATOR) {
+    if (args.taskId) {
+      const { task } = await getVisibleTask(ctx, args.taskId);
+      if (task.status === "done") throw new Error("Task is already done");
+    } else if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN && user.role !== ROLES.OFFICE_OPERATOR) {
       throw new Error("Forbidden: only task managers can upload task images");
     }
     await assertTenantActive(ctx, user);
@@ -558,6 +568,10 @@ export const updateStatus = mutation({
   args: {
     id: v.id("tasks"),
     status: v.union(v.literal("todo"), v.literal("in_progress"), v.literal("done")),
+    completionImages: v.optional(v.array(v.object({
+      storageId: v.string(),
+      uploadIntentId: v.id("uploadIntents"),
+    }))),
   },
   handler: async (ctx, args) => {
     const { user, task } = await getVisibleTask(ctx, args.id);
@@ -569,6 +583,57 @@ export const updateStatus = mutation({
       task.assigneeId === user._id ||
       task.creatorId === user._id;
     if (!mayMove) throw new Error("Forbidden: only the assignee, creator, or an admin can move this task");
+
+    const images = args.completionImages ?? [];
+    if (task.status === "done" && args.status === "done") {
+      if (images.length === 0) return;
+      const retryIds = images.map((image) => ctx.db.system.normalizeId("_storage", image.storageId));
+      if (
+        images.length > 5 ||
+        retryIds.some((id) => !id) ||
+        new Set(retryIds).size !== retryIds.length
+      ) {
+        throw new Error("Invalid or duplicate completion photo");
+      }
+      const existingPhotos = await ctx.db.query("taskCompletionPhotos")
+        .withIndex("by_task", (q) => q.eq("taskId", task._id))
+        .collect();
+      const retryAlreadyStored = retryIds.every((storageId) =>
+        storageId && existingPhotos.some((photo) => photo.storageId === storageId && photo.createdBy === user._id),
+      );
+      if (!retryAlreadyStored) throw new Error("Task is already done");
+      return;
+    }
+    if (images.length > 0) {
+      if (args.status !== "done") throw new Error("Completion photos require done status");
+      if (images.length > 5) throw new Error("A task can have at most 5 completion photos");
+      const existingCount = (await ctx.db.query("taskCompletionPhotos")
+        .withIndex("by_task", (q) => q.eq("taskId", task._id))
+        .take(6)).length;
+      if (existingCount + images.length > 5) throw new Error("A task can have at most 5 completion photos");
+      const ids = images.map((image) => ctx.db.system.normalizeId("_storage", image.storageId));
+      if (ids.some((id) => !id) || new Set(ids).size !== ids.length) {
+        throw new Error("Invalid or duplicate completion photo");
+      }
+      for (let index = 0; index < images.length; index += 1) {
+        const storageId = ids[index];
+        if (!storageId) throw new Error("Invalid completion photo");
+        await consumeUploadIntent(ctx, {
+          intentId: images[index].uploadIntentId,
+          storageId,
+          tenantId: task.tenantId,
+          userId: user._id,
+          kind: "taskImage",
+        });
+        await ctx.db.insert("taskCompletionPhotos", {
+          tenantId: task.tenantId,
+          taskId: task._id,
+          storageId,
+          createdBy: user._id,
+          createdAt: Date.now(),
+        });
+      }
+    }
 
     const patch: Record<string, unknown> = { status: args.status, updatedAt: Date.now() };
     if (args.status === "done") patch.completedAt = Date.now();
@@ -677,6 +742,16 @@ export const updateDetails = mutation({
   },
 });
 
+async function deleteTaskCompletionPhotos(ctx: MutationCtx, taskId: Id<"tasks">) {
+  const photos = await ctx.db.query("taskCompletionPhotos")
+    .withIndex("by_task", (q) => q.eq("taskId", taskId))
+    .collect();
+  for (const photo of photos) {
+    await ctx.db.delete(photo._id);
+    await deleteStorageIfUnreferenced(ctx, photo.storageId);
+  }
+}
+
 export const remove = mutation({
   args: { id: v.id("tasks") },
   handler: async (ctx, args) => {
@@ -687,6 +762,7 @@ export const remove = mutation({
       task.creatorId === user._id;
     if (!mayManage) throw new Error("Forbidden: only the creator or an admin can delete this task");
     await ctx.db.delete(args.id);
+    await deleteTaskCompletionPhotos(ctx, args.id);
     if (task.imageStorageId) {
       await deleteStorageIfUnreferenced(ctx, task.imageStorageId);
     }
@@ -715,6 +791,7 @@ export const removeAll = mutation({
     const tasks = selected.slice(0, TASK_DELETE_BATCH_SIZE);
     for (const task of tasks) {
       await ctx.db.delete(task._id);
+      await deleteTaskCompletionPhotos(ctx, task._id);
       if (task.imageStorageId) {
         await deleteStorageIfUnreferenced(ctx, task.imageStorageId);
       }

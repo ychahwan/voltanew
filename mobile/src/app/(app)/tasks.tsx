@@ -55,6 +55,7 @@ type TaskRow = {
   dueDate?: string | undefined;
   createdAt: number;
   imageUrl: string | null;
+  completionPhotoUrls: string[];
 };
 
 const PRIORITIES: Priority[] = ["low", "medium", "high", "urgent"];
@@ -78,6 +79,7 @@ export default function Tasks() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editTask, setEditTask] = useState<TaskRow | null>(null);
+  const [completionTask, setCompletionTask] = useState<TaskRow | null>(null);
 
   const isAdmin = user?.role === "tenant_admin" || user?.role === "platform_admin";
   // Server rule (tasks.updateDetails): only the creator or an admin can edit
@@ -131,6 +133,13 @@ export default function Tasks() {
                 resizeMode="cover"
               />
             ) : null}
+            {task.completionPhotoUrls.length > 0 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.completionPhotos}>
+                {task.completionPhotoUrls.map((url, index) => (
+                  <Image key={`${task._id}-completion-${index}`} source={{ uri: url }} style={s.completionThumb} resizeMode="cover" />
+                ))}
+              </ScrollView>
+            ) : null}
             <View style={s.cardTop}>
               <Text style={[s.taskTitle, { color: t.text }]}>{task.title}</Text>
               <Chip label={task.priority} tone={priorityTone(task.priority)} />
@@ -170,7 +179,7 @@ export default function Tasks() {
                     title="Mark done"
                     small
                     loading={busyId === task._id}
-                    onPress={() => void move(task._id, "done")}
+                    onPress={() => setCompletionTask(task)}
                   />
                 ) : null}
                 {canEdit(task) ? (
@@ -194,7 +203,114 @@ export default function Tasks() {
       {editTask ? (
         <EditTaskModal task={editTask} onClose={() => setEditTask(null)} />
       ) : null}
+      {completionTask ? (
+        <CompleteTaskModal task={completionTask} onClose={() => setCompletionTask(null)} />
+      ) : null}
     </View>
+  );
+}
+
+function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => void }) {
+  const { t } = useTheme();
+  const setStatus = useMutation(api.tasks.updateStatus);
+  const [photos, setPhotos] = useState<PreparedImage[]>([]);
+  const [uploadedByUri, setUploadedByUri] = useState<Record<string, Awaited<ReturnType<typeof uploadTaskImage>>>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const pickPhoto = async (camera: boolean) => {
+    if (busy || photos.length >= 5) return;
+    setError(null);
+    try {
+      const result = camera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8, exif: false })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8, exif: false });
+      if (!result.canceled && result.assets[0]) {
+        const prepared = await prepareMeterImage(result.assets[0].uri);
+        setPhotos((current) => current.some((photo) => photo.uri === prepared.uri)
+          ? current
+          : [...current, prepared].slice(0, 5));
+      }
+    } catch (err) {
+      setError(friendlyError(err));
+    }
+  };
+
+  const complete = async (withPhotos: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const completionImages: Awaited<ReturnType<typeof uploadTaskImage>>[] = [];
+      if (withPhotos) {
+        for (const photo of photos) {
+          let uploaded = uploadedByUri[photo.uri];
+          if (!uploaded) {
+            uploaded = await uploadTaskImage(photo.uri, photo.mimeType, task._id as Id<"tasks">);
+            setUploadedByUri((current) => ({ ...current, [photo.uri]: uploaded }));
+          }
+          completionImages.push(uploaded);
+        }
+      }
+      await setStatus({
+        id: task._id as Id<"tasks">,
+        status: "done",
+        ...(completionImages.length ? { completionImages } : {}),
+      });
+      onClose();
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={busy ? undefined : onClose}>
+      <View style={[s.modalBackdrop, { backgroundColor: t.modalBackdrop }]}>
+        <View style={[s.modalSheet, { backgroundColor: t.surface, borderColor: t.border }]}>
+          <Text style={[s.modalTitle, { color: t.text }]}>Complete task</Text>
+          <Text style={[s.completionHint, { color: t.textMuted }]}>
+            Take photos of the completed work, or mark this task done without photos.
+          </Text>
+          {photos.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.completionPhotos}>
+              {photos.map((photo, index) => (
+                <Pressable
+                  key={`${photo.uri}-${index}`}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove photo ${index + 1}`}
+                  onPress={() => {
+                    setPhotos((current) => current.filter((_, photoIndex) => photoIndex !== index));
+                    setUploadedByUri((current) => {
+                      const next = { ...current };
+                      delete next[photo.uri];
+                      return next;
+                    });
+                  }}
+                >
+                  <Image source={{ uri: photo.uri }} style={s.completionThumb} resizeMode="cover" />
+                  <Text style={[s.photoRemove, { color: t.textMuted }]}>Remove</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
+          <View style={s.chipRow}>
+            <Button title="Take photo" variant="outline" small icon="camera-outline" disabled={busy || photos.length >= 5} onPress={() => void pickPhoto(true)} />
+            <Button title="Library" variant="outline" small icon="images-outline" disabled={busy || photos.length >= 5} onPress={() => void pickPhoto(false)} />
+          </View>
+          {error ? <ErrorText>{error}</ErrorText> : null}
+          {photos.length > 0 ? (
+            <Button title={`Done with ${photos.length} photo${photos.length === 1 ? "" : "s"}`} loading={busy} onPress={() => void complete(true)} />
+          ) : null}
+          <View style={s.completionActions}>
+            <Button title="Cancel" variant="outline" disabled={busy} onPress={onClose} style={{ flex: 1 }} />
+            <Button title="Done without photo" disabled={busy} onPress={() => void complete(false)} style={{ flex: 1 }} />
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -482,6 +598,11 @@ const s = StyleSheet.create({
     borderRadius: radius.md,
     marginBottom: 10,
   },
+  completionPhotos: { gap: 8, paddingVertical: 8 },
+  completionThumb: { width: 96, height: 96, borderRadius: radius.md },
+  completionHint: { fontSize: typeScale.sm, lineHeight: 20, marginBottom: 14 },
+  completionActions: { flexDirection: "row", gap: 10, marginTop: 10 },
+  photoRemove: { fontSize: typeScale.xs, textAlign: "center", marginTop: 3 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
   due: { fontSize: typeScale.xs, fontWeight: "700" },
   ago: { fontSize: typeScale.xs },

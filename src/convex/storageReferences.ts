@@ -12,7 +12,7 @@ export async function deleteStorageIfUnreferenced(
   ctx: MutationCtx,
   storageId: Id<"_storage">,
 ): Promise<boolean> {
-  const [cabinet, upload, task, expense] = await Promise.all([
+  const [cabinet, upload, task, completionPhoto, expense] = await Promise.all([
     ctx.db.query("cabinets")
       .withIndex("by_storage", (q) => q.eq("photoStorageId", storageId))
       .first(),
@@ -22,11 +22,14 @@ export async function deleteStorageIfUnreferenced(
     ctx.db.query("tasks")
       .withIndex("by_storage", (q) => q.eq("imageStorageId", storageId))
       .first(),
+    ctx.db.query("taskCompletionPhotos")
+      .withIndex("by_storage", (q) => q.eq("storageId", storageId))
+      .first(),
     ctx.db.query("expenses")
       .withIndex("by_storage", (q) => q.eq("attachmentId", storageId))
       .first(),
   ]);
-  if (cabinet || upload || task || expense) return false;
+  if (cabinet || upload || task || completionPhoto || expense) return false;
 
   try {
     await ctx.storage.delete(storageId);

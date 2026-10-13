@@ -110,6 +110,7 @@ describe("frontend format helpers", () => {
     expect(() => parseMoneyToCents("1.999")).toThrow();
     expect(() => parseMoneyToCents("-5")).toThrow();
     expect(() => parseMoneyToCents("abc")).toThrow();
+    expect(() => parseMoneyToCents("90071992547409.92")).toThrow(/too large/);
   });
 
   it("periodLabel renders month names", () => {

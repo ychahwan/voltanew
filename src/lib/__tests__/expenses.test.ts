@@ -65,9 +65,19 @@ describe("expensesByCategory", () => {
       e({ id: "4", categoryId: "other", amount: 9000, currency: "LBP" }),
     ];
     const byCat = expensesByCategory(rows);
-    expect(byCat[0]).toEqual({ categoryId: "other", total: 9000, count: 1 });
-    expect(byCat[1]).toEqual({ categoryId: "fuel", total: 5500, count: 2 });
-    expect(byCat[2]).toEqual({ categoryId: "oil", total: 1800, count: 1 });
+    expect(byCat[0]).toEqual({ categoryId: "fuel", currency: "USD", total: 5500, count: 2 });
+    expect(byCat[1]).toEqual({ categoryId: "oil", currency: "USD", total: 1800, count: 1 });
+    expect(byCat[2]).toEqual({ categoryId: "other", currency: "LBP", total: 9000, count: 1 });
+  });
+
+  it("keeps same-category totals separate between currencies", () => {
+    expect(expensesByCategory([
+      e({ id: "usd", categoryId: "fuel", amount: 100, currency: "USD" }),
+      e({ id: "lbp", categoryId: "fuel", amount: 900_000, currency: "LBP" }),
+    ])).toEqual([
+      { categoryId: "fuel", currency: "USD", total: 100, count: 1 },
+      { categoryId: "fuel", currency: "LBP", total: 900_000, count: 1 },
+    ]);
   });
 
   it("returns an empty array for no expenses", () => {

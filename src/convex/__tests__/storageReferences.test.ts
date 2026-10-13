@@ -9,6 +9,7 @@ function fixture(referencedBy: string[] = []) {
     cabinets: { field: "photoStorageId", rows: [] },
     uploads: { field: "storageId", rows: [] },
     tasks: { field: "imageStorageId", rows: [] },
+    taskCompletionPhotos: { field: "storageId", rows: [] },
     expenses: { field: "attachmentId", rows: [] },
   };
   for (const table of referencedBy) {
@@ -40,7 +41,7 @@ function fixture(referencedBy: string[] = []) {
 }
 
 describe("shared storage cleanup", () => {
-  it.each(["cabinets", "uploads", "tasks", "expenses"])(
+  it.each(["cabinets", "uploads", "tasks", "taskCompletionPhotos", "expenses"])(
     "preserves a blob still referenced by %s, including a different tenant",
     async (table) => {
       const { ctx, deleted } = fixture([table]);

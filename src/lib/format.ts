@@ -16,7 +16,11 @@ export function parseMoneyToCents(input: string): number {
     throw new Error(`Invalid amount: ${input}`);
   }
   const [whole, frac = ""] = s.split(".");
-  return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+  const cents = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents)) {
+    throw new Error("Amount is too large to represent safely in cents");
+  }
+  return cents;
 }
 
 export const MONTH_NAMES = [

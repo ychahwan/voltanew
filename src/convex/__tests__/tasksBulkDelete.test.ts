@@ -31,8 +31,8 @@ function fixture(taskCount: number, role = "tenant_admin") {
         const cursor = {
           withIndex: (_name: string, select: (q: unknown) => unknown) => {
             const q = {
-              eq: (field: "tenantId", value: string) => {
-                selected = selected.filter((row) => row.tenantId === value);
+              eq: (field: string, value: string) => {
+                selected = selected.filter((row) => row[field as keyof TaskRow] === value);
                 return q;
               },
             };
@@ -40,9 +40,10 @@ function fixture(taskCount: number, role = "tenant_admin") {
             return cursor;
           },
           take: async (limit: number) => {
-            readLimits.push(limit);
+            if (table === "tasks") readLimits.push(limit);
             return selected.slice(0, limit);
           },
+          collect: async () => selected,
         };
         return cursor;
       },

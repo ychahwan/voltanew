@@ -127,9 +127,10 @@ export async function uploadMeterPhoto(
 export async function uploadTaskImage(
   uri: string,
   mimeType: string,
+  taskId?: Id<"tasks">,
 ): Promise<{ storageId: string; uploadIntentId: Id<"uploadIntents"> }> {
   // 1. Authenticated short-lived upload URL.
-  const upload = await convex.mutation(api.tasks.generateUploadUrl, {});
+  const upload = await convex.mutation(api.tasks.generateUploadUrl, { taskId });
 
   // 2. Native binary PUT (multipart-free, no base64 inflation).
   const file = new FileSystem.File(uri);

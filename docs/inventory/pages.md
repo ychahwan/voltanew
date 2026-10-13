@@ -20,8 +20,8 @@ Source: route declarations in `src/main.tsx` (lines 147–364). Access requireme
 | `/app/bills` | Bills | Billing permissions; the period table searches client names and contact phone numbers from the tenant-scoped client list. |
 | `/app/bills/:id/receipt` | Bill receipt | Authenticated; tenant scope required |
 | `/app/collections` | Collection workflow | Collector/billing roles; tenant/platform admins can bulk-delete selected pending or rejected records after confirmation. The collector filter offers only recorded collectors and tenant admins, keyed by user ID; platform admins are excluded from those options. Approved payments are protected in the backend. |
-| `/app/expenses` | Expenses | Role-filtered |
-| `/app/tasks` | Tasks | Authenticated; assignments and roles apply |
+| `/app/expenses` | Expenses | Tenant admin/platform admin/office operator; tenant-scoped expenses and categories; amounts are integer minor units, totals are currency-separated, and attachments use user/tenant-bound upload intents. See `docs/workflows/expenses.md`. |
+| `/app/tasks` | Tasks | Staff tasks are tenant-scoped; assignee/creator/admin status policy applies. Mobile completion supports optional, separately stored photo evidence. See `docs/workflows/tasks.md`. |
 | `/app/analyst` | AI Analyst | Tenant/platform admins in backend |
 | `/app/settings` | Tenant/system settings; admin-only paginated balance-cache preview and explicitly confirmed correction | Tenant/platform administrators; reconciliation revalidates the active tenant and source values in Convex |
 | `/app/history` | Event history | Role-filtered |
