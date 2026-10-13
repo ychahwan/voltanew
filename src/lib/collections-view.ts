@@ -11,6 +11,8 @@
  */
 import type { CurrencyTotals } from "@/lib/payments";
 import { clientFullName } from "@/lib/client-name";
+import type { Role } from "@/convex/schema";
+import { ROLES } from "@/convex/schema";
 
 export interface PaymentRow {
   _id: string;
@@ -26,6 +28,8 @@ export interface PaymentRow {
   billMonth?: number;
   billNumber?: number;
   collectorName?: string;
+  collectorRole?: Role;
+  collectedBy: string;
   clientZone?: string;
 }
 
@@ -34,6 +38,29 @@ export interface ClientLike {
   name: string;
   family?: string;
   code: string;
+}
+
+export function collectorFilterOptions(
+  payments: Pick<PaymentRow, "collectedBy" | "collectorName" | "collectorRole">[] | undefined,
+): { value: string; label: string }[] {
+  const byId = new Map<string, string>();
+  for (const payment of payments ?? []) {
+    if (
+      (payment.collectorRole === ROLES.COLLECTOR || payment.collectorRole === ROLES.TENANT_ADMIN) &&
+      payment.collectedBy && payment.collectorName && payment.collectorName !== "—"
+    ) {
+      byId.set(payment.collectedBy, payment.collectorName);
+    }
+  }
+  return [...byId].map(([value, label]) => ({ value, label }))
+    .sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value));
+}
+
+export function matchesCollectorFilter(
+  payment: Pick<PaymentRow, "collectedBy">,
+  collectorId: string,
+): boolean {
+  return payment.collectedBy === collectorId;
 }
 
 // ── Client lookups ───────────────────────────────────────────────────────────

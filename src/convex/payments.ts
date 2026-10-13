@@ -144,6 +144,7 @@ export const listWithBill = query({
         billMonth: bill?.month,
         billNumber: bill?.number,
         collectorName: collector?.name ?? collector?.phone ?? "—",
+        collectorRole: collector?.role,
         clientZone: zoneByClient.get(p.clientId) ?? "",
       };
     });

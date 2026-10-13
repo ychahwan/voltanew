@@ -19,7 +19,7 @@ Source: route declarations in `src/main.tsx` (lines 147–364). Access requireme
 | `/app/readings/worksheet` | Reading worksheet | Authenticated; backend authorization required |
 | `/app/bills` | Bills | Billing permissions; the period table searches client names and contact phone numbers from the tenant-scoped client list. |
 | `/app/bills/:id/receipt` | Bill receipt | Authenticated; tenant scope required |
-| `/app/collections` | Collection workflow | Collector/billing roles; tenant/platform admins can bulk-delete selected pending or rejected records after confirmation. Approved payments are protected in the backend. |
+| `/app/collections` | Collection workflow | Collector/billing roles; tenant/platform admins can bulk-delete selected pending or rejected records after confirmation. The collector filter offers only recorded collectors and tenant admins, keyed by user ID; platform admins are excluded from those options. Approved payments are protected in the backend. |
 | `/app/expenses` | Expenses | Role-filtered |
 | `/app/tasks` | Tasks | Authenticated; assignments and roles apply |
 | `/app/analyst` | AI Analyst | Tenant/platform admins in backend |

@@ -15,6 +15,7 @@ function row(overrides: Partial<PaymentRow> = {}): PaymentRow {
     _id: "p1",
     billId: "b1",
     clientId: "c1",
+    collectedBy: "collector-1",
     amount: 1000,
     currency: "USD",
     method: "cash",

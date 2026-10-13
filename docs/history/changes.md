@@ -1,5 +1,9 @@
 # Engineering changes
 
+## 2026-10-14 — Restrict Collections collector filter to eligible roles
+
+- The Collections collector filter now offers only recorded actors whose current role is collector or tenant administrator. Platform administrators and all other roles remain visible on historical rows but are excluded from the filter options. Options and row matching use user IDs, avoiding collisions between people with the same display name. The tenant-scoped payment query joins the actor role; no payment, balance, or authorization rule changed.
+
 ## 2026-10-13 — Route client TV-cable actions to the correct mutation
 
 - Client Detail now passes the asset kind explicitly when changing cable/switch status or billing waiver. Previously it inferred kind from the optional cable `price` field, so cables without a price were sent to `updateSwitch` and failed with “Switch not found.” Added regression tests for unpriced cable and switch dispatch. No financial calculation or backend permission rule changed.

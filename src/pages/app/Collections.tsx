@@ -20,6 +20,8 @@ import {
   buildClientIndex,
   clientLabelFromIndex,
   clientCodeFromIndex,
+  collectorFilterOptions,
+  matchesCollectorFilter,
   recordedMatch,
   resolveBulkScope,
   totalsWithFallback,
@@ -33,6 +35,7 @@ import { BillPopup } from "@/components/BillPopup";
 import { fmtMoney, periodLabel, PAYMENT_STATUS_STYLE } from "@/lib/format";
 import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
+import type { Role } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
 import {
   BadgeCheck,
@@ -62,6 +65,8 @@ type Payment = {
   billMonth?: number;
   billNumber?: number;
   collectorName?: string;
+  collectorRole?: Role;
+  collectedBy: string;
   clientZone?: string;
 };
 
@@ -109,13 +114,7 @@ export default function Collections() {
   const pendingCount = (payments ?? []).filter((p) => p.status === "pending").length;
   const pendingTotal = pendingCount;
   // Distinct filter options derived from live data.
-  const collectorOptions = [
-    ...new Set(
-      (payments ?? [])
-        .map((p) => p.collectorName ?? "")
-        .filter((n) => n && n !== "—"),
-    ),
-  ].sort((a, b) => a.localeCompare(b));
+  const collectorOptions = collectorFilterOptions(payments);
   const zoneOptions = [
     ...new Set(
       (payments ?? [])
@@ -585,8 +584,8 @@ export default function Collections() {
                 {
                   key: "collector",
                   label: t("Collector"),
-                  options: collectorOptions.map((n) => ({ value: n, label: n })),
-                  match: (p, v) => (p.collectorName ?? "") === v,
+                  options: collectorOptions,
+                  match: matchesCollectorFilter,
                 },
                 {
                   key: "status",
