@@ -764,6 +764,13 @@ export const AR: Record<string, string> = {
   "Approved {approved} collection(s){rejected}": "تم اعتماد {approved} تحصيل{rejected}",
   ", {count} rejected (exceeded remaining due)": "، رُفض {count} (تجاوزت المستحق المتبقي)",
   "Bulk approval failed": "فشلت الموافقة الجماعية",
+  "Delete {count} selected collection(s)?": "حذف {count} تحصيل محدد؟",
+  "Only pending and rejected collections will be deleted. Approved collections remain in financial history. This cannot be undone.":
+    "ستُحذف التحصيلات المعلّقة والمرفوضة فقط. تبقى التحصيلات المعتمدة في السجل المالي. لا يمكن التراجع عن هذا الإجراء.",
+  "Approved collections cannot be deleted": "لا يمكن حذف التحصيلات المعتمدة",
+  "Deleted {count} collection(s)": "تم حذف {count} تحصيل",
+  "Deleted {count} collection(s) before an error: {error}": "تم حذف {count} تحصيل قبل حدوث خطأ: {error}",
+  "Failed to delete collections": "فشل حذف التحصيلات",
   Bill: "الفاتورة",
   "View bill details": "عرض تفاصيل الفاتورة",
   "View bill details for {period}": "عرض تفاصيل فاتورة {period}",

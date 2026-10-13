@@ -1,5 +1,13 @@
 # Engineering changes
 
+## 2026-10-13 — Search bills by client phone
+
+- The Bills table now matches the client's contact phone as well as name. Search also matches phone digits without formatting; the displayed client column remains unchanged. A client ID map keeps per-row searches efficient.
+
+## 2026-10-13 — Bulk-delete unapproved collections
+
+- Tenant/platform admins can delete selected pending or rejected collections from the Collections screen after confirmation. The backend checks all IDs and statuses before writing, limits each call to 100, deduplicates IDs, and records actor-attributed audit events. Approved payments cannot be deleted because reversal and refund policy remains undefined.
+
 ## 2026-10-12 — Reject duplicate tenant names during admin onboarding
 
 - The public platform-admin onboarding action now uses a dedicated internal mutation that rejects an already-existing normalized tenant name. This prevents the idempotent demo/seeder helper from silently returning an existing tenant and provisioning the requested admin in that workspace. The existing seeder helper remains idempotent. Tenant/Auth creation is still non-atomic and partial-failure recovery remains open.

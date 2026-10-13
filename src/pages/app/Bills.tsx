@@ -1,7 +1,7 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
@@ -58,7 +58,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { friendlyError } from "@/lib/auth-error";
 import { cn } from "@/lib/utils";
-import { clientNameFromList, clientFullName } from "@/lib/client-name";
+import { clientFullName } from "@/lib/client-name";
 import {
   paymentReceiptHtml,
   receiptHtml,
@@ -145,6 +145,7 @@ type Client = {
   _id: Id<"clients">;
   name: string;
   family?: string;
+  phone?: string;
   code: string;
   address?: string;
   building?: string;
@@ -160,6 +161,10 @@ export default function Bills() {
 
   const bills = useQuery(api.bills.list, { year, month }) as Bill[] | undefined;
   const clients = useQuery(api.clients.list, {}) as Client[] | undefined;
+  const clientById = useMemo(
+    () => new Map<string, Client>(clients?.map((client) => [client._id, client]) ?? []),
+    [clients],
+  );
   const settings = useQuery(api.settings.get, {});
   const generate = useMutation(api.bills.generateForPeriod);
 
@@ -242,7 +247,7 @@ export default function Bills() {
     | undefined;
   const printInfoSingle = printInfo?.[0];
 
-  const clientName = (id: string) => clientNameFromList(id, clients, "—");
+  const clientName = (id: string) => clientFullName(clientById.get(id));
   const canGenerate =
     role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
   const canCollect =
@@ -465,7 +470,11 @@ export default function Bills() {
     {
       key: "client",
       header: t("Client"),
-      value: (b) => clientName(b.clientId),
+      value: (b) => {
+        const client = clientById.get(b.clientId);
+        const phone = client?.phone ?? "";
+        return `${clientFullName(client)} ${phone} ${phone.replace(/\D/g, "")}`;
+      },
       render: (b) => (
         <Link
           to={`/app/clients/${b.clientId}`}
@@ -833,7 +842,7 @@ export default function Bills() {
             rows={bills}
             rowKey={(b) => b._id}
             pageSize={10}
-            searchPlaceholder={t("Search client…")}
+            searchPlaceholder={t("Search name or phone…")}
             filters={[
               {
                 key: "type",

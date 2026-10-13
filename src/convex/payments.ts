@@ -714,3 +714,46 @@ export const reject = mutation({
     });
   },
 });
+
+/** Remove unapproved collection records selected by an administrator. */
+export const removeMany = mutation({
+  args: { ids: v.array(v.id("payments")) },
+  handler: async (ctx, args) => {
+    const { user, tenantId } = await requireTenantId(ctx);
+    canApprovePayments(user);
+    if (!tenantId) throw new Error("No tenant assigned");
+
+    const ids = [...new Set(args.ids)];
+    if (ids.length === 0) return { removed: 0 };
+    if (ids.length > 100) throw new Error("Select at most 100 collections to delete at once");
+
+    // Validate the complete selection before any write. A stale approval or
+    // foreign row must not turn a single request into a partial deletion.
+    const payments = await Promise.all(ids.map((id) => ctx.db.get(id)));
+    for (const payment of payments) {
+      if (!payment || payment.tenantId !== tenantId) {
+        throw new Error("Collection not found in your tenant; refresh and retry");
+      }
+      if (payment.status === "approved") {
+        throw new Error("Approved collections cannot be deleted; a financial reversal requires a separate workflow");
+      }
+    }
+
+    const now = Date.now();
+    for (const payment of payments) {
+      if (!payment) continue;
+      await ctx.db.delete(payment._id);
+      await ctx.db.insert("events", {
+        tenantId,
+        type: "payment.deleted",
+        entity: "payments",
+        entityId: payment._id,
+        clientId: payment.clientId,
+        actorId: user._id,
+        at: now,
+        summary: `Deleted ${payment.status} ${payment.method} collection of ${payment.amount / 100} ${payment.currency} for bill ${payment.billId} (recorded by ${payment.collectedBy})`,
+      });
+    }
+    return { removed: payments.length };
+  },
+});

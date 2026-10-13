@@ -1,5 +1,6 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
@@ -14,7 +15,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { CheckCheck } from "lucide-react";
+import { CheckCheck, Trash2 } from "lucide-react";
 import {
   buildClientIndex,
   clientLabelFromIndex,
@@ -47,7 +48,7 @@ import {
 import { Link } from "react-router";
 
 type Payment = {
-  _id: string;
+  _id: Id<"payments">;
   billId: string;
   clientId: string;
   amount: number;
@@ -83,10 +84,12 @@ export default function Collections() {
   const approve = useMutation(api.payments.approve);
   const approveMany = useMutation(api.payments.approveMany);
   const reject = useMutation(api.payments.reject);
+  const removeMany = useMutation(api.payments.removeMany);
 
   // Bill receipt popup — opened by clicking a row's bill reference.
   const [popupBillId, setPopupBillId] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // Table selection (row checkboxes) and the active filter state, reported
   // by DataTable — together they decide what the bulk-approve button does.
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -131,7 +134,7 @@ export default function Collections() {
   // via onVisibleRowsChange. Everything below consumes these keys directly —
   // a single source of truth, no duplicated filter/search semantics.
   const paymentsById = useMemo(
-    () => new Map((payments ?? []).map((p) => [p._id, p])),
+    () => new Map<string, Payment>((payments ?? []).map((p) => [p._id, p])),
     [payments],
   );
   const visibleRows = useMemo(
@@ -161,6 +164,16 @@ export default function Collections() {
         (id) => visibleKeySet.has(id) && pendingRows.some((p) => p._id === id),
       ),
     [selectedIds, visibleKeySet, pendingRows],
+  );
+  const selectedDeletableIds = useMemo(
+    () => selectedIds
+      .filter((id) => visibleKeySet.has(id))
+      .map((id) => paymentsById.get(id))
+      .filter((payment): payment is Payment =>
+        payment !== undefined && payment.status !== "approved",
+      )
+      .map((payment) => payment._id),
+    [selectedIds, visibleKeySet, paymentsById],
   );
   const narrowed = useMemo(
     () => visibleReady && visibleKeys.length < (payments ?? []).length,
@@ -234,6 +247,28 @@ export default function Collections() {
       toast.error(friendlyError(e, t("Bulk approval failed")));
     } finally {
       setApproving(false);
+    }
+  };
+
+  const doDeleteSelected = async () => {
+    if (deleting || selectedDeletableIds.length === 0) return;
+    setDeleting(true);
+    let removed = 0;
+    try {
+      for (let i = 0; i < selectedDeletableIds.length; i += 100) {
+        const result = await removeMany({ ids: selectedDeletableIds.slice(i, i + 100) });
+        removed += result.removed;
+      }
+      toast.success(t("Deleted {count} collection(s)", { count: removed }));
+      setSelectionResetKey((key) => key + 1);
+      setSelectedIds([]);
+    } catch (error) {
+      const message = friendlyError(error, t("Failed to delete collections"));
+      toast.error(removed > 0
+        ? t("Deleted {count} collection(s) before an error: {error}", { count: removed, error: message })
+        : message);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -405,10 +440,47 @@ export default function Collections() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {canReview && selectedIds.length > 0 && (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button
+                  variant="destructive"
+                  disabled={deleting || approving || selectedDeletableIds.length === 0}
+                  title={selectedDeletableIds.length === 0
+                    ? t("Approved collections cannot be deleted")
+                    : undefined}
+                >
+                  <Trash2 className="mr-1.5 size-4" />
+                  {deleting
+                    ? t("Deleting…")
+                    : t("Delete selected ({count})", { count: selectedDeletableIds.length })}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {t("Delete {count} selected collection(s)?", { count: selectedDeletableIds.length })}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("Only pending and rejected collections will be deleted. Approved collections remain in financial history. This cannot be undone.")}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+                  <AlertDialogAction
+                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    onClick={doDeleteSelected}
+                  >
+                    {t("Delete")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
           {canReview && bulkCount > 0 && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
-                <Button variant="default" disabled={approving}>
+                <Button variant="default" disabled={approving || deleting}>
                   <CheckCheck className="mr-1.5 size-4" />
                   {approving
                     ? t("Approving…")

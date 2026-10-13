@@ -7,7 +7,9 @@
 - `rtk npm run build` (`vite build`)
 - `rtk npx vitest run --maxWorkers=2` (package has no `test` script)
 
-## Current run — 2026-10-12
+## Current run — 2026-10-13
+
+- Bills phone-search and Collections bulk-delete changes: web typecheck passed; Vitest passed (80 files, 682 tests); full lint completed with 0 errors and 177 warnings (unchanged baseline); production build passed; `git diff --check` passed. `paymentsRemoveMany.test.ts` verifies authorized deletion of pending/rejected rows, per-row audit events, unchanged approved balances, platform-admin access, unauthenticated and role/tenant denials, approved-row protection, full-batch prevalidation, duplicate IDs, stale IDs, and the 100-row cap. The Bills filter uses the existing DataTable search against a tenant-scoped client name/phone value; there is no authenticated browser interaction test for that screen.
 
 - Latest full verification after canonical staff client-directory balances: web typecheck passed; Vitest passed (79 files, 672 tests); lint passed with 0 errors and 177 warnings; production build passed with the existing empty `convex-vendor` chunk notice; `git diff --check` passed. `clientsListBalances.test.ts` verifies canonical directory balances, cross-tenant redaction, the shared read ceiling, batch bound, cache omission, and customer-role denial. Full lint warnings remain across the repository and are not a production-readiness sign-off. The additive Convex index has not been deployed or runtime-smoke-tested.
 - `tenantCreation.test.ts` and `usersPasswordAuthorization.test.ts` cover duplicate-name rejection before account creation as well as cross-tenant/platform-admin/archived-workspace reset denial and allowed same-tenant reset. `clientReadingPhotos.test.ts` verifies pending proposals and cross-tenant cabinet associations do not resolve storage URLs. `jobLogsBounds.test.ts` verifies bounded cleanup/pruning/status reads and `job-status.test.ts` verifies the 20-call cleanup ceiling.
