@@ -1,8 +1,8 @@
 import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { requireTenantId, requireRole, requireUser, assertTenantActive } from "./roles";
+import { requireTenantId, requireRole, requireUser, assertTenantActive, isStaffRole } from "./roles";
 import { ROLES } from "./schema";
 import { notifyTaskEvent, displayName } from "./notifications";
 import { createUploadIntent, consumeUploadIntent } from "./storageUploads";
@@ -46,6 +46,24 @@ function requireTemplateManager(user: { role?: string }) {
   }
 }
 
+/** Keep task assignments within the same staff roles offered by staffDirectory. */
+async function requireAssignableAssignee(
+  ctx: QueryCtx | MutationCtx,
+  assigneeId: Id<"users">,
+  tenantId: Id<"tenants">,
+) {
+  const assignee = await ctx.db.get(assigneeId);
+  if (
+    !assignee ||
+    assignee.tenantId !== tenantId ||
+    !isStaffRole(assignee.role) ||
+    assignee.role === ROLES.PLATFORM_ADMIN
+  ) {
+    throw new Error("Assignee not found in your tenant");
+  }
+  return assignee;
+}
+
 export const createTemplate = mutation({
   args: {
     name: v.string(),
@@ -72,10 +90,7 @@ export const createTemplate = mutation({
     if (name.length > 80) throw new Error("Template name is too long (max 80 chars)");
     validateTemplateStatus(args.triggerStatus);
     if (args.defaultAssigneeId) {
-      const assignee = await ctx.db.get(args.defaultAssigneeId);
-      if (!assignee || assignee.tenantId !== tenantId) {
-        throw new Error("Assignee not found in your tenant");
-      }
+      await requireAssignableAssignee(ctx, args.defaultAssigneeId, tenantId);
     }
 
     return await ctx.db.insert("taskTemplates", {
@@ -137,10 +152,7 @@ export const updateTemplate = mutation({
     }
     if (args.defaultAssigneeId !== undefined) {
       if (args.defaultAssigneeId) {
-        const assignee = await ctx.db.get(args.defaultAssigneeId);
-        if (!assignee || assignee.tenantId !== tenantId) {
-          throw new Error("Assignee not found in your tenant");
-        }
+        await requireAssignableAssignee(ctx, args.defaultAssigneeId, tenantId);
       }
       patch.defaultAssigneeId = args.defaultAssigneeId || undefined;
     }
@@ -203,7 +215,7 @@ export const staffDirectory = query({
 });
 
 /** Join task with assignee/creator display info (only for visible tasks). */
-async function enrichTask(ctx: any, task: any) {
+async function enrichTask(ctx: QueryCtx, task: Doc<"tasks">) {
   const assignee = task.assigneeId ? await ctx.db.get(task.assigneeId) : null;
   const creator = await ctx.db.get(task.creatorId);
   const imageUrl = task.imageStorageId ? await ctx.storage.getUrl(task.imageStorageId) : null;
@@ -272,6 +284,7 @@ export const list = query({
       const seen = new Set<string>();
       rows = [];
       for (const t of [...mine, ...created]) {
+        if (t.tenantId !== tenantId) continue;
         if (seen.has(t._id)) continue;
         seen.add(t._id);
         rows.push(t);
@@ -312,7 +325,7 @@ export const create = mutation({
     assigneeId: v.optional(v.id("users")),
     dueDate: v.optional(v.string()),
     /** Optional image (already uploaded to storage via generateUploadUrl). */
-    imageStorageId: v.optional(v.id("_storage")),
+    imageStorageId: v.optional(v.string()),
     imageUploadIntentId: v.optional(v.id("uploadIntents")),
   },
   handler: async (ctx, args) => {
@@ -354,7 +367,7 @@ async function insertTaskCore(
     priority: "low" | "medium" | "high" | "urgent";
     assigneeId?: Id<"users">;
     dueDate?: string;
-    imageStorageId?: Id<"_storage">;
+    imageStorageId?: string;
     imageUploadIntentId?: Id<"uploadIntents">;
   },
 ): Promise<Id<"tasks">> {
@@ -364,16 +377,19 @@ async function insertTaskCore(
     throw new Error("Due date must be YYYY-MM-DD");
   }
   if (opts.assigneeId) {
-    const assignee = await ctx.db.get(opts.assigneeId);
-    if (!assignee || assignee.tenantId !== opts.tenantId) {
-      throw new Error("Assignee not found in your tenant");
-    }
+    await requireAssignableAssignee(ctx, opts.assigneeId, opts.tenantId);
   }
-  if (opts.imageStorageId) {
+  let imageStorageId: Id<"_storage"> | undefined;
+  if (opts.imageStorageId !== undefined) {
+    const normalizedStorageId = ctx.db.system.normalizeId("_storage", opts.imageStorageId);
+    if (!normalizedStorageId) throw new Error("Invalid task image reference");
+    imageStorageId = normalizedStorageId;
+  }
+  if (imageStorageId) {
     if (!opts.imageUploadIntentId) throw new Error("Upload authorization is required");
     await consumeUploadIntent(ctx, {
       intentId: opts.imageUploadIntentId,
-      storageId: opts.imageStorageId,
+      storageId: imageStorageId,
       tenantId: opts.tenantId,
       userId: opts.creatorId,
       kind: "taskImage",
@@ -391,7 +407,7 @@ async function insertTaskCore(
     assigneeId: opts.assigneeId,
     creatorId: opts.creatorId,
     dueDate: opts.dueDate || undefined,
-    imageStorageId: opts.imageStorageId,
+    imageStorageId,
     createdAt: Date.now(),
   });
 
@@ -407,7 +423,7 @@ async function insertTaskCore(
     {
       action: "created",
       actorId: opts.actor._id,
-      actorName: displayName(opts.actor as any),
+      actorName: displayName(opts.actor),
     },
   );
   return taskId;
@@ -523,11 +539,13 @@ export const zoneFieldOperator = query({
 });
 
 /** Load a task and check the caller may see it. */
-async function getVisibleTask(ctx: any, id: Id<"tasks">) {
+async function getVisibleTask(ctx: QueryCtx | MutationCtx, id: Id<"tasks">) {
   const user = await requireUser(ctx);
+  if (!isStaffRole(user.role)) throw new Error("Forbidden: staff only");
+  const { tenantId } = await requireTenantId(ctx);
+  if (!tenantId) throw new Error("Task not found");
   const task = await ctx.db.get(id);
   if (!task) throw new Error("Task not found");
-  const { tenantId } = await requireTenantId(ctx);
   if (!tenantId || task.tenantId !== tenantId) throw new Error("Task not found");
   const isAdmin = user.role === ROLES.TENANT_ADMIN || user.role === ROLES.PLATFORM_ADMIN;
   if (!isAdmin && task.assigneeId !== user._id && task.creatorId !== user._id) {
@@ -578,7 +596,7 @@ export const updateDetails = mutation({
     clearAssignee: v.optional(v.boolean()),
     dueDate: v.optional(v.string()),
     /** Replace/attach an image (already uploaded via generateUploadUrl). */
-    imageStorageId: v.optional(v.id("_storage")),
+    imageStorageId: v.optional(v.string()),
     imageUploadIntentId: v.optional(v.id("uploadIntents")),
     /** Explicit image removal (takes precedence over imageStorageId). */
     removeImage: v.optional(v.boolean()),
@@ -591,6 +609,9 @@ export const updateDetails = mutation({
       user.role === ROLES.PLATFORM_ADMIN ||
       task.creatorId === user._id;
     if (!mayEdit) throw new Error("Forbidden: only the creator or an admin can edit this task");
+    if (args.clearAssignee && args.assigneeId !== undefined) {
+      throw new Error("Choose either to clear the assignee or assign a staff member");
+    }
 
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
     const previousImageStorageId = task.imageStorageId;
@@ -604,10 +625,7 @@ export const updateDetails = mutation({
       patch.assigneeId = undefined;
     } else if (args.assigneeId !== undefined) {
       if (args.assigneeId) {
-        const assignee = await ctx.db.get(args.assigneeId);
-        if (!assignee || assignee.tenantId !== task.tenantId) {
-          throw new Error("Assignee not found in your tenant");
-        }
+        await requireAssignableAssignee(ctx, args.assigneeId, task.tenantId);
       }
       patch.assigneeId = args.assigneeId || undefined;
     }
@@ -623,15 +641,17 @@ export const updateDetails = mutation({
     if (args.removeImage) {
       patch.imageStorageId = undefined;
     } else if (args.imageStorageId !== undefined) {
+      const nextImageStorageId = ctx.db.system.normalizeId("_storage", args.imageStorageId);
+      if (!nextImageStorageId) throw new Error("Invalid task image reference");
       if (!args.imageUploadIntentId) throw new Error("Upload authorization is required");
       await consumeUploadIntent(ctx, {
         intentId: args.imageUploadIntentId,
-        storageId: args.imageStorageId,
+        storageId: nextImageStorageId,
         tenantId: task.tenantId,
         userId: user._id,
         kind: "taskImage",
       });
-      patch.imageStorageId = args.imageStorageId;
+      patch.imageStorageId = nextImageStorageId;
     } else if (args.imageUploadIntentId) {
       throw new Error("Upload intent has no task image");
     }
@@ -673,9 +693,13 @@ export const remove = mutation({
   },
 });
 
+const TASK_DELETE_BATCH_SIZE = 100;
+
 /**
- * Delete every task of the tenant (admin only). Task images are removed from
- * storage too, mirroring the single-task remove.
+ * Delete one bounded batch of tenant tasks (admin only). Call again while
+ * `hasMore` is true; each invocation is independently authorized and
+ * transactional, so retries after interruption continue with remaining rows.
+ * Task images are removed only after cross-table reference checks.
  */
 export const removeAll = mutation({
   args: {},
@@ -683,17 +707,19 @@ export const removeAll = mutation({
     const { tenantId, user } = await requireTenantId(ctx);
     requireRole(user, [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
     if (!tenantId) throw new Error("No tenant assigned");
-    const tasks = await ctx.db
+    const selected = await ctx.db
       .query("tasks")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(TASK_DELETE_BATCH_SIZE + 1);
+    const hasMore = selected.length > TASK_DELETE_BATCH_SIZE;
+    const tasks = selected.slice(0, TASK_DELETE_BATCH_SIZE);
     for (const task of tasks) {
       await ctx.db.delete(task._id);
       if (task.imageStorageId) {
         await deleteStorageIfUnreferenced(ctx, task.imageStorageId);
       }
     }
-    return { removed: tasks.length };
+    return { removed: tasks.length, hasMore };
   },
 });
 

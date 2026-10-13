@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
@@ -32,30 +32,15 @@ import {
   XCircle,
 } from "lucide-react";
 import { useLanguage } from "@/lib/i18n";
-import { fmtDuration, IDLE_LOG_INTERVAL_MS, STALE_AFTER_MS } from "@/lib/job-status";
+import {
+  fmtDuration,
+  IDLE_LOG_INTERVAL_MS,
+  runLogCleanupBatches,
+  STALE_AFTER_MS,
+} from "@/lib/job-status";
 
-type JobView = {
-  id: string;
-  schedule: string;
-  total: number;
-  success: number;
-  failed: number;
-  warned: number;
-  lastRunAt?: number;
-  lastLevel?: string;
-  health: "healthy" | "stale" | "failing";
-};
-
-type LogView = {
-  _id: string;
-  job: string;
-  level: "info" | "success" | "warn" | "error";
-  message: string;
-  detail?: string;
-  durationMs?: number;
-  uploadId?: string;
-  createdAt: number;
-};
+type JobView = FunctionReturnType<typeof api.jobLogs.jobStatus>["jobs"][number];
+type LogView = FunctionReturnType<typeof api.jobLogs.jobStatus>["logs"][number];
 
 const HEALTH_STYLES: Record<JobView["health"], string> = {
   healthy: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
@@ -255,12 +240,27 @@ export default function JobStatus() {
                     disabled={purging}
                     onClick={async () => {
                       setPurging(true);
+                      let removed = 0;
                       try {
-                        await purgeAll({});
-                        toast.success(t("All logs deleted"));
-                        setConfirmPurge(false);
+                        const result = await runLogCleanupBatches(async () => {
+                          const batch = await purgeAll({});
+                          removed += batch.removed;
+                          return batch;
+                        });
+                        if (result.hasMore) {
+                          toast.success(
+                            t("Deleted {count} logs. More remain; run again to continue.", { count: result.removed }),
+                          );
+                        } else {
+                          toast.success(t("All logs deleted"));
+                          setConfirmPurge(false);
+                        }
                       } catch (e) {
-                        toast.error(friendlyError(e, t("Delete failed")));
+                        toast.error(
+                          removed > 0
+                            ? t("Deleted {count} logs before cleanup stopped. Run again to continue.", { count: removed })
+                            : friendlyError(e, t("Delete failed")),
+                        );
                       } finally {
                         setPurging(false);
                       }
@@ -303,11 +303,24 @@ export default function JobStatus() {
                   disabled={clearingJob === j.id}
                   onClick={async () => {
                     setClearingJob(j.id);
+                    let removed = 0;
                     try {
-                      await clearJob({ job: j.id });
-                      toast.success(t("Job log cleared"));
+                      const result = await runLogCleanupBatches(async () => {
+                        const batch = await clearJob({ job: j.id });
+                        removed += batch.removed;
+                        return batch;
+                      });
+                      toast.success(
+                        result.hasMore
+                          ? t("Deleted {count} logs. More remain; run again to continue.", { count: result.removed })
+                          : t("Job log cleared"),
+                      );
                     } catch (e) {
-                      toast.error(friendlyError(e, t("Delete failed")));
+                      toast.error(
+                        removed > 0
+                          ? t("Deleted {count} logs before cleanup stopped. Run again to continue.", { count: removed })
+                          : friendlyError(e, t("Delete failed")),
+                      );
                     } finally {
                       setClearingJob(null);
                     }
@@ -379,7 +392,7 @@ export default function JobStatus() {
                         onClick={async () => {
                           setDeletingId(l._id);
                           try {
-                            await deleteLog({ id: l._id as Id<"jobLogs"> });
+                            await deleteLog({ id: l._id });
                             toast.success(t("Log deleted"));
                           } catch (e) {
                             toast.error(friendlyError(e, t("Delete failed")));

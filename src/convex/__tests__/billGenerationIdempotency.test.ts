@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+import { generateForPeriod } from "../bills";
+
+type Row = Record<string, unknown> & { _id: string };
+type Handler = {
+  _handler: (ctx: unknown, args: { year: number; month: number; clientIds?: string[] }) => Promise<unknown>;
+};
+
+function fixture(role = "tenant_admin") {
+  const tables: Record<string, Row[]> = {
+    users: [{ _id: "admin", role, tenantId: "tenant-a" }],
+    tenants: [{ _id: "tenant-a", archived: false }],
+    settings: [{
+      _id: "settings-a",
+      tenantId: "tenant-a",
+      defaultCablePrice: 500,
+      currency: "USD",
+      switchFixedCost: 0,
+      switchTypes: [],
+      vatEnabled: false,
+      billDueDays: 20,
+    }],
+    clients: [{
+      _id: "client-a",
+      tenantId: "tenant-a",
+      code: "CL-001",
+      name: "Ada",
+      status: "active",
+      waived: false,
+      balanceDue: 0,
+    }],
+    tvCables: [{
+      _id: "cable-a",
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      code: "TVC-001",
+      status: "active",
+    }],
+    switches: [],
+    readings: [],
+    bills: [],
+    counters: [],
+    events: [],
+  };
+
+  const ctx = {
+    auth: { getUserIdentity: async () => ({ subject: "admin" }) },
+    db: {
+      get: async (id: string) => Object.values(tables).flat().find((row) => row._id === id) ?? null,
+      query: (table: string) => {
+        let selected = [...(tables[table] ?? [])];
+        const cursor = {
+          withIndex: (_name: string, select: (q: unknown) => unknown) => {
+            const q = {
+              eq: (field: string, value: unknown) => {
+                selected = selected.filter((row) => row[field] === value);
+                return q;
+              },
+            };
+            select(q);
+            return cursor;
+          },
+          collect: async () => selected,
+          unique: async () => {
+            if (selected.length > 1) throw new Error("Expected unique row");
+            return selected[0] ?? null;
+          },
+        };
+        return cursor;
+      },
+      insert: async (table: string, value: Record<string, unknown>) => {
+        const id = `${table}-${tables[table].length + 1}`;
+        tables[table].push({ ...value, _id: id });
+        return id;
+      },
+      patch: async (id: string, value: Record<string, unknown>) => {
+        const row = Object.values(tables).flat().find((item) => item._id === id);
+        if (!row) throw new Error(`Missing row ${id}`);
+        Object.assign(row, value);
+      },
+    },
+  };
+  return { ctx, tables };
+}
+
+const invoke = (ctx: unknown, year: number, month: number, clientIds = ["client-a"]) =>
+  (generateForPeriod as unknown as Handler)._handler(ctx, { year, month, clientIds });
+
+describe("bill generation idempotency", () => {
+  it("does not issue a second non-void bill or increment the client balance when retried", async () => {
+    const { ctx, tables } = fixture();
+
+    await expect(invoke(ctx, 2026, 9, ["client-a", "client-a"]))
+      .resolves.toEqual({ created: 1, skipped: 0 });
+    await expect(invoke(ctx, 2026, 9)).resolves.toEqual({ created: 0, skipped: 1 });
+
+    expect(tables.bills).toHaveLength(1);
+    expect(tables.bills[0]).toMatchObject({
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      year: 2026,
+      month: 9,
+      total: 500,
+      status: "open",
+    });
+    expect(tables.clients[0]?.balanceDue).toBe(500);
+    expect(tables.events.filter((event) => event.type === "bill.created")).toHaveLength(1);
+  });
+
+  it("rejects an oversized public batch before generating any bills", async () => {
+    const { ctx, tables } = fixture();
+    await expect(invoke(ctx, 2026, 9, Array.from({ length: 201 }, () => "client-a")))
+      .rejects.toThrow(/at most 200 clients/);
+    expect(tables.bills).toHaveLength(0);
+    expect(tables.clients[0]?.balanceDue).toBe(0);
+  });
+
+  it("denies bill generation to an office operator before reading or writing bills", async () => {
+    const { ctx, tables } = fixture("office_operator");
+    await expect(invoke(ctx, 2026, 9)).rejects.toThrow(/Forbidden/);
+    expect(tables.bills).toHaveLength(0);
+    expect(tables.clients[0]?.balanceDue).toBe(0);
+  });
+});

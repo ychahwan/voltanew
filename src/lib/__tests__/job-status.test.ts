@@ -4,6 +4,7 @@ import {
   fmtDuration,
   jobHealth,
   pruneOldLogs,
+  runLogCleanupBatches,
   shouldLogIdle,
   MAX_AGE_DAYS,
   RETAIN_PER_JOB,
@@ -20,6 +21,24 @@ describe("shouldLogIdle", () => {
     expect(shouldLogIdle(4 * 60_000)).toBe(false);
     // Next window starts → log again.
     expect(shouldLogIdle(5 * 60_000)).toBe(true);
+  });
+});
+
+describe("runLogCleanupBatches", () => {
+  it("keeps requesting chunks until the cleanup is complete", async () => {
+    const responses = [
+      { removed: 4_000, hasMore: true },
+      { removed: 12, hasMore: false },
+    ];
+    const result = await runLogCleanupBatches(async () => responses.shift()!);
+
+    expect(result).toEqual({ removed: 4_012, hasMore: false });
+  });
+
+  it("stops after a bounded number of chunks and reports unfinished cleanup", async () => {
+    const result = await runLogCleanupBatches(async () => ({ removed: 4_000, hasMore: true }));
+
+    expect(result).toEqual({ removed: 80_000, hasMore: true });
   });
 });
 

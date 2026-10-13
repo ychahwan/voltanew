@@ -6,6 +6,7 @@ import {
   canSeeTask,
   canEditTask,
   canManageTask,
+  shouldClearTaskAssignee,
   groupBoard,
   isOverdue,
   type TaskLike,
@@ -94,6 +95,15 @@ describe("canManageTask", () => {
     expect(canManageTask(t, "office_operator", "creator-1")).toBe(true);
     expect(canManageTask(t, "tenant_admin", "admin-1")).toBe(true);
     expect(canManageTask(t, "field_operator", "op-9")).toBe(false);
+  });
+});
+
+describe("shouldClearTaskAssignee", () => {
+  it("signals an explicit clear only when an existing assignment is removed", () => {
+    expect(shouldClearTaskAssignee("field-1", "")).toBe(true);
+    expect(shouldClearTaskAssignee(undefined, "")).toBe(false);
+    expect(shouldClearTaskAssignee("field-1", "field-1")).toBe(false);
+    expect(shouldClearTaskAssignee("field-1", "field-2")).toBe(false);
   });
 });
 

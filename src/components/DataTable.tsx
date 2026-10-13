@@ -59,6 +59,8 @@ interface DataTableProps<T> {
    * what the table shows instead of re-implementing filter + search logic.
    */
   onVisibleRowsChange?: (keys: string[]) => void;
+  /** Called with only the current page, after sorting and filtering. */
+  onPageRowsChange?: (rows: T[]) => void;
   /** Extra toolbar controls (page-level selects, comboboxes…) rendered in the
    *  same row as the search box and the built-in filters. */
   toolbarExtra?: React.ReactNode;
@@ -85,6 +87,7 @@ export function DataTable<T>({
   onFilteredChange,
   onSearchChange,
   onVisibleRowsChange,
+  onPageRowsChange,
   toolbarExtra,
   selectable = false,
   onSelectionChange,
@@ -180,6 +183,16 @@ export function DataTable<T>({
   const pageCount = Math.max(1, Math.ceil(sorted.length / pageSizeState));
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = sorted.slice(safePage * pageSizeState, (safePage + 1) * pageSizeState);
+  const pageRowsSig = pageRows.map(rowKey).join("\n");
+  const onPageRowsRef = React.useRef(onPageRowsChange);
+  React.useEffect(() => {
+    onPageRowsRef.current = onPageRowsChange;
+  });
+  React.useEffect(() => {
+    onPageRowsRef.current?.(pageRows);
+    // Row identity changes need not notify consumers when the page keys are unchanged.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageRowsSig]);
 
   // Selection helpers operate on ALL filtered rows (across pages), so
   // "select all" after a search targets exactly what the user sees filtered.

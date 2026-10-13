@@ -29,6 +29,7 @@ import type * as jobLogsInternal from "../jobLogsInternal.js";
 import type * as network from "../network.js";
 import type * as notifications from "../notifications.js";
 import type * as overrideReconcile from "../overrideReconcile.js";
+import type * as overview from "../overview.js";
 import type * as payments from "../payments.js";
 import type * as platform from "../platform.js";
 import type * as readings from "../readings.js";
@@ -71,6 +72,7 @@ declare const fullApi: ApiFromModules<{
   network: typeof network;
   notifications: typeof notifications;
   overrideReconcile: typeof overrideReconcile;
+  overview: typeof overview;
   payments: typeof payments;
   platform: typeof platform;
   readings: typeof readings;

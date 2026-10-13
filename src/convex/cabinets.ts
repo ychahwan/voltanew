@@ -5,6 +5,7 @@ import {
   requireTenantId,
   canManageNetwork,
   canReportCabinetStatus,
+  canViewNetwork,
 } from "./roles";
 import { ROLES } from "./schema";
 import { audit } from "./events";
@@ -26,6 +27,7 @@ export const connections = query({
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return []; // internal network data
+    canViewNetwork(user);
     if (!tenantId) return [];
     const cabinets = await ctx.db
       .query("cabinets")
@@ -65,6 +67,7 @@ export const list = query({
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return []; // internal network data
+    canViewNetwork(user);
     if (!tenantId) return [];
     let cabinets = await ctx.db
       .query("cabinets")
@@ -93,6 +96,7 @@ export const deviceCounts = query({
     const { tenantId, user } = await requireTenantId(ctx);
     const counts: Record<string, number> = {};
     if (user.role === ROLES.CUSTOMER) return counts; // internal network data
+    canViewNetwork(user);
     if (!tenantId) return counts;
     for (const c of await ctx.db
       .query("tvCables")
@@ -115,6 +119,7 @@ export const get = query({
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return null; // internal network data
+    canViewNetwork(user);
     const cabinet = await ctx.db.get(args.id);
     if (!cabinet || cabinet.tenantId !== tenantId) return null;
     return cabinet;
@@ -133,6 +138,7 @@ export const detail = query({
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return null; // internal network data
+    canViewNetwork(user);
     if (!tenantId) return null;
     const cabinetId = ctx.db.normalizeId("cabinets", args.id);
     if (!cabinetId) return null;

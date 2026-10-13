@@ -34,13 +34,28 @@ export type RenderContext = {
   family?: string;
   code: string;
   /** Outstanding balance in cents. */
-  balance: number;
+  balance: number | string;
   currency: string;
 };
 
 /** Format cents as a plain major-unit amount, e.g. 1250 -> "12.5". */
 export function fmtBalance(cents: number): string {
   return (cents / 100).toFixed(2).replace(/\.00$/, "");
+}
+
+/** Use only the server-derived balance in reminder previews. `undefined` means
+ * the reactive query is still loading; unavailable/null must not fall back to
+ * the client's denormalized balance cache. */
+export function reminderPreviewBalance(
+  result:
+    | { status: "available"; amount: number }
+    | { status: "unavailable" }
+    | null
+    | undefined,
+): number | string {
+  if (result === undefined) return "…";
+  if (result?.status === "available") return result.amount;
+  return "Balance unavailable";
 }
 
 export function renderTemplate(body: string, ctx: RenderContext): string {
@@ -54,7 +69,7 @@ export function renderTemplate(body: string, ctx: RenderContext): string {
     family: (ctx.family ?? "").trim(),
     fullname: `${ctx.name} ${ctx.family ?? ""}`.trim(),
     code: ctx.code,
-    balance: fmtBalance(ctx.balance),
+    balance: typeof ctx.balance === "number" ? fmtBalance(ctx.balance) : ctx.balance,
     currency: ctx.currency,
     month: monthNames[now.getMonth()],
     year: String(now.getFullYear()),

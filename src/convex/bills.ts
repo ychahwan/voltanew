@@ -27,6 +27,7 @@ import {
 } from "./roles";
 import { ROLES } from "./schema";
 import { recalculateClientBalance } from "./clientBalance";
+import { LIMITS } from "../lib/limits";
 
 // ── Queries ──────────────────────────────────────────────────────────────────
 
@@ -616,17 +617,16 @@ export async function generateBillsForPeriodCore(
 }
 
 /**
- * Generate bills for a period. For every active client:
- * - one line per active TV cable (per-cable price or settings default)
- * - one line per active fixed-mode switch (per-type price / per-switch override)
- * - electricity consumption line from the month's reading (kwh x rate)
- *   or the fixed kWh fee when the switch has no reading.
- * Idempotent: skips clients that already have an open/draft/paid bill for the period.
+ * Generate one bounded batch of bills for a period. The authenticated caller
+ * supplies at most 200 client IDs; foreign-tenant and non-billable clients are
+ * ignored by the shared core. Repeated batches are safe: clients that already
+ * have a non-void bill for the period are skipped.
  */
 export const generateForPeriod = mutation({
   args: {
     year: v.number(),
     month: v.number(),
+    clientIds: v.array(v.id("clients")),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -634,7 +634,11 @@ export const generateForPeriod = mutation({
     const { tenantId } = await requireTenantId(ctx);
     if (!tenantId) throw new Error("No tenant assigned");
     if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
-    return await generateBillsForPeriodCore(ctx, tenantId, args.year, args.month);
+    if (args.clientIds.length > LIMITS.billGenerationClientBatchSize) {
+      throw new Error(`Generate at most ${LIMITS.billGenerationClientBatchSize} clients per batch`);
+    }
+    const clientIds = [...new Set(args.clientIds)];
+    return await generateBillsForPeriodCore(ctx, tenantId, args.year, args.month, clientIds);
   },
 });
 
@@ -849,6 +853,10 @@ export const settlePrevious = mutation({
     for (const b of all) {
       if (b.tenantId !== bill.tenantId) continue;
       if (b.status === "void") continue;
+      // Future-period bills are outside this settlement operation. Exclude
+      // them before reading payment state so unrelated pending collections
+      // cannot block settlement of the selected and prior periods.
+      if (b.year > bill.year || (b.year === bill.year && b.month > bill.month)) continue;
       const payments = await ctx.db
         .query("payments")
         .withIndex("by_bill", (q) => q.eq("billId", b._id))
@@ -864,7 +872,6 @@ export const settlePrevious = mutation({
         throw new Error("Payment, bill, and client relationship is inconsistent");
       }
       if (paid >= b.total) continue; // already settled
-      if (b.year > bill.year || (b.year === bill.year && b.month > bill.month)) continue;
       targets.push({ bill: b, paid, due: b.total - paid });
     }
     targets.sort((a, b) => a.bill.year - b.bill.year || a.bill.month - b.bill.month);

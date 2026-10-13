@@ -1,52 +1,50 @@
-const target = process.argv[2];
+import { resolveDeploymentConfig } from "./deploy-render-config.mjs";
 
-const targets = {
-  dev: {
-    serviceId: process.env.RENDER_DEV_SERVICE_ID,
-    convexUrl: process.env.VITE_CONVEX_URL,
-    convexSiteUrl: process.env.VITE_CONVEX_SITE_URL,
-  },
-  prod: {
-    serviceId: process.env.RENDER_PROD_SERVICE_ID,
-    convexUrl: process.env.VITE_CONVEX_URL,
-    convexSiteUrl: process.env.VITE_CONVEX_SITE_URL,
-  },
-};
+async function main() {
+  const command = process.argv[2];
+  const isPreflight = command === "preflight";
+  const target = isPreflight ? process.argv[3] : command;
+  const config = resolveDeploymentConfig(target);
 
-const config = targets[target];
-if (!config) throw new Error("Usage: node scripts/deploy-render.mjs <dev|prod>");
-if (!process.env.RENDER_API_KEY) throw new Error("RENDER_API_KEY is required");
-if (!config.serviceId) throw new Error(`Missing Render service ID for ${target}`);
+  if (isPreflight) {
+    console.log(`Render ${target} deployment configuration is valid`);
+    return;
+  }
 
-const api = `https://api.render.com/v1/services/${config.serviceId}`;
-const headers = {
-  Authorization: `Bearer ${process.env.RENDER_API_KEY}`,
-  "Content-Type": "application/json",
-};
+  const api = `https://api.render.com/v1/services/${config.serviceId}`;
+  const headers = {
+    Authorization: `Bearer ${config.renderApiKey}`,
+    "Content-Type": "application/json",
+  };
 
-async function request(url, options = {}) {
-  const response = await fetch(url, { ...options, headers });
-  if (!response.ok) throw new Error(`Render API ${response.status}: ${await response.text()}`);
-  const body = await response.text();
-  return body ? JSON.parse(body) : null;
+  async function request(url, options = {}) {
+    const response = await fetch(url, { ...options, headers });
+    if (!response.ok) throw new Error(`Render API ${response.status}: ${await response.text()}`);
+    const body = await response.text();
+    return body ? JSON.parse(body) : null;
+  }
+
+  await request(api, {
+    method: "PATCH",
+    body: JSON.stringify({ serviceDetails: { buildCommand: "pnpm run build", publishPath: "dist" } }),
+  });
+
+  for (const [name, value] of [["VITE_CONVEX_URL", config.convexUrl], ["VITE_CONVEX_SITE_URL", config.convexSiteUrl]]) {
+    await request(`${api}/env-vars/${name}`, { method: "PUT", body: JSON.stringify({ value }) });
+  }
+
+  const deployment = await request(`${api}/deploys`, {
+    method: "POST",
+    body: JSON.stringify({ clearCache: "do_not_clear" }),
+  });
+  console.log(
+    deployment?.id
+      ? `Render ${target} deploy started: ${deployment.id}`
+      : `Render ${target} deploy started`,
+  );
 }
 
-await request(api, {
-  method: "PATCH",
-  body: JSON.stringify({ serviceDetails: { buildCommand: "pnpm run build", publishPath: "dist" } }),
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : "Render deployment failed");
+  process.exitCode = 1;
 });
-
-for (const [name, value] of [["VITE_CONVEX_URL", config.convexUrl], ["VITE_CONVEX_SITE_URL", config.convexSiteUrl]]) {
-  if (!value) throw new Error(`${name} is required`);
-  await request(`${api}/env-vars/${name}`, { method: "PUT", body: JSON.stringify({ value }) });
-}
-
-const deployment = await request(`${api}/deploys`, {
-  method: "POST",
-  body: JSON.stringify({ clearCache: "do_not_clear" }),
-});
-console.log(
-  deployment?.id
-    ? `Render ${target} deploy started: ${deployment.id}`
-    : `Render ${target} deploy started`,
-);

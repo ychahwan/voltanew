@@ -40,6 +40,12 @@ import {
 } from "../lib/ai-providers";
 import type { Id } from "./_generated/dataModel";
 import { normalizeApprovedOpenAiBaseUrl } from "../lib/security";
+import { calculateTenantOutstanding } from "./clientBalance";
+import type {
+  BalanceClient,
+  TenantBalanceBill,
+  TenantBalancePayment,
+} from "./clientBalance";
 
 // 8 rounds starved multi-query questions (insights + several grouped queries
 // + calculations) of their final answer round — the loop ended with tool logs
@@ -73,6 +79,7 @@ const ANALYST_TABLES = [
 ] as const;
 
 type AnalystTable = (typeof ANALYST_TABLES)[number];
+export type AnalystData = Record<AnalystTable, Record<string, unknown>[]>;
 
 /**
  * One page of a table, tenant-scoped. The analyst action calls this in a
@@ -150,10 +157,23 @@ function buildLookups(data: Record<AnalystTable, Record<string, unknown>[]>) {
 
 // ── Overview tool ────────────────────────────────────────────────────────────
 
-function buildOverview(
-  data: Record<AnalystTable, Record<string, unknown>[]>,
+function requiredString(row: Record<string, unknown>, field: string): string {
+  const value = row[field];
+  if (typeof value !== "string") throw new Error(`Invalid financial source field: ${field}`);
+  return value;
+}
+
+function requiredNumber(row: Record<string, unknown>, field: string): number {
+  const value = row[field];
+  if (typeof value !== "number") throw new Error(`Invalid financial source field: ${field}`);
+  return value;
+}
+
+export function buildOverview(
+  data: AnalystData,
   settings: Record<string, unknown>,
   now: number,
+  tenantId: string,
 ) {
   const nonVoid = data.bills.filter((b) => b.status !== "void");
   const thisPeriod = { year: new Date(now).getFullYear(), month: new Date(now).getMonth() + 1 };
@@ -162,11 +182,15 @@ function buildOverview(
 
   const approved = data.payments.filter((p) => p.status === "approved");
   const pending = data.payments.filter((p) => p.status === "pending");
+  const billsById = new Map<string, Record<string, unknown>>();
+  for (const bill of data.bills) {
+    if (typeof bill._id === "string") billsById.set(bill._id, bill);
+  }
   const monthBills = nonVoid.filter(
     (b) => b.year === thisPeriod.year && b.month === thisPeriod.month,
   );
   const monthPayments = approved.filter((p) => {
-    const b = data.bills.find((x) => x._id === p.billId);
+    const b = typeof p.billId === "string" ? billsById.get(p.billId) : undefined;
     return b && b.year === thisPeriod.year && b.month === thisPeriod.month;
   });
   const monthExpenses = data.expenses.filter((e) => {
@@ -174,6 +198,27 @@ function buildOverview(
     return d.startsWith(`${thisPeriod.year}-${String(thisPeriod.month).padStart(2, "0")}`);
   });
   const overdue = nonVoid.filter((b) => typeof b.dueDate === "number" && (b.dueDate as number) < now && (b.status === "open" || b.status === "partial"));
+  const outstanding = calculateTenantOutstanding(
+    tenantId,
+    data.clients.map((client): BalanceClient => ({
+      _id: requiredString(client, "_id"),
+      tenantId: requiredString(client, "tenantId"),
+    })),
+    data.bills.map((bill): TenantBalanceBill => ({
+      _id: requiredString(bill, "_id"),
+      clientId: requiredString(bill, "clientId"),
+      tenantId: requiredString(bill, "tenantId"),
+      status: requiredString(bill, "status"),
+      total: requiredNumber(bill, "total"),
+    })),
+    data.payments.map((payment): TenantBalancePayment => ({
+      clientId: requiredString(payment, "clientId"),
+      billId: requiredString(payment, "billId"),
+      tenantId: requiredString(payment, "tenantId"),
+      status: requiredString(payment, "status"),
+      amount: requiredNumber(payment, "amount"),
+    })),
+  );
 
   return {
     tenant: {
@@ -212,7 +257,7 @@ function buildOverview(
       pendingApprovalAmount: sum(pending, "amount"),
       pendingCount: pending.length,
       collectedThisMonth: sum(monthPayments, "amount"),
-      outstanding: data.clients.reduce((a, c) => a + (typeof c.balanceDue === "number" ? (c.balanceDue as number) : 0), 0),
+      outstanding,
       overdueCount: overdue.length,
       overdueAmount: sum(overdue, "total"),
       expensesAllTime: sum(data.expenses, "amount"),
@@ -232,7 +277,8 @@ function buildOverview(
 // ── Tool dispatch ────────────────────────────────────────────────────────────
 
 interface ToolContext {
-  data: Record<AnalystTable, Record<string, unknown>[]>;
+  data: AnalystData;
+  tenantId: string;
   lookups: Record<string, Map<string, string>>;
   settings: Record<string, unknown>;
   now: number;
@@ -240,7 +286,7 @@ interface ToolContext {
 
 function runTool(tool: string, args: unknown, tctx: ToolContext): { result: unknown; summary: string } {
   if (tool === "overview") {
-    return { result: buildOverview(tctx.data, tctx.settings, tctx.now), summary: "tenant overview snapshot" };
+    return { result: buildOverview(tctx.data, tctx.settings, tctx.now, tctx.tenantId), summary: "tenant overview snapshot" };
   }
   if (tool === "insights") {
     const dataset = tctx.data as unknown as InsightsDataset;
@@ -629,9 +675,9 @@ export const ask = action({
     // page by page: single query results cap arrays at 8,192 documents.
     // Wrapped so ANY failure here (timeout, memory) still closes the run —
     // a run must never be left in "answering" forever.
-    let data: Record<AnalystTable, Record<string, unknown>[]>;
+    let data: AnalystData;
     try {
-      data = {} as Record<AnalystTable, Record<string, unknown>[]>;
+      data = {} as AnalystData;
       for (const table of ANALYST_TABLES) {
         const docs: Record<string, unknown>[] = [];
         let cursor: string | undefined;
@@ -655,7 +701,7 @@ export const ask = action({
     }
     const lookups = buildLookups(data);
     const now = Date.now();
-    const tctx: ToolContext = { data, lookups, settings, now };
+    const tctx: ToolContext = { data, tenantId, lookups, settings, now };
 
     const systemPrompt = buildSystemPrompt({
       today: new Date(now).toISOString().slice(0, 10),

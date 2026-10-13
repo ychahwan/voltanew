@@ -18,11 +18,12 @@ import {
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ROLES } from "./schema";
 import { assertTenantActive } from "./roles";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Doc } from "./_generated/dataModel";
 import {
   computeJobStats,
   jobHealth,
   pruneOldLogs,
+  RETAIN_PER_JOB,
   type JobHealth,
   type JobLogLevel,
 } from "../lib/job-status";
@@ -33,6 +34,8 @@ export const KNOWN_JOBS = [
 ] as const;
 
 export type JobId = (typeof KNOWN_JOBS)[number]["id"];
+const MAX_LOG_DELETE_BATCH = 4_000;
+const JOB_STATUS_LOG_LIMIT = RETAIN_PER_JOB * KNOWN_JOBS.length;
 
 async function requireAdmin(ctx: QueryCtx | MutationCtx) {
   const userId = await getAuthUserId(ctx);
@@ -65,12 +68,14 @@ export const jobStatus = query({
     const globalLogs = await ctx.db
       .query("jobLogs")
       .withIndex("by_tenant_recent", (q) => q.eq("tenantId", undefined))
-      .collect();
+      .order("desc")
+      .take(JOB_STATUS_LOG_LIMIT);
     const tenantLogs = user.tenantId
       ? await ctx.db
           .query("jobLogs")
           .withIndex("by_tenant_recent", (q) => q.eq("tenantId", user.tenantId!))
-          .collect()
+          .order("desc")
+          .take(JOB_STATUS_LOG_LIMIT)
       : [];
     const all = [...globalLogs, ...tenantLogs].sort((a, b) => b.createdAt - a.createdAt);
 
@@ -116,10 +121,10 @@ export const deleteLog = mutation({
 
 /** Clear one job within the admin's scope (platform admins have global scope). */
 export const clearJob = mutation({
-  args: { job: v.string() },
+  args: { job: v.literal("aiMeterReading") },
   handler: async (ctx, args) => {
     const user = await requireAdmin(ctx);
-    await clearJobLogs(ctx, args.job, user);
+    return await clearJobLogs(ctx, args.job, user);
   },
 });
 
@@ -128,9 +133,19 @@ export const purgeAll = mutation({
   args: {},
   handler: async (ctx) => {
     const user = await requireAdmin(ctx);
+    let removed = 0;
+    let hasMore = false;
     for (const job of KNOWN_JOBS.map((j) => j.id)) {
-      await clearJobLogs(ctx, job, user);
+      const result = await clearJobLogs(
+        ctx,
+        job,
+        user,
+        Math.floor(MAX_LOG_DELETE_BATCH / KNOWN_JOBS.length),
+      );
+      removed += result.removed;
+      hasMore ||= result.hasMore;
     }
+    return { removed, hasMore };
   },
 });
 
@@ -141,28 +156,31 @@ export const purgeAll = mutation({
  */
 async function clearJobLogs(
   ctx: MutationCtx,
-  job: string,
+  job: JobId,
   user: Doc<"users">,
-  budget = 4000,
-): Promise<number> {
-  const rows =
+  budget = MAX_LOG_DELETE_BATCH,
+): Promise<{ removed: number; hasMore: boolean }> {
+  const selected =
     user.role === ROLES.PLATFORM_ADMIN
       ? await ctx.db
           .query("jobLogs")
           .withIndex("by_job", (q) => q.eq("job", job))
-          .collect()
+          .order("asc")
+          .take(budget + 1)
       : await ctx.db
           .query("jobLogs")
-          .withIndex("by_tenant_recent", (q) => q.eq("tenantId", user.tenantId!))
-          .collect();
-  let deleted = 0;
-  for (const row of rows) {
-    if (row.job !== job) continue;
-    if (deleted >= budget) break;
+          .withIndex("by_tenant_and_job", (q) =>
+            q.eq("tenantId", user.tenantId!).eq("job", job),
+          )
+          .order("asc")
+          .take(budget + 1);
+  const hasMore = selected.length > budget;
+  let removed = 0;
+  for (const row of selected.slice(0, budget)) {
     await ctx.db.delete(row._id);
-    deleted++;
+    removed++;
   }
-  return deleted;
+  return { removed, hasMore };
 }
 
 /**
@@ -177,15 +195,18 @@ export const pruneOld = internalMutation({
     const rows = await ctx.db
       .query("jobLogs")
       .withIndex("by_job", (q) => q.eq("job", "aiMeterReading"))
-      .collect();
+      .order("asc")
+      .take(2_001);
     const plan = pruneOldLogs(
-      rows.map((r) => ({ id: r._id as string, job: r.job, createdAt: r.createdAt })),
+      rows.map((row) => ({ id: row._id, job: row.job, createdAt: row.createdAt })),
       Date.now(),
     );
+    const deleteIds = new Set(plan);
     let deleted = 0;
-    for (const id of plan) {
+    for (const row of rows) {
+      if (!deleteIds.has(row._id)) continue;
       if (deleted >= 2000) break;
-      await ctx.db.delete(id as Id<"jobLogs">);
+      await ctx.db.delete(row._id);
       deleted++;
     }
     return { deleted };

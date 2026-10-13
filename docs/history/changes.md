@@ -1,5 +1,148 @@
 # Engineering changes
 
+## 2026-10-12 — Reject duplicate tenant names during admin onboarding
+
+- The public platform-admin onboarding action now uses a dedicated internal mutation that rejects an already-existing normalized tenant name. This prevents the idempotent demo/seeder helper from silently returning an existing tenant and provisioning the requested admin in that workspace. The existing seeder helper remains idempotent. Tenant/Auth creation is still non-atomic and partial-failure recovery remains open.
+
+## 2026-10-12 — Cover password-reset authorization boundaries
+
+- Added action-boundary tests proving tenant admins cannot reset accounts in other workspaces or platform-admin credentials, and cannot reset passwords in an archived workspace. The active same-tenant path remains allowed and still forces a password change. No credentials were changed outside test doubles.
+
+## 2026-10-12 — Strengthen client AI-photo provenance regressions
+
+- Added client-detail regressions proving that a photo is not resolved for a proposal still awaiting review or an upload whose cabinet belongs to another tenant. This protects the existing staff-only photo display path; no storage object or production data was accessed.
+
+## 2026-10-12 — Bound cron telemetry reads and cleanup
+
+- Cron status reads are now limited to the retained recent-log window. Retention pruning inspects an oldest-first page of at most 2,001 rows and removes a bounded subset per tick, so a backlog larger than the Convex function limit can make forward progress. Tenant log cleanup now uses an additive `(tenantId, job)` index and reads/deletes at most 4,000 rows per mutation.
+- Clear/purge now return `removed`/`hasMore`; the admin UI drains up to 20 chunks per action and reports when cleanup needs another run or stops partway. Job IDs are validated against the registered set, and admin views use generated Convex result types. Added bounds, tenant-isolation, and retry tests. Index rollout and cron runtime behavior were not deployed or smoke-tested.
+
+## 2026-10-12 — Use canonical balance in reminder preview
+
+- The WhatsApp reminder template preview now queries the scoped `clients.balance` result for its displayed recipient. It shows a loading marker or unavailable state rather than substituting the cached `clients.balanceDue`; dispatch still independently recomputes immediately before sending.
+- Replaced the dialog's duplicated client row shape with the generated list return type. Added helper regressions for available, loading, and unavailable balances. No message was sent and no financial record changed.
+
+## 2026-10-12 — Bound bulk task deletion into resumable batches
+
+- The admin task cleanup mutation now deletes at most 100 tenant-owned tasks per transaction and reports whether more remain. The UI processes at most 20 batches per confirmation and reports partial progress so an interrupted or very large cleanup can be safely resumed. Each batch rechecks admin/tenant scope, and referenced shared images are still retained.
+- Added mutation-handler tests for batch bounds, resume behavior, foreign-tenant preservation, and non-admin denial. No task or storage data was deleted during implementation.
+
+## 2026-10-12 — Bound and index audit history reads
+
+- Public event feed, settings history, and entity timeline limits are normalized and capped at 500. Client asset history now uses the additive `(clientId, entity)` index instead of scanning assigned assets and issuing one query per asset. Cabinet history expansion is bounded by asset and event budgets and fails rather than returning a silently incomplete timeline.
+- Client-history clearing uses that same index to detach only the reviewed client's asset-event associations while retaining the original asset audit events. Added tests for caller-limit caps and client timeline clearing. No audit events were changed outside test fixtures.
+
+## 2026-10-12 — Bound public bill generation into retry-safe client batches
+
+- `bills.generateForPeriod` now requires at most 200 client IDs and reuses the existing indexed per-client generation path instead of collecting all tenant services/readings in one transaction. The Bills UI submits sequential batches and reports how much completed if a later batch fails; retrying is safe because existing non-void bills are skipped.
+- Added public-mutation handler regressions for duplicate invocation and oversized-batch denial before writes. No scheduled invoice job exists in this repository; no bills or balances were generated or changed outside local test doubles.
+
+## 2026-10-12 — Restore mobile upload-intent compatibility
+
+- Dedicated mobile typechecking found the meter-photo and task-image clients still expected the old URL-only API and omitted the newly required upload-intent IDs. Both flows now carry the tenant/user/purpose-scoped intent through attachment, and upload response JSON is validated as `unknown` before extracting its storage ID.
+- Task mutations normalize client-provided storage-ID strings server-side before consuming an intent; malformed values are rejected before writes. Added malformed-ID task create/update regressions. No upload, storage object, or production deployment was performed.
+
+## 2026-10-12 — Use canonical balances in mobile client search
+
+- Mobile collector search previously displayed `clients.balanceDue`, which may remain stale for legacy records. `clients.quickSearch` now derives matching-client balances from non-void bills and approved payments, sharing an 8,000-document history-read budget across the result page. Invalid or oversized histories are shown as unavailable rather than falling back to the cache. Removed two unused imports in the touched mobile screen.
+- Added regression coverage for stale cached totals, per-client history overflow, and aggregate query-budget exhaustion. No client/payment data or external service was changed.
+
+## 2026-10-12 — Preflight Render configuration before Convex deploy
+
+- Both Render deploy commands now validate the target service ID, Render API key, and valid HTTPS Convex client/site URLs before invoking the Convex CLI. The Render script repeats validation before its first API mutation.
+- Added five no-network Node tests for required settings, URL validation, preflight CLI behavior, and command ordering. No deploy command, Render API, or Convex deployment was invoked. Sequential external API failures can still leave a partially updated release and remain an operations risk.
+
+## 2026-10-12 — Use authoritative balance on customer Overview
+
+- Added an authenticated `clients.balance` query: customers can read only their linked client's canonical balance; recognized staff can read only an asset in the active tenant. It reuses the bounded bill/payment history calculation and returns an explicit unavailable state instead of a stale cache when legacy history cannot be safely verified.
+- Customer Overview now shows this result with loading/unavailable states. Added customer ownership, same-tenant staff, cross-tenant denial, and oversized-history tests. No client cache or payment rows changed.
+
+## 2026-10-12 — Derive AI Analyst outstanding from canonical history
+
+- AI Analyst's outstanding KPI now groups the already-collected tenant bills/payments and uses the shared canonical balance formula, ignoring stale client cache values. Malformed financial source fields and unsafe totals fail closed.
+- Replaced the month-payment bill lookup's repeated array scan with a bill-ID map. Added a regression with stale cached balance, partial/open/paid/void bills, pending payments, and current-period collections; no source data changed.
+
+## 2026-10-12 — Align reminder recipients with visible client rows
+
+- Client reminder dialogs now receive the complete table-visible client set, including DataTable search and status filters as well as zone/cabinet filters. This corrects the existing “Filtered clients” workflow that previously omitted the table's own filters.
+- Added three tests for filtered, initial, and empty selections; the web build/typecheck passed. No reminders were sent.
+
+## 2026-10-12 — Remove unsafe client-list frontend types
+
+- The Clients page now derives client rows, cabinet records, and settings from generated Convex query types, and uses the generated client ID directly for mutations. Removed a stale unused mutation and filter state plus seven unused imports.
+- Replaced the portal-role assertion with the validator-compatible literal. Client-page lint warnings fell from 10 to 0; no data or backend behavior changed.
+
+## 2026-10-11 — Bound aggregate payment approval history reads
+
+- Public, internal, and bulk approval now share an 8,000-document source-history budget between per-bill approved-payment totals and canonical client-balance recalculation. Oversized operations fail closed rather than exceeding Convex's aggregate read ceiling or falling back to cached balances.
+- Added a two-bill regression proving aggregate-budget denial occurs before approval writes. No payment or balance data was changed. Convex-runtime read/OCC verification remains open.
+
+## 2026-10-11 — Show verified AI reading photos on Client Detail
+
+- Client Detail readings now show a thumbnail and accessible full-size dialog for approved AI readings with a verified same-tenant source upload/proposal. Cabinet photos are withheld from customer portal results because they may show neighboring meters.
+- Client detail route IDs are normalized server-side; malformed IDs return not found. Replaced the detail page's `any` data/table records with generated Convex result types and removed its unused imports. Added four regression tests; no readings or files were modified.
+
+## 2026-10-11 — Add scoped Client Detail history clearing
+
+- Tenant/platform admins can clear the client detail timeline after confirmation. Direct client events are removed; assigned-asset events are detached from the client but retained in the asset audit history, including earlier assignment history. The bounded backend mutation writes a `client.history_cleared` audit event and preserves client, assets, readings, bills, and payments.
+- Added role/tenant/scope/preservation tests. No history was deleted during implementation; product/legal retention policy remains unresolved.
+
+## 2026-10-11 — Resolve WhatsApp reminder balances from canonical history
+
+- Queued reminders retain the template and a non-financial placeholder until dispatch. Dispatch revalidates tenant-owned client association and renders the amount from non-void bills and approved payments; it records the exact rendered body after the attempt.
+- Invalid or over-limit histories fail closed without calling the provider. Added regression tests for authoritative partial balance, cross-tenant association, and the 8,000-row limit. The optional schema field is additive; no messages or production data were changed.
+
+## 2026-10-11 — Recover abandoned AI upload processing claims
+
+- AI upload claims now set a 15-minute lease and optional attempt count. The cron reclaims stale worker claims and marks repeatedly abandoned uploads failed after three attempts rather than leaving them stuck forever.
+- Added stale-claim, fresh-claim exclusivity, and retry-exhaustion tests. Schema change is additive; no deployment or upload records were modified.
+
+## 2026-10-11 — Payment query and rejection authorization regressions
+
+- Added backend handler tests proving staff payment reads/totals stay within the caller tenant, customers only see their linked client's non-rejected payments, and customers cannot read tenant-wide totals.
+- Added rejection tests for collector denial before target lookup, cross-tenant denial, one-time pending-to-rejected transition, reviewer attribution, and audit event creation. No payment records were changed.
+- Added collection-recording tests for server-derived associations, collector role/tenant boundaries, safe amounts, reserved due, and recent duplicate prevention.
+- Consolidated collection-recording checks onto one indexed payment-history read and bounded per-bill approval totals at 8,000 rows; added fail-closed history and unsafe-cent validation.
+
+## 2026-10-11 — Task assignee clear consistency
+
+- Web task editing now sends the explicit `clearAssignee` signal when removing an existing assignee, matching mobile and Convex optional-argument semantics.
+- Backend rejects contradictory clear-and-reassign input. Added helper and mutation regressions; no existing task records were changed.
+- Replaced the task page's manual result shapes and unnecessary task-ID casts with generated Convex return types, removed unused declarations, and reduced the repository lint warning count from 225 to 212.
+
+## 2026-10-11 — User and tenant authorization matrix tests
+
+- Added handler tests for user-directory role and tenant scoping, platform-admin target selection, tenant enumeration, archive controls, and tenant-admin denial of tenant creation/workspace switching.
+- No user roles, tenant state, or production records were changed.
+
+## 2026-10-11 — Expense write ownership and category lifecycle
+
+- Expense update/removal now have cross-tenant denial regression coverage; field operators are verified denied from creating expenses.
+- Reassignment to archived categories is rejected, while existing expenses in archived categories remain editable to preserve historical workflows.
+- No expense records were changed.
+
+## 2026-10-11 — Expense calendar date validation
+
+- Expense create/update now reject impossible calendar days/months for both expense and due dates while retaining the `YYYY-MM-DD` data format.
+- Added valid leap-date and invalid calendar-date tests. Existing stored dates were not migrated or changed.
+
+## 2026-10-11 — Settlement period isolation
+
+- Office settlement now filters out later-period bills before checking for unresolved collections, so unrelated future pending payments cannot block the selected and earlier periods.
+- Added a regression test proving target bills settle while the future bill and pending payment remain unchanged. No external or production financial operation was run.
+
+## 2026-10-13 — Enforce AI reading eligibility at review time
+
+- AI proposals now target only active consumption-billed switches; proposal persistence and approval revalidate that eligibility, including against status/billing changes since OCR.
+- Meter-photo attachment rejects fractional months instead of leaving an invalid period that cannot be approved.
+- Added regressions for suspended and fixed-billing switch approval. Focused AI tests passed (2 files, 17 tests); no AI provider, production job, billing, or deployment was run.
+
+## 2026-10-11 — Tenant deletion pagination safety
+
+- Tenant deletion now excludes platform-admin workspace-context rows before applying the bounded user-page limit, preventing tenant staff-account starvation and orphaned tenant references.
+- Corrected archive comments to match enforcement: tenant members are blocked while platform admins retain restore access.
+- Added a deterministic regression test for the one-user chunk edge case. No tenant deletion or production data operation was run.
+
 ## 2026-10-11 — AI meter reading review gate and bounded data access
 
 - Replaced direct AI-created readings with review proposals; approval/rejection mutations enforce authorization, related-record scope, duplicate-period checks, and event recording.
@@ -38,9 +181,44 @@
 - Tenant, task, and AI-upload cleanup now checks indexed cabinet/upload/task/expense references before deleting a global storage object. Tenant deletion includes short-lived upload-intent rows.
 - Added regression coverage for shared and unreferenced object deletion. No tenant deletion or production storage action was run.
 
-## 2026-10-11 — Shared storage deletion safety
+## 2026-10-11 — Explicit legacy balance reconciliation
 
-- Tenant, task, and AI-upload cleanup now checks indexed cabinet/upload/task/expense references before deleting a global storage object. Tenant deletion includes short-lived upload-intent rows.
-- Added regression coverage for shared and unreferenced object deletion. No tenant deletion or production storage action was run.
+- Added an admin-only paginated preview and accessible confirmation flow for legacy client balance cache corrections. The server recomputes from current bills/payments, rejects changed snapshots, bounds reads, and records the correction event.
+- Added regression tests for non-mutating previews, explicit application, audit history, tenant/role denial, stale source values, unsafe money, and read limits. No production balance records were changed.
 
-Historical provenance before this entry is unknown. Git history may contain earlier changes, but this document does not invent their intent.
+## 2026-10-11 — Direct read-role enforcement and overview aggregation
+
+- Client full-record/detail queries now match client-route roles; cabinet/network reads use the routed network-view roles, while mapping candidates remain manager-only.
+- Replaced Overview's full client/cabinet subscriptions for count cards with a tenant-scoped aggregate-only result. The query still scans tenant rows; maintained counters remain a scaling decision, not part of this patch.
+- Added denied-role and aggregate-privacy tests. No tenant data, generated production state, or live infrastructure was modified.
+
+## 2026-10-11 — Task assignee role and access checks
+
+- Task assignment now rejects customer and cross-tenant users, including template defaults and reassignment; per-task access requires a staff role before resource lookup.
+- Filtered non-admin assigned/created task query results to the resolved tenant and removed an unsafe actor cast in notification creation.
+- Added authorization regressions for denied and valid assignment paths. No task/customer data was modified.
+
+## 2026-10-11 — Expense read-role enforcement
+
+- Expense list, category list, and summary queries now apply the same `canManageExpenses` server-side role policy used by mutations; collectors and field operators can no longer bypass the web Expenses route to read operating costs.
+- The web Expenses page now uses Convex-generated query return types and typed IDs instead of eight `any` casts; upload response JSON is checked before accepting its opaque storage ID.
+- Added negative role tests and preserved admin/office reads. No financial rows or receipts were changed.
+
+## 2026-10-11 — Expense receipt lifecycle cleanup
+
+- Expense removal and receipt replacement now clean up unreferenced blobs through the shared cross-tenant reference guard; existing shared attachments are preserved.
+- Added mutation-level deletion/replacement tests. No stored receipt was deleted during verification.
+
+## 2026-10-12 — Secure temporary credentials and type tenant/user administration
+
+- Replaced `Math.random()`-based temporary user passwords in the Users and Tenants screens with a shared UUID-backed source from the platform cryptographic RNG, bounded to the existing password field limit.
+- Admin list and mutation payloads now use generated Convex result/ID types; tenant selection and assignable role values are narrowed from actual catalog records rather than unchecked casts. Tenant stats distinguish a pending query from a not-found result.
+- Added deterministic helper coverage. Full local checks: typecheck passed, 78 Vitest files/666 tests passed, lint had 0 errors/177 warnings, production build passed, and `git diff --check` passed. Convex runtime/deployment checks were not run.
+
+Historical provenance for entries before this dated change is unknown. Git history may contain earlier changes, but this document does not invent their intent.
+
+## 2026-10-12 — Stop displaying cached client-directory balances
+
+- The staff directory now requests current-page balances from indexed bill/payment history through a tenant-scoped batch query capped at 100 client IDs and one shared 8,000-document read budget. Missing/foreign clients and invalid or over-budget source histories never fall back to `clients.balanceDue`.
+- Removed the legacy balance field from general `clients.list` and `clients.withMeta` results so picker/workflow consumers cannot accidentally present stale values. The Staff Clients table shows an explicit unavailable state; cached-value sorting and “Due > 0” filtering were removed because they could misclassify clients.
+- Added regression coverage for canonical balances, cross-tenant redaction, bounded budget and page size, cache omission, and customer-role denial. This does not reconcile or modify stored customer balances; the audited Settings workflow remains manual.

@@ -1,7 +1,7 @@
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as FileSystem from "expo-file-system";
 import { convex } from "./convex";
-import { api } from "./api";
+import { api, type Id } from "./api";
 
 /**
  * Meter photo upload pipeline (mobile edition of the web Uploads flow).
@@ -73,11 +73,13 @@ export async function uploadMeterPhoto(
 ): Promise<{ uploadId: string }> {
   // 1. Authenticated short-lived upload URL (also validates auth before we
   //    even read the file).
-  const uploadUrl: string = await convex.mutation(api.aiReading.generateUploadUrl, {});
+  const upload = await convex.mutation(api.aiReading.generateUploadUrl, {
+    kind: "meterPhoto",
+  });
 
   // 2. Native binary PUT (multipart-free, no base64 inflation).
   const file = new FileSystem.File(uri);
-  const result = await file.upload(uploadUrl, {
+  const result = await file.upload(upload.uploadUrl, {
     httpMethod: "POST",
     uploadType: FileSystem.UploadType.BINARY_CONTENT,
     mimeType,
@@ -90,8 +92,15 @@ export async function uploadMeterPhoto(
   // 3. Parse the storage id from Convex's JSON response.
   let storageId: string;
   try {
-    const parsed = JSON.parse(result.body) as { storageId?: string };
-    if (!parsed.storageId) throw new Error("missing storageId");
+    const parsed: unknown = JSON.parse(result.body);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !("storageId" in parsed) ||
+      typeof parsed.storageId !== "string"
+    ) {
+      throw new Error("missing storageId");
+    }
     storageId = parsed.storageId;
   } catch {
     throw new Error("Upload response was invalid. Try again.");
@@ -99,9 +108,10 @@ export async function uploadMeterPhoto(
 
   // 4. Register the upload (server re-validates role + tenant + cabinet).
   const uploadId: string = await convex.mutation(api.aiReading.createUpload, {
-    storageId: storageId as never,
+    storageId,
+    uploadIntentId: upload.intentId,
     mimeType,
-    cabinetId: target.cabinetId as never,
+    cabinetId: target.cabinetId,
     year: target.year,
     month: target.month,
   });
@@ -114,13 +124,16 @@ export async function uploadMeterPhoto(
  * upload URL comes from `tasks.generateUploadUrl` and the returned storage id
  * is attached via `tasks.create` / `tasks.updateDetails`.
  */
-export async function uploadTaskImage(uri: string, mimeType: string): Promise<string> {
+export async function uploadTaskImage(
+  uri: string,
+  mimeType: string,
+): Promise<{ storageId: string; uploadIntentId: Id<"uploadIntents"> }> {
   // 1. Authenticated short-lived upload URL.
-  const uploadUrl: string = await convex.mutation(api.tasks.generateUploadUrl, {});
+  const upload = await convex.mutation(api.tasks.generateUploadUrl, {});
 
   // 2. Native binary PUT (multipart-free, no base64 inflation).
   const file = new FileSystem.File(uri);
-  const result = await file.upload(uploadUrl, {
+  const result = await file.upload(upload.uploadUrl, {
     httpMethod: "POST",
     uploadType: FileSystem.UploadType.BINARY_CONTENT,
     mimeType,
@@ -132,9 +145,16 @@ export async function uploadTaskImage(uri: string, mimeType: string): Promise<st
 
   // 3. Parse the storage id from Convex's JSON response.
   try {
-    const parsed = JSON.parse(result.body) as { storageId?: string };
-    if (!parsed.storageId) throw new Error("missing storageId");
-    return parsed.storageId;
+    const parsed: unknown = JSON.parse(result.body);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !("storageId" in parsed) ||
+      typeof parsed.storageId !== "string"
+    ) {
+      throw new Error("missing storageId");
+    }
+    return { storageId: parsed.storageId, uploadIntentId: upload.intentId };
   } catch {
     throw new Error("Upload response was invalid. Try again.");
   }

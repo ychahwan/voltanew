@@ -4,7 +4,6 @@ import {
   Alert,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -30,7 +29,6 @@ import { formatMoney, monthLabel, parseAmountToCents } from "@/lib/money";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 import { friendlyError } from "@/lib/errors";
 import { receiptHtml, paymentReceiptHtml, printReceiptsHtml } from "@/lib/receipt";
-import { router } from "expo-router";
 
 /**
  * Client search — a "Google search" for people and their bills.
@@ -226,7 +224,9 @@ export default function ClientSearch() {
                       {[c.code, c.phone, c.address].filter(Boolean).join(" · ")}
                     </Text>
                   </View>
-                  {c.balanceDue > 0 ? (
+                  {c.balanceDue === null ? (
+                    <Chip label="balance unavailable" tone="neutral" icon="help-circle" />
+                  ) : c.balanceDue > 0 ? (
                     <Chip
                       label={formatMoney(c.balanceDue, "USD")}
                       tone="warning"

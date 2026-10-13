@@ -70,6 +70,7 @@ describe("manual AI upload processing scope", () => {
                 return chain;
               },
               order: () => chain,
+              take: async () => [],
               first: async () => ({ _id: "upload-a" }),
             };
             return chain;
@@ -79,7 +80,12 @@ describe("manual AI upload processing scope", () => {
       { tenantId: "tenant-a" },
     );
     expect(result).toBe("upload-a");
-    expect(indexCalls).toEqual(["by_tenant_status"]);
-    expect(equality).toEqual([["tenantId", "tenant-a"], ["status", "pending"]]);
+    expect(indexCalls).toEqual(["by_tenant_status", "by_tenant_status"]);
+    expect(equality).toEqual([
+      ["tenantId", "tenant-a"],
+      ["status", "processing"],
+      ["tenantId", "tenant-a"],
+      ["status", "pending"],
+    ]);
   });
 });

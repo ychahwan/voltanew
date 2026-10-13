@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   canApprovePayments,
   canCollect,
@@ -7,6 +7,7 @@ import {
   canManageNetwork,
   canManageSettings,
   canRecordReadings,
+  requireTenantId,
   type AppUser,
 } from "../roles";
 import { ROLES, type Role } from "../schema";
@@ -65,4 +66,18 @@ describe("role authorization guards", () => {
       }
     });
   }
+});
+
+describe("tenant scope requires an assigned role", () => {
+  it("rejects a signed-in legacy account with no role before tenant data access", async () => {
+    const user = { _id: "user-a", tenantId: "tenant-a" };
+    const dbGet = vi.fn(async (id: string) => (id === "user-a" ? user : null));
+    const ctx = {
+      auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+      db: { get: dbGet },
+    };
+
+    await expect(requireTenantId(ctx as never)).rejects.toThrow(/no assigned role/);
+    expect(dbGet).toHaveBeenCalledTimes(1);
+  });
 });

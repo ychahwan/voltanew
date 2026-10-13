@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { resolveDeploymentConfig } from "./deploy-render-config.mjs";
+
+const scriptPath = fileURLToPath(new URL("./deploy-render.mjs", import.meta.url));
+const validEnv = {
+  RENDER_API_KEY: "render-key",
+  RENDER_DEV_SERVICE_ID: "srv-dev",
+  RENDER_PROD_SERVICE_ID: "srv-prod",
+  VITE_CONVEX_URL: "https://example.convex.cloud",
+  VITE_CONVEX_SITE_URL: "https://example.convex.site",
+};
+
+test("deployment configuration resolves both targets without mutating services", () => {
+  assert.deepEqual(resolveDeploymentConfig("dev", validEnv), {
+    target: "dev",
+    serviceId: "srv-dev",
+    convexUrl: "https://example.convex.cloud",
+    convexSiteUrl: "https://example.convex.site",
+    renderApiKey: "render-key",
+  });
+  assert.equal(resolveDeploymentConfig("prod", validEnv).serviceId, "srv-prod");
+});
+
+test("deployment configuration rejects every missing required value before execution", () => {
+  for (const key of [
+    "RENDER_API_KEY",
+    "RENDER_PROD_SERVICE_ID",
+    "VITE_CONVEX_URL",
+    "VITE_CONVEX_SITE_URL",
+  ]) {
+    assert.throws(
+      () => resolveDeploymentConfig("prod", { ...validEnv, [key]: "" }),
+      new RegExp(key),
+    );
+  }
+  assert.throws(() => resolveDeploymentConfig("preview", validEnv), /Usage/);
+});
+
+test("deployment URLs must be valid HTTPS URLs", () => {
+  assert.throws(
+    () => resolveDeploymentConfig("prod", { ...validEnv, VITE_CONVEX_URL: "http://example.convex.cloud" }),
+    /VITE_CONVEX_URL must be a valid HTTPS URL/,
+  );
+  assert.throws(
+    () => resolveDeploymentConfig("prod", { ...validEnv, VITE_CONVEX_SITE_URL: "not a url" }),
+    /VITE_CONVEX_SITE_URL must be a valid HTTPS URL/,
+  );
+});
+
+test("preflight CLI validates configuration without contacting Render", () => {
+  const valid = spawnSync(process.execPath, [scriptPath, "preflight", "prod"], {
+    encoding: "utf8",
+    timeout: 2_000,
+    env: { PATH: process.env.PATH, ...validEnv },
+  });
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /prod deployment configuration is valid/);
+
+  const missing = spawnSync(process.execPath, [scriptPath, "preflight", "prod"], {
+    encoding: "utf8",
+    timeout: 2_000,
+    env: { PATH: process.env.PATH, ...validEnv, RENDER_PROD_SERVICE_ID: "" },
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /RENDER_PROD_SERVICE_ID is required/);
+});
+
+test("npm deploy commands run preflight before Convex deployment", () => {
+  const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const [scriptName, target, convexCommand] of [
+    ["deploy:render:dev", "dev", "convex dev"],
+    ["deploy:render:prod", "prod", "convex deploy"],
+  ]) {
+    const command = packageJson.scripts[scriptName];
+    assert.ok(command.indexOf(`preflight ${target}`) >= 0);
+    assert.ok(command.indexOf(`preflight ${target}`) < command.indexOf(convexCommand));
+  }
+});

@@ -9,6 +9,8 @@
  * users never type something the server will reject.
  */
 export const LIMITS = {
+  /** Maximum client IDs processed by one atomic bill-generation transaction. */
+  billGenerationClientBatchSize: 200,
   /** Person / client / tenant names */
   name: 60,
   /** Family / secondary name part */

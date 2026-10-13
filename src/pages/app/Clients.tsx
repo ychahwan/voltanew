@@ -1,11 +1,12 @@
 import { useQuery, useMutation, useAction } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useState, useMemo } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -22,37 +23,24 @@ import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { NotifyClientsDialog } from "@/components/NotifyClientsDialog";
 import { fmtMoney } from "@/lib/format";
+import { selectVisibleRows } from "@/lib/client-table";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 import {
   Archive,
   BadgePercent,
-  Building2,
-  MapPin,
   MessageSquareText,
   Pencil,
   Plus,
-  Search,
   ShieldCheck,
   UserCircle,
   UserRound,
   UserPlus,
 } from "lucide-react";
 
-type Client = {
-  _id: any;
-  name: string;
-  family?: string;
-  address: string;
-  building?: string;
-  street?: string;
-  phone?: string;
-  code: string;
-  status: "active" | "suspended" | "archived";
-  waived?: boolean;
-  balanceDue: number;
-  /** network position (joined by convex/clients.list) */
-  cabinetIds?: string[];
+type Client = NonNullable<FunctionReturnType<typeof api.clients.list>>[number] & {
+  /** Added by the staff-only network metadata join in clients.list. */
+  cabinetIds?: Id<"cabinets">[];
   cabinetCodes?: string[];
   zone?: string;
 };
@@ -65,16 +53,11 @@ const STATUS_STYLE: Record<string, string> = {
 
 export default function Clients() {
   const { t } = useLanguage();
-  const clients = useQuery(api.clients.list, {}) as Client[] | undefined;
-  const cabinets = useQuery(api.cabinets.list, {}) as
-    | { _id: string; code: string; name: string; zone?: string }[]
-    | undefined;
-  const settings = useQuery(api.settings.get, {}) as
-    | { zones?: string[] }
-    | undefined;
+  const clients = useQuery(api.clients.list, {});
+  const cabinets = useQuery(api.cabinets.list, {});
+  const settings = useQuery(api.settings.get, {});
   const createClient = useMutation(api.clients.create);
   const updateClient = useMutation(api.clients.update);
-  const removeClient = useMutation(api.clients.remove);
   const linkUser = useMutation(api.clients.linkUser);
   const createUser = useAction(api.users.createUser);
 
@@ -152,7 +135,7 @@ export default function Clients() {
           await createUser({
             name: `${form.name} ${form.family}`.trim(),
             phone: form.phone,
-            role: "customer" as any,
+            role: "customer",
             tempPassword: form.portalPassword,
           });
           await linkUser({ id: clientId, phone: form.phone });
@@ -193,10 +176,16 @@ export default function Clients() {
 
   const [zoneFilter, setZoneFilter] = useState("");
   const [cabinetFilter, setCabinetFilter] = useState("");
-  // Active DataTable filter selections (mirrored so "Filtered clients" in the
-  // notify dialog matches what the user sees in the table).
-  const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
-
+  const [visibleTableClientIds, setVisibleTableClientIds] = useState<string[] | null>(null);
+  const [pageBalanceClientIds, setPageBalanceClientIds] = useState<Id<"clients">[]>([]);
+  const pageBalances = useQuery(
+    api.clients.balancesForPage,
+    pageBalanceClientIds.length > 0 ? { clientIds: pageBalanceClientIds } : "skip",
+  );
+  const balanceByClientId = useMemo(
+    () => new Map((pageBalances ?? []).map(({ clientId, amount }) => [clientId, amount])),
+    [pageBalances],
+  );
   const zoneOptions = (settings?.zones ?? []).map((z) => ({ value: z, label: z }));
   const cabinetOptions = (cabinets ?? []).map((cb) => ({
     value: cb._id,
@@ -205,11 +194,19 @@ export default function Clients() {
 
   const visibleClients = useMemo(() => {
     let rows = clients ?? [];
-    if (zoneFilter) rows = rows.filter((c) => c.zone === zoneFilter);
+    if (zoneFilter) rows = rows.filter((c) => "zone" in c && c.zone === zoneFilter);
     if (cabinetFilter)
-      rows = rows.filter((c) => (c.cabinetIds ?? []).includes(cabinetFilter));
+      rows = rows.filter((c) =>
+        "cabinetIds" in c &&
+        Array.isArray(c.cabinetIds) &&
+        c.cabinetIds.includes(cabinetFilter),
+      );
     return rows;
   }, [clients, zoneFilter, cabinetFilter]);
+  const filteredVisibleClients = useMemo(
+    () => selectVisibleRows(visibleClients, visibleTableClientIds),
+    [visibleClients, visibleTableClientIds],
+  );
 
   const columns: Column<Client>[] = [
     {
@@ -315,12 +312,21 @@ export default function Clients() {
       key: "balanceDue",
       header: t("Balance due"),
       align: "right",
-      value: (c) => c.balanceDue,
-      render: (c) => (
-        <span className={c.balanceDue > 0 ? "font-semibold text-rose-600 dark:text-rose-300" : "text-muted-foreground"}>
-          {fmtMoney(c.balanceDue)}
-        </span>
-      ),
+      sortable: false,
+      render: (c) => {
+        if (!pageBalanceClientIds.includes(c._id) || pageBalances === undefined) {
+          return <span className="text-muted-foreground">{t("Loading…")}</span>;
+        }
+        const amount = balanceByClientId.get(c._id);
+        if (amount == null) {
+          return <span className="text-muted-foreground">{t("Balance unavailable")}</span>;
+        }
+        return (
+          <span className={amount > 0 ? "font-semibold text-rose-600 dark:text-rose-300" : "text-muted-foreground"}>
+            {fmtMoney(amount)}
+          </span>
+        );
+      },
     },
     {
       key: "actions",
@@ -560,7 +566,7 @@ export default function Clients() {
               onClick={async () => {
                 if (!linkTarget) return;
                 try {
-                  await linkUser({ id: linkTarget._id as any, phone: linkPhone });
+                  await linkUser({ id: linkTarget._id, phone: linkPhone });
                   toast.success(t("Customer linked"));
                   setLinkTarget(null);
                   setLinkPhone("");
@@ -583,21 +589,16 @@ export default function Clients() {
             columns={columns}
             rows={visibleClients}
             rowKey={(c) => c._id}
+            onVisibleRowsChange={setVisibleTableClientIds}
+            onPageRowsChange={(rows) => setPageBalanceClientIds(rows.map((row) => row._id))}
             pageSize={10}
             searchPlaceholder={t("Search name, code, phone or address…")}
-            onFilteredChange={setTableFilters}
             filters={[
               {
                 key: "status",
                 label: t("Status"),
                 options: ["active", "suspended", "archived"].map((s) => ({ value: s, label: t(s) })),
                 match: (c, v) => c.status === v,
-              },
-              {
-                key: "balance",
-                label: t("Balance"),
-                options: [{ value: "due", label: t("Due > 0") }],
-                match: (c, v) => v === "due" && c.balanceDue > 0,
               },
             ]}
             /* Zone, cabinet (writable combobox) and the reset live in the
@@ -665,7 +666,7 @@ export default function Clients() {
         open={notifyOpen}
         onOpenChange={setNotifyOpen}
         clients={clients ?? []}
-        filteredClients={visibleClients}
+        filteredClients={filteredVisibleClients}
         initialClientId={notifyTarget?._id ?? null}
       />
     </div>

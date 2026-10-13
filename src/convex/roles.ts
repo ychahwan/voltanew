@@ -47,6 +47,12 @@ export async function requireTenantId(
   overrideTenantId?: Id<"tenants"> | null,
 ): Promise<{ user: AppUser; tenantId: Id<"tenants"> | null }> {
   const user = await requireUser(ctx);
+  // User role is optional for auth/bootstrap compatibility, but an account
+  // without an assigned role must never fall through to staff-only branches
+  // in tenant-scoped handlers.
+  if (!user.role) {
+    throw new Error("Forbidden: account has no assigned role");
+  }
   if (overrideTenantId && user.role === ROLES.PLATFORM_ADMIN) {
     return { user, tenantId: overrideTenantId };
   }
@@ -142,6 +148,16 @@ export function canManageSettings(user: AppUser): void {
 /** Throws unless the user manages network records. */
 export function canManageNetwork(user: AppUser): void {
   requireRole(user, [ROLES.OFFICE_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
+}
+
+/** Throws unless the caller has a routed role for tenant network/topology reads. */
+export function canViewNetwork(user: AppUser): void {
+  requireRole(user, [
+    ROLES.FIELD_OPERATOR,
+    ROLES.OFFICE_OPERATOR,
+    ROLES.TENANT_ADMIN,
+    ROLES.PLATFORM_ADMIN,
+  ]);
 }
 
 /**

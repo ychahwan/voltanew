@@ -6,6 +6,7 @@ import {
   fmtBalance,
   placeholdersIn,
   planBulkSend,
+  reminderPreviewBalance,
   renderTemplate,
   type RenderContext,
 } from "../messages";
@@ -25,6 +26,21 @@ describe("fmtBalance", () => {
     expect(fmtBalance(0)).toBe("0");
     expect(fmtBalance(99)).toBe("0.99");
     expect(fmtBalance(125000)).toBe("1250");
+  });
+});
+
+describe("reminderPreviewBalance", () => {
+  it("uses the authoritative balance returned for the preview recipient", () => {
+    expect(reminderPreviewBalance({ status: "available", amount: 1250 })).toBe(1250);
+  });
+
+  it("shows a loading marker while the authoritative balance is unresolved", () => {
+    expect(reminderPreviewBalance(undefined)).toBe("…");
+  });
+
+  it("fails closed when the authoritative balance is unavailable", () => {
+    expect(reminderPreviewBalance({ status: "unavailable" })).toBe("Balance unavailable");
+    expect(reminderPreviewBalance(null)).toBe("Balance unavailable");
   });
 });
 

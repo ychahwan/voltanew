@@ -1,4 +1,5 @@
 import { useQuery, useMutation } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useMemo, useRef, useState } from "react";
@@ -56,6 +57,7 @@ import {
   canManageTask,
   groupBoard,
   isOverdue,
+  shouldClearTaskAssignee,
   type TaskStatus,
   type TaskPriority,
 } from "@/lib/tasks";
@@ -66,7 +68,6 @@ import {
   KanbanSquare,
   ListTodo,
   Pencil,
-  Play,
   Plus,
   Redo2,
   Trash2,
@@ -76,37 +77,8 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-type TaskRow = {
-  _id: string;
-  title: string;
-  description?: string;
-  status: TaskStatus;
-  priority: TaskPriority;
-  assigneeId?: string;
-  creatorId: string;
-  dueDate?: string;
-  createdAt: number;
-  assigneeName: string | null;
-  creatorName: string;
-  imageUrl?: string | null;
-};
-
-type Staff = {
-  _id: string;
-  name: string;
-  phone?: string;
-  role?: string;
-};
-
-type TemplateRow = {
-  _id: string;
-  name: string;
-  title: string;
-  description?: string;
-  priority: TaskPriority;
-  triggerStatus: string;
-  defaultAssigneeId?: string;
-};
+type TaskRow = FunctionReturnType<typeof api.tasks.list>[number];
+type TemplateRow = FunctionReturnType<typeof api.tasks.templateDirectory>[number];
 
 const STATUS_ICON: Record<TaskStatus, LucideIcon> = {
   todo: ListTodo,
@@ -163,9 +135,9 @@ export default function Tasks() {
 
   const mayCreate = canCreateTasks(role);
   const isAdmin = role === "tenant_admin" || role === "platform_admin";
-  const tasks = useQuery(api.tasks.list, {}) as TaskRow[] | undefined;
-  const staff = useQuery(api.tasks.staffDirectory, {}) as Staff[] | undefined;
-  const templates = useQuery(api.tasks.templateDirectory, {}) as TemplateRow[] | undefined;
+  const tasks = useQuery(api.tasks.list, {});
+  const staff = useQuery(api.tasks.staffDirectory, {});
+  const templates = useQuery(api.tasks.templateDirectory, {});
 
   const createTask = useMutation(api.tasks.create);
   const updateStatus = useMutation(api.tasks.updateStatus);
@@ -175,11 +147,29 @@ export default function Tasks() {
   const [deletingAll, setDeletingAll] = useState(false);
   const deleteAllTasks = async () => {
     setDeletingAll(true);
+    let removed = 0;
+    let hasMore = true;
+    let batches = 0;
     try {
-      const res = await removeAllTasks({});
-      toast.success(tr("Deleted {count} task(s)", { count: res.removed }));
+      // Keep this user-initiated operation bounded in each Convex transaction
+      // while allowing the explicit bulk workflow to continue across batches.
+      while (hasMore && batches < 20) {
+        const res = await removeAllTasks({});
+        removed += res.removed;
+        hasMore = res.hasMore;
+        batches += 1;
+      }
+      toast.success(
+        hasMore
+          ? tr("Deleted {count} task(s). More remain; run again to continue.", { count: removed })
+          : tr("Deleted {count} task(s)", { count: removed }),
+      );
     } catch (e) {
-      toast.error(friendlyError(e, tr("Failed to delete")));
+      toast.error(
+        removed > 0
+          ? tr("Deleted {count} task(s) before deletion stopped. Run again to continue.", { count: removed })
+          : friendlyError(e, tr("Failed to delete")),
+      );
     } finally {
       setDeletingAll(false);
     }
@@ -327,16 +317,19 @@ export default function Tasks() {
       if (editing) {
         // A newly picked file replaces the old one; the × removal clears it.
         await updateDetails({
-          id: editing._id as any,
+          id: editing._id,
           title: form.title,
           description: form.description || undefined,
           priority: form.priority,
-          assigneeId: (form.assigneeId || undefined) as any,
+          assigneeId: (staff ?? []).find((member) => member._id === form.assigneeId)?._id,
+          ...(shouldClearTaskAssignee(editing.assigneeId, form.assigneeId)
+            ? { clearAssignee: true }
+            : {}),
           dueDate: form.dueDate || undefined,
           ...(removeImage && !image ? { removeImage: true } : {}),
           ...(imageStorageId && imageUploadIntentId
             ? {
-                imageStorageId: imageStorageId as any,
+                imageStorageId: imageStorageId as Id<"_storage">,
                 imageUploadIntentId,
               }
             : {}),
@@ -347,11 +340,11 @@ export default function Tasks() {
           title: form.title,
           description: form.description || undefined,
           priority: form.priority,
-          assigneeId: (form.assigneeId || undefined) as any,
+          assigneeId: (staff ?? []).find((member) => member._id === form.assigneeId)?._id,
           dueDate: form.dueDate || undefined,
           ...(imageStorageId && imageUploadIntentId
             ? {
-                imageStorageId: imageStorageId as any,
+                imageStorageId: imageStorageId as Id<"_storage">,
                 imageUploadIntentId,
               }
             : {}),
@@ -369,7 +362,7 @@ export default function Tasks() {
   const move = async (t: TaskRow, status: TaskStatus) => {
     if (status === t.status) return;
     try {
-      await updateStatus({ id: t._id as any, status });
+      await updateStatus({ id: t._id, status });
       // Keep any open detail view in sync so it never shows a stale status.
       setViewing((v) => (v && v._id === t._id ? { ...v, status } : v));
     } catch (e) {
@@ -383,7 +376,7 @@ export default function Tasks() {
     setDeleting(true);
     try {
       // Backend deletes the stored image with the task.
-      await removeTask({ id: t._id as any });
+      await removeTask({ id: t._id });
       toast.success(tr("Task deleted"));
       setConfirmDelete(null);
     } catch (e) {
@@ -398,9 +391,6 @@ export default function Tasks() {
     label: s.name,
     hint: s.role ? s.role.replace(/_/g, " ") : undefined,
   }));
-  const staffName = (id?: string) =>
-    id ? (staff ?? []).find((s) => s._id === id)?.name ?? "Unknown" : null;
-
   // ── Template manager (tenant admins) ──────────────────────────────────
   const [tplOpen, setTplOpen] = useState(false);
   const [tplEditing, setTplEditing] = useState<TemplateRow | null>(null);
@@ -445,13 +435,13 @@ export default function Tasks() {
     try {
       if (tplEditing) {
         await updateTemplateMut({
-          id: tplEditing._id as any,
+          id: tplEditing._id,
           name: tplForm.name,
           title: tplForm.title,
           description: tplForm.description || undefined,
           priority: tplForm.priority,
           triggerStatus: tplForm.triggerStatus,
-          defaultAssigneeId: (tplForm.defaultAssigneeId || undefined) as any,
+          defaultAssigneeId: (staff ?? []).find((member) => member._id === tplForm.defaultAssigneeId)?._id,
         });
         toast.success(tr("Template updated"));
       } else {
@@ -461,7 +451,7 @@ export default function Tasks() {
           description: tplForm.description || undefined,
           priority: tplForm.priority,
           triggerStatus: tplForm.triggerStatus,
-          defaultAssigneeId: (tplForm.defaultAssigneeId || undefined) as any,
+          defaultAssigneeId: (staff ?? []).find((member) => member._id === tplForm.defaultAssigneeId)?._id,
         });
         toast.success(tr("Template created"));
       }
@@ -474,7 +464,7 @@ export default function Tasks() {
 
   const handleRemoveTemplate = async (t: TemplateRow) => {
     try {
-      await removeTemplateMut({ id: t._id as any });
+      await removeTemplateMut({ id: t._id });
       toast.success(tr("Template deleted"));
     } catch (e) {
       toast.error(friendlyError(e, tr("Failed to delete template")));

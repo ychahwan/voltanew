@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approve, approveMany } from "../payments";
+import { approve, approveMany, record } from "../payments";
 
 type Row = Record<string, unknown> & { _id: string };
 
@@ -10,13 +10,20 @@ function fixture(options: {
   paymentClientId?: string;
   role?: string;
   paymentTenantId?: string;
+  userTenantId?: string;
+  billTenantId?: string;
+  existingCollectorId?: string;
+  paymentCreatedAt?: number;
 } = {}) {
   const tables: Record<string, Row[]> = {
-    users: [{ _id: "user-a", role: options.role ?? "tenant_admin", tenantId: "tenant-a" }],
-    tenants: [{ _id: "tenant-a", archived: false }],
+    users: [{ _id: "user-a", role: options.role ?? "tenant_admin", tenantId: options.userTenantId ?? "tenant-a" }],
+    tenants: [
+      { _id: "tenant-a", archived: false },
+      { _id: "tenant-b", archived: false },
+    ],
     clients: [{ _id: "client-a", tenantId: "tenant-a", balanceDue: options.billTotal ?? 1000 }],
     bills: [{
-      _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", currency: "USD",
+      _id: "bill-a", tenantId: options.billTenantId ?? "tenant-a", clientId: "client-a", currency: "USD",
       total: options.billTotal ?? 1000, status: "open",
     }],
     payments: [
@@ -27,7 +34,7 @@ function fixture(options: {
       {
         _id: "payment-a", tenantId: options.paymentTenantId ?? "tenant-a", clientId: options.paymentClientId ?? "client-a",
         billId: "bill-a", currency: "USD", amount: options.amount ?? 200,
-        status: "pending", collectedBy: "collector-a", createdAt: 1,
+        status: "pending", collectedBy: options.existingCollectorId ?? "collector-a", createdAt: options.paymentCreatedAt ?? 1,
       },
     ],
     events: [],
@@ -50,6 +57,7 @@ function fixture(options: {
             select(q);
             return cursor;
           },
+          take: async (count: number) => rows.slice(0, count),
           collect: async () => rows,
         };
         return cursor;
@@ -76,7 +84,67 @@ async function invoke(ctx: unknown) {
   return fn._handler(ctx, { id: "payment-a" });
 }
 
+async function invokeRecord(ctx: unknown, amount: number) {
+  const fn = record as unknown as {
+    _handler: (context: unknown, args: { billId: "bill-a"; amount: number; method: "cash" }) => Promise<string>;
+  };
+  return fn._handler(ctx, { billId: "bill-a", amount, method: "cash" });
+}
+
 describe("payment approval financial invariants", () => {
+  it("records a pending collection using bill-owned tenant, client, and currency data", async () => {
+    const { ctx, tables } = fixture({ role: "collector" });
+    const id = await invokeRecord(ctx, 300);
+    expect(tables.payments.find((payment) => payment._id === id)).toMatchObject({
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      billId: "bill-a",
+      currency: "USD",
+      amount: 300,
+      status: "pending",
+      collectedBy: "user-a",
+    });
+    expect(tables.events[tables.events.length - 1]).toMatchObject({ type: "payment.created", clientId: "client-a" });
+  });
+
+  it("rejects unauthorized, cross-tenant, unsafe, and over-reserved collection attempts", async () => {
+    await expect(invokeRecord(fixture({ role: "field_operator" }).ctx, 100)).rejects.toThrow(/Forbidden/);
+    await expect(invokeRecord(fixture({ role: "collector", userTenantId: "tenant-b" }).ctx, 100)).rejects.toThrow(/wrong tenant/);
+    await expect(invokeRecord(fixture().ctx, Number.MAX_SAFE_INTEGER + 1)).rejects.toThrow(/positive integer of cents/);
+    await expect(invokeRecord(fixture().ctx, 801)).rejects.toThrow(/exceeds remaining due/);
+  });
+
+  it("rejects an exact repeat by the same collector while the first submission is pending", async () => {
+    const { ctx, tables } = fixture({
+      role: "collector",
+      existingCollectorId: "user-a",
+      paymentCreatedAt: Date.now() - 1_000,
+    });
+    await expect(invokeRecord(ctx, 200)).rejects.toThrow(/just recorded/);
+    expect(tables.payments).toHaveLength(1);
+    expect(tables.events).toHaveLength(0);
+  });
+
+  it("fails closed when one bill exceeds the bounded payment-history limit", async () => {
+    const { ctx, tables } = fixture();
+    for (let index = 0; index < 8_000; index++) {
+      tables.payments.push({
+        _id: `history-${index}`,
+        tenantId: "tenant-a",
+        clientId: "client-a",
+        billId: "bill-a",
+        currency: "USD",
+        amount: 1,
+        status: "rejected",
+        collectedBy: "collector-a",
+        createdAt: index,
+      });
+    }
+
+    await expect(invokeRecord(ctx, 1)).rejects.toThrow(/too many payment records/);
+    expect(tables.events).toHaveLength(0);
+  });
+
   it("marks a partially settled bill partial and decreases the outstanding balance", async () => {
     const { ctx, tables } = fixture({ amount: 200, billTotal: 1000 });
     await invoke(ctx);
@@ -123,5 +191,36 @@ describe("payment approval financial invariants", () => {
     await fn._handler(ctx, { ids: ["payment-a", "payment-a"] });
     expect(tables.events).toHaveLength(1);
     expect(tables.payments.filter((p) => p.status === "approved")).toHaveLength(1);
+  });
+
+  it("fails bulk approval before writes when combined bill histories exceed the aggregate read budget", async () => {
+    const { ctx, tables } = fixture({ amount: 100, billTotal: 1000 });
+    tables.clients.push({ _id: "client-b", tenantId: "tenant-a", balanceDue: 1000 });
+    tables.bills.push({
+      _id: "bill-b", tenantId: "tenant-a", clientId: "client-b", currency: "USD",
+      total: 1000, status: "open",
+    });
+    tables.payments.push({
+      _id: "payment-b", tenantId: "tenant-a", clientId: "client-b", billId: "bill-b",
+      currency: "USD", amount: 100, status: "pending", collectedBy: "collector-a", createdAt: 2,
+    });
+    for (let index = 0; index < 4_000; index++) {
+      tables.payments.push({
+        _id: `history-a-${index}`, tenantId: "tenant-a", clientId: "client-a", billId: "bill-a",
+        currency: "USD", amount: 1, status: "rejected", collectedBy: "collector-a", createdAt: index + 10,
+      });
+      tables.payments.push({
+        _id: `history-b-${index}`, tenantId: "tenant-a", clientId: "client-b", billId: "bill-b",
+        currency: "USD", amount: 1, status: "rejected", collectedBy: "collector-a", createdAt: index + 10,
+      });
+    }
+    const fn = approveMany as unknown as {
+      _handler: (context: unknown, args: { ids: ["payment-a", "payment-b"] }) => Promise<unknown>;
+    };
+
+    await expect(fn._handler(ctx, { ids: ["payment-a", "payment-b"] })).rejects.toThrow(/aggregate history read budget/);
+    expect(tables.payments.find((payment) => payment._id === "payment-a")?.status).toBe("pending");
+    expect(tables.payments.find((payment) => payment._id === "payment-b")?.status).toBe("pending");
+    expect(tables.events).toHaveLength(0);
   });
 });

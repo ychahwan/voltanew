@@ -1,4 +1,6 @@
 import { useAction, useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -21,21 +23,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LIMITS } from "@/lib/limits";
+import { generateTemporaryPassword } from "@/lib/temporary-password";
 import { Building2, Archive, ArchiveRestore, Plus, Trash2, Users as UsersIcon } from "lucide-react";
 
-type TenantRow = {
-  _id: string;
-  name: string;
-  createdAt: number;
-  archived?: boolean;
-};
-
-type TenantStats = {
-  name: string;
-  archived: boolean;
-  createdAt: number;
-  counts: Record<string, number>;
-} | null;
+type TenantRow = FunctionReturnType<typeof api.tenants.list>[number];
+type TenantStatsResult = FunctionReturnType<typeof api.tenantAdmin.stats>;
 
 const STAT_KEYS = [
   "users",
@@ -58,7 +50,7 @@ export default function Tenants() {
   const tenants = useQuery(
     api.tenants.list,
     isPlatformAdmin ? {} : "skip",
-  ) as TenantRow[] | undefined;
+  );
   const setArchived = useMutation(api.tenantAdmin.setArchived);
   const deleteTenant = useAction(api.tenantAdmin.deleteTenant);
   // Tenant creation lives on THIS page (platform console): it spins up a
@@ -76,9 +68,6 @@ export default function Tenants() {
     adminPhone: "",
     adminPassword: "",
   });
-
-  const generateTemp = () =>
-    `temp-${Math.random().toString(36).slice(2, 8)}${Math.floor(Math.random() * 90 + 10)}`;
 
   if (!isPlatformAdmin) {
     return (
@@ -98,9 +87,7 @@ export default function Tenants() {
     if (!deleteTarget) return;
     setBusyId(deleteTarget._id);
     try {
-      const res = (await deleteTenant({ tenantId: deleteTarget._id as any })) as {
-        deletedTotal: number;
-      };
+      const res = await deleteTenant({ tenantId: deleteTarget._id });
       toast.success(
         t("Tenant {name} deleted ({count} rows removed)", {
           name: deleteTarget.name,
@@ -183,7 +170,7 @@ export default function Tenants() {
                     variant="outline"
                     size="sm"
                     onClick={() =>
-                      setCreateForm({ ...createForm, adminPassword: generateTemp() })
+                      setCreateForm({ ...createForm, adminPassword: generateTemporaryPassword() })
                     }
                   >
                     {t("Generate")}
@@ -268,7 +255,7 @@ export default function Tenants() {
                     setBusyId(tenant._id);
                     try {
                       await setArchived({
-                        tenantId: tenant._id as any,
+                        tenantId: tenant._id,
                         archived: !tenant.archived,
                       });
                     } catch (e) {
@@ -367,12 +354,10 @@ export default function Tenants() {
 }
 
 /** Loads per-table counts for one tenant (backend enforces platform admin). */
-function TenantStats({ tenantId }: { tenantId: string }) {
-  const stats = useQuery(api.tenantAdmin.stats, {
-    tenantId: tenantId as any,
-  }) as TenantStats | undefined;
+function TenantStats({ tenantId }: { tenantId: Id<"tenants"> }) {
+  const stats: TenantStatsResult | undefined = useQuery(api.tenantAdmin.stats, { tenantId });
 
-  if (!stats) {
+  if (stats === undefined) {
     return <p className="py-4 text-sm text-muted-foreground">Loading…</p>;
   }
   if (stats === null) {

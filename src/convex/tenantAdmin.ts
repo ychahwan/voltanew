@@ -119,9 +119,10 @@ export const stats = query({
 // ── Mutations ────────────────────────────────────────────────────────────────
 
 /**
- * Soft-archive (or restore) a tenant. Platform admins only. Archiving is
- * cosmetic — data stays intact and tenants remain usable by their staff;
- * deletion is a separate, explicit, irreversible step.
+ * Soft-archive (or restore) a tenant. Platform admins only. Archiving keeps
+ * data intact but blocks tenant members from normal workspace access;
+ * platform admins can still inspect/restore it. Deletion is separate and
+ * irreversible.
  */
 export const setArchived = mutation({
   args: { tenantId: v.id("tenants"), archived: v.boolean() },
@@ -215,9 +216,12 @@ export const deleteTenantChunkInternal = internalMutation({
     const users = await db
       .query("users")
       .withIndex("by_tenant", (q: any) => q.eq("tenantId", args.tenantId))
+      // Exclude platform-admin workspace contexts before pagination. Filtering
+      // after `take` can repeatedly select the same platform-admin row and
+      // starve actual tenant users from every deletion chunk.
+      .filter((q: any) => q.neq(q.field("role"), ROLES.PLATFORM_ADMIN))
       .take(perTable);
     for (const user of users) {
-      if (user.role === ROLES.PLATFORM_ADMIN) continue;
       // Sessions → refresh tokens → session rows.
       const sessions = await db
         .query("authSessions")

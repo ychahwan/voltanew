@@ -1,7 +1,13 @@
 import { v } from "convex/values";
 import { query, mutation, internalMutation, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { requireTenantId, requireUser, canManageNetwork, requireStaff } from "./roles";
+import {
+  requireTenantId,
+  requireUser,
+  canManageNetwork,
+  canViewNetwork,
+  requireStaff,
+} from "./roles";
 import { ROLES, switchBillingModeValidator } from "./schema";
 import { audit } from "./events";
 import { switchTypeLabel } from "../lib/switch-types";
@@ -48,6 +54,8 @@ export const listTvCables = query({
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
         .collect();
     }
+
+    canViewNetwork(user);
 
     if (!tenantId) return [];
     if (args.clientId) {
@@ -369,6 +377,7 @@ export const getSwitch = query({
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return null;
+    canViewNetwork(user);
     if (!tenantId) return null;
     const switchId = ctx.db.normalizeId("switches", args.id);
     if (!switchId) return null;
@@ -384,6 +393,7 @@ export const getTvCable = query({
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return null;
+    canViewNetwork(user);
     if (!tenantId) return null;
     const cable = await ctx.db.get(args.id);
     if (!cable || cable.tenantId !== tenantId) return null;
@@ -408,6 +418,8 @@ export const listSwitches = query({
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
         .collect();
     }
+
+    canViewNetwork(user);
 
     if (!tenantId) return [];
     if (args.clientId) {
@@ -446,6 +458,7 @@ export const mappingCandidates = query({
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId || user.role === ROLES.CUSTOMER) return [];
+    canManageNetwork(user);
     const destination = await ctx.db.get(args.cabinetId);
     const expectedKind = args.kind === "cable" ? "tv" : "electricity";
     if (!destination || destination.tenantId !== tenantId || destination.kind !== expectedKind) {
@@ -494,6 +507,7 @@ export const suspendedSwitchCounts = query({
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId || user.role === ROLES.CUSTOMER) return {};
+    canViewNetwork(user);
     const counts: Record<string, number> = {};
     const switches = await ctx.db
       .query("switches")

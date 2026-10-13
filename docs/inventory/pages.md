@@ -6,9 +6,9 @@ Source: route declarations in `src/main.tsx` (lines 147–364). Access requireme
 |---|---|---|
 | `/` | Landing | Public |
 | `/auth` | Authentication | Public |
-| `/app` | Overview | Authenticated app; role-aware |
+| `/app` | Overview | Authenticated app; role-aware. Customer balance card uses the tenant/ownership-scoped `clients.balance` query; staff financial summary remains separate. |
 | `/app/cabinets` | Cabinet list | Authenticated; network roles |
-| `/app/clients` | Client list | Authenticated; role-filtered |
+| `/app/clients` | Client directory, service status and client actions | Authenticated; role-filtered. Reads tenant-scoped `clients.list`; the current table page fetches canonical balances via `clients.balancesForPage` (max 100 IDs / shared 8,000 bill-payment records). Unverifiable balances are explicit; no cache-backed due filter remains. |
 | `/app/clients/:id` | Client detail | Authenticated; tenant scoped required |
 | `/app/cabinets/:id` | Cabinet detail | Authenticated; tenant scoped required |
 | `/app/uploads` | AI meter-photo uploads/review | Upload-manager roles enforced in backend |
@@ -23,7 +23,7 @@ Source: route declarations in `src/main.tsx` (lines 147–364). Access requireme
 | `/app/expenses` | Expenses | Role-filtered |
 | `/app/tasks` | Tasks | Authenticated; assignments and roles apply |
 | `/app/analyst` | AI Analyst | Tenant/platform admins in backend |
-| `/app/settings` | Tenant/system settings | Administrative roles |
+| `/app/settings` | Tenant/system settings; admin-only paginated balance-cache preview and explicitly confirmed correction | Tenant/platform administrators; reconciliation revalidates the active tenant and source values in Convex |
 | `/app/history` | Event history | Role-filtered |
 | `/app/jobs` | Job status/logs | Administrative roles |
 | `/app/tenants` | Tenant administration | Platform administration |

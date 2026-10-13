@@ -1,11 +1,12 @@
 import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, canManageSettings, canManageExpenses, requireStaff, assertTenantActive } from "./roles";
 import { ROLES } from "./schema";
 import { EXPENSE_TEMPLATE } from "../lib/expenses";
 import { createUploadIntent, consumeUploadIntent } from "./storageUploads";
+import { deleteStorageIfUnreferenced } from "./storageReferences";
 
 // ── Categories ───────────────────────────────────────────────────────────────
 
@@ -14,7 +15,7 @@ export const listCategories = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER) return []; // internal bookkeeping data
+    canManageExpenses(user);
     if (!tenantId) return [];
     return await ctx.db
       .query("expenseCategories")
@@ -265,19 +266,12 @@ export const restoreTemplate = mutation({
 
 /** Join an expense with its category + recorder for the table. */
 function enrich(
-  expense: {
-    _id: string;
-    categoryId: string;
-    amount: number;
-    currency: string;
-    date: string;
-    description?: string;
-    refCode?: string;
-    recordedBy: string;
-    createdAt: number;
-  },
-  category: { _id: string; name: string; icon: string; color: string } | null,
-  recorder: { _id: string; name?: string; phone?: string } | null,
+  expense: Pick<
+    Doc<"expenses">,
+    "_id" | "categoryId" | "amount" | "currency" | "date" | "description" | "refCode" | "recordedBy" | "createdAt"
+  >,
+  category: Pick<Doc<"expenseCategories">, "_id" | "name" | "icon" | "color"> | null,
+  recorder: Pick<Doc<"users">, "_id" | "name" | "phone"> | null,
 ) {
   return {
     ...expense,
@@ -293,8 +287,8 @@ export const list = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
+    canManageExpenses(user);
     if (!tenantId) return [];
-    if (user.role === ROLES.CUSTOMER) return []; // expenses are internal
 
     const rows = await ctx.db
       .query("expenses")
@@ -308,8 +302,8 @@ export const list = query({
       out.push({
         ...enrich(
           x,
-          category as { _id: string; name: string; icon: string; color: string } | null,
-          recorder as { _id: string; name?: string; phone?: string } | null,
+          category,
+          recorder,
         ),
         dueDate: x.dueDate,
         status: x.status ?? "pending",
@@ -326,6 +320,23 @@ export const requireCents = (n: number) => {
     throw new Error("Amount must be a positive integer of cents");
   }
 };
+
+export function requireExpenseDate(value: string, label = "Date"): void {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) throw new Error(`${label} must be a valid YYYY-MM-DD date`);
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    throw new Error(`${label} must be a valid YYYY-MM-DD date`);
+  }
+}
 
 export const create = mutation({
   args: {
@@ -347,12 +358,8 @@ export const create = mutation({
     if (!tenantId) throw new Error("No tenant assigned to this account");
 
     requireCents(args.amount);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(args.date)) {
-      throw new Error("Date must be in YYYY-MM-DD format");
-    }
-    if (args.dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(args.dueDate)) {
-      throw new Error("Due date must be in YYYY-MM-DD format");
-    }
+    requireExpenseDate(args.date);
+    if (args.dueDate) requireExpenseDate(args.dueDate, "Due date");
     const cat = await ctx.db.get(args.categoryId);
     if (!cat || cat.tenantId !== tenantId) throw new Error("Category not found in your tenant");
     if (cat.status !== "active") throw new Error("Category is archived");
@@ -408,9 +415,13 @@ export const update = mutation({
     await requireStaff(ctx, row.tenantId);
 
     const patch: Partial<typeof row> = { updatedAt: Date.now() };
+    const previousAttachmentId = row.attachmentId;
     if (args.categoryId !== undefined) {
       const cat = await ctx.db.get(args.categoryId);
       if (!cat || cat.tenantId !== row.tenantId) throw new Error("Category not found in your tenant");
+      if (cat.status !== "active" && args.categoryId !== row.categoryId) {
+        throw new Error("Category is archived");
+      }
       patch.categoryId = args.categoryId;
     }
     if (args.amount !== undefined) {
@@ -419,15 +430,13 @@ export const update = mutation({
     }
     if (args.currency !== undefined) patch.currency = args.currency;
     if (args.date !== undefined) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(args.date)) throw new Error("Date must be in YYYY-MM-DD format");
+      requireExpenseDate(args.date);
       patch.date = args.date;
     }
     if (args.description !== undefined) patch.description = args.description.trim() || undefined;
     if (args.refCode !== undefined) patch.refCode = args.refCode.trim() || undefined;
     if (args.dueDate !== undefined) {
-      if (args.dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(args.dueDate)) {
-        throw new Error("Due date must be in YYYY-MM-DD format");
-      }
+      if (args.dueDate) requireExpenseDate(args.dueDate, "Due date");
       patch.dueDate = args.dueDate || undefined;
     }
     if (args.status !== undefined) patch.status = args.status;
@@ -445,6 +454,13 @@ export const update = mutation({
       throw new Error("Upload intent has no attachment");
     }
     await ctx.db.patch(args.id, patch);
+    if (
+      previousAttachmentId &&
+      args.attachmentId !== undefined &&
+      args.attachmentId !== previousAttachmentId
+    ) {
+      await deleteStorageIfUnreferenced(ctx, previousAttachmentId);
+    }
   },
 });
 
@@ -473,6 +489,9 @@ export const remove = mutation({
     if (!row) return;
     await requireStaff(ctx, row.tenantId);
     await ctx.db.delete(args.id);
+    if (row.attachmentId) {
+      await deleteStorageIfUnreferenced(ctx, row.attachmentId);
+    }
   },
 });
 
@@ -555,7 +574,8 @@ export const summary = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (!tenantId || user.role === ROLES.CUSTOMER) {
+    canManageExpenses(user);
+    if (!tenantId) {
       return { day: 0, week: 0, month: 0, dayLbp: 0, weekLbp: 0, monthLbp: 0, currency: "USD" };
     }
     const now = Date.now();

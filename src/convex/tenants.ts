@@ -63,6 +63,29 @@ export const createInternal = internalMutation({
   },
 });
 
+/**
+ * Create a new tenant for the authenticated platform-admin onboarding flow.
+ * Unlike `createInternal`, this intentionally rejects an existing normalized
+ * name instead of returning it: the public action must never attach a newly
+ * created admin account to a workspace that was already present.
+ */
+export const createForAdminInternal = internalMutation({
+  args: { name: v.string() },
+  handler: async (ctx, args) => {
+    const name = args.name.trim();
+    if (!name) throw new Error("Workspace name is required");
+    const existing = await ctx.db
+      .query("tenants")
+      .withIndex("by_name", (q) => q.eq("name", name))
+      .unique();
+    if (existing) throw new Error("A workspace with this name already exists");
+    return await ctx.db.insert("tenants", {
+      name,
+      createdAt: Date.now(),
+    });
+  },
+});
+
 /** Internal: list tenants (bootstrap/admin actions run via CLI or server). */
 export const listInternal = internalQuery({
   args: {},

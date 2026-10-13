@@ -5,16 +5,17 @@ import {
   requireRole,
   canManageSettings,
   requireUser,
+  isStaffRole,
 } from "./roles";
 import { currencyValidator, ROLES } from "./schema";
 import { THEME_IDS } from "../lib/themes";
 import { audit } from "./events";
 import {
-  normalizeSwitchTypes,
   seedSwitchTypeCatalog,
-  switchTypeLabels,
+  switchTypeLabel,
 } from "../lib/switch-types";
 import { normalizeApprovedOpenAiBaseUrl } from "../lib/security";
+import { validateSettingsFinancialInput } from "../lib/settings-validation";
 
 export const get = query({
   args: {
@@ -22,7 +23,7 @@ export const get = query({
     tenantId: v.optional(v.id("tenants")),
   },
   handler: async (ctx, args) => {
-    const { tenantId } = await requireTenantId(ctx, args?.tenantId ?? undefined);
+    const { tenantId, user } = await requireTenantId(ctx, args?.tenantId ?? undefined);
     if (!tenantId) return null;
     const s = await ctx.db
       .query("settings")
@@ -41,6 +42,31 @@ export const get = query({
       whatsappFromNumber,
       ...safe
     } = s;
+    if (user.role === ROLES.CUSTOMER) {
+      // Customer-facing pages need currency, service status, and appearance;
+      // tenant AI instructions/provider configuration and operating catalogs
+      // are not part of the customer portal contract.
+      return {
+        _id: s._id,
+        _creationTime: s._creationTime,
+        tenantId: s.tenantId,
+        currency: s.currency,
+        defaultCablePrice: s.defaultCablePrice,
+        kwhRate: s.kwhRate,
+        switchFixedCost: s.switchFixedCost,
+        usdToLbpRate: s.usdToLbpRate,
+        stationStatus: s.stationStatus,
+        billDueDays: s.billDueDays,
+        vatEnabled: s.vatEnabled,
+        vatRatePercent: s.vatRatePercent,
+        theme: s.theme,
+        zones: [],
+        switchTypes: [],
+        hasGeminiKey: false,
+        hasOpenaiKey: false,
+        hasWhatsappCredentials: false,
+      };
+    }
     return {
       ...safe,
       hasGeminiKey: !!geminiApiKey,
@@ -143,30 +169,27 @@ export const update = mutation({
     if (!tenantId) {
       throw new Error("No tenant assigned to this account");
     }
+    const validatedFinancial = validateSettingsFinancialInput(args);
 
-    const existing = await ctx.db
+    let existing = await ctx.db
       .query("settings")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .unique();
 
     if (!existing) {
-      await ctx.db.insert("settings", {
+      const settingsId = await ctx.db.insert("settings", {
         tenantId,
-        currency: args.currency ?? "USD",
-        defaultCablePrice: args.defaultCablePrice ?? 500,
-        kwhRate: args.kwhRate,
-        switchFixedCost: args.switchFixedCost,
-        usdToLbpRate: args.usdToLbpRate ?? undefined,
-        stationStatus: args.stationStatus ?? "operational",
-        billDueDays: args.billDueDays ?? 20,
-        vatEnabled: args.vatEnabled ?? false,
-        vatRatePercent: args.vatRatePercent,
-        switchTypes:
-          args.switchTypes !== undefined
-            ? normalizeSwitchTypes(args.switchTypes)
-            : undefined,
+        currency: "USD",
+        defaultCablePrice: 500,
+        kwhRate: 10,
+        switchFixedCost: 100,
+        usdToLbpRate: 89000,
+        stationStatus: "operational",
+        billDueDays: 20,
+        switchTypes: seedSwitchTypeCatalog(),
       });
-      return;
+      existing = await ctx.db.get(settingsId);
+      if (!existing) throw new Error("Failed to initialize tenant settings");
     }
 
     const patch: Partial<typeof existing> = {};
@@ -175,7 +198,7 @@ export const update = mutation({
     if (args.kwhRate !== undefined) patch.kwhRate = args.kwhRate;
     if (args.switchFixedCost !== undefined) {
       const fee = args.switchFixedCost;
-      if (!Number.isInteger(fee) || fee < 0) {
+      if (!Number.isSafeInteger(fee) || fee < 0) {
         throw new Error("Fixed cost per switch must be a non-negative integer of cents");
       }
       patch.switchFixedCost = fee;
@@ -204,13 +227,7 @@ export const update = mutation({
       patch.vatRatePercent = rate;
     }
     if (args.switchTypes !== undefined) {
-      const normalized = normalizeSwitchTypes(args.switchTypes);
-      // Reject invalid rows loudly rather than silently dropping them — the
-      // UI builds this array from a form, so malformed data is a bug.
-      if (normalized.length !== args.switchTypes.length) {
-        throw new Error("Invalid switch type: capacity must be a whole number 1–1000, wiring mono/triphase, fixed cost ≥ 0, no duplicates");
-      }
-      patch.switchTypes = normalized;
+      patch.switchTypes = validatedFinancial.switchTypes;
     }
     if (args.aiProvider !== undefined) patch.aiProvider = args.aiProvider;
     if (args.aiModel !== undefined) {
@@ -309,6 +326,19 @@ export const update = mutation({
         summary: `Price per kWh: ${money(existing.kwhRate ?? 0)} → ${money(patch.kwhRate)} ${existing.currency}`,
       });
     }
+    if (
+      patch.defaultCablePrice !== undefined &&
+      patch.defaultCablePrice !== existing.defaultCablePrice
+    ) {
+      await audit(ctx, {
+        tenantId,
+        type: "settings.price_changed",
+        entity: "settings",
+        entityId: existing._id,
+        actorId: user._id,
+        summary: `Default cable price: ${money(existing.defaultCablePrice)} → ${money(patch.defaultCablePrice)} ${existing.currency}`,
+      });
+    }
     if (patch.switchFixedCost !== undefined && patch.switchFixedCost !== (existing.switchFixedCost ?? null)) {
       await audit(ctx, {
         tenantId,
@@ -320,18 +350,22 @@ export const update = mutation({
       });
     }
     if (patch.switchTypes !== undefined) {
-      const before = switchTypeLabels((existing.switchTypes as never) ?? []);
-      const after = switchTypeLabels(patch.switchTypes);
-      const same =
-        before.length === after.length && before.every((v, i) => v === after[i]);
-      if (!same) {
+      const describeCatalog = (
+        catalog: NonNullable<typeof patch.switchTypes>,
+      ) =>
+        [...catalog]
+          .sort((a, b) => switchTypeLabel(a).localeCompare(switchTypeLabel(b)))
+          .map((entry) => `${switchTypeLabel(entry)} ${money(entry.fixedCost ?? 0)}`);
+      const before = describeCatalog(existing.switchTypes ?? []);
+      const after = describeCatalog(patch.switchTypes);
+      if (before.join("|") !== after.join("|")) {
         await audit(ctx, {
           tenantId,
           type: "settings.price_changed",
           entity: "settings",
           entityId: existing._id,
           actorId: user._id,
-          summary: `Switch types: [${before.join(", ") || "none"}] → [${after.join(", ") || "none"}]`,
+          summary: `Switch types and fixed prices: [${before.join(", ") || "none"}] → [${after.join(", ") || "none"}] ${existing.currency}`,
         });
       }
     }
@@ -387,7 +421,7 @@ export const zoneStaff = query({
   },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx, args?.tenantId ?? undefined);
-    if (user.role === ROLES.CUSTOMER) return { assignments: [], staff: [] };
+    requireRole(user, [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
     if (!tenantId) return { assignments: [], staff: [] };
 
     const assignments = await ctx.db
@@ -417,7 +451,7 @@ export const zoneStaff = query({
           a.userName.localeCompare(b.userName),
       ),
       staff: staff
-        .filter((u) => u.role !== ROLES.CUSTOMER)
+        .filter((u) => isStaffRole(u.role))
         .map((u) => ({
           _id: u._id,
           name: u.name ?? u.phone ?? "—",
@@ -460,6 +494,9 @@ export const assignZoneStaff = mutation({
     }
     if (target.role === ROLES.CUSTOMER) {
       throw new Error("Customers cannot be assigned to zones");
+    }
+    if (!isStaffRole(target.role)) {
+      throw new Error("Only recognized staff accounts can be assigned to zones");
     }
 
     // One assignment per (zone, user): re-assigning updates the kind.

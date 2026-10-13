@@ -4,6 +4,17 @@ import type { Id } from "./_generated/dataModel";
 import { requireTenantId, requireRole } from "./roles";
 import { ROLES } from "./schema";
 
+const MAX_HISTORY_QUERY_LIMIT = 500;
+const MAX_HISTORY_ASSETS = 200;
+const MAX_EXPANDED_HISTORY_EVENTS = 5_000;
+const MAX_HISTORY_DELETE_BATCH = 5_000;
+const MAX_HISTORY_DELETE_IDS = 500;
+
+function historyLimit(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(MAX_HISTORY_QUERY_LIMIT, Math.max(1, Math.floor(value)));
+}
+
 /** Recent events for the tenant, newest first. Reactive: subscribers get live updates. */
 export const recent = query({
   args: { limit: v.optional(v.number()) },
@@ -13,11 +24,12 @@ export const recent = query({
     // summaries — staff only, never customers.
     if (user.role === ROLES.CUSTOMER) return [];
     if (!tenantId) return [];
+    const limit = historyLimit(args.limit, 25);
     const events = await ctx.db
       .query("events")
       .withIndex("by_tenant_recent", (q) => q.eq("tenantId", tenantId))
       .order("desc")
-      .take(args.limit ?? 25);
+      .take(limit);
     return events;
   },
 });
@@ -33,6 +45,7 @@ export const settingsChanges = query({
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) return [];
     if (!tenantId) return [];
+    const limit = historyLimit(args.limit, 500);
     // Indexed by (tenant, type): a complete price-change history regardless
     // of how much other event traffic the tenant generates.
     const changes = await ctx.db
@@ -41,7 +54,7 @@ export const settingsChanges = query({
         q.eq("tenantId", tenantId).eq("type", "settings.price_changed"),
       )
       .order("desc")
-      .take(args.limit ?? 500);
+      .take(limit);
     return Promise.all(
       changes.map(async (e) => {
         const actor = e.actorId ? await ctx.db.get(e.actorId) : null;
@@ -66,6 +79,9 @@ export const removeMany = mutation({
     const { tenantId, user } = await requireTenantId(ctx);
     requireRole(user, [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
     if (!tenantId) throw new Error("No tenant assigned");
+    if (args.ids.length > MAX_HISTORY_DELETE_IDS) {
+      throw new Error(`History deletion accepts at most ${MAX_HISTORY_DELETE_IDS} selected events per request`);
+    }
     let removed = 0;
     for (const id of args.ids) {
       const e = await ctx.db.get(id);
@@ -96,11 +112,16 @@ export const removeAll = mutation({
           .withIndex("by_tenant_type", (q) =>
             q.eq("tenantId", tenantId).eq("type", eventType),
           )
-          .collect()
+          .take(MAX_HISTORY_DELETE_BATCH + 1)
       : await ctx.db
           .query("events")
           .withIndex("by_tenant_recent", (q) => q.eq("tenantId", tenantId))
-          .collect();
+          .take(MAX_HISTORY_DELETE_BATCH + 1);
+    if (events.length > MAX_HISTORY_DELETE_BATCH) {
+      throw new Error(
+        `History deletion is limited to ${MAX_HISTORY_DELETE_BATCH} events per request; narrow the event type and retry`,
+      );
+    }
     for (const e of events) {
       await ctx.db.delete(e._id);
     }
@@ -119,64 +140,89 @@ export const forEntity = query({
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return [];
     if (!tenantId) return [];
-    const limit = args.limit ?? 100;
+    const limit = historyLimit(args.limit, 100);
 
-    const collect = async (entity: string, entityId: string) =>
+    // Verify ownership before any entity or related-asset history query. The
+    // final tenant filter remains defense in depth, not a reason to read a
+    // guessed foreign resource's event fan-out.
+    if (args.entity === "cabinets") {
+      const cabinetId = ctx.db.normalizeId("cabinets", args.entityId);
+      const cabinet = cabinetId ? await ctx.db.get(cabinetId) : null;
+      if (!cabinet || cabinet.tenantId !== tenantId) return [];
+    }
+    if (args.entity === "clients") {
+      const clientId = ctx.db.normalizeId("clients", args.entityId);
+      const client = clientId ? await ctx.db.get(clientId) : null;
+      if (!client || client.tenantId !== tenantId) return [];
+    }
+
+    const collect = async (entity: string, entityId: string, rowLimit = limit) =>
       await ctx.db
         .query("events")
         .withIndex("by_entity", (q) => q.eq("entity", entity).eq("entityId", entityId))
         .order("desc")
-        .take(limit);
+        .take(rowLimit);
 
     // Direct events for the entity itself.
     let raw = await collect(args.entity, args.entityId);
 
-    // Cabinets: also surface the history of every cable/switch currently
-    // attached to this cabinet, so attaching/renumbering/waiving items shows
-    // up in the cabinet's timeline (retroactively — no data migration needed).
+    // Cabinets: also surface current cable/switch history. Bound both fan-out
+    // and total event reads so a large cabinet cannot create an unbounded
+    // reactive query. Fail visibly rather than returning a misleading partial
+    // timeline when the configured single-query budget is exceeded.
     if (args.entity === "cabinets") {
       const cabinetId = ctx.db.normalizeId("cabinets", args.entityId);
       if (cabinetId) {
-        const cables = await ctx.db
-          .query("tvCables")
-          .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
-          .collect();
-        const switches = await ctx.db
-          .query("switches")
-          .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
-          .collect();
-        const itemEvents = [];
+        const [cables, switches] = await Promise.all([
+          ctx.db
+            .query("tvCables")
+            .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
+            .take(MAX_HISTORY_ASSETS + 1),
+          ctx.db
+            .query("switches")
+            .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
+            .take(MAX_HISTORY_ASSETS + 1),
+        ]);
+        if (cables.length > MAX_HISTORY_ASSETS || switches.length > MAX_HISTORY_ASSETS) {
+          throw new Error("Cabinet history has too many assets to load safely in one request");
+        }
+        let scannedEvents = raw.length;
+        const appendAssetEvents = async (entity: string, entityId: string) => {
+          const remaining = MAX_EXPANDED_HISTORY_EVENTS - scannedEvents;
+          const rows = await collect(entity, entityId, Math.min(limit, remaining + 1));
+          if (rows.length > remaining) {
+            throw new Error("Cabinet history is too large to load safely in one request");
+          }
+          scannedEvents += rows.length;
+          raw.push(...rows);
+        };
         for (const item of cables) {
-          itemEvents.push(...(await collect("tvCables", item._id)));
+          await appendAssetEvents("tvCables", item._id);
         }
         for (const item of switches) {
-          itemEvents.push(...(await collect("switches", item._id)));
+          await appendAssetEvents("switches", item._id);
         }
-        raw = [...raw, ...itemEvents];
       }
     }
 
-    // Clients: same idea — include the history of the cables/switches this
-    // client currently owns (status changes, re-maps, waivers, pricing…).
+    // Clients: retrieve assigned-asset history directly through the compound
+    // index instead of scanning each asset and issuing N+1 event queries.
+    // The association prevents prior owners' activity from appearing in the
+    // current client's timeline.
     if (args.entity === "clients") {
       const clientId = ctx.db.normalizeId("clients", args.entityId);
       if (clientId) {
-        const cables = await ctx.db
-          .query("tvCables")
-          .withIndex("by_client", (q) => q.eq("clientId", clientId))
-          .collect();
-        const switches = await ctx.db
-          .query("switches")
-          .withIndex("by_client", (q) => q.eq("clientId", clientId))
-          .collect();
-        const itemEvents = [];
-        for (const item of cables) {
-          itemEvents.push(...(await collect("tvCables", item._id)));
-        }
-        for (const item of switches) {
-          itemEvents.push(...(await collect("switches", item._id)));
-        }
-        raw = [...raw, ...itemEvents];
+        const [cableEvents, switchEvents] = await Promise.all([
+          ctx.db.query("events")
+            .withIndex("by_client_entity", (q) => q.eq("clientId", clientId).eq("entity", "tvCables"))
+            .order("desc")
+            .take(limit),
+          ctx.db.query("events")
+            .withIndex("by_client_entity", (q) => q.eq("clientId", clientId).eq("entity", "switches"))
+            .order("desc")
+            .take(limit),
+        ]);
+        raw = [...raw, ...cableEvents, ...switchEvents];
       }
     }
 

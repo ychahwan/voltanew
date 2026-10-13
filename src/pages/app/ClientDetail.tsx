@@ -1,4 +1,5 @@
 import { useQuery, useMutation } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { useParams, Link } from "react-router";
 import { useState } from "react";
@@ -27,7 +28,6 @@ import {
   Zap,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -84,25 +84,13 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Detail = any;
+type Detail = NonNullable<FunctionReturnType<typeof api.clients.detail>>;
+type ReadingRow = Detail["readings"][number];
+type CableRow = Detail["cables"][number];
+type SwitchRow = Detail["switches"][number];
+type PaymentRow = Detail["payments"][number];
 
-type BillWithState = {
-  _id: string;
-  year: number;
-  month: number;
-  number?: number;
-  currency: string;
-  lines: { key: string; label: string; unitPrice: number; quantity: number; amount: number }[];
-  total: number;
-  kwh?: number;
-  status: "open" | "partial" | "paid" | "void";
-  createdAt: number;
-  dueDate?: number;
-  paidAmount: number;
-  pendingAmount: number;
-  dueAmount: number;
-};
+type BillWithState = FunctionReturnType<typeof api.bills.listForClientWithState>[number];
 
 function PayStateBadge({ b }: { b: BillWithState }) {
   const { t } = useLanguage();
@@ -131,18 +119,15 @@ export default function ClientDetail() {
   const { t: tr } = useLanguage();
   const isAdmin = user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
 
-  const data = useQuery(api.clients.detail, {
-    id: id as any,
-  }) as Detail | undefined;
+  const data = useQuery(api.clients.detail, id ? { id } : "skip");
   const settings = useQuery(api.settings.get, {});
   const billsWithState = useQuery(
     api.bills.listForClientWithState,
-    id ? { clientId: id as any } : "skip",
-  ) as BillWithState[] | undefined;
+    data ? { clientId: data.client._id } : "skip",
+  );
   const settlePrevious = useMutation(api.bills.settlePrevious);
   const overrideStatusMutation = useMutation(api.bills.overrideStatus);
   const updateClient = useMutation(api.clients.update);
-  const unlinkUser = useMutation(api.clients.unlinkUser);
   const updateCable = useMutation(api.network.updateTvCable);
   const updateSwitch = useMutation(api.network.updateSwitch);
   const allCables = useQuery(api.network.listTvCables, {}) as
@@ -161,6 +146,7 @@ export default function ClientDetail() {
   const [overrideAmount, setOverrideAmount] = useState("");
   const [overrideNote, setOverrideNote] = useState("");
   const [markingPaid, setMarkingPaid] = useState(false);
+  const [readingPhotoUrl, setReadingPhotoUrl] = useState<string | null>(null);
 
   const openOverrideDialog = (b: BillWithState) => {
     setMarkPaidFor(b);
@@ -198,7 +184,7 @@ export default function ClientDetail() {
       // overrideStatus records an "Office adjustment" payment for any gap
       // automatically and recalculates the client's balance.
       await overrideStatusMutation({
-        id: markPaidFor._id as any,
+        id: markPaidFor._id,
         status: overrideStatus,
         collected,
         note: overrideNote || undefined,
@@ -226,14 +212,7 @@ export default function ClientDetail() {
   const [settling, setSettling] = useState(false);
   const [popupIds, setPopupIds] = useState<string[] | null>(null);
 
-  if (data === undefined) {
-    return (
-      <div className="flex h-64 items-center justify-center text-muted-foreground">
-        <UserCircle className="mr-2 size-5 animate-pulse" /> {tr("Loading client…")}
-      </div>
-    );
-  }
-  if (data === null) {
+  if (!id || data === null) {
     return (
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">{tr("Client not found.")}</p>
@@ -242,6 +221,13 @@ export default function ClientDetail() {
             <ArrowLeft className="mr-2 size-4" /> {tr("Back to clients")}
           </Link>
         </Button>
+      </div>
+    );
+  }
+  if (data === undefined) {
+    return (
+      <div className="flex h-64 items-center justify-center text-muted-foreground">
+        <UserCircle className="mr-2 size-5 animate-pulse" /> {tr("Loading client…")}
       </div>
     );
   }
@@ -258,10 +244,10 @@ export default function ClientDetail() {
     if (!lastUnpaid) return;
     setSettling(true);
     try {
-      const res = await settlePrevious({ billId: lastUnpaid._id as any });
+      const res = await settlePrevious({ billId: lastUnpaid._id });
       toast.success(tr("Settled {count} bill(s)", { count: res.count }));
       // Open the receipt popup with all settled bills — no navigation.
-      setPopupIds(res.settled.map((s: any) => s.billId as string));
+      setPopupIds(res.settled.map((s) => s.billId));
     } catch (e) {
       toast.error(friendlyError(e, tr("Failed to settle")));
     } finally {
@@ -386,7 +372,7 @@ export default function ClientDetail() {
       ),
     },
   ];
-  const readingCols: Column<Detail>[] = [
+  const readingCols: Column<ReadingRow>[] = [
     { key: "period", header: tr("Period"), value: (r) => `${r.year}-${String(r.month).padStart(2, "0")}`, render: (r) => `${MONTH_NAMES[r.month - 1]} ${r.year}` },
     { key: "switchCode", header: tr("Switch"), value: (r) => r.switchCode, render: (r) => <span className="font-mono text-xs">{r.switchCode}</span> },
     { key: "prev", header: tr("Prev"), align: "right", value: (r) => r.prevValue, render: (r) => r.prevValue.toLocaleString() },
@@ -405,28 +391,45 @@ export default function ClientDetail() {
           <span className="text-muted-foreground">{tr("Manual")}</span>
         ),
     },
+    {
+      key: "photo",
+      header: tr("Photo"),
+      value: (r) => r.imageUrl ?? "",
+      render: (r) => r.via === "ai" && r.imageUrl ? (
+        <button
+          type="button"
+          className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => setReadingPhotoUrl(r.imageUrl ?? null)}
+          aria-label={tr("View reading photo")}
+        >
+          <img
+            src={r.imageUrl}
+            alt={tr("Photo")}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="size-12 rounded-md border object-cover"
+          />
+        </button>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      ),
+    },
   ];
-  const toggleStatus = async (
-    kind: "cable" | "switch",
-    row: { _id: string; status: string; code: string },
-  ) => {
+  const toggleStatus = async (row: CableRow | SwitchRow) => {
     const next = row.status === "active" ? "suspended" : "active";
     try {
-      if (kind === "cable") await updateCable({ id: row._id as any, status: next });
-      else await updateSwitch({ id: row._id as any, status: next });
+      if ("price" in row) await updateCable({ id: row._id, status: next });
+      else await updateSwitch({ id: row._id, status: next });
       toast.success(tr("{code} {state}", { code: row.code, state: next === "active" ? tr("enabled") : tr("disabled") }));
     } catch (e) {
       toast.error(friendlyError(e, tr("Update failed")));
     }
   };
 
-  const toggleWaived = async (
-    kind: "cable" | "switch",
-    row: { _id: string; status: string; code: string; waived?: boolean },
-  ) => {
+  const toggleWaived = async (row: CableRow | SwitchRow) => {
     try {
-      if (kind === "cable") await updateCable({ id: row._id as any, waived: !row.waived });
-      else await updateSwitch({ id: row._id as any, waived: !row.waived });
+      if ("price" in row) await updateCable({ id: row._id, waived: !row.waived });
+      else await updateSwitch({ id: row._id, waived: !row.waived });
       toast.success(
         !row.waived
           ? tr("{code} waived — excluded from billing", { code: row.code })
@@ -444,7 +447,7 @@ export default function ClientDetail() {
       </span>
     ) : null;
 
-  const cableCols: Column<Detail>[] = [
+  const cableCols: Column<CableRow>[] = [
     { key: "code", header: tr("Cable"), value: (c) => c.code, render: (c) => (
       <Link to={`/app/cabinets/${c.cabinetId}`} className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline" title={tr("Open cabinet details")}>
         <Tv className="size-3.5" /> {c.code}
@@ -462,7 +465,7 @@ export default function ClientDetail() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleWaived("cable", c)}
+          onClick={() => toggleWaived(c)}
           className={c.waived ? "text-violet-600 dark:text-violet-300" : ""}
           title={c.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
           aria-label={c.waived ? tr("Remove waiver from cable {code}", { code: c.code }) : tr("Waive cable {code} from billing", { code: c.code })}
@@ -472,7 +475,7 @@ export default function ClientDetail() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleStatus("cable", c)}
+          onClick={() => toggleStatus(c)}
           title={c.status === "active" ? tr("Disable cable") : tr("Enable cable")}
           aria-label={c.status === "active" ? tr("Disable cable {code}", { code: c.code }) : tr("Enable cable {code}", { code: c.code })}
         >
@@ -481,7 +484,7 @@ export default function ClientDetail() {
       </div>
     ) },
   ];
-  const switchCols: Column<Detail>[] = [
+  const switchCols: Column<SwitchRow>[] = [
     { key: "code", header: tr("Switch"), value: (s) => s.code, render: (s) => (
       <button
         type="button"
@@ -507,7 +510,7 @@ export default function ClientDetail() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleWaived("switch", s)}
+          onClick={() => toggleWaived(s)}
           className={s.waived ? "text-violet-600 dark:text-violet-300" : ""}
           title={s.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
           aria-label={s.waived ? tr("Remove waiver from switch {code}", { code: s.code }) : tr("Waive switch {code} from billing", { code: s.code })}
@@ -517,7 +520,7 @@ export default function ClientDetail() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleStatus("switch", s)}
+          onClick={() => toggleStatus(s)}
           title={s.status === "active" ? tr("Disable switch") : tr("Enable switch")}
           aria-label={s.status === "active" ? tr("Disable switch {code}", { code: s.code }) : tr("Enable switch {code}", { code: s.code })}
         >
@@ -526,7 +529,7 @@ export default function ClientDetail() {
       </div>
     ) },
   ];
-  const paymentCols: Column<Detail>[] = [
+  const paymentCols: Column<PaymentRow>[] = [
     { key: "date", header: tr("Date"), value: (p) => p.createdAt, render: (p) => new Date(p.createdAt).toLocaleDateString() },
     { key: "amount", header: tr("Amount"), align: "right", value: (p) => p.amount, render: (p) => fmtMoney(p.amount, p.currency) },
     { key: "method", header: tr("Method"), value: (p) => p.method, render: (p) => tr(p.method) },
@@ -739,8 +742,33 @@ export default function ClientDetail() {
         </TabsContent>
       </Tabs>
 
+      <Dialog
+        open={readingPhotoUrl !== null}
+        onOpenChange={(open) => !open && setReadingPhotoUrl(null)}
+      >
+        <DialogContent className="max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>{tr("Photo")}</DialogTitle>
+            <DialogDescription>{tr("AI meter reading source photo")}</DialogDescription>
+          </DialogHeader>
+          {readingPhotoUrl && (
+            <img
+              src={readingPhotoUrl}
+              alt={tr("AI meter reading source photo")}
+              referrerPolicy="no-referrer"
+              className="max-h-[75vh] w-full rounded-lg object-contain"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* Full change history for this client */}
-      <HistoryTimeline entity="clients" entityId={c._id} title={tr("Client history")} />
+      <HistoryTimeline
+        entity="clients"
+        entityId={c._id}
+        title={tr("Client history")}
+        canClear={isAdmin}
+      />
 
       {/* Switch details popup — opened by clicking a switch's code above */}
       <SwitchDetailsDialog

@@ -57,7 +57,7 @@ export function normalizeSwitchTypeDef(
   let fixedCost: number | undefined;
   if (raw.fixedCost !== undefined && raw.fixedCost !== null && String(raw.fixedCost).trim() !== "") {
     const c = typeof raw.fixedCost === "number" ? raw.fixedCost : Number(String(raw.fixedCost).trim());
-    if (!Number.isInteger(c) || c < 0) {
+    if (!Number.isSafeInteger(c) || c < 0) {
       return { error: "Fixed cost must be a non-negative integer of cents" };
     }
     fixedCost = c;

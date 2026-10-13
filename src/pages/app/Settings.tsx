@@ -15,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { parseMoneyToCents, fmtMoney } from "@/lib/format";
+import { parseMoneyToCents } from "@/lib/format";
 import { switchTypeLabel, switchTypeLabels, type SwitchTypeDef } from "@/lib/switch-types";
 import { THEMES, normalizeTheme } from "@/lib/themes";
 import { LIMITS } from "@/lib/limits";
@@ -27,9 +27,11 @@ import { Badge } from "@/components/ui/badge";
 import { Download, Plus, Save, Sparkles, UserCog, Wrench, X, MessageSquareText, Palette } from "lucide-react";
 import { DEV_ANDROID_APK_URL } from "@/lib/mobile-download";
 import { useLanguage } from "@/lib/i18n";
+import { BalanceReconciliationCard } from "@/components/BalanceReconciliationCard";
 
 type Settings = {
   _id?: string;
+  tenantId?: Id<"tenants">;
   currency: "USD" | "LBP";
   defaultCablePrice: number;
   kwhRate?: number;
@@ -402,6 +404,14 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {(me?.role === "tenant_admin" || isPlatformAdmin) && settings.tenantId && (
+        <BalanceReconciliationCard
+          key={settings._id ?? settings.tenantId}
+          tenantId={settings.tenantId}
+          currency={currency}
+        />
+      )}
 
       <Card className="card-layered rounded-2xl">
         <CardHeader>

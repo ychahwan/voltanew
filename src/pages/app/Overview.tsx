@@ -130,8 +130,7 @@ export default function Overview() {
   const canViewExpenses = isAdmin || role === ROLES.OFFICE_OPERATOR;
 
   const totals = useQuery(api.bills.totalsByPeriod, { year, month });
-  const clients = useQuery(api.clients.list, {});
-  const cabinets = useQuery(api.cabinets.list, {});
+  const overviewSummary = useQuery(api.overview.summary, {});
   const settings = useQuery(api.settings.get, {});
   const events = useQuery(api.events.recent, { limit: 12 });
   const analytics = useQuery(api.bills.analytics, {}) as Analytics | null | undefined;
@@ -202,19 +201,15 @@ export default function Overview() {
             <MetricCard
               icon={Users}
               label={tr("Active clients")}
-              value={
-                clients
-                  ? String(clients.filter((c) => c.status === "active").length)
-                  : "…"
-              }
+              value={overviewSummary ? String(overviewSummary.activeClients) : "…"}
             />
             <MetricCard
               icon={Boxes}
               label={tr("Cabinets")}
-              value={cabinets ? String(cabinets.length) : "…"}
+              value={overviewSummary ? String(overviewSummary.cabinetCount) : "…"}
               sub={
-                cabinets
-                  ? `${cabinets.filter((c) => c.status !== "operational").length} ${tr("need attention")}`
+                overviewSummary
+                  ? `${overviewSummary.attentionCabinets} ${tr("need attention")}`
                   : undefined
               }
             />
@@ -726,6 +721,10 @@ function CustomerOverview() {
   const { t: tr } = useLanguage();
   const clients = useQuery(api.clients.list, {});
   const client = clients?.[0];
+  const canonicalBalance = useQuery(
+    api.clients.balance,
+    client ? { clientId: client._id } : "skip",
+  );
   const settings = useQuery(api.settings.get, {});
   const currency = settings?.currency ?? "USD";
 
@@ -772,7 +771,13 @@ function CustomerOverview() {
         <MetricCard
           icon={ReceiptText}
           label={tr("Balance due")}
-          value={fmtMoney(client.balanceDue, currency)}
+          value={canonicalBalance === undefined
+            ? tr("Loading…")
+            : canonicalBalance === null
+              ? "—"
+              : canonicalBalance.status === "available"
+                ? fmtMoney(canonicalBalance.amount, currency)
+                : tr("Balance unavailable")}
         />
         <MetricCard icon={Cable} label={tr("TV cables")} value={String(myCables?.length ?? 0)} />
         <MetricCard icon={Zap} label={tr("Switches")} value={String(mySwitches?.length ?? 0)} />

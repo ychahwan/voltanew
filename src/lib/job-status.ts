@@ -96,6 +96,27 @@ export function fmtDuration(ms: number): string {
 export const RETAIN_PER_JOB = 500;
 /** Drop rows older than this many days regardless of count. */
 export const MAX_AGE_DAYS = 14;
+/** Maximum sequential clear/purge requests issued by one UI interaction. */
+export const MAX_LOG_CLEANUP_BATCHES = 20;
+
+export type LogCleanupBatch = { removed: number; hasMore: boolean };
+
+/** Run independently committed cleanup chunks, stopping before one UI action
+ * can wait indefinitely. Callers can safely resume when `hasMore` is true. */
+export async function runLogCleanupBatches(
+  runBatch: () => Promise<LogCleanupBatch>,
+): Promise<LogCleanupBatch> {
+  let removed = 0;
+  let hasMore = true;
+  let batches = 0;
+  while (hasMore && batches < MAX_LOG_CLEANUP_BATCHES) {
+    const result = await runBatch();
+    removed += result.removed;
+    hasMore = result.hasMore;
+    batches++;
+  }
+  return { removed, hasMore };
+}
 
 /**
  * Which row ids to delete for retention: everything beyond the newest

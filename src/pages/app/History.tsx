@@ -1,4 +1,5 @@
 import { useQuery, useMutation } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -21,25 +22,23 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DataTable, type Column } from "@/components/DataTable";
 import { useLanguage } from "@/lib/i18n";
 
-type PriceChange = {
-  _id: string;
-  at: number;
-  summary: string;
-  actorName?: string | null;
-};
+type PriceChange = NonNullable<
+  FunctionReturnType<typeof api.events.settingsChanges>
+>[number];
 
 /** Filter kinds derived from the audit summary prefixes written by settings.update. */
 const KIND_OPTIONS = [
   { value: "kwh", label: "Price per kWh", prefix: "Price per kWh" },
+  { value: "cable", label: "Default cable price", prefix: "Default cable price" },
   { value: "usdlbp", label: "USD → LBP rate", prefix: "USD → LBP" },
   { value: "tva", label: "TVA", prefix: "TVA" },
   { value: "fixed", label: "Fixed cost per switch", prefix: "Fixed cost per switch" },
+  {
+    value: "switchtypes",
+    label: "Switch types and fixed prices",
+    prefix: "Switch types and fixed prices",
+  },
 ] as const;
-
-function kindOf(summary: string): string {
-  const k = KIND_OPTIONS.find((k) => summary.startsWith(k.prefix));
-  return k ? k.value : "other";
-}
 
 /** Group a "Name: old → new unit" summary into (name, from, to). */
 function parseChange(summary: string): { name: string; from: string; to: string } {
@@ -76,9 +75,7 @@ function timeAgo(ts: number): string {
 
 export default function HistoryPage() {
   const { t } = useLanguage();
-  const events = useQuery(api.events.settingsChanges, {}) as
-    | PriceChange[]
-    | undefined;
+  const events = useQuery(api.events.settingsChanges, {});
   const removeMany = useMutation(api.events.removeMany);
   const removeAll = useMutation(api.events.removeAll);
 
@@ -97,7 +94,15 @@ export default function HistoryPage() {
     if (selected.length === 0) return;
     setDeleting(true);
     try {
-      const res = await removeMany({ ids: selected as any });
+      const availableIds = new Set<string>((events ?? []).map((event) => event._id));
+      const ids = selected.filter(
+        (id): id is PriceChange["_id"] => availableIds.has(id),
+      );
+      if (ids.length === 0) {
+        setSelected([]);
+        return;
+      }
+      const res = await removeMany({ ids });
       toast.success(t("Deleted {count} history entry(ies)", { count: res.removed }));
       setSelected([]);
       setResetKey((k) => k + 1);
@@ -186,7 +191,7 @@ export default function HistoryPage() {
           <History className="size-6 text-primary" /> {t("History")}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {t("Every change to the price per kWh, the USD → LBP rate, the TVA value and the fixed cost per switch — who changed it and when.")}
+          {t("Every change to billing prices and switch fixed-cost catalogs — who changed them and when.")}
         </p>
       </div>
 
@@ -294,7 +299,7 @@ export default function HistoryPage() {
               emptyState={
                 <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
                   <History className="size-6" />
-                  {t("No price changes recorded yet — saving a new price per kWh, USD → LBP rate, TVA value or fixed cost per switch will show up here.")}
+                  {t("No price changes recorded yet — saving a new billing price or switch catalog will show up here.")}
                 </span>
               }
             />

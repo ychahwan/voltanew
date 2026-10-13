@@ -331,7 +331,7 @@ export const createTenant = action({
     const exists = await ctx.runQuery(api.users.byPhone, { phone });
     if (exists) throw new Error(`An account already exists for ${phone}`);
 
-    const tenantId = await ctx.runMutation(api.tenants.createInternal, {
+    const tenantId = await ctx.runMutation(api.tenants.createForAdminInternal, {
       name: args.name,
     });
     const { user: adminUser } = await createAccount(ctx, {

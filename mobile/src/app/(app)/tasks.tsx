@@ -261,9 +261,9 @@ function EditTaskModal({
     setError(null);
     try {
       // A newly picked photo is uploaded first, then attached by storage id.
-      let imageStorageId: string | undefined;
+      let uploadedImage: Awaited<ReturnType<typeof uploadTaskImage>> | undefined;
       if (newImage) {
-        imageStorageId = await uploadTaskImage(newImage.uri, newImage.mimeType);
+        uploadedImage = await uploadTaskImage(newImage.uri, newImage.mimeType);
       }
       await updateDetails({
         id: task._id as Id<"tasks">,
@@ -275,7 +275,12 @@ function EditTaskModal({
         assigneeId: (assigneeId || undefined) as Id<"users"> | undefined,
         clearAssignee: task.assigneeId && !assigneeId ? true : undefined,
         dueDate: trimmedDue,
-        ...(imageStorageId ? { imageStorageId: imageStorageId as never } : {}),
+        ...(uploadedImage
+          ? {
+              imageStorageId: uploadedImage.storageId,
+              imageUploadIntentId: uploadedImage.uploadIntentId,
+            }
+          : {}),
         ...(!newImage && removeImage ? { removeImage: true } : {}),
       });
       onClose();

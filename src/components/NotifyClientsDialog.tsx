@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { FunctionReturnType } from "convex/server";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
-import { renderTemplate } from "@/lib/messages";
-import { useAuth } from "@/hooks/use-auth";
+import { reminderPreviewBalance, renderTemplate } from "@/lib/messages";
 import { useLanguage } from "@/lib/i18n";
 import {
   Dialog,
@@ -36,21 +36,9 @@ import {
   Users,
 } from "lucide-react";
 
-type Client = {
-  _id: string;
-  name: string;
-  family?: string;
-  code: string;
-  phone?: string;
-  status: "active" | "suspended" | "archived";
-  balanceDue: number;
-};
+type Client = FunctionReturnType<typeof api.clients.list>[number];
 
-type Template = {
-  _id: string;
-  name: string;
-  body: string;
-};
+type Template = FunctionReturnType<typeof api.whatsapp.listTemplates>[number];
 
 type Audience = "all" | "filtered" | "individual";
 
@@ -84,7 +72,6 @@ export function NotifyClientsDialog({
     api.whatsapp.listTemplates,
     open ? {} : "skip",
   ) as Template[] | undefined;
-  const { user } = useAuth();
   // Preview in the tenant's billing currency (same source the backend uses);
   // also drives the simulated-mode hint.
   const settings = useQuery(
@@ -105,7 +92,7 @@ export function NotifyClientsDialog({
   const [sending, setSending] = useState(false);
 
   // Template editor state.
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<Template["_id"] | null>(null);
   const [tplForm, setTplForm] = useState({ name: "", body: DEFAULT_BODY });
 
   // Reset per open; honor a preselected individual client.
@@ -136,8 +123,8 @@ export function NotifyClientsDialog({
   }, [templates]);
 
   const active = clients.filter((c) => c.status === "active");
-  // "Filtered clients" mirrors the host table's active filters when the page
-  // supplies them (via DataTable onFilteredChange); the in-dialog status
+  // "Filtered clients" mirrors the host table's visible rows when the page
+  // supplies them (via DataTable onVisibleRowsChange); the in-dialog status
   // dropdown is the fallback for hosts that don't (and still refines
   // table-filtered rows by status when both are in play).
   const filteredTargets = useMemo(() => {
@@ -156,18 +143,21 @@ export function NotifyClientsDialog({
 
   const withPhone = targets.filter((c) => c.phone && c.phone.trim().length >= 6);
   const template = templates?.find((t) => t._id === templateId);
+  const first = withPhone[0] ?? targets[0];
+  const authoritativeBalance = useQuery(
+    api.clients.balance,
+    open && mode === "templates" && first ? { clientId: first._id } : "skip",
+  );
 
-  const preview = useMemo(() => {
-    const first = withPhone[0] ?? targets[0];
-    if (!first) return "";
-    return renderTemplate(tplForm.body, {
+  const preview = first
+    ? renderTemplate(tplForm.body, {
       name: first.name,
       family: first.family,
       code: first.code,
-      balance: first.balanceDue ?? 0,
+      balance: reminderPreviewBalance(authoritativeBalance),
       currency: settings?.currency ?? "USD",
-    });
-  }, [tplForm.body, withPhone, targets, settings?.currency]);
+    })
+    : "";
 
   const startNewTemplate = () => {
     setEditingId(null);
@@ -184,11 +174,11 @@ export function NotifyClientsDialog({
   const saveTemplate = async () => {
     try {
       if (editingId) {
-        await updateTemplate({ id: editingId as any, ...tplForm });
+        await updateTemplate({ id: editingId, ...tplForm });
         toast.success(t("Template updated"));
       } else {
         const id = await createTemplate(tplForm);
-        setTemplateId(id as string);
+        setTemplateId(id);
         toast.success(t("Template created"));
       }
       setMode("send");
@@ -200,7 +190,7 @@ export function NotifyClientsDialog({
   const deleteTemplate = async () => {
     if (!editingId) return;
     try {
-      await removeTemplate({ id: editingId as any });
+      await removeTemplate({ id: editingId });
       toast.success(t("Template deleted"));
       setTemplateId("");
       setEditingId(null);
@@ -218,23 +208,23 @@ export function NotifyClientsDialog({
     }
     setSending(true);
     try {
-      const res = (await sendAction({
-        templateId: templateId as any,
+      const selectedTemplate = templates?.find((item) => item._id === templateId);
+      if (!selectedTemplate) {
+        toast.error(t("Pick a template first"));
+        return;
+      }
+      const res = await sendAction({
+        templateId: selectedTemplate._id,
         audience,
         clientIds:
           audience === "individual"
-            ? [individualId as any]
+            ? individual
+              ? [individual._id]
+              : []
             : audience === "filtered"
-              ? (targets.map((c) => c._id) as any[])
+              ? targets.map((c) => c._id)
               : undefined,
-      })) as {
-        queued: number;
-        delivered: number;
-        failed: number;
-        skipped: number;
-        overCap: number;
-        simulated: boolean;
-      };
+      });
       const parts = [
         t("{count} sent", { count: res.delivered }),
         res.skipped > 0 ? t("{count} skipped (no phone)", { count: res.skipped }) : null,

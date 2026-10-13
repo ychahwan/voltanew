@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { approveAiProposal, claimUpload, rejectAiProposal, removeUpload } from "../aiReading";
+import { approveAiProposal, claimUpload, nextPendingUpload, rejectAiProposal, removeUpload } from "../aiReading";
 
 type Row = Record<string, unknown> & { _id: string };
 
@@ -14,6 +14,8 @@ function fixture(role = "field_operator", uploadTenant = "tenant-a") {
       cabinetId: "cabinet-a",
       clientId: "client-a",
       code: "SW-1",
+      status: "active",
+      billingMode: "consumption",
     }],
     uploads: [{
       _id: "upload-a",
@@ -25,6 +27,7 @@ function fixture(role = "field_operator", uploadTenant = "tenant-a") {
       status: "review",
       storageId: "photo-a",
       readingsCreated: 0,
+      createdAt: 0,
       proposals: [{
         switchId: "switch-a",
         switchCode: "SW-1",
@@ -86,6 +89,7 @@ function fixture(role = "field_operator", uploadTenant = "tenant-a") {
             return cursor;
           },
           first: async () => rows[0] ?? null,
+          take: async (count: number) => rows.slice(0, count),
           collect: async () => rows,
         };
         return cursor;
@@ -160,6 +164,21 @@ it("recalculates later readings when an earlier AI reading is approved", async (
     prevValue: 125,
     kwh: 35,
   });
+});
+
+it.each([
+  { status: "suspended", billingMode: "consumption" },
+  { status: "active", billingMode: "fixed" },
+])("refuses AI approval for a $status/$billingMode switch", async ({ status, billingMode }) => {
+  const { ctx, tables } = fixture();
+  Object.assign(tables.switches[0], { status, billingMode });
+
+  await expect(invoke(approveAiProposal, ctx, {
+    uploadId: "upload-a",
+    switchId: "switch-a",
+  })).rejects.toThrow("Switch is no longer an active consumption switch assigned to this cabinet and tenant");
+  expect(tables.readings).toHaveLength(1);
+  expect(tables.uploads[0].proposals).toMatchObject([{ status: "pending" }]);
 });
 
 it("rebases later meter readings when an upload's readings are removed", async () => {
@@ -259,5 +278,36 @@ it("claims a pending upload once so overlapping workers cannot process it twice"
 
   await expect(invoke(claimUpload, ctx, { uploadId: "upload-a" })).resolves.toBe(true);
   await expect(invoke(claimUpload, ctx, { uploadId: "upload-a" })).resolves.toBe(false);
-  expect(tables.uploads[0].status).toBe("processing");
+  expect(tables.uploads[0]).toMatchObject({ status: "processing", processingAttempts: 1 });
+  expect(tables.uploads[0].processedAt).toBeGreaterThan(0);
+});
+
+it("recovers a stale processing lease and increments its bounded attempt count", async () => {
+  const { ctx, tables } = fixture();
+  Object.assign(tables.uploads[0], {
+    status: "processing",
+    processedAt: 0,
+    processingAttempts: 1,
+  });
+
+  await expect(invoke(nextPendingUpload, ctx, {})).resolves.toBe("upload-a");
+  await expect(invoke(claimUpload, ctx, { uploadId: "upload-a" })).resolves.toBe(true);
+  expect(tables.uploads[0]).toMatchObject({ status: "processing", processingAttempts: 2 });
+  expect(tables.uploads[0].processedAt).toBeGreaterThan(0);
+});
+
+it("marks a repeatedly abandoned upload failed instead of retrying forever", async () => {
+  const { ctx, tables } = fixture();
+  Object.assign(tables.uploads[0], {
+    status: "processing",
+    processedAt: 0,
+    processingAttempts: 3,
+  });
+
+  await expect(invoke(nextPendingUpload, ctx, {})).resolves.toBe("upload-a");
+  await expect(invoke(claimUpload, ctx, { uploadId: "upload-a" })).resolves.toBe(false);
+  expect(tables.uploads[0]).toMatchObject({
+    status: "failed",
+    error: "Worker stopped unexpectedly 3 times; retry limit reached",
+  });
 });

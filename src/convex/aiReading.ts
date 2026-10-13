@@ -94,7 +94,9 @@ export const createUpload = mutation({
       throw new Error("Forbidden: operators/admins only");
     }
     await assertTenantActive(ctx, user);
-    if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
+    if (!Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid month");
+    }
     if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999) {
       throw new Error("Invalid year");
     }
@@ -347,9 +349,32 @@ export const processNow = action({
 // ── Worker internals ─────────────────────────────────────────────────────────
 
 /** One pending upload id (FIFO). */
+const PROCESSING_LEASE_MS = 15 * 60 * 1000;
+const MAX_PROCESSING_ATTEMPTS = 3;
+const STALE_PROCESSING_SCAN_LIMIT = 100;
+
 export const nextPendingUpload = internalQuery({
   args: { tenantId: v.optional(v.id("tenants")) },
   handler: async (ctx, args) => {
+    const processing = args.tenantId
+      ? await ctx.db
+          .query("uploads")
+          .withIndex("by_tenant_status", (q) =>
+            q.eq("tenantId", args.tenantId!).eq("status", "processing"),
+          )
+          .order("asc")
+          .take(STALE_PROCESSING_SCAN_LIMIT)
+      : await ctx.db
+          .query("uploads")
+          .withIndex("by_status", (q) => q.eq("status", "processing"))
+          .order("asc")
+          .take(STALE_PROCESSING_SCAN_LIMIT);
+    const stale = processing.find(
+      (upload) =>
+        (upload.processedAt ?? upload.createdAt) <= Date.now() - PROCESSING_LEASE_MS,
+    );
+    if (stale) return stale._id;
+
     const pending = args.tenantId
       ? await ctx.db
           .query("uploads")
@@ -367,13 +392,35 @@ export const nextPendingUpload = internalQuery({
   },
 });
 
-/** Atomically claim a pending upload so cron and manual processing cannot race. */
+/** Atomically claim pending or expired-lease uploads, bounding crash retries. */
 export const claimUpload = internalMutation({
   args: { uploadId: v.id("uploads") },
   handler: async (ctx, args) => {
     const upload = await ctx.db.get(args.uploadId);
-    if (!upload || upload.status !== "pending") return false;
-    await ctx.db.patch(upload._id, { status: "processing" });
+    if (!upload) return false;
+    const now = Date.now();
+    const isPending = upload.status === "pending";
+    const leaseExpired =
+      upload.status === "processing" &&
+      (upload.processedAt ?? upload.createdAt) <= now - PROCESSING_LEASE_MS;
+    if (!isPending && !leaseExpired) return false;
+
+    const attempts = upload.processingAttempts ?? 0;
+    if (attempts >= MAX_PROCESSING_ATTEMPTS) {
+      await ctx.db.patch(upload._id, {
+        status: "failed",
+        processedAt: now,
+        error: `Worker stopped unexpectedly ${attempts} times; retry limit reached`,
+      });
+      return false;
+    }
+
+    await ctx.db.patch(upload._id, {
+      status: "processing",
+      processedAt: now,
+      processingAttempts: attempts + 1,
+      error: undefined,
+    });
     return true;
   },
 });
@@ -397,7 +444,9 @@ export const uploadContext = internalQuery({
     return {
       upload,
       cabinetName: cabinet.name,
-      switchCodes: switches.filter((s) => s.status === "active").map((s) => s.code),
+      switchCodes: switches
+        .filter((s) => s.status === "active" && s.billingMode === "consumption")
+        .map((s) => s.code),
       aiModel: settings?.aiModel,
       aiPromptExtra: settings?.aiPromptExtra,
       aiProvider: settings?.aiProvider,
@@ -476,6 +525,8 @@ export const saveAiProposals = internalMutation({
         !sw ||
         sw.tenantId !== upload.tenantId ||
         sw.cabinetId !== upload.cabinetId ||
+        sw.status !== "active" ||
+        sw.billingMode !== "consumption" ||
         sw.code.toLowerCase() !== proposal.switchCode.toLowerCase().trim()
       ) {
         continue;
@@ -524,8 +575,17 @@ export const approveAiProposal = mutation({
       throw new Error("Proposal is no longer pending review");
     }
     const sw = await ctx.db.get(proposal.switchId);
-    if (!sw || sw.tenantId !== tenantId || sw.cabinetId !== upload.cabinetId || !sw.clientId) {
-      throw new Error("Switch is no longer assigned to this cabinet and tenant");
+    if (
+      !sw ||
+      sw.tenantId !== tenantId ||
+      sw.cabinetId !== upload.cabinetId ||
+      sw.status !== "active" ||
+      sw.billingMode !== "consumption" ||
+      !sw.clientId
+    ) {
+      throw new Error(
+        "Switch is no longer an active consumption switch assigned to this cabinet and tenant",
+      );
     }
     const client = await ctx.db.get(sw.clientId);
     if (!client || client.tenantId !== tenantId) {

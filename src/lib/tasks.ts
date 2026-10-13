@@ -93,6 +93,14 @@ export function canCreateTasks(role: string | undefined): boolean {
   return role === "tenant_admin" || role === "office_operator";
 }
 
+/** Explicitly signal an unassignment; Convex optional args omit `undefined`. */
+export function shouldClearTaskAssignee(
+  currentAssigneeId: string | undefined,
+  nextAssigneeId: string,
+): boolean {
+  return Boolean(currentAssigneeId && !nextAssigneeId);
+}
+
 /** Group tasks into board columns in canonical order. */
 export function groupBoard<T extends Pick<TaskLike, "status">>(
   tasks: T[],

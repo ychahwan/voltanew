@@ -11,16 +11,38 @@ import {
   requireStaff,
   requireUser,
   canManageClients,
+  isStaffRole,
+  requireRole,
 } from "./roles";
-import { ROLES } from "./schema";
+import { ROLES, type Role } from "./schema";
 import { normalizePhone } from "./auth/phonePassword";
 import { audit } from "./events";
+import {
+  calculateClientBalance,
+  getAuthoritativeClientBalance,
+  MAX_BALANCE_HISTORY_DOCUMENTS,
+  type BalanceHistoryReadBudget,
+} from "./clientBalance";
 
 const clientStatus = v.union(
   v.literal("active"),
   v.literal("suspended"),
   v.literal("archived"),
 );
+
+const MAX_CLIENT_BALANCE_BATCH_SIZE = 100;
+
+function withoutCachedBalance<T extends { balanceDue?: number }>(client: T) {
+  const { balanceDue, ...result } = client;
+  void balanceDue;
+  return result;
+}
+
+function requireClientStaffRole(role: Role | undefined): void {
+  if (!isStaffRole(role)) {
+    throw new Error("Forbidden: a recognized staff role is required");
+  }
+}
 
 export const list = query({
   args: {
@@ -36,8 +58,9 @@ export const list = query({
         .query("clients")
         .withIndex("by_user", (q) => q.eq("userId", user._id))
         .first();
-      return own ? [own] : [];
+      return own ? [withoutCachedBalance(own)] : [];
     }
+    requireClientStaffRole(user.role);
 
     if (!tenantId) return [];
     let clients = await ctx.db
@@ -67,7 +90,8 @@ export const withMeta = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER || !tenantId) return [];
+    requireClientStaffRole(user.role);
+    if (!tenantId) return [];
     const clients = await ctx.db
       .query("clients")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
@@ -82,7 +106,7 @@ export const withMeta = query({
  * joins or extra queries.
  */
 async function withNetworkMeta<
-  TClient extends { _id: string },
+  TClient extends { _id: string; balanceDue: number },
 >(ctx: QueryCtx, tenantId: Id<"tenants">, clients: TClient[]) {
   const [cables, cabinets] = await Promise.all([
     ctx.db.query("tvCables").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
@@ -101,13 +125,69 @@ async function withNetworkMeta<
       .filter((cb): cb is (typeof cabinets)[number] => !!cb);
     const zone = cabs.find((cb) => cb.zone)?.zone;
     return {
-      ...c,
+      ...withoutCachedBalance(c),
       cabinetIds: [...new Set(cabs.map((cb) => cb._id))],
       cabinetCodes: [...new Set(cabs.map((cb) => cb.code))].sort(),
       zone: zone ?? undefined,
     };
   });
 }
+
+/** Read canonical balances for the current directory page with one bounded
+ * history-read budget shared across all requested clients. */
+export const balancesForPage = query({
+  args: { clientIds: v.array(v.id("clients")) },
+  returns: v.array(v.object({
+    clientId: v.id("clients"),
+    amount: v.union(v.number(), v.null()),
+  })),
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    requireClientStaffRole(user.role);
+    if (!tenantId) return [];
+    if (args.clientIds.length > MAX_CLIENT_BALANCE_BATCH_SIZE) {
+      throw new Error(`At most ${MAX_CLIENT_BALANCE_BATCH_SIZE} client balances can be requested at once`);
+    }
+    if (new Set(args.clientIds).size !== args.clientIds.length) {
+      throw new Error("Duplicate client IDs are not allowed");
+    }
+
+    const budget: BalanceHistoryReadBudget = {
+      remaining: MAX_BALANCE_HISTORY_DOCUMENTS,
+    };
+    const rows: Array<{ clientId: Id<"clients">; amount: number | null }> = [];
+    let historyUnavailable = false;
+    for (const clientId of args.clientIds) {
+      const client = await ctx.db.get(clientId);
+      if (!client || client.tenantId !== tenantId) {
+        rows.push({ clientId, amount: null });
+        continue;
+      }
+      if (historyUnavailable) {
+        rows.push({ clientId, amount: null });
+        continue;
+      }
+      try {
+        rows.push({
+          clientId,
+          amount: await getAuthoritativeClientBalance(ctx, tenantId, clientId, budget),
+        });
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          (error.message.includes("history exceeds the safe reconciliation limit") ||
+            error.message.startsWith("Cannot calculate balance:"))
+        ) {
+          historyUnavailable = budget.remaining === 0 || error.message.includes("history exceeds");
+          rows.push({ clientId, amount: null });
+          continue;
+        }
+        throw error;
+      }
+    }
+    return rows;
+  },
+});
 
 /**
  * Client profile for the customer-portal home (mobile). Returns the linked
@@ -123,6 +203,7 @@ export const myProfile = query({
   args: {},
   handler: async (ctx) => {
     const { user, tenantId } = await requireTenantId(ctx);
+    if (user.role !== ROLES.CUSTOMER) return null;
     if (!tenantId) return null;
     const client = await ctx.db
       .query("clients")
@@ -208,16 +289,51 @@ export const myProfile = query({
 export const get = query({
   args: { id: v.id("clients") },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantId(ctx);
+    const { user, tenantId } = await requireTenantId(ctx);
+    if (user.role !== ROLES.CUSTOMER) canManageClients(user);
     const client = await ctx.db.get(args.id);
     if (!client) return null;
     if (user.role === ROLES.CUSTOMER) {
       return client.userId === user._id ? client : null;
     }
-    if (client.tenantId !== user.tenantId && user.role !== ROLES.PLATFORM_ADMIN) {
-      return null;
-    }
+    if (!tenantId || client.tenantId !== tenantId) return null;
     return client;
+  },
+});
+
+/** Read a current client balance from bill/payment history. Customer callers
+ * are limited to their linked client; staff callers are limited to their
+ * active tenant. Oversized or invalid legacy history never falls back to the
+ * denormalized client cache. */
+export const balance = query({
+  args: { clientId: v.id("clients") },
+  handler: async (ctx, args) => {
+    const { user, tenantId } = await requireTenantId(ctx);
+    const client = await ctx.db.get(args.clientId);
+    if (!client) return null;
+
+    if (user.role === ROLES.CUSTOMER) {
+      if (client.userId !== user._id) return null;
+    } else {
+      requireClientStaffRole(user.role);
+      if (!tenantId || client.tenantId !== tenantId) return null;
+    }
+
+    try {
+      return {
+        status: "available" as const,
+        amount: await getAuthoritativeClientBalance(ctx, client.tenantId, client._id),
+      };
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message.includes("history exceeds the safe reconciliation limit") ||
+          error.message.startsWith("Cannot calculate balance:"))
+      ) {
+        return { status: "unavailable" as const };
+      }
+      throw error;
+    }
   },
 });
 
@@ -227,10 +343,15 @@ export const get = query({
  * linked portal user (if any).
  */
 export const detail = query({
-  args: { id: v.id("clients") },
+  // Route params are untrusted strings; normalize server-side so malformed
+  // URLs return the same not-found state as nonexistent client IDs.
+  args: { id: v.string() },
   handler: async (ctx, args) => {
     const { user, tenantId } = await requireTenantId(ctx);
-    const client = await ctx.db.get(args.id);
+    if (user.role !== ROLES.CUSTOMER) canManageClients(user);
+    const clientId = ctx.db.normalizeId("clients", args.id);
+    if (!clientId) return null;
+    const client = await ctx.db.get(clientId);
     if (!client) return null;
     if (user.role === ROLES.CUSTOMER) {
       if (client.userId !== user._id) return null;
@@ -251,27 +372,55 @@ export const detail = query({
     const linkedUser = client.userId ? await ctx.db.get(client.userId) : null;
 
     const switchCode = (id: string) => switches.find((s) => s._id === id)?.code ?? "—";
+    const balanceDue = calculateClientBalance(client.tenantId, bills, payments);
+    const recentReadings = readings
+      .sort((a, b) => b.year - a.year || b.month - a.month)
+      .slice(0, 60);
+    const readingRows = await Promise.all(recentReadings.map(async (reading) => {
+      let imageUrl: string | null = null;
+      // Source photos can contain neighboring meters, so only staff may see
+      // them. Validate the upload tenant, period, cabinet, and approved
+      // proposal linkage before returning a storage URL.
+      if (user.role !== ROLES.CUSTOMER && reading.via === "ai" && reading.uploadId) {
+        const upload = await ctx.db.get(reading.uploadId);
+        if (
+          upload &&
+          upload.tenantId === client.tenantId &&
+          upload.year === reading.year &&
+          upload.month === reading.month &&
+          upload.proposals?.some((proposal) =>
+            proposal.status === "approved" &&
+            proposal.readingId === reading._id &&
+            proposal.switchId === reading.switchId
+          )
+        ) {
+          const cabinet = await ctx.db.get(upload.cabinetId);
+          if (cabinet?.tenantId === client.tenantId) {
+            imageUrl = await ctx.storage.getUrl(upload.storageId);
+          }
+        }
+      }
+      return {
+        _id: reading._id,
+        year: reading.year,
+        month: reading.month,
+        switchCode: switchCode(reading.switchId),
+        prevValue: reading.prevValue,
+        currValue: reading.currValue,
+        kwh: reading.kwh,
+        via: reading.via ?? "manual",
+        imageUrl,
+      };
+    }));
 
     return {
-      client,
+      client: { ...client, balanceDue },
       linkedUser: linkedUser
         ? { _id: linkedUser._id, name: linkedUser.name, phone: linkedUser.phone }
         : null,
       cables: cables.sort((a, b) => a.code.localeCompare(b.code)),
       switches: switches.sort((a, b) => a.code.localeCompare(b.code)),
-      readings: readings
-        .sort((a, b) => b.year - a.year || b.month - a.month)
-        .slice(0, 60)
-        .map((r) => ({
-          _id: r._id,
-          year: r.year,
-          month: r.month,
-          switchCode: switchCode(r.switchId),
-          prevValue: r.prevValue,
-          currValue: r.currValue,
-          kwh: r.kwh,
-          via: r.via ?? "manual",
-        })),
+      readings: readingRows,
       bills: bills.sort((a, b) => b.year - a.year || b.month - a.month),
       payments: payments.sort((a, b) => b.createdAt - a.createdAt),
       counts: {
@@ -280,18 +429,76 @@ export const detail = query({
         readings: readings.length,
         bills: bills.length,
         payments: payments.length,
-        openBalance: bills
-          .filter((b) => b.status === "open")
-          .reduce((sum, b) => sum + b.total, 0),
+        openBalance: balanceDue,
       },
     };
+  },
+});
+
+/** Clear only the client detail's visible audit timeline; financial and
+ * operational records are retained. The deletion itself is audited. */
+export const clearHistory = mutation({
+  args: { id: v.string() },
+  handler: async (ctx, args) => {
+    const { user, tenantId } = await requireTenantId(ctx);
+    requireRole(user, [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
+    const clientId = ctx.db.normalizeId("clients", args.id);
+    if (!clientId) return { removed: 0 };
+    const client = await ctx.db.get(clientId);
+    if (!client || client.tenantId !== tenantId) return { removed: 0 };
+
+    // Clear the client timeline without deleting infrastructure audit rows.
+    // Asset events carry a client association so it can be detached while
+    // preserving the asset's own history and any earlier assignment history.
+    const maxEvents = 5_000;
+    const directEvents = await ctx.db.query("events")
+      .withIndex("by_entity", (q) => q.eq("entity", "clients").eq("entityId", clientId))
+      .take(maxEvents + 1);
+    if (directEvents.length > maxEvents) {
+      throw new Error("Client history is too large to clear safely in one operation");
+    }
+    const eventIds: Id<"events">[] = directEvents
+      .filter((event) => event.tenantId === client.tenantId)
+      .map((event) => event._id);
+    let timelineEntriesCleared = eventIds.length;
+    let scannedEvents = directEvents.length;
+    for (const entity of ["tvCables", "switches"] as const) {
+      const remaining = maxEvents - scannedEvents;
+      const rows = await ctx.db.query("events")
+        .withIndex("by_client_entity", (q) => q.eq("clientId", clientId).eq("entity", entity))
+        .take(remaining + 1);
+      if (rows.length > remaining) {
+        throw new Error("Client history is too large to clear safely in one operation");
+      }
+      scannedEvents += rows.length;
+      for (const event of rows) {
+        if (event.tenantId === client.tenantId) {
+          await ctx.db.patch(event._id, { clientId: undefined });
+          timelineEntriesCleared++;
+        }
+      }
+    }
+
+    for (const eventId of eventIds) await ctx.db.delete(eventId);
+
+    await audit(ctx, {
+      tenantId: client.tenantId,
+      type: "client.history_cleared",
+      entity: "clients",
+      entityId: clientId,
+      clientId,
+      actorId: user._id,
+      summary: `History cleared for client ${client.code}; ${timelineEntriesCleared} timeline entr${timelineEntriesCleared === 1 ? "y" : "ies"} cleared`,
+    });
+    return { removed: timelineEntriesCleared };
   },
 });
 
 export const nextCode = query({
   args: {},
   handler: async (ctx) => {
-    const { tenantId } = await requireTenantId(ctx);
+    const { tenantId, user } = await requireTenantId(ctx);
+    canManageClients(user);
     if (!tenantId) return "CL-000001";
     const clients = await ctx.db
       .query("clients")
@@ -484,7 +691,9 @@ export const quickSearch = query({
   args: { q: v.string() },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (!tenantId || user.role === ROLES.CUSTOMER) return [];
+    if (user.role === ROLES.CUSTOMER) return [];
+    requireClientStaffRole(user.role);
+    if (!tenantId) return [];
     const needle = args.q.trim().toLowerCase();
     if (needle.length < 2) return [];
 
@@ -507,16 +716,49 @@ export const quickSearch = query({
       })
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(0, 8);
-    return matches.map((c) => ({
-      _id: c._id,
-      code: c.code,
-      name: c.name,
-      family: c.family,
-      phone: c.phone,
-      address: c.address,
-      balanceDue: c.balanceDue,
-      status: c.status,
-    }));
+    const balanceBudget: BalanceHistoryReadBudget = {
+      remaining: MAX_BALANCE_HISTORY_DOCUMENTS,
+    };
+    let historyUnavailable = false;
+    const results = [];
+    for (const client of matches) {
+      let balanceDue: number | null = null;
+      if (!historyUnavailable) {
+        try {
+          balanceDue = await getAuthoritativeClientBalance(
+            ctx,
+            tenantId,
+            client._id,
+            balanceBudget,
+          );
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message.includes("history exceeds the safe reconciliation limit")
+          ) {
+            // Do not fall back to the denormalized value. Once the bounded
+            // aggregate read budget is exhausted, remaining matches are
+            // returned with an explicit unavailable balance.
+            historyUnavailable = true;
+          } else if (
+            !(error instanceof Error && error.message.startsWith("Cannot calculate balance:"))
+          ) {
+            throw error;
+          }
+        }
+      }
+      results.push({
+        _id: client._id,
+        code: client.code,
+        name: client.name,
+        family: client.family,
+        phone: client.phone,
+        address: client.address,
+        balanceDue,
+        status: client.status,
+      });
+    }
+    return results;
   },
 });
 
@@ -545,14 +787,19 @@ export const linkUser = mutation({
     if (target.tenantId !== client.tenantId) {
       throw new Error("That user belongs to another workspace — accounts cannot be moved between tenants");
     }
-    if (target.role === ROLES.TENANT_ADMIN || target.role === ROLES.PLATFORM_ADMIN) {
-      throw new Error("Admin accounts cannot be linked as portal customers");
+    if (target.role !== ROLES.CUSTOMER) {
+      throw new Error("Only customer accounts can be linked as client portal accounts");
+    }
+    const existingClient = await ctx.db
+      .query("clients")
+      .withIndex("by_user", (q) => q.eq("userId", target._id))
+      .first();
+    if (existingClient && existingClient._id !== client._id) {
+      throw new Error("This customer account is already linked to another client");
     }
 
-    await ctx.db.patch(target._id, {
-      role: ROLES.CUSTOMER,
-      tenantId: client.tenantId,
-    });
+    // Keep the role immutable here. Linking a portal identity must never
+    // downgrade a staff account; user lifecycle changes belong in Users.
     await ctx.db.patch(args.id, { userId: target._id });
     await audit(ctx, {
       tenantId: client.tenantId,

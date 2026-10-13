@@ -3,7 +3,11 @@ import { query, mutation, internalMutation, type MutationCtx } from "./_generate
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, requireStaff, canCollect, canApprovePayments } from "./roles";
 import { ROLES, currencyValidator } from "./schema";
-import { recalculateClientBalance } from "./clientBalance";
+import {
+  MAX_BALANCE_HISTORY_DOCUMENTS,
+  recalculateClientBalanceWithBudget,
+  type BalanceHistoryReadBudget,
+} from "./clientBalance";
 
 // ── Queries ──────────────────────────────────────────────────────────────────
 
@@ -218,6 +222,9 @@ export const record = mutation({
         `Bill is ${bill.status}; only open or partially paid bills can be collected`,
       );
     }
+    if (!Number.isSafeInteger(bill.total) || bill.total <= 0) {
+      throw new Error("Bill total must be positive safe integer cents to record a collection");
+    }
 
     if (!Number.isSafeInteger(args.amount) || args.amount <= 0) {
       throw new Error("Amount must be a positive integer of cents");
@@ -226,19 +233,20 @@ export const record = mutation({
     // collection reserves its slice of the bill, so two identical double-click
     // submissions can't both slip through (they'd over-pay once both were
     // approved). Rejected payments free their reservation.
-    const reserved = await reservedAmountForBill(ctx, args.billId);
-    if (reserved + args.amount > bill.total) {
+    const billPayments = await paymentsForBill(ctx, args.billId);
+    const reserved = sumPaymentAmounts(
+      billPayments,
+      (payment) => payment.status === "approved" || payment.status === "pending",
+    );
+    const totalReserved = reserved + args.amount;
+    if (!Number.isSafeInteger(totalReserved) || totalReserved > bill.total) {
       throw new Error(
         `Amount exceeds remaining due (${((bill.total - reserved) / 100).toFixed(2)})`,
       );
     }
     // Duplicate guard: identical amount on the same bill within 30s from the
     // same collector is almost certainly a double-submit.
-    const recent = await ctx.db
-      .query("payments")
-      .withIndex("by_bill", (q) => q.eq("billId", args.billId))
-      .collect();
-    const dup = recent.find(
+    const dup = billPayments.find(
       (p) =>
         p.status === "pending" &&
         p.amount === args.amount &&
@@ -281,12 +289,54 @@ export const record = mutation({
 async function approvedAmountForBill(
   ctx: MutationCtx,
   billId: Id<"bills">,
+  budget: BalanceHistoryReadBudget,
 ): Promise<number> {
+  const payments = await paymentsForBill(ctx, billId, budget.remaining);
+  budget.remaining -= payments.length;
+  return sumPaymentAmounts(
+    payments,
+    (payment) => payment.status === "approved",
+  );
+}
+
+/** A single bill should not require an unbounded read to validate a collection. */
+const MAX_PAYMENTS_PER_BILL = 8_000;
+
+async function paymentsForBill(
+  ctx: MutationCtx,
+  billId: Id<"bills">,
+  maxDocuments = MAX_PAYMENTS_PER_BILL,
+): Promise<Doc<"payments">[]> {
+  const boundedLimit = Math.min(MAX_PAYMENTS_PER_BILL, maxDocuments);
   const payments = await ctx.db
     .query("payments")
     .withIndex("by_bill", (q) => q.eq("billId", billId))
-    .collect();
-  return payments.filter((p) => p.status === "approved").reduce((s, p) => s + p.amount, 0);
+    .take(boundedLimit + 1);
+  if (payments.length > boundedLimit) {
+    if (boundedLimit < MAX_PAYMENTS_PER_BILL) {
+      throw new Error("Bulk payment approval exceeds the safe aggregate history read budget; approve a smaller batch");
+    }
+    throw new Error("This bill has too many payment records for a safe single-operation update");
+  }
+  return payments;
+}
+
+function sumPaymentAmounts(
+  payments: readonly Doc<"payments">[],
+  include: (payment: Doc<"payments">) => boolean,
+): number {
+  let total = 0;
+  for (const payment of payments) {
+    if (!include(payment)) continue;
+    if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
+      throw new Error("Payment history contains an invalid amount");
+    }
+    total += payment.amount;
+    if (!Number.isSafeInteger(total)) {
+      throw new Error("Payment history exceeds safe integer cents");
+    }
+  }
+  return total;
 }
 
 async function assertPaymentMatchesBill(
@@ -308,20 +358,6 @@ async function assertPaymentMatchesBill(
   ) {
     throw new Error("Payment, bill, and client relationship is inconsistent");
   }
-}
-
-/** Approved + pending — the amount "spoken for" on a bill. */
-async function reservedAmountForBill(
-  ctx: MutationCtx,
-  billId: Id<"bills">,
-): Promise<number> {
-  const payments = await ctx.db
-    .query("payments")
-    .withIndex("by_bill", (q) => q.eq("billId", billId))
-    .collect();
-  return payments
-    .filter((p) => p.status === "approved" || p.status === "pending")
-    .reduce((s, p) => s + p.amount, 0);
 }
 
 /** Tenant admin approves a pending collection and refreshes bill/client balances. */
@@ -346,7 +382,10 @@ export const approve = mutation({
       throw new Error("This bill was voided — reject the payment instead of approving it");
     }
 
-    const paidBefore = await approvedAmountForBill(ctx, payment.billId);
+    const historyReadBudget: BalanceHistoryReadBudget = {
+      remaining: MAX_BALANCE_HISTORY_DOCUMENTS,
+    };
+    const paidBefore = await approvedAmountForBill(ctx, payment.billId, historyReadBudget);
     if (paidBefore + payment.amount > bill.total) {
       throw new Error("Approving this collection would exceed the bill total");
     }
@@ -362,7 +401,12 @@ export const approve = mutation({
     if (bill.status !== nextStatus) {
       await ctx.db.patch(bill._id, { status: nextStatus, updatedAt: Date.now() });
     }
-    await recalculateClientBalance(ctx, bill.tenantId, bill.clientId);
+    await recalculateClientBalanceWithBudget(
+      ctx,
+      bill.tenantId,
+      bill.clientId,
+      historyReadBudget,
+    );
 
     await ctx.db.insert("events", {
       tenantId: payment.tenantId,
@@ -454,11 +498,14 @@ async function doApproveMany(
       if (!billCache.has(id)) billCache.set(id, await ctx.db.get(id));
       return billCache.get(id)!;
     };
+    const historyReadBudget: BalanceHistoryReadBudget = {
+      remaining: MAX_BALANCE_HISTORY_DOCUMENTS,
+    };
     for (const p of pending) {
       const key = p.billId;
       if (!approvedPerBill.has(key)) {
         const bill = await getBill(key);
-        const approved = await approvedAmountForBill(ctx, key);
+        const approved = await approvedAmountForBill(ctx, key, historyReadBudget);
         approvedPerBill.set(key, bill ? approved : 0);
       }
     }
@@ -534,7 +581,14 @@ async function doApproveMany(
       const bill = [...billsChanged]
         .map((id) => billCache.get(id))
         .find((row) => row?.clientId === clientId);
-      if (bill) await recalculateClientBalance(ctx, bill.tenantId, clientId);
+      if (bill) {
+        await recalculateClientBalanceWithBudget(
+          ctx,
+          bill.tenantId,
+          clientId,
+          historyReadBudget,
+        );
+      }
     }
 
     return { approved: approvedCount, rejected: rejectedCount, total: approvedTotal };
@@ -596,7 +650,10 @@ export const approveInternal = internalMutation({
       return;
     }
 
-    const paidBefore = await approvedAmountForBill(ctx, bill._id);
+    const historyReadBudget: BalanceHistoryReadBudget = {
+      remaining: MAX_BALANCE_HISTORY_DOCUMENTS,
+    };
+    const paidBefore = await approvedAmountForBill(ctx, bill._id, historyReadBudget);
     if (paidBefore + payment.amount > bill.total) {
       await ctx.db.patch(args.paymentId, { status: "rejected", reviewedAt: Date.now() });
       return;
@@ -611,7 +668,12 @@ export const approveInternal = internalMutation({
     if (bill.status !== nextStatus) {
       await ctx.db.patch(bill._id, { status: nextStatus, updatedAt: Date.now() });
     }
-    await recalculateClientBalance(ctx, bill.tenantId, bill.clientId);
+    await recalculateClientBalanceWithBudget(
+      ctx,
+      bill.tenantId,
+      bill.clientId,
+      historyReadBudget,
+    );
     await ctx.db.insert("events", {
       tenantId: payment.tenantId,
       type: "payment.approved",

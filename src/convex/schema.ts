@@ -94,8 +94,9 @@ const schema = defineSchema(
     tenants: defineTable({
       name: v.string(),
       createdAt: v.number(),
-      // Soft-archive flag (platform admin only). Cosmetic: archived tenants
-      // keep working; only the Tenants console highlights them.
+      // Soft-archive flag (platform admin only). Non-platform members are
+      // blocked by requireTenantId/assertTenantActive; platform admins retain
+      // access so they can inspect or restore the workspace.
       archived: v.optional(v.boolean()),
       archivedAt: v.optional(v.number()),
     }).index("by_name", ["name"]),
@@ -358,6 +359,9 @@ const schema = defineSchema(
       // History page: price-change events are queried per (tenant, type) so
       // heavy bill.created traffic can't crowd them out of a recent-N scan.
       .index("by_tenant_type", ["tenantId", "type"])
+      // Client Detail timeline reads assigned cable/switch events without an
+      // asset-by-asset fan-out. The entity predicate follows clientId in this index.
+      .index("by_client_entity", ["clientId", "entity"])
       .index("by_entity", ["entity", "entityId"]),
 
     // ── AI meter-reading uploads ────────────────────────────────────────────
@@ -381,6 +385,8 @@ const schema = defineSchema(
       error: v.optional(v.string()),
       uploadedBy: v.id("users"),
       processedAt: v.optional(v.number()),
+      // Crash-recovery limit for worker claims. Optional for existing uploads.
+      processingAttempts: v.optional(v.number()),
       // number of readings the AI parse inserted
       readingsCreated: v.optional(v.number()),
       // AI extraction is a proposal only. An authorized operator approves or
@@ -544,6 +550,8 @@ const schema = defineSchema(
       clientId: v.optional(v.id("clients")),
       to: v.string(),
       body: v.string(),
+      /** Original template for queued balance reminders; rendered at dispatch. */
+      templateBody: v.optional(v.string()),
       templateName: v.optional(v.string()),
       status: v.union(
         v.literal("pending"),
@@ -626,6 +634,7 @@ const schema = defineSchema(
       createdAt: v.number(),
     })
       .index("by_tenant_recent", ["tenantId"])
+      .index("by_tenant_and_job", ["tenantId", "job"])
       .index("by_job", ["job"]),
   },
   {

@@ -15,8 +15,10 @@ import {
   renderTemplate,
   assertValidTemplateBody,
   planBulkSend,
+  placeholdersIn,
 } from "../lib/messages";
 import type { Doc, Id } from "./_generated/dataModel";
+import { getAuthoritativeClientBalance } from "./clientBalance";
 
 // ── Templates CRUD ──────────────────────────────────────────────────────────
 
@@ -200,7 +202,10 @@ export const sendReminders = mutation({
         name: c.name,
         family: c.family,
         code: c.code,
-        balance: c.balanceDue ?? 0,
+        // A queued reminder renders its financial value at dispatch time from
+        // bills/payments. Never persist the potentially stale client cache as
+        // a message that might later be sent.
+        balance: canMessage ? "…" : "—",
         currency,
       });
       // Queued rows are "pending" until the action actually dispatches
@@ -211,6 +216,7 @@ export const sendReminders = mutation({
         clientId: c._id,
         to: c.phone ?? "",
         body,
+        templateBody: canMessage ? tpl.body : undefined,
         templateName: tpl.name,
         status: canMessage ? "pending" : "skipped",
         provider: "none",
@@ -237,7 +243,30 @@ export const getLogForDispatch = internalQuery({
     const m = await ctx.db.get(args.logId);
     if (!m) return null;
     if (m.status !== "pending") return null; // already dispatched/skipped
-    return { to: m.to, body: m.body, tenantId: m.tenantId };
+    if (!m.templateBody) return { to: m.to, body: m.body, tenantId: m.tenantId };
+    if (!m.clientId) throw new Error("Cannot send a balance reminder without a client");
+    const client = await ctx.db.get(m.clientId);
+    if (!client || client.tenantId !== m.tenantId) {
+      throw new Error("Cannot send a reminder for a client outside its tenant");
+    }
+    const tokens = placeholdersIn(m.templateBody);
+    const balance = tokens.includes("balance")
+      ? await getAuthoritativeClientBalance(ctx, m.tenantId, client._id)
+      : "—";
+    const settings = tokens.includes("currency")
+      ? await ctx.db
+          .query("settings")
+          .withIndex("by_tenant", (q) => q.eq("tenantId", m.tenantId))
+          .unique()
+      : null;
+    const body = renderTemplate(m.templateBody, {
+      name: client.name,
+      family: client.family,
+      code: client.code,
+      balance,
+      currency: settings?.currency ?? "USD",
+    });
+    return { to: m.to, body, tenantId: m.tenantId };
   },
 });
 
@@ -278,12 +307,15 @@ export const markDispatched = internalMutation({
     ok: v.boolean(),
     simulated: v.boolean(),
     error: v.optional(v.string()),
+    body: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     await ctx.db.patch(args.logId, {
       status: args.ok ? "sent" : "failed",
       provider: args.simulated ? "simulated" : "whatsapp",
       error: args.error,
+      ...(args.body === undefined ? {} : { body: args.body }),
+      templateBody: undefined,
     });
   },
 });
@@ -388,9 +420,24 @@ async function dispatchPending(
   let failed = 0;
   let simulated = false;
   for (const logId of logIds) {
-    const row = await ctx.runQuery(internal.whatsapp.getLogForDispatch, {
-      logId: logId as Id<"messageLog">,
-    });
+    let row;
+    try {
+      row = await ctx.runQuery(internal.whatsapp.getLogForDispatch, {
+        logId: logId as Id<"messageLog">,
+      });
+    } catch {
+      // Missing/invalid/too-large authoritative history must never fall back
+      // to a cached amount. Mark the queued item failed without contacting
+      // the provider; the audit row retains the non-financial placeholder.
+      await ctx.runMutation(internal.whatsapp.markDispatched, {
+        logId: logId as Id<"messageLog">,
+        ok: false,
+        simulated: false,
+        error: "Could not verify the current balance; reminder was not sent",
+      });
+      failed++;
+      continue;
+    }
     if (!row) continue; // already dispatched or row vanished
     const creds = await ctx.runQuery(internal.whatsapp.resolveWhatsappCreds, {
       tenantId: row.tenantId,
@@ -406,6 +453,7 @@ async function dispatchPending(
       ok: out.delivered,
       simulated: out.simulated,
       error: out.error,
+      body: row.body,
     });
     if (out.delivered) delivered++;
     else failed++;

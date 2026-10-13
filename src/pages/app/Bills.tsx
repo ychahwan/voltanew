@@ -1,5 +1,6 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
@@ -141,7 +142,7 @@ type Bill = {
 };
 
 type Client = {
-  _id: string;
+  _id: Id<"clients">;
   name: string;
   family?: string;
   code: string;
@@ -263,17 +264,44 @@ export default function Bills() {
     : 0;
 
   const doGenerate = async () => {
+    if (!clients) return;
     setGenerating(true);
+    let created = 0;
+    let skipped = 0;
+    let completedBatches = 0;
     try {
-      const res = await generate({ year, month });
+      const clientIds = clients.map((client) => client._id);
+      const batches = clientIds.length === 0
+        ? [[]]
+        : Array.from(
+            { length: Math.ceil(clientIds.length / LIMITS.billGenerationClientBatchSize) },
+            (_, index) => clientIds.slice(
+              index * LIMITS.billGenerationClientBatchSize,
+              (index + 1) * LIMITS.billGenerationClientBatchSize,
+            ),
+          );
+      for (const batch of batches) {
+        const res = await generate({ year, month, clientIds: batch });
+        created += res.created;
+        skipped += res.skipped;
+        completedBatches++;
+      }
       toast.success(
         t("Generated {created} bill(s){skipped}", {
-          created: res.created,
-          skipped: res.skipped ? t(", skipped {count} existing", { count: res.skipped }) : "",
+          created,
+          skipped: skipped ? t(", skipped {count} existing", { count: skipped }) : "",
         }),
       );
     } catch (e) {
-      toast.error(friendlyError(e, t("Generation failed")));
+      const reason = friendlyError(e, t("Generation failed"));
+      toast.error(completedBatches > 0
+        ? t("Generation stopped after {batches} batch(es): {created} new, {skipped} skipped. Retry to continue. {error}", {
+            batches: completedBatches,
+            created,
+            skipped,
+            error: reason,
+          })
+        : reason);
     } finally {
       setGenerating(false);
     }
@@ -661,7 +689,7 @@ export default function Bills() {
             onChange={(e) => setYear(Number(e.target.value))}
           />
           {canGenerate && (
-            <Button onClick={doGenerate} disabled={generating || voidingAll}>
+            <Button onClick={doGenerate} disabled={generating || voidingAll || !clients}>
               <Sparkles className="size-4" />
               {generating ? t("Generating…") : t("Generate bills")}
             </Button>

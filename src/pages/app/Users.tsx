@@ -1,4 +1,6 @@
-import { useQuery, useAction, useMutation } from "convex/react";
+import { useQuery, useAction } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -30,29 +32,17 @@ import { ROLES } from "@/convex/schema";
 import { ROLE_LABELS } from "@/lib/nav";
 import { KeyRound, Phone, Plus, UserCog, Users as UsersIcon } from "lucide-react";
 import { LIMITS } from "@/lib/limits";
+import { generateTemporaryPassword } from "@/lib/temporary-password";
 import { useLanguage } from "@/lib/i18n";
-type AppUser = {
-  _id: string;
-  name?: string;
-  phone?: string;
-  email?: string;
-  role?: string;
-  mustChangePassword?: boolean;
-  tenantId?: string | null;
-};
 
-type TenantRow = {
-  _id: string;
-  name: string;
-  createdAt: number;
-};
-
+type AppUser = FunctionReturnType<typeof api.users.list>[number];
 const ASSIGNABLE_ROLES = [
   ROLES.OFFICE_OPERATOR,
   ROLES.FIELD_OPERATOR,
   ROLES.COLLECTOR,
   ROLES.CUSTOMER,
 ] as const;
+type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
 
 export default function Users() {
   const { user: me } = useAuth();
@@ -61,19 +51,25 @@ export default function Users() {
   const isAdmin =
     me?.role === ROLES.TENANT_ADMIN || isPlatformAdmin;
 
-  const tenants = useQuery(api.tenants.list, {}) as TenantRow[] | undefined;
+  const tenants = useQuery(api.tenants.list, {});
   // The backend follows the ACTIVE WORKSPACE: operating as a tenant lists
   // that tenant's users; platform-overview mode lists everyone.
-  const users = useQuery(api.users.list, {}) as AppUser[] | undefined;
+  const users = useQuery(api.users.list, {});
 
   const createUser = useAction(api.users.createUser);
   const resetPassword = useAction(api.users.resetPassword);
 
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<{
+    name: string;
+    phone: string;
+    role: AssignableRole;
+    tempPassword: string;
+    tenantId: Id<"tenants"> | "";
+  }>({
     name: "",
     phone: "",
-    role: ROLES.OFFICE_OPERATOR as string,
+    role: ROLES.OFFICE_OPERATOR,
     tempPassword: "",
     tenantId: "",
   });
@@ -91,7 +87,7 @@ export default function Users() {
   // While operating as a tenant, "New user" targets the active workspace
   // by default; in platform-overview mode the admin picks one explicitly.
   const effectiveTenantId =
-    form.tenantId || ((me?.tenantId as string | undefined) ?? "");
+    form.tenantId !== "" ? form.tenantId : me?.tenantId;
 
   if (!isAdmin) {
     return (
@@ -102,9 +98,6 @@ export default function Users() {
       </Card>
     );
   }
-
-  const generateTemp = () =>
-    `temp-${Math.random().toString(36).slice(2, 8)}${Math.floor(Math.random() * 90 + 10)}`;
 
   const columns: Column<AppUser>[] = [
     ...(inOverviewMode
@@ -147,7 +140,7 @@ export default function Users() {
       header: t("Role"),
       value: (u) => u.role ?? "",
       render: (u) =>
-        u.role ? t(ROLE_LABELS[u.role as keyof typeof ROLE_LABELS]) : "—",
+        u.role ? t(ROLE_LABELS[u.role]) : "—",
     },
     {
       key: "status",
@@ -219,7 +212,10 @@ export default function Users() {
                     <Label>{t("Role")}</Label>
                     <Select
                       value={form.role}
-                      onValueChange={(v) => setForm({ ...form, role: v })}
+                      onValueChange={(value) => {
+                        const role = ASSIGNABLE_ROLES.find((candidate) => candidate === value);
+                        if (role) setForm((current) => ({ ...current, role }));
+                      }}
                     >
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
@@ -246,7 +242,10 @@ export default function Users() {
                       <Label>{t("Tenant")}</Label>
                       <Select
                         value={effectiveTenantId}
-                        onValueChange={(v) => setForm({ ...form, tenantId: v })}
+                        onValueChange={(value) => {
+                          const tenant = tenants?.find((candidate) => candidate._id === value);
+                          if (tenant) setForm((current) => ({ ...current, tenantId: tenant._id }));
+                        }}
                       >
                         <SelectTrigger data-testid="new-user-tenant">
                           <SelectValue placeholder={t("Choose a tenant…")} />
@@ -274,7 +273,7 @@ export default function Users() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setForm({ ...form, tempPassword: generateTemp() })}
+                      onClick={() => setForm((current) => ({ ...current, tempPassword: generateTemporaryPassword() }))}
                     >
                       {t("Generate")}
                     </Button>
@@ -291,22 +290,19 @@ export default function Users() {
                   }
                   onClick={async () => {
                     try {
+                      if (isPlatformAdmin && !effectiveTenantId) return;
                       // Only platform admins pass a tenant target; an empty
                       // string would fail the v.id("tenants") validator.
-                      const payload: {
-                        name: string;
-                        phone: string;
-                        role: string;
-                        tempPassword: string;
-                        tenantId?: string;
-                      } = {
+                      const payload = {
                         name: form.name,
                         phone: form.phone,
                         role: form.role,
                         tempPassword: form.tempPassword,
+                        ...(isPlatformAdmin && effectiveTenantId
+                          ? { tenantId: effectiveTenantId }
+                          : {}),
                       };
-                      if (isPlatformAdmin) payload.tenantId = effectiveTenantId;
-                      await createUser(payload as any);
+                      await createUser(payload);
                       toast.success(
                         t("User created — share {phone} / {password} securely", {
                           phone: form.phone,
@@ -348,7 +344,7 @@ export default function Users() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setResetPasswordValue(generateTemp())}
+                      onClick={() => setResetPasswordValue(generateTemporaryPassword())}
               >
                 {t("Generate")}
               </Button>
@@ -361,7 +357,7 @@ export default function Users() {
                 if (!resetTarget) return;
                 try {
                   await resetPassword({
-                    userId: resetTarget._id as any,
+                    userId: resetTarget._id,
                     tempPassword: resetPasswordValue,
                   });
                   toast.success(t("Password reset"));

@@ -52,6 +52,7 @@ const TYPE_META: Record<
   "client.removed": { icon: Trash2, classes: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", label: "Archived" },
   "client.portal_linked": { icon: UserRound, classes: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300", label: "Portal link" },
   "client.portal_unlinked": { icon: UserRound, classes: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400", label: "Portal unlink" },
+  "client.history_cleared": { icon: Trash2, classes: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", label: "History cleared" },
   "cable.created": { icon: Plus, classes: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300", label: "Added" },
   "cable.updated": { icon: Pencil, classes: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300", label: "Updated" },
   "cable.removed": { icon: Trash2, classes: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", label: "Removed" },
@@ -118,7 +119,11 @@ export function HistoryTimeline({
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const events = useQuery(api.events.forEntity, { entity, entityId });
   const clearEntityHistory = useMutation(
-    entity === "switches" ? api.network.clearSwitchHistory : api.cabinets.clearHistory,
+    entity === "switches"
+      ? api.network.clearSwitchHistory
+      : entity === "clients"
+        ? api.clients.clearHistory
+        : api.cabinets.clearHistory,
   );
 
   const [clearing, setClearing] = useState(false);
@@ -287,7 +292,9 @@ export function HistoryTimeline({
         <AlertDialogHeader>
           <AlertDialogTitle>{t("Delete this history?")}</AlertDialogTitle>
           <AlertDialogDescription>
-            {t("This permanently removes the visible history for this record. The action will be recorded.")}
+            {entity === "clients"
+              ? t("This removes only the client timeline. Asset history, readings, bills, payments, and the client remain.")
+              : t("This permanently removes the visible history for this record. The action will be recorded.")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
