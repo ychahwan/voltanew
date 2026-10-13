@@ -59,6 +59,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
+import { updateClientAsset } from "@/lib/client-asset-actions";
 
 const STATUS_STYLE: Record<string, string> = {
   active: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
@@ -415,21 +416,31 @@ export default function ClientDetail() {
       ),
     },
   ];
-  const toggleStatus = async (row: CableRow | SwitchRow) => {
+  const toggleStatus = async (target: { kind: "cable"; row: CableRow } | { kind: "switch"; row: SwitchRow }) => {
+    const { row } = target;
     const next = row.status === "active" ? "suspended" : "active";
     try {
-      if ("price" in row) await updateCable({ id: row._id, status: next });
-      else await updateSwitch({ id: row._id, status: next });
+      await updateClientAsset(
+        target.kind === "cable"
+          ? { kind: "cable", id: target.row._id }
+          : { kind: "switch", id: target.row._id },
+        { status: next }, updateCable, updateSwitch,
+      );
       toast.success(tr("{code} {state}", { code: row.code, state: next === "active" ? tr("enabled") : tr("disabled") }));
     } catch (e) {
       toast.error(friendlyError(e, tr("Update failed")));
     }
   };
 
-  const toggleWaived = async (row: CableRow | SwitchRow) => {
+  const toggleWaived = async (target: { kind: "cable"; row: CableRow } | { kind: "switch"; row: SwitchRow }) => {
+    const { row } = target;
     try {
-      if ("price" in row) await updateCable({ id: row._id, waived: !row.waived });
-      else await updateSwitch({ id: row._id, waived: !row.waived });
+      await updateClientAsset(
+        target.kind === "cable"
+          ? { kind: "cable", id: target.row._id }
+          : { kind: "switch", id: target.row._id },
+        { waived: !row.waived }, updateCable, updateSwitch,
+      );
       toast.success(
         !row.waived
           ? tr("{code} waived — excluded from billing", { code: row.code })
@@ -465,7 +476,7 @@ export default function ClientDetail() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleWaived(c)}
+          onClick={() => toggleWaived({ kind: "cable", row: c })}
           className={c.waived ? "text-violet-600 dark:text-violet-300" : ""}
           title={c.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
           aria-label={c.waived ? tr("Remove waiver from cable {code}", { code: c.code }) : tr("Waive cable {code} from billing", { code: c.code })}
@@ -475,7 +486,7 @@ export default function ClientDetail() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleStatus(c)}
+          onClick={() => toggleStatus({ kind: "cable", row: c })}
           title={c.status === "active" ? tr("Disable cable") : tr("Enable cable")}
           aria-label={c.status === "active" ? tr("Disable cable {code}", { code: c.code }) : tr("Enable cable {code}", { code: c.code })}
         >
@@ -510,7 +521,7 @@ export default function ClientDetail() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleWaived(s)}
+          onClick={() => toggleWaived({ kind: "switch", row: s })}
           className={s.waived ? "text-violet-600 dark:text-violet-300" : ""}
           title={s.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
           aria-label={s.waived ? tr("Remove waiver from switch {code}", { code: s.code }) : tr("Waive switch {code} from billing", { code: s.code })}
@@ -520,7 +531,7 @@ export default function ClientDetail() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleStatus(s)}
+          onClick={() => toggleStatus({ kind: "switch", row: s })}
           title={s.status === "active" ? tr("Disable switch") : tr("Enable switch")}
           aria-label={s.status === "active" ? tr("Disable switch {code}", { code: s.code }) : tr("Enable switch {code}", { code: s.code })}
         >

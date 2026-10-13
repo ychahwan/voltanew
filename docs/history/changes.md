@@ -1,5 +1,9 @@
 # Engineering changes
 
+## 2026-10-13 — Route client TV-cable actions to the correct mutation
+
+- Client Detail now passes the asset kind explicitly when changing cable/switch status or billing waiver. Previously it inferred kind from the optional cable `price` field, so cables without a price were sent to `updateSwitch` and failed with “Switch not found.” Added regression tests for unpriced cable and switch dispatch. No financial calculation or backend permission rule changed.
+
 ## 2026-10-13 — Search bills by client phone
 
 - The Bills table now matches the client's contact phone as well as name. Search also matches phone digits without formatting; the displayed client column remains unchanged. A client ID map keeps per-row searches efficient.
