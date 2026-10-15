@@ -6,6 +6,7 @@ type Handler = {
 };
 
 function fixture(role = "tenant_admin") {
+  const indexedPaymentFilters: Array<Array<[string, unknown]>> = [];
   const rows: Record<string, Record<string, unknown>[]> = {
     users: [
       { _id: "user-a", role, tenantId: "tenant-a" },
@@ -42,9 +43,12 @@ function fixture(role = "tenant_admin") {
       query: (table: string) => {
         let selected = [...(rows[table] ?? [])];
         const cursor = {
-          withIndex: (_index: string, select: (q: unknown) => unknown) => {
+          withIndex: (index: string, select: (q: unknown) => unknown) => {
+            const filters: Array<[string, unknown]> = [];
+            if (table === "payments" && index === "by_tenant_status") indexedPaymentFilters.push(filters);
             const q = {
               eq: (field: string, value: unknown) => {
+                filters.push([field, value]);
                 selected = selected.filter((row) => row[field] === value);
                 return q;
               },
@@ -68,7 +72,7 @@ function fixture(role = "tenant_admin") {
       }),
     },
   };
-  return { ctx, rows, get };
+  return { ctx, rows, get, indexedPaymentFilters };
 }
 
 async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown> = {}) {
@@ -98,7 +102,47 @@ describe("payment query authorization and tenant isolation", () => {
 
     expect(paymentRows.map((row) => row._id).sort()).toEqual(["payment-a", "payment-pending"]);
     expect(enrichedRows.map((row) => row._id).sort()).toEqual(["payment-a", "payment-pending"]);
+    expect((await invoke(list, ctx, { status: "pending" }) as Array<{ _id: string }>).map((row) => row._id)).toEqual(["payment-pending"]);
+    expect((await invoke(listWithBill, ctx, { status: "pending" }) as Array<{ _id: string }>).map((row) => row._id)).toEqual(["payment-pending"]);
+    await expect(invoke(list, ctx, { status: "rejected" })).resolves.toEqual([]);
     await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual([]);
+  });
+
+  it("pushes staff status filters into the tenant/status index before enrichment", async () => {
+    const { ctx, indexedPaymentFilters } = fixture("collector");
+    const plain = await invoke(list, ctx, { status: "pending" }) as Array<{ _id: string }>;
+    const enriched = await invoke(listWithBill, ctx, { status: "pending" }) as Array<{ _id: string }>;
+    expect(plain.map((row) => row._id)).toEqual(["payment-pending"]);
+    expect(enriched.map((row) => row._id)).toEqual(["payment-pending"]);
+    expect(indexedPaymentFilters).toEqual([
+      [["tenantId", "tenant-a"], ["status", "pending"]],
+      [["tenantId", "tenant-a"], ["status", "pending"]],
+    ]);
+  });
+
+  it("does not include rejected rows in totals and fails closed on invalid or overflowing cents", async () => {
+    const { ctx, rows, indexedPaymentFilters } = fixture();
+    const rejected = rows.payments.find((row) => row._id === "payment-rejected");
+    if (!rejected) throw new Error("Missing test payment");
+    rejected.amount = Number.NaN;
+    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual([
+      { currency: "USD", approved: 100, pending: 50, total: 150 },
+      { currency: "LBP", approved: 75, pending: 0, total: 75 },
+    ]);
+    expect(indexedPaymentFilters).toEqual([
+      [["tenantId", "tenant-a"], ["status", "pending"]],
+      [["tenantId", "tenant-a"], ["status", "approved"]],
+    ]);
+
+    const approved = rows.payments.find((row) => row._id === "payment-a");
+    if (!approved) throw new Error("Missing test payment");
+    for (const invalid of [1.5, -1, Number.POSITIVE_INFINITY]) {
+      approved.amount = invalid;
+      await expect(invoke(totalsByCurrency, ctx)).rejects.toThrow(/invalid amount/);
+    }
+
+    approved.amount = Number.MAX_SAFE_INTEGER;
+    await expect(invoke(totalsByCurrency, ctx)).rejects.toThrow(/safe integer cents/);
   });
 
   it("denies collectors and foreign-tenant admins from rejecting a payment", async () => {

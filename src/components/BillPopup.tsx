@@ -13,8 +13,8 @@ import {
   PREVIEW_CSS,
   printReceiptsHtml,
   receiptHtml,
-  type ReceiptBill,
 } from "@/lib/receipt";
+import { useLanguage } from "@/lib/i18n";
 
 /**
  * Bill/receipt popup. Shows a print-style preview of one bill (or a comma
@@ -34,11 +34,12 @@ export function BillPopup({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useLanguage();
   const idList = ids ?? (billId ? [billId] : []);
   const bills = useQuery(
     api.bills.listForPrint,
-    open && idList.length > 0 ? { ids: idList as any } : "skip",
-  ) as ReceiptBill[] | undefined;
+    open && idList.length > 0 ? { ids: idList } : "skip",
+  );
 
   const html = bills
     ? bills.map((b) => receiptHtml(b, b.tenantName, b.stationStatus ?? "operational")).join("")
@@ -46,7 +47,7 @@ export function BillPopup({
 
   const handlePrint = () => {
     if (!bills || bills.length === 0) return;
-    printReceiptsHtml(html, `Receipts (${bills.length})`);
+    printReceiptsHtml(html, `Bill statements (${bills.length})`);
   };
 
   return (
@@ -55,20 +56,20 @@ export function BillPopup({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Printer className="size-5 text-primary" />
-            Bill receipt{bills && bills.length > 1 ? `s (${bills.length})` : ""}
+            {t("Bill statements")}{bills && bills.length > 1 ? ` (${bills.length})` : ""}
           </DialogTitle>
           <DialogDescription>
-            Preview below, then print — you'll stay on this page.
+            {t("Preview below, then print — you'll stay on this page.")}
           </DialogDescription>
         </DialogHeader>
 
         <style>{PREVIEW_CSS}</style>
         <div className="receipt-preview min-h-40 flex-1 overflow-y-auto rounded-lg border bg-muted/30 p-3">
           {!bills ? (
-            <p className="py-16 text-center text-sm text-muted-foreground">Preparing receipt…</p>
+            <p className="py-16 text-center text-sm text-muted-foreground">{t("Preparing statement…")}</p>
           ) : bills.length === 0 ? (
             <p className="py-16 text-center text-sm text-muted-foreground">
-              No receipt to show — the bill may be voided or unavailable.
+              {t("No statement to show — the bill may be unavailable.")}
             </p>
           ) : (
             bills.map((b) => (
@@ -80,15 +81,15 @@ export function BillPopup({
         <div className="flex items-center justify-between gap-2 pt-2">
           <p className="text-xs text-muted-foreground">
             {bills && bills.length > 0
-              ? `${bills.length} receipt${bills.length === 1 ? "" : "s"} ready`
+              ? t("{count} statement(s) ready", { count: bills.length })
               : ""}
           </p>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>
-              <X className="size-4" /> Close
+              <X className="size-4" /> {t("Close")}
             </Button>
             <Button onClick={handlePrint} disabled={!bills || bills.length === 0}>
-              <Printer className="size-4" /> Print
+              <Printer className="size-4" /> {t("Print")}
             </Button>
           </div>
         </div>

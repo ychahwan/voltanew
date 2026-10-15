@@ -13,7 +13,6 @@ import { summarizeOverdueAgeing } from "../lib/bill-status";
 import { allocateBillNumber } from "./billNumbers";
 import {
   reconcileOverridePayments,
-  isSyntheticOfficePayment,
   OFFICE_ADJUSTMENT_NOTE,
   OFFICE_SETTLEMENT_NOTE,
 } from "./overrideReconcile";
@@ -22,14 +21,37 @@ import {
   requireTenantId,
   requireUser,
   requireStaff,
+  isStaffRole,
   canManageSettings,
   canApprovePayments,
 } from "./roles";
 import { ROLES } from "./schema";
-import { recalculateClientBalance } from "./clientBalance";
+import {
+  MAX_BALANCE_HISTORY_DOCUMENTS,
+  recalculateClientBalance,
+  recalculateClientBalanceWithBudget,
+  type BalanceHistoryReadBudget,
+} from "./clientBalance";
 import { LIMITS } from "../lib/limits";
 
 // ── Queries ──────────────────────────────────────────────────────────────────
+
+function requireBillingPeriod(year: number, month: number): void {
+  if (!Number.isInteger(year) || year < 1900 || year > 9999 || !Number.isInteger(month) || month < 1 || month > 12) {
+    throw new Error("Invalid billing period");
+  }
+}
+
+function assertBillPaymentLinks(bill: Doc<"bills">, payments: readonly Doc<"payments">[]): void {
+  if (payments.some((payment) =>
+    payment.tenantId !== bill.tenantId ||
+    payment.clientId !== bill.clientId ||
+    payment.currency !== bill.currency ||
+    !Number.isSafeInteger(payment.amount) || payment.amount <= 0
+  )) {
+    throw new Error("Bill/payment relationship is inconsistent");
+  }
+}
 
 export const list = query({
   args: {
@@ -45,6 +67,7 @@ export const list = query({
     ),
   },
   handler: async (ctx, args) => {
+    requireBillingPeriod(args.year, args.month);
     const { tenantId, user } = await requireTenantId(ctx);
     const withPaid = async (bills: Array<Doc<"bills">>) =>
       Promise.all(
@@ -53,6 +76,7 @@ export const list = query({
             .query("payments")
             .withIndex("by_bill", (q) => q.eq("billId", b._id))
             .collect();
+          assertBillPaymentLinks(b, payments);
           const paidAmount = payments
             .filter((p) => p.status === "approved")
             .reduce((s, p) => s + p.amount, 0);
@@ -68,14 +92,14 @@ export const list = query({
         .query("clients")
         .withIndex("by_user", (q) => q.eq("userId", user._id))
         .first();
-      if (!own) return [];
+      if (!own || !tenantId || own.tenantId !== tenantId) return [];
       const bills = await ctx.db
         .query("bills")
         .withIndex("by_client_period", (q) =>
           q.eq("clientId", own._id).eq("year", args.year).eq("month", args.month),
         )
         .collect();
-      return await withPaid(bills.filter((b) => b.status !== "void"));
+      return await withPaid(bills.filter((b) => b.status !== "void" && b.tenantId === tenantId));
     }
 
     if (!tenantId) return [];
@@ -112,6 +136,11 @@ export const list = query({
         ),
       )
     ).flat();
+    const billsById = new Map(bills.map((bill) => [bill._id, bill]));
+    for (const payment of paymentRows) {
+      const bill = billsById.get(payment.billId);
+      if (bill) assertBillPaymentLinks(bill, [payment]);
+    }
     const byBill = aggregatePaymentsByBill(paymentRows);
     const enriched = bills.map((b) => {
       const agg = byBill.get(b._id) ?? { paidAmount: 0, pendingAmount: 0 };
@@ -130,37 +159,41 @@ export const list = query({
 export const listForClient = query({
   args: { clientId: v.id("clients") },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantId(ctx);
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role !== ROLES.CUSTOMER && !isStaffRole(user.role)) {
+      throw new Error("Forbidden: bills are not available to this role");
+    }
     const client = await ctx.db.get(args.clientId);
     if (!client) return [];
-    if (user.role === ROLES.CUSTOMER && client.userId !== user._id) return [];
+    if (user.role === ROLES.CUSTOMER && (client.userId !== user._id || client.tenantId !== tenantId)) return [];
     if (
       user.role !== ROLES.CUSTOMER &&
-      client.tenantId !== user.tenantId &&
-      user.role !== ROLES.PLATFORM_ADMIN
+      client.tenantId !== tenantId
     ) {
       return [];
     }
-    return await ctx.db
+    const rows = await ctx.db
       .query("bills")
       .withIndex("by_client_period", (q) => q.eq("clientId", args.clientId))
       .order("desc")
       .collect();
+    return rows.filter((bill) => bill.tenantId === client.tenantId);
   },
 });
 
 export const get = query({
   args: { id: v.id("bills") },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantId(ctx);
+    const { user, tenantId } = await requireTenantId(ctx);
     const bill = await ctx.db.get(args.id);
     if (!bill) return null;
+    const client = await ctx.db.get(bill.clientId);
+    if (!client || client.tenantId !== bill.tenantId) return null;
     if (user.role === ROLES.CUSTOMER) {
-      const client = await ctx.db.get(bill.clientId);
-      if (!client || client.userId !== user._id) return null;
+      if (client.userId !== user._id || client.tenantId !== tenantId) return null;
       return bill;
     }
-    if (bill.tenantId !== user.tenantId && user.role !== ROLES.PLATFORM_ADMIN) return null;
+    if (!tenantId || bill.tenantId !== tenantId || !isStaffRole(user.role)) return null;
     return bill;
   },
 });
@@ -172,13 +205,14 @@ export const get = query({
 export const detail = query({
   args: { id: v.id("bills") },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantId(ctx);
+    const { user, tenantId } = await requireTenantId(ctx);
     const bill = await ctx.db.get(args.id);
     if (!bill) return null;
     const client = await ctx.db.get(bill.clientId);
+    if (!client || client.tenantId !== bill.tenantId) return null;
     if (user.role === ROLES.CUSTOMER) {
-      if (!client || client.userId !== user._id) return null;
-    } else if (bill.tenantId !== user.tenantId && user.role !== ROLES.PLATFORM_ADMIN) {
+      if (client.userId !== user._id || client.tenantId !== tenantId) return null;
+    } else if (!tenantId || bill.tenantId !== tenantId || !isStaffRole(user.role)) {
       return null;
     }
 
@@ -186,6 +220,7 @@ export const detail = query({
       .query("payments")
       .withIndex("by_bill", (q) => q.eq("billId", bill._id))
       .collect();
+    assertBillPaymentLinks(bill, payments);
     const paidAmount = payments
       .filter((p) => p.status === "approved")
       .reduce((s, p) => s + p.amount, 0);
@@ -231,14 +266,13 @@ export const detail = query({
 export const listForClientWithState = query({
   args: { clientId: v.id("clients") },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantId(ctx);
+    const { user, tenantId } = await requireTenantId(ctx);
     const client = await ctx.db.get(args.clientId);
     if (!client) return [];
-    if (user.role === ROLES.CUSTOMER && client.userId !== user._id) return [];
+    if (user.role === ROLES.CUSTOMER && (client.userId !== user._id || client.tenantId !== tenantId)) return [];
     if (
       user.role !== ROLES.CUSTOMER &&
-      client.tenantId !== user.tenantId &&
-      user.role !== ROLES.PLATFORM_ADMIN
+      (client.tenantId !== tenantId || !isStaffRole(user.role))
     ) {
       return [];
     }
@@ -246,13 +280,14 @@ export const listForClientWithState = query({
       .query("bills")
       .withIndex("by_client_period", (q) => q.eq("clientId", args.clientId))
       .collect();
-    const active = bills.filter((b) => b.status !== "void");
+    const active = bills.filter((b) => b.status !== "void" && b.tenantId === client.tenantId);
     const out = await Promise.all(
       active.map(async (b) => {
         const payments = await ctx.db
           .query("payments")
           .withIndex("by_bill", (q) => q.eq("billId", b._id))
           .collect();
+        assertBillPaymentLinks(b, payments);
         const paidAmount = payments
           .filter((p) => p.status === "approved")
           .reduce((s, p) => s + p.amount, 0);
@@ -314,6 +349,7 @@ export const listPeriods = query({
 export const totalsByPeriod = query({
   args: { year: v.number(), month: v.number() },
   handler: async (ctx, args) => {
+    requireBillingPeriod(args.year, args.month);
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return { total: 0, open: 0, paid: 0, count: 0 };
     if (!tenantId) return { total: 0, open: 0, paid: 0, count: 0 };
@@ -495,6 +531,7 @@ export async function generateBillsForPeriodCore(
   month: number,
   clientIds?: Id<"clients">[],
 ): Promise<{ created: number; skipped: number }> {
+  requireBillingPeriod(year, month);
   const settings = await ctx.db
     .query("settings")
     .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
@@ -633,7 +670,7 @@ export const generateForPeriod = mutation({
     canManageSettings(user);
     const { tenantId } = await requireTenantId(ctx);
     if (!tenantId) throw new Error("No tenant assigned");
-    if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
+    requireBillingPeriod(args.year, args.month);
     if (args.clientIds.length > LIMITS.billGenerationClientBatchSize) {
       throw new Error(`Generate at most ${LIMITS.billGenerationClientBatchSize} clients per batch`);
     }
@@ -767,17 +804,23 @@ export const getPublicForAction = internalQuery({
  * Accepts 1..20 ids so a settlement batch prints in one go.
  */
 export const listForPrint = query({
-  args: { ids: v.array(v.id("bills")) },
+  args: { ids: v.array(v.string()) },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantId(ctx);
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role !== ROLES.CUSTOMER && !isStaffRole(user.role)) {
+      throw new Error("Forbidden: bills are not available to this role");
+    }
     const out = [];
-    for (const id of args.ids.slice(0, 20)) {
+    for (const rawId of args.ids.slice(0, 20)) {
+      const id = ctx.db.normalizeId("bills", rawId);
+      if (!id) continue;
       const bill = await ctx.db.get(id);
       if (!bill) continue;
       const client = await ctx.db.get(bill.clientId);
+      if (!client || client.tenantId !== bill.tenantId) continue;
       if (user.role === ROLES.CUSTOMER) {
-        if (!client || client.userId !== user._id) continue;
-      } else if (bill.tenantId !== user.tenantId && user.role !== ROLES.PLATFORM_ADMIN) {
+        if (client.userId !== user._id || client.tenantId !== tenantId) continue;
+      } else if (!tenantId || bill.tenantId !== tenantId) {
         continue;
       }
       const settings = await ctx.db
@@ -789,6 +832,7 @@ export const listForPrint = query({
         .query("payments")
         .withIndex("by_bill", (q) => q.eq("billId", bill._id))
         .collect();
+      assertBillPaymentLinks(bill, payments);
       const paidAmount = payments
         .filter((p) => p.status === "approved")
         .reduce((s, p) => s + p.amount, 0);
@@ -948,22 +992,22 @@ export const voidBill = mutation({
     const bill = await ctx.db.get(args.id);
     if (!bill) throw new Error("Bill not found");
     await requireStaff(ctx, bill.tenantId);
+    const client = await ctx.db.get(bill.clientId);
+    if (!client || client.tenantId !== bill.tenantId) {
+      throw new Error("Bill/client relationship is inconsistent");
+    }
 
     const payments = await ctx.db
       .query("payments")
       .withIndex("by_bill", (q) => q.eq("billId", args.id))
-      .collect();
-    if (payments.some((p) => p.status === "approved")) {
-      throw new Error("Cannot void a bill with approved payments");
+      .take(1);
+    if (payments.length > 0) {
+      throw new Error("Cannot void a bill with recorded collections");
     }
 
-    const client = await ctx.db.get(bill.clientId);
-    if (client && bill.status !== "void") {
-      await ctx.db.patch(client._id, {
-        balanceDue: Math.max(0, client.balanceDue - bill.total),
-      });
-    }
+    if (bill.status === "void") return;
     await ctx.db.patch(args.id, { status: "void", updatedAt: Date.now() });
+    await recalcClientBalance(ctx, bill.tenantId, bill.clientId);
     await logEvent(ctx, bill.tenantId, "bill.voided", "bills", args.id, bill.clientId, `Bill voided`);
   },
 });
@@ -987,7 +1031,7 @@ export const deleteBill = mutation({
     const payments = await ctx.db
       .query("payments")
       .withIndex("by_bill", (q) => q.eq("billId", args.id))
-      .collect();
+      .take(1);
     if (payments.length > 0) {
       throw new Error(
         "This bill has payments recorded — void it instead so the collection history stays auditable",
@@ -1019,10 +1063,11 @@ export const deleteBill = mutation({
  * - Bills with ANY payment record (approved OR pending) are KEPT — money has
  *   moved or is reserved on them, and the audit trail must stay attached to
  *   a live bill. The caller learns how many via `skippedWithPayments`.
- * - Each voided bill subtracts its total from the client's balanceDue once.
+ * - Affected client balances are recomputed from authoritative bill/payment
+ *   history in the same transaction; stale cached values are never used.
  *
  * Read budget: Convex caps a transaction at 4096 reads, so one call pages
- * through at most `maxBills` (default 300, hard cap 500) bills of ONE status
+ * through at most `maxBills` (default 25, hard cap 50) bills of ONE status
  * via a native index cursor (`cursor`), then reports `nextCursor` + `more`;
  * the caller loops until done. The status pass runs before the cursor so a
  * voided bill (which leaves its status index) never breaks pagination.
@@ -1042,9 +1087,12 @@ export const voidAllForPeriod = mutation({
     canApprovePayments(user); // tenant admin / platform admin only
     const { tenantId } = await requireTenantId(ctx);
     if (!tenantId) throw new Error("No tenant assigned");
-    if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
+    requireBillingPeriod(args.year, args.month);
+    if (args.maxBills !== undefined && (!Number.isSafeInteger(args.maxBills) || args.maxBills < 1)) {
+      throw new Error("Invalid bulk void page size");
+    }
 
-    const cap = Math.min(Math.max(args.maxBills ?? 300, 1), 500);
+    const cap = Math.min(Math.max(args.maxBills ?? 25, 1), 50);
     const now = Date.now();
     const pass = args.pass ?? "open";
     const page = await ctx.db
@@ -1055,14 +1103,18 @@ export const voidAllForPeriod = mutation({
       .paginate({ numItems: cap, cursor: args.cursor ?? null });
     const candidates = page.page;
 
-    const balanceAdjust = new Map<Id<"clients">, number>();
+    const affectedClients = new Set<Id<"clients">>();
     let voided = 0;
     let skippedWithPayments = 0;
     for (const b of candidates) {
+      const client = await ctx.db.get(b.clientId);
+      if (!client || client.tenantId !== tenantId) {
+        throw new Error("Bill/client relationship is inconsistent");
+      }
       const payments = await ctx.db
         .query("payments")
         .withIndex("by_bill", (q) => q.eq("billId", b._id))
-        .collect();
+        .take(1);
       if (payments.length > 0) {
         // Approved OR pending — money moved or is reserved. Keep the bill.
         skippedWithPayments++;
@@ -1074,17 +1126,16 @@ export const voidAllForPeriod = mutation({
         `Bill voided (bulk void all for ${args.month}/${args.year})`,
       );
       voided++;
-      balanceAdjust.set(b.clientId, (balanceAdjust.get(b.clientId) ?? 0) + b.total);
+      affectedClients.add(b.clientId);
     }
 
-    // Remove the voided bills' totals from each client's balance exactly once.
-    for (const [clientId, amount] of balanceAdjust) {
-      const client = await ctx.db.get(clientId);
-      if (client) {
-        await ctx.db.patch(client._id, {
-          balanceDue: Math.max(0, client.balanceDue - amount),
-        });
-      }
+    // Shared budget across all affected clients. If any history cannot be
+    // verified within it, Convex rolls back the whole page of voids/events.
+    const historyReadBudget: BalanceHistoryReadBudget = {
+      remaining: MAX_BALANCE_HISTORY_DOCUMENTS,
+    };
+    for (const clientId of affectedClients) {
+      await recalculateClientBalanceWithBudget(ctx, tenantId, clientId, historyReadBudget);
     }
 
     // Cursor continuation within this pass, then flip to the other status.
@@ -1148,9 +1199,15 @@ export const overrideStatus = mutation({
     if (!bill) throw new Error("Bill not found");
     await requireStaff(ctx, bill.tenantId);
     if (bill.status === "void") throw new Error("Cannot change a voided bill");
+    if (!Number.isSafeInteger(bill.total) || bill.total <= 0) {
+      throw new Error("Bill total must be positive safe integer cents");
+    }
+    if (args.note && args.note.length > LIMITS.shortText) {
+      throw new Error("Override note is too long");
+    }
     if (args.status === "partial") {
-      if (args.collected === undefined || !Number.isInteger(args.collected) || args.collected < 0) {
-        throw new Error("Collected amount must be a non-negative integer of cents");
+      if (args.collected === undefined || !Number.isSafeInteger(args.collected) || args.collected <= 0) {
+        throw new Error("Collected amount must be a positive safe integer of cents");
       }
       if (args.collected >= bill.total) {
         throw new Error(
@@ -1164,6 +1221,12 @@ export const overrideStatus = mutation({
       .query("payments")
       .withIndex("by_bill", (q) => q.eq("billId", args.id))
       .collect();
+    if (payments.some((p) =>
+      p.tenantId !== bill.tenantId || p.clientId !== bill.clientId || p.currency !== bill.currency ||
+      !Number.isSafeInteger(p.amount) || p.amount <= 0
+    )) {
+      throw new Error("Payment, bill, and client relationship is inconsistent");
+    }
     const adjustmentPayments = payments.filter(
       (p) => p.status === "approved" && p.note === OFFICE_ADJUSTMENT_NOTE,
     );
@@ -1185,6 +1248,13 @@ export const overrideStatus = mutation({
 
     const targetCollected =
       args.status === "paid" ? bill.total : (args.collected as number);
+    const realApproved = payments.filter((p) =>
+      p.status === "approved" && p.note !== OFFICE_ADJUSTMENT_NOTE,
+    );
+    const realApprovedAmount = realApproved.reduce((sum, p) => sum + p.amount, 0);
+    if (!Number.isSafeInteger(realApprovedAmount) || realApprovedAmount > targetCollected) {
+      throw new Error("Cannot set collected below existing approved payments");
+    }
 
     // ── Reconcile payments so approved == target exactly ───────────────
     // Pure planner in ./overrideReconcile: real collections are never
@@ -1193,12 +1263,7 @@ export const overrideStatus = mutation({
     // to cover only the REMAINING gap — never the full total again.
     const plan = reconcileOverridePayments({
       target: targetCollected,
-      realApproved: payments
-        .filter(
-          (p) =>
-            p.status === "approved" && !isSyntheticOfficePayment(p.note),
-        )
-        .map((p) => ({ id: p._id, amount: p.amount })),
+      realApproved: realApproved.map((p) => ({ id: p._id, amount: p.amount })),
       // Newest first so excess removal trims the most recent adjustments.
       adjustments: adjustmentPayments
         .slice()
@@ -1303,11 +1368,20 @@ export const overdueSummary = query({
         q.eq("tenantId", tenantId).eq("status", "partial"),
       )
       .collect();
-    const candidates = [...open, ...partial].filter((b) => (b.dueDate ?? 0) < now);
-    return {
-      count: candidates.length,
-      amount: candidates.reduce((s, b) => s + b.total, 0),
-    };
+    const candidates = [...open, ...partial].filter((b) => b.dueDate !== undefined && b.dueDate < now);
+    if (candidates.length === 0) return { count: 0, amount: 0 };
+    const approved = await ctx.db
+      .query("payments")
+      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "approved"))
+      .collect();
+    const paidByBill = aggregatePaymentsByBill(approved);
+    const summary = summarizeOverdueAgeing(candidates.map((bill) => ({
+      status: bill.status,
+      total: bill.total,
+      dueDate: bill.dueDate,
+      paidAmount: paidByBill.get(bill._id)?.paidAmount ?? 0,
+    })), now);
+    return { count: summary.count, amount: summary.amount };
   },
 });
 
@@ -1339,7 +1413,7 @@ export const overdueAgeingSummary = query({
     // balances can be overdue, so no scan of those statuses is needed.
     const candidates = [...open, ...partial];
     if (candidates.length === 0) {
-      return { count: 0, amount: 0, buckets: [] };
+      return { count: 0, currencies: [] };
     }
     const approved = await ctx.db
       .query("payments")
@@ -1354,18 +1428,21 @@ export const overdueAgeingSummary = query({
       )
       .collect();
     const byBill = aggregatePaymentsByBill([...approved, ...pending]);
-    const ageingInput = candidates.map((b) => {
-      const agg = byBill.get(b._id);
-      return {
-        status: b.status,
-        total: b.total,
-        dueDate: b.dueDate,
-        paidAmount: agg?.paidAmount ?? 0,
-        pendingAmount: agg?.pendingAmount ?? 0,
-      };
+    const currencies = (["USD", "LBP"] as const).flatMap((currency) => {
+      const ageingInput = candidates.filter((bill) => bill.currency === currency).map((bill) => {
+        const agg = byBill.get(bill._id);
+        return {
+          status: bill.status,
+          total: bill.total,
+          dueDate: bill.dueDate,
+          paidAmount: agg?.paidAmount ?? 0,
+          pendingAmount: agg?.pendingAmount ?? 0,
+        };
+      });
+      const summary = summarizeOverdueAgeing(ageingInput, now);
+      return summary.count > 0 ? [{ currency, ...summary }] : [];
     });
-    const summary = summarizeOverdueAgeing(ageingInput, now);
-    return { count: summary.count, amount: summary.amount, buckets: summary.buckets };
+    return { count: currencies.reduce((count, entry) => count + entry.count, 0), currencies };
   },
 });
 

@@ -3,6 +3,8 @@ import { query, mutation, internalMutation, type MutationCtx } from "./_generate
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, requireStaff, canCollect, canApprovePayments } from "./roles";
 import { ROLES, currencyValidator } from "./schema";
+import { isSyntheticOfficePayment } from "./overrideReconcile";
+import { LIMITS } from "../lib/limits";
 import {
   MAX_BALANCE_HISTORY_DOCUMENTS,
   recalculateClientBalanceWithBudget,
@@ -25,20 +27,24 @@ export const list = query({
         .query("clients")
         .withIndex("by_user", (q) => q.eq("userId", user._id))
         .first();
-      if (!own) return [];
+      if (!own || !tenantId || own.tenantId !== tenantId) return [];
       const payments = await ctx.db
         .query("payments")
         .withIndex("by_client", (q) => q.eq("clientId", own._id))
         .collect();
-      return payments.filter((p) => p.status !== "rejected").sort((a, b) => b.createdAt - a.createdAt);
+      return payments
+        .filter((p) => p.tenantId === tenantId && p.status !== "rejected" && (!args.status || p.status === args.status))
+        .sort((a, b) => b.createdAt - a.createdAt);
     }
 
     if (!tenantId) return [];
+    const status = args.status;
     let payments = await ctx.db
       .query("payments")
-      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId))
+      .withIndex("by_tenant_status", (q) => status
+        ? q.eq("tenantId", tenantId).eq("status", status)
+        : q.eq("tenantId", tenantId))
       .collect();
-    if (args.status) payments = payments.filter((p) => p.status === args.status);
     if (args.mine) payments = payments.filter((p) => p.collectedBy === user._id);
     return payments.sort((a, b) => b.createdAt - a.createdAt);
   },
@@ -64,20 +70,25 @@ export const listWithBill = query({
         .query("clients")
         .withIndex("by_user", (q) => q.eq("userId", user._id))
         .first();
-      if (!own) return [];
+      if (!own || !tenantId || own.tenantId !== tenantId) return [];
       payments = await ctx.db
         .query("payments")
         .withIndex("by_client", (q) => q.eq("clientId", own._id))
         .collect();
-      payments = payments.filter((p) => p.status !== "rejected");
+      payments = payments.filter((p) => p.tenantId === tenantId && p.status !== "rejected");
     } else {
       if (!tenantId) return [];
+      const status = args.status;
       payments = await ctx.db
         .query("payments")
-        .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId))
+        .withIndex("by_tenant_status", (q) => status
+          ? q.eq("tenantId", tenantId).eq("status", status)
+          : q.eq("tenantId", tenantId))
         .collect();
     }
-    if (args.status) payments = payments.filter((p) => p.status === args.status);
+    if (args.status && user.role === ROLES.CUSTOMER) {
+      payments = payments.filter((p) => p.status === args.status);
+    }
     payments.sort((a, b) => b.createdAt - a.createdAt);
 
     // Resolve the bill period, collector display name, and the client's
@@ -106,11 +117,11 @@ export const listWithBill = query({
         // Set preserves first-seen order: cables first, then switches — the
         // same "first zoned cabinet wins" priority as the previous scan.
         const cabinetIds = new Set<Id<"cabinets">>();
-        for (const c of cables) cabinetIds.add(c.cabinetId);
-        for (const s of switches) cabinetIds.add(s.cabinetId);
+        for (const c of cables) if (c.tenantId === tenantId) cabinetIds.add(c.cabinetId);
+        for (const s of switches) if (s.tenantId === tenantId) cabinetIds.add(s.cabinetId);
         for (const cabinetId of cabinetIds) {
           const cabinet = await ctx.db.get(cabinetId);
-          if (cabinet?.zone) {
+          if (cabinet?.tenantId === tenantId && cabinet.zone) {
             zoneByClient.set(clientId, cabinet.zone);
             break;
           }
@@ -128,16 +139,18 @@ export const listWithBill = query({
       Promise.all(billIds.map((id) => ctx.db.get(id))),
       Promise.all(collectorIds.map((id) => ctx.db.get(id))),
     ]);
-    const billById = new Map<string, Doc<"bills"> | null>(
-      billRows.map((b) => [b!._id, b]),
+    const billById = new Map<string, Doc<"bills">>(
+      billRows.filter((b): b is Doc<"bills"> => b !== null).map((b) => [b._id, b]),
     );
-    const collectorById = new Map<string, Doc<"users"> | null>(
-      collectorRows.map((u) => [u!._id, u]),
+    const collectorById = new Map<string, Doc<"users">>(
+      collectorRows.filter((u): u is Doc<"users"> => u !== null).map((u) => [u._id, u]),
     );
 
     return payments.map((p) => {
-      const bill = billById.get(p.billId);
-      const collector = collectorById.get(p.collectedBy);
+      const billRecord = billById.get(p.billId);
+      const bill = billRecord?.tenantId === p.tenantId && billRecord.clientId === p.clientId ? billRecord : null;
+      const collectorRecord = collectorById.get(p.collectedBy);
+      const collector = collectorRecord?.tenantId === p.tenantId || collectorRecord?.role === ROLES.PLATFORM_ADMIN ? collectorRecord : null;
       return {
         ...p,
         billYear: bill?.year,
@@ -162,30 +175,46 @@ export const totalsByCurrency = query({
     const { tenantId } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER || !tenantId) return [];
 
-    const payments = await ctx.db
-      .query("payments")
-      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId))
-      .collect();
+    const [pendingPayments, approvedPayments] = await Promise.all([
+      ctx.db
+        .query("payments")
+        .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "pending"))
+        .collect(),
+      ctx.db
+        .query("payments")
+        .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "approved"))
+        .collect(),
+    ]);
 
     // Aggregate server-side; group currency first so per-currency totals are
     // O(currencies), not O(rows), on the aggregation pass.
     const byCurrency = new Map<string, { pending: number; approved: number }>();
-    for (const p of payments) {
-      if (p.status === "rejected") continue;
-      let t = byCurrency.get(p.currency);
+    const addPayment = (currency: string, status: "pending" | "approved", amount: number) => {
+      if (!Number.isSafeInteger(amount) || amount <= 0) {
+        throw new Error("Collection totals contain an invalid amount; review is required");
+      }
+      let t = byCurrency.get(currency);
       if (!t) {
         t = { pending: 0, approved: 0 };
-        byCurrency.set(p.currency, t);
+        byCurrency.set(currency, t);
       }
-      t[p.status] += p.amount;
-    }
+      const next = t[status] + amount;
+      if (!Number.isSafeInteger(next)) {
+        throw new Error("Collection totals exceed safe integer cents; review is required");
+      }
+      t[status] = next;
+    };
+    for (const payment of pendingPayments) addPayment(payment.currency, "pending", payment.amount);
+    for (const payment of approvedPayments) addPayment(payment.currency, "approved", payment.amount);
     // Stable, readable order: USD first, then alphabetical (matches lib).
     return [...byCurrency.entries()]
-      .map(([currency, t]) => ({
-        currency,
-        ...t,
-        total: t.pending + t.approved,
-      }))
+      .map(([currency, t]) => {
+        const total = t.pending + t.approved;
+        if (!Number.isSafeInteger(total)) {
+          throw new Error("Collection totals exceed safe integer cents; review is required");
+        }
+        return { currency, ...t, total };
+      })
       .sort((a, b) =>
         a.currency === "USD"
           ? -1
@@ -230,6 +259,10 @@ export const record = mutation({
     if (!Number.isSafeInteger(args.amount) || args.amount <= 0) {
       throw new Error("Amount must be a positive integer of cents");
     }
+    const note = args.note?.trim();
+    if (note && (note.length > LIMITS.shortText || isSyntheticOfficePayment(note))) {
+      throw new Error("Collection note is too long or uses a reserved office marker");
+    }
     // Remaining due counts BOTH approved and pending payments — a pending
     // collection reserves its slice of the bill, so two identical double-click
     // submissions can't both slip through (they'd over-pay once both were
@@ -267,7 +300,7 @@ export const record = mutation({
       amount: args.amount,
       currency: bill.currency,
       method: args.method,
-      note: args.note?.trim(),
+      note,
       status: "pending",
       collectedBy: user._id,
       createdAt: Date.now(),

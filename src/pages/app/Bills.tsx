@@ -1,11 +1,11 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -41,7 +41,6 @@ import {
   OVERDUE_AGE_LABEL,
   OVERDUE_AGE_STYLE,
   type BillDisplayState,
-  type OverdueAgeBucket,
 } from "@/lib/bill-status";
 import { LIMITS } from "@/lib/limits";
 import { Progress } from "@/components/ui/progress";
@@ -63,7 +62,6 @@ import {
   paymentReceiptHtml,
   receiptHtml,
   printReceiptsHtml,
-  type ReceiptBill,
 } from "@/lib/receipt";
 import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
@@ -75,7 +73,6 @@ import {
   Ban,
   Printer,
   Trash2,
-  SlidersHorizontal,
   Hash,
   CalendarClock,
   Tv,
@@ -121,51 +118,22 @@ function BillKindBadge({ kind }: { kind: BillKind }) {
   );
 }
 
-type Bill = {
-  _id: string;
-  clientId: string;
-  year: number;
-  month: number;
-  /** government-shared sequential bill number (assigned at generation) */
-  number?: number;
-  currency: string;
-  lines: { key: string; label: string; unitPrice: number; quantity: number; amount: number }[];
-  total: number;
-  kwh?: number;
-  status: "open" | "partial" | "paid" | "void";
-  /** payment deadline (ms epoch), stamped at generation */
-  dueDate?: number;
-  /** live from approved payments (server-computed) */
-  paidAmount?: number;
-  pendingAmount?: number;
-  dueAmount?: number;
-};
-
-type Client = {
-  _id: Id<"clients">;
-  name: string;
-  family?: string;
-  phone?: string;
-  code: string;
-  address?: string;
-  building?: string;
-  street?: string;
-};
+type Bill = FunctionReturnType<typeof api.bills.list>[number];
+type Client = FunctionReturnType<typeof api.clients.list>[number];
 
 export default function Bills() {
   const { t } = useLanguage();
   const { user } = useAuth();
   const role = user?.role;
-  const isCustomer = role === ROLES.CUSTOMER;
   const { year, month, setMonth, setYear } = usePeriod();
+  const validPeriod = Number.isInteger(year) && year >= 1900 && year <= 9999 && Number.isInteger(month) && month >= 1 && month <= 12;
 
-  const bills = useQuery(api.bills.list, { year, month }) as Bill[] | undefined;
-  const clients = useQuery(api.clients.list, {}) as Client[] | undefined;
+  const bills = useQuery(api.bills.list, validPeriod ? { year, month } : "skip");
+  const clients = useQuery(api.clients.list, {});
   const clientById = useMemo(
-    () => new Map<string, Client>(clients?.map((client) => [client._id, client]) ?? []),
+    () => new Map<Id<"clients">, Client>(clients?.map((client) => [client._id, client]) ?? []),
     [clients],
   );
-  const settings = useQuery(api.settings.get, {});
   const generate = useMutation(api.bills.generateForPeriod);
 
   const collect = useMutation(api.payments.record);
@@ -174,32 +142,22 @@ export default function Bills() {
   const deleteBill = useMutation(api.bills.deleteBill);
   const assignNumbers = useMutation(api.billNumbers.assignMissingNumbers);
   const canNumber = role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
-  const overdueSummary = useQuery(api.bills.overdueSummary, {}) as
-    | { count: number; amount: number }
-    | undefined;
-  const overdueAgeing = useQuery(api.bills.overdueAgeingSummary, {}) as
-    | {
-        count: number;
-        amount: number;
-        buckets: { bucket: OverdueAgeBucket; count: number; amount: number }[];
-      }
-    | undefined;
+  const overdueAgeing = useQuery(api.bills.overdueAgeingSummary, {});
   const numberingStatus = useQuery(
     api.billNumbers.numberingStatus,
     canNumber ? {} : "skip",
-  ) as
-    | { totalBills: number; numbered: number; unnumbered: number; nextNumber: number }
-    | undefined;
+  );
   // Distinct periods that have bills — lets the user jump when the selected
   // period is empty but bills exist elsewhere (e.g. a bill #27 seen on a
   // client page lives in another month).
-  const billPeriods = useQuery(api.bills.listPeriods, {}) as
-    | { year: number; month: number; count: number }[]
-    | undefined;
+  const billPeriods = useQuery(api.bills.listPeriods, {});
   const [assigning, setAssigning] = useState(false);
 
   const [generating, setGenerating] = useState(false);
   const [voidingAll, setVoidingAll] = useState(false);
+  const [voidTarget, setVoidTarget] = useState<Bill | null>(null);
+  const [voidingId, setVoidingId] = useState<Id<"bills"> | null>(null);
+  const [deletingId, setDeletingId] = useState<Id<"bills"> | null>(null);
   const [detail, setDetail] = useState<Bill | null>(null);
   const [collectFor, setCollectFor] = useState<Bill | null>(null);
   const [collectAmount, setCollectAmount] = useState("");
@@ -216,11 +174,11 @@ export default function Bills() {
   // One-shot receipt print after a status override or from the row printer:
   // setting this id triggers the reactive listForPrint fetch; the effect
   // below prints once and clears it.
-  const [printReceiptFor, setPrintReceiptFor] = useState<string | null>(null);
+  const [printReceiptFor, setPrintReceiptFor] = useState<Id<"bills"> | null>(null);
   const overrideReceiptData = useQuery(
     api.bills.listForPrint,
-    printReceiptFor ? { ids: [printReceiptFor as any] } : "skip",
-  ) as (ReceiptBill & { tenantName: string; stationStatus: string | null })[] | undefined;
+    printReceiptFor ? { ids: [printReceiptFor] } : "skip",
+  );
 
   // When a receipt fetch resolves, print it once and clean up.
   useEffect(() => {
@@ -230,7 +188,7 @@ export default function Bills() {
       const html = rows
         .map((b) => receiptHtml(b, b.tenantName, b.stationStatus ?? "operational"))
         .join("");
-      printReceiptsHtml(html, "Paid receipt");
+      printReceiptsHtml(html, "Bill statement");
     }
     setPrintReceiptFor(null);
   }, [printReceiptFor, overrideReceiptData]);
@@ -241,13 +199,11 @@ export default function Bills() {
   // collect dialog is open for a bill).
   const printInfo = useQuery(
     api.bills.listForPrint,
-    collectFor ? { ids: [collectFor._id as any] } : "skip",
-  ) as
-    | { tenantName: string; stationStatus: string | null }[]
-    | undefined;
+    collectFor ? { ids: [collectFor._id] } : "skip",
+  );
   const printInfoSingle = printInfo?.[0];
 
-  const clientName = (id: string) => clientFullName(clientById.get(id));
+  const clientName = (id: Id<"clients">) => clientFullName(clientById.get(id));
   const canGenerate =
     role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
   const canCollect =
@@ -257,7 +213,7 @@ export default function Bills() {
   // Live collectable amount for the open collect dialog (component scope so
   // both the dialog body and its footer button can use it).
   const collectLive = collectFor
-    ? (bills?.find((x) => x._id === collectFor._id) ?? collectFor)
+    ? (bills?.find((x) => x._id === collectFor._id) ?? null)
     : null;
   const collectableNow = collectLive
     ? Math.max(
@@ -269,7 +225,7 @@ export default function Bills() {
     : 0;
 
   const doGenerate = async () => {
-    if (!clients) return;
+    if (!clients || !validPeriod || generating) return;
     setGenerating(true);
     let created = 0;
     let skipped = 0;
@@ -313,6 +269,7 @@ export default function Bills() {
   };
 
   const doVoidAll = async () => {
+    if (!validPeriod || voidingAll) return;
     setVoidingAll(true);
     try {
       // The server pages through the period with an index cursor (read
@@ -322,6 +279,7 @@ export default function Bills() {
       let skippedWithPayments = 0;
       let cursor: string | undefined;
       let pass: "open" | "partial" | undefined;
+      let complete = false;
       for (let round = 0; round < 100; round++) {
         const res = await voidAll({
           year,
@@ -331,13 +289,20 @@ export default function Bills() {
         });
         voided += res.voided;
         skippedWithPayments += res.skippedWithPayments;
-        if (!res.more) break;
+        if (!res.more) {
+          complete = true;
+          break;
+        }
         cursor = res.nextCursor ?? undefined;
         pass = res.nextPass ?? undefined;
       }
       const parts: string[] = [t("{count} voided", { count: voided })];
       if (skippedWithPayments > 0) {
-        parts.push(t("{count} kept (paid)", { count: skippedWithPayments }));
+        parts.push(t("{count} kept (collections recorded)", { count: skippedWithPayments }));
+      }
+      if (!complete) {
+        toast.error(t("Void operation paused after {count} bills. Some may remain; check this period before retrying.", { count: voided }));
+        return;
       }
       toast.success(
         voided > 0
@@ -355,12 +320,30 @@ export default function Bills() {
   };
 
   const doDeleteBill = async (b: Bill) => {
+    if (deletingId) return;
+    setDeletingId(b._id);
     try {
-      await deleteBill({ id: b._id as any });
+      await deleteBill({ id: b._id });
       toast.success(t("Bill deleted"));
       setDetail(null);
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to delete bill")));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const doVoidBill = async () => {
+    if (!voidTarget || voidingId) return;
+    setVoidingId(voidTarget._id);
+    try {
+      await voidBill({ id: voidTarget._id });
+      toast.success(t("Bill voided"));
+      setVoidTarget(null);
+    } catch (error) {
+      toast.error(friendlyError(error, t("Failed to void bill")));
+    } finally {
+      setVoidingId(null);
     }
   };
 
@@ -369,7 +352,11 @@ export default function Bills() {
     // Live bill state — approved/pending may have changed since the dialog
     // opened. The server counts approved + pending against the total, so the
     // most that can be collected right now is due minus pending reservations.
-    const live = bills?.find((x) => x._id === collectFor._id) ?? collectFor;
+    const live = bills?.find((x) => x._id === collectFor._id);
+    if (!live || (live.status !== "open" && live.status !== "partial")) {
+      toast.error(t("Bill changed or is no longer available. Reopen collection to continue."));
+      return;
+    }
     const due = live.dueAmount ?? Math.max(0, live.total - (live.paidAmount ?? 0));
     const pending = live.pendingAmount ?? 0;
     const collectable = Math.max(0, due - pending);
@@ -397,8 +384,8 @@ export default function Bills() {
     }
     setCollecting(true);
     try {
-      await collect({
-        billId: live._id as any,
+      const paymentId = await collect({
+        billId: live._id,
         amount: cents,
         method: collectMethod,
       });
@@ -414,6 +401,7 @@ export default function Bills() {
         const client = clients?.find((c) => c._id === live.clientId);
         const paidBefore = (live.paidAmount ?? 0);
         const html = paymentReceiptHtml({
+          paymentId,
           billId: live._id,
           year: live.year,
           month: live.month,
@@ -433,7 +421,7 @@ export default function Bills() {
           remainingDue: Math.max(0, live.total - paidBefore - cents),
           method: collectMethod === "cash" ? t("Cash") : t("Transfer"),
         });
-        printReceiptsHtml(html, t("Payment receipt"));
+        printReceiptsHtml(html, t("Collection acknowledgement"));
       }
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to record collection")));
@@ -647,14 +635,8 @@ export default function Bills() {
               variant="ghost"
               size="icon"
               className="size-8 text-destructive hover:text-destructive"
-              onClick={async () => {
-                try {
-                  await voidBill({ id: b._id as any });
-                  toast.success(t("Bill voided"));
-                } catch (e) {
-                  toast.error(friendlyError(e, t("Failed to void bill")));
-                }
-              }}
+              onClick={() => setVoidTarget(b)}
+              disabled={voidingId === b._id}
               title={t("Void bill")}
               aria-label={t("Void bill")}
             >
@@ -673,10 +655,10 @@ export default function Bills() {
           <h1 className="text-2xl font-semibold tracking-tight">{t("Bills")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {periodLabel(year, month)} · {t("updates live as payments are approved.")}
-            {overdueSummary && overdueSummary.count > 0 && (
+            {overdueAgeing && overdueAgeing.count > 0 && (
               <span className="ml-1 font-medium text-rose-600 dark:text-rose-400">
-                {" "}{t("{count} overdue bill(s)", { count: overdueSummary.count })} (
-                {fmtMoney(overdueSummary.amount, settings?.currency ?? "USD")})
+                {" "}{t("{count} overdue bill(s)", { count: overdueAgeing.count })} (
+                {overdueAgeing.currencies.map((entry) => fmtMoney(entry.amount, entry.currency)).join(" · ")})
               </span>
             )}
           </p>
@@ -693,12 +675,14 @@ export default function Bills() {
           <Input
             type="number"
             className="w-24"
-            maxLength={4}
+            min={1900}
+            max={9999}
+            aria-label={t("Billing year")}
             value={year}
             onChange={(e) => setYear(Number(e.target.value))}
           />
           {canGenerate && (
-            <Button onClick={doGenerate} disabled={generating || voidingAll || !clients}>
+            <Button onClick={doGenerate} disabled={generating || voidingAll || !clients || !validPeriod}>
               <Sparkles className="size-4" />
               {generating ? t("Generating…") : t("Generate bills")}
             </Button>
@@ -708,9 +692,9 @@ export default function Bills() {
               <AlertDialogTrigger asChild>
                 <Button
                   variant="outline"
-                  disabled={voidingAll || generating}
+                  disabled={voidingAll || generating || !validPeriod}
                   data-testid="void-all"
-                  title={t("Void every bill of this month that has no approved payment")}
+                  title={t("Void bills in this month without recorded collections")}
                 >
                   <Ban className="size-4" />
                   {voidingAll ? t("Voiding…") : t("Void all")}
@@ -722,7 +706,7 @@ export default function Bills() {
                     {t("Void all bills for {period}?", { period: periodLabel(year, month) })}
                   </AlertDialogTitle>
                   <AlertDialogDescription>
-                    {t("Bills without approved payments are voided and their amounts removed from client balances. Bills with approved payments are kept. Pending collections on voided bills are rejected. Regenerate the bills afterwards with “Generate bills”. This cannot be undone in one click.")}
+                    {t("Bills without any recorded collections are voided. Bills with pending or approved collections are kept. Regenerate afterwards with Generate bills. This cannot be undone in one click.")}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -743,47 +727,41 @@ export default function Bills() {
           className="rounded-2xl border border-rose-200 bg-rose-50/60 px-4 py-3 dark:border-rose-900/60 dark:bg-rose-950/30"
           data-testid="overdue-ageing"
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2">
-            <p className="text-sm font-medium text-rose-800 dark:text-rose-200">
-              {t("Overdue ageing")}
-              <span className="ms-2 text-xs font-normal text-rose-700/80 dark:text-rose-300/80">
-                {t("{count} bill(s)", { count: overdueAgeing.count })} ·{" "}
-                {fmtMoney(overdueAgeing.amount, settings?.currency ?? "USD")} {t("due")}
-              </span>
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {overdueAgeing.buckets.map((entry) => (
-                <Badge
-                  key={entry.bucket}
-                  variant="outline"
-                  className={cn(
-                    "gap-1 border-0 font-normal",
-                    OVERDUE_AGE_STYLE[entry.bucket],
-                  )}
-                >
-                  {t(OVERDUE_AGE_LABEL[entry.bucket])}
-                  <span className="font-semibold">{entry.count}</span>
-                  <span className="opacity-75">
-                    {fmtMoney(entry.amount, settings?.currency ?? "USD")}
-                  </span>
-                </Badge>
-              ))}
+          <p className="text-sm font-medium text-rose-800 dark:text-rose-200">{t("Overdue ageing")}</p>
+          {overdueAgeing.currencies.map((currency) => (
+            <div key={currency.currency} className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2">
+              <p className="text-xs text-rose-700 dark:text-rose-300">
+                {t("{count} bill(s)", { count: currency.count })} · {fmtMoney(currency.amount, currency.currency)} {t("due")}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {currency.buckets.map((entry) => (
+                  <Badge key={entry.bucket} variant="outline" className={cn("gap-1 border-0 font-normal", OVERDUE_AGE_STYLE[entry.bucket])}>
+                    {t(OVERDUE_AGE_LABEL[entry.bucket])}
+                    <span className="font-semibold">{entry.count}</span>
+                    <span className="opacity-75">{fmtMoney(entry.amount, currency.currency)}</span>
+                  </Badge>
+                ))}
+              </div>
             </div>
-          </div>
+          ))}
         </div>
       )}
 
-      {canNumber && numberingStatus && numberingStatus.unnumbered > 0 && (
+      {canNumber && numberingStatus && (numberingStatus.hasMissing || numberingStatus.reviewReason === "invalid_sequence") && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm dark:border-amber-900 dark:bg-amber-950/40">
           <p className="text-amber-800 dark:text-amber-200">
             <Hash className="mr-1.5 inline size-4" />
-            {t("{count} of {total} bills have no government number yet (next: #{next}). New bills are numbered automatically.", {
-              count: numberingStatus.unnumbered,
-              total: numberingStatus.totalBills,
-              next: numberingStatus.nextNumber,
-            })}
+            {numberingStatus.reviewReason === "invalid_sequence"
+              ? t("Bill number history or counter is invalid. An administrator must review it before numbering can continue.")
+              : numberingStatus.reviewReason === "large_history"
+                ? t("Historical bill numbering requires review because this tenant has more than 500 bills. New bills are numbered automatically.")
+              : t("{count} of {total} bills have no government number yet (next: #{next}). New bills are numbered automatically.", {
+                count: numberingStatus.unnumbered ?? 0,
+                total: numberingStatus.totalBills ?? 0,
+                next: numberingStatus.nextNumber ?? 0,
+              })}
           </p>
-          <Button
+          {!numberingStatus.requiresManualReview && <Button
             size="sm"
             variant="outline"
             disabled={assigning}
@@ -805,11 +783,13 @@ export default function Bills() {
           >
             <Hash className="size-4" />
             {assigning ? t("Assigning…") : t("Assign bill numbers")}
-          </Button>
+          </Button>}
         </div>
       )}
 
-      {!bills ? (
+      {!validPeriod ? (
+        <p className="text-sm text-destructive">{t("Enter a billing year from 1900 to 9999.")}</p>
+      ) : !bills ? (
         <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
       ) : bills.length === 0 && billPeriods && billPeriods.length > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-900 dark:bg-sky-950/40">
@@ -894,6 +874,31 @@ export default function Bills() {
       )}
 
       {/* Bill detail dialog */}
+      <AlertDialog open={!!voidTarget} onOpenChange={(open) => {
+        if (!open && !voidingId) setVoidTarget(null);
+      }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Void this bill?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {voidTarget && t("Void the bill for {client} ({period}, {amount})? Bills with any recorded collection cannot be voided.", {
+                client: clientName(voidTarget.clientId),
+                period: periodLabel(voidTarget.year, voidTarget.month),
+                amount: fmtMoney(voidTarget.total, voidTarget.currency),
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={!!voidingId}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction disabled={!!voidingId} onClick={(event) => {
+              event.preventDefault();
+              void doVoidBill();
+            }}>
+              {voidingId ? t("Voiding…") : t("Void bill")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <Dialog open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
@@ -1010,7 +1015,7 @@ export default function Bills() {
                       <AlertDialogHeader>
                         <AlertDialogTitle>{t("Delete this bill?")}</AlertDialogTitle>
                         <AlertDialogDescription>
-                          {t("The bill for {client} ({period}, {amount}) will be removed permanently. If any payment was recorded, the server will refuse — void it instead.", {
+                          {t("The bill for {client} ({period}, {amount}) will be removed permanently. A bill with any recorded collection must be retained.", {
                             client: clientName(detail.clientId),
                             period: periodLabel(detail.year, detail.month),
                             amount: fmtMoney(detail.total, detail.currency),
@@ -1021,6 +1026,7 @@ export default function Bills() {
                         <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
                         <AlertDialogAction
                           onClick={() => doDeleteBill(detail)}
+                          disabled={!!deletingId}
                           data-testid="delete-bill-confirm"
                         >
                           {t("Delete permanently")}
@@ -1047,7 +1053,8 @@ export default function Bills() {
           {collectFor && (() => {
             // Use the live row so approved/pending counts stay accurate while
             // the dialog is open (e.g. an admin approved a payment meanwhile).
-            const live = bills?.find((x) => x._id === collectFor._id) ?? collectFor;
+            const live = collectLive;
+            if (!live) return <p className="text-sm text-muted-foreground">{t("Bill changed or is no longer available. Reopen collection to continue.")}</p>;
             const cur = live.currency;
             const paid = live.paidAmount ?? 0;
             const due = live.dueAmount ?? Math.max(0, live.total - paid);
@@ -1117,7 +1124,9 @@ export default function Bills() {
                     <Label>{t("Method")}</Label>
                     <Select
                       value={collectMethod}
-                      onValueChange={(v) => setCollectMethod(v as "cash" | "transfer")}
+                      onValueChange={(v) => {
+                        if (v === "cash" || v === "transfer") setCollectMethod(v);
+                      }}
                     >
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
@@ -1138,7 +1147,7 @@ export default function Bills() {
                 checked={printAfterCollect}
                 onChange={(e) => setPrintAfterCollect(e.target.checked)}
               />
-              {t("Print part-payment receipt")}
+              {t("Print collection acknowledgement")}
             </label>
             <Button
               onClick={doCollect}
@@ -1179,7 +1188,9 @@ export default function Bills() {
                   <Label>{t("New status")}</Label>
                   <Select
                     value={overrideStatus}
-                    onValueChange={(v) => setOverrideStatus(v as any)}
+                    onValueChange={(v) => {
+                      if (v === "paid" || v === "partial" || v === "open") setOverrideStatus(v);
+                    }}
                   >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -1257,7 +1268,7 @@ export default function Bills() {
                     }
                   }
                   await override({
-                    id: overrideFor._id as any,
+                    id: overrideFor._id,
                     status: overrideStatus,
                     collected,
                     note: overrideNote || undefined,

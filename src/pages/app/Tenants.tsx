@@ -2,7 +2,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { useAuth } from "@/hooks/use-auth";
@@ -62,6 +62,8 @@ export default function Tenants() {
   const [statsTarget, setStatsTarget] = useState<TenantRow | null>(null);
   const [confirmText, setConfirmText] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
   const [createForm, setCreateForm] = useState({
     name: "",
     adminName: "",
@@ -112,7 +114,7 @@ export default function Tenants() {
             {t("All workspaces on this platform. Deleting a tenant permanently removes every client, bill, payment, account and file — there is no undo.")}
           </p>
         </div>
-        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <Dialog open={createOpen} onOpenChange={(next) => { if (!creatingRef.current) setCreateOpen(next); }}>
           <DialogTrigger asChild>
             <Button>
               <Plus className="size-4" /> {t("New tenant")}
@@ -135,7 +137,7 @@ export default function Tenants() {
                   placeholder="Beirut Cable Co."
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="new-admin-name">{t("Admin name")}</Label>
                   <Input
@@ -181,12 +183,16 @@ export default function Tenants() {
             <DialogFooter>
               <Button
                 disabled={
+                  creating ||
                   !createForm.name ||
                   !createForm.adminName ||
                   !createForm.adminPhone ||
                   createForm.adminPassword.length < 8
                 }
                 onClick={async () => {
+                  if (creatingRef.current) return;
+                  creatingRef.current = true;
+                  setCreating(true);
                   try {
                     await createTenant(createForm);
                     toast.success(t("Tenant created"));
@@ -194,6 +200,9 @@ export default function Tenants() {
                     setCreateForm({ name: "", adminName: "", adminPhone: "", adminPassword: "" });
                   } catch (e) {
                     toast.error(friendlyError(e, t("Failed")));
+                  } finally {
+                    creatingRef.current = false;
+                    setCreating(false);
                   }
                 }}
               >

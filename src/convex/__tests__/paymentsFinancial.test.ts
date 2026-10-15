@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approve, approveMany, record } from "../payments";
+import { approve, approveMany, list, listWithBill, record } from "../payments";
 
 type Row = Record<string, unknown> & { _id: string };
 
@@ -59,6 +59,7 @@ function fixture(options: {
           },
           take: async (count: number) => rows.slice(0, count),
           collect: async () => rows,
+          first: async () => rows[0] ?? null,
         };
         return cursor;
       },
@@ -92,6 +93,26 @@ async function invokeRecord(ctx: unknown, amount: number) {
 }
 
 describe("payment approval financial invariants", () => {
+  it("does not expose a legacy cross-tenant linked client's collections to a customer", async () => {
+    const { ctx, tables } = fixture({ role: "customer" });
+    tables.clients[0].userId = "user-a";
+    tables.clients[0].tenantId = "tenant-b";
+    const call = (fn: unknown) => (fn as { _handler: (context: unknown, args: object) => Promise<unknown> })._handler(ctx, {});
+    await expect(call(list)).resolves.toEqual([]);
+    await expect(call(listWithBill)).resolves.toEqual([]);
+  });
+
+  it("does not join a foreign bill into a tenant's collection rows", async () => {
+    const { ctx, tables } = fixture();
+    tables.bills[0].tenantId = "tenant-b";
+    const rows = await (listWithBill as unknown as {
+      _handler: (context: unknown, args: object) => Promise<Array<{ billYear?: number; billNumber?: number }>>;
+    })._handler(ctx, {});
+    expect(rows).toHaveLength(1);
+    expect(rows[0].billYear).toBeUndefined();
+    expect(rows[0].billNumber).toBeUndefined();
+  });
+
   it("records a pending collection using bill-owned tenant, client, and currency data", async () => {
     const { ctx, tables } = fixture({ role: "collector" });
     const id = await invokeRecord(ctx, 300);
@@ -105,6 +126,18 @@ describe("payment approval financial invariants", () => {
       collectedBy: "user-a",
     });
     expect(tables.events[tables.events.length - 1]).toMatchObject({ type: "payment.created", clientId: "client-a" });
+  });
+
+  it("rejects a caller-supplied note that impersonates an office adjustment", async () => {
+    const { ctx, tables } = fixture({ role: "collector" });
+    const before = tables.payments.length;
+    const fn = record as unknown as {
+      _handler: (context: unknown, args: { billId: string; amount: number; method: string; note: string }) => Promise<unknown>;
+    };
+    await expect(fn._handler(ctx, {
+      billId: "bill-a", amount: 300, method: "cash", note: "Office adjustment",
+    })).rejects.toThrow(/reserved/i);
+    expect(tables.payments).toHaveLength(before);
   });
 
   it("rejects unauthorized, cross-tenant, unsafe, and over-reserved collection attempts", async () => {

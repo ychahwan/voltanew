@@ -1,7 +1,8 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useCallback, useMemo, useState } from "react";
+import type { FunctionReturnType } from "convex/server";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import {
@@ -26,7 +27,7 @@ import {
   resolveBulkScope,
   totalsWithFallback,
 } from "@/lib/collections-view";
-import { paymentTotals, type CurrencyTotals } from "@/lib/payments";
+import { paymentTotals } from "@/lib/payments";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -35,7 +36,6 @@ import { BillPopup } from "@/components/BillPopup";
 import { fmtMoney, periodLabel, PAYMENT_STATUS_STYLE } from "@/lib/format";
 import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
-import type { Role } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
 import {
   BadgeCheck,
@@ -50,27 +50,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router";
 
-type Payment = {
-  _id: Id<"payments">;
-  billId: string;
-  clientId: string;
-  amount: number;
-  currency: string;
-  method: "cash" | "transfer";
-  note?: string;
-  status: "pending" | "approved" | "rejected";
-  createdAt: number;
-  // joined by payments.listWithBill
-  billYear?: number;
-  billMonth?: number;
-  billNumber?: number;
-  collectorName?: string;
-  collectorRole?: Role;
-  collectedBy: string;
-  clientZone?: string;
-};
-
-type Client = { _id: string; name: string; family?: string; code: string };
+type Payment = FunctionReturnType<typeof api.payments.listWithBill>[number];
 
 export default function Collections() {
   const { t } = useLanguage();
@@ -79,13 +59,8 @@ export default function Collections() {
   const canReview =
     role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
 
-  const payments = useQuery(api.payments.listWithBill, {}) as
-    | Payment[]
-    | undefined;
-  // Only name/family/code are needed here — clients.list reads just the
-  // clients table (withMeta also scans cables/switches/cabinets for network
-  // metadata this page never shows).
-  const clients = useQuery(api.clients.list, {}) as Client[] | undefined;
+  const payments = useQuery(api.payments.listWithBill, {});
+  const clients = useQuery(api.clients.list, {});
   const approve = useMutation(api.payments.approve);
   const approveMany = useMutation(api.payments.approveMany);
   const reject = useMutation(api.payments.reject);
@@ -95,6 +70,8 @@ export default function Collections() {
   const [popupBillId, setPopupBillId] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [reviewingIds, setReviewingIds] = useState<Set<Id<"payments">>>(new Set());
+  const reviewingIdsRef = useRef(new Set<Id<"payments">>());
   // Table selection (row checkboxes) and the active filter state, reported
   // by DataTable — together they decide what the bulk-approve button does.
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -139,7 +116,7 @@ export default function Collections() {
   const visibleRows = useMemo(
     () =>
       visibleReady
-        ? (visibleKeys.map((k) => paymentsById.get(k)).filter(Boolean) as Payment[])
+        ? visibleKeys.map((k) => paymentsById.get(k)).filter((row): row is Payment => row !== undefined)
         : (payments ?? []),
     [visibleReady, visibleKeys, paymentsById, payments],
   );
@@ -200,11 +177,9 @@ export default function Collections() {
   // sums computed once in the query instead of on every client render, and
   // the subscription only tracks payments — not bills/users/network rows —
   // so unrelated changes don't invalidate the card).
-  const allTotals =
-    (useQuery(api.payments.totalsByCurrency) as CurrencyTotals[] | undefined) ??
-    [];
+  const allTotals = useQuery(api.payments.totalsByCurrency);
   const totals = useMemo(
-    () => totalsWithFallback(allTotals, visibleTotals),
+    () => totalsWithFallback(allTotals ?? [], visibleTotals),
     [allTotals, visibleTotals],
   );
 
@@ -216,14 +191,14 @@ export default function Collections() {
       // All scopes go through the bounded approveMany (server cap 500),
       // chunked so one click always finishes the whole set — there is no
       // unbounded tenant-wide mutation anymore.
-      const ids =
+      const ids: Id<"payments">[] =
         bulkScope === "selection"
-          ? selectedVisiblePending
+          ? selectedVisiblePending.map((id) => paymentsById.get(id)).filter((row): row is Payment => row?.status === "pending").map((row) => row._id)
           : bulkScope === "filtered"
             ? filteredPending.map((p) => p._id)
             : pendingRows.map((p) => p._id);
       for (let i = 0; i < ids.length; i += 500) {
-        const res = await approveMany({ ids: ids.slice(i, i + 500) as any });
+        const res = await approveMany({ ids: ids.slice(i, i + 500) });
         approved += res.approved;
         rejected += res.rejected;
       }
@@ -268,6 +243,26 @@ export default function Collections() {
         : message);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const reviewOne = async (payment: Payment, action: "approve" | "reject") => {
+    if (reviewingIdsRef.current.has(payment._id) || payment.status !== "pending") return;
+    reviewingIdsRef.current.add(payment._id);
+    setReviewingIds(new Set(reviewingIdsRef.current));
+    try {
+      if (action === "approve") {
+        await approve({ id: payment._id });
+        toast.success(t("Collection approved"));
+      } else {
+        await reject({ id: payment._id, reason: t("Rejected by admin") });
+        toast.success(t("Collection rejected"));
+      }
+    } catch (error) {
+      toast.error(friendlyError(error, t("Failed")));
+    } finally {
+      reviewingIdsRef.current.delete(payment._id);
+      setReviewingIds(new Set(reviewingIdsRef.current));
     }
   };
 
@@ -388,14 +383,8 @@ export default function Collections() {
                 <div className="flex justify-end gap-1">
                   <Button
                     size="sm"
-                    onClick={async () => {
-                      try {
-                        await approve({ id: p._id as any });
-                        toast.success(t("Collection approved"));
-                      } catch (e) {
-                        toast.error(friendlyError(e, t("Failed")));
-                      }
-                    }}
+                    disabled={reviewingIds.has(p._id) || approving || deleting}
+                    onClick={() => void reviewOne(p, "approve")}
                   >
                     <Check className="size-4" /> {t("Approve")}
                   </Button>
@@ -405,14 +394,8 @@ export default function Collections() {
                     className="text-destructive hover:text-destructive"
                     title={t("Reject this pending collection")}
                     aria-label={t("Reject this pending collection")}
-                    onClick={async () => {
-                      try {
-                        await reject({ id: p._id as any, reason: t("Rejected by admin") });
-                        toast.success(t("Collection rejected"));
-                      } catch (e) {
-                        toast.error(friendlyError(e, t("Failed")));
-                      }
-                    }}
+                    disabled={reviewingIds.has(p._id) || approving || deleting}
+                    onClick={() => void reviewOne(p, "reject")}
                   >
                     <X className="size-4" />
                   </Button>

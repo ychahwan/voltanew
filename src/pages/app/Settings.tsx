@@ -368,7 +368,7 @@ export default function SettingsPage() {
           <CardDescription>{t("Currency and default cable TV fee.")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>{t("Currency")}</Label>
               <Select value={currency} onValueChange={(v) => setCurrency(v as "USD" | "LBP")}>
@@ -460,7 +460,7 @@ export default function SettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>{t("Price per kWh")}</Label>
               <Input maxLength={LIMITS.numeric} value={kwhRate} onChange={(e) => setKwhRate(e.target.value)} />
@@ -482,7 +482,7 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>{t("Bill due days")}</Label>
               <Input
@@ -516,7 +516,7 @@ export default function SettingsPage() {
               const preview =
                 Number.isInteger(cap) && cap > 0 ? switchTypeLabel({ capacity: cap, kind: row.kind }) : "—";
               return (
-                <div key={i} className="grid grid-cols-[5.5rem_1fr_1fr_auto] items-end gap-2">
+                <div key={i} className="grid min-w-0 grid-cols-2 items-end gap-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1fr)_auto]">
                   <div className="space-y-1">
                     <Label className="text-xs text-muted-foreground">{i === 0 ? t("Capacity (A)") : ""}</Label>
                     <Input
@@ -561,7 +561,7 @@ export default function SettingsPage() {
                       data-testid={`switch-type-cost-${i}`}
                     />
                   </div>
-                  <div className="flex items-center gap-2 pb-1">
+                  <div className="col-span-2 flex min-w-0 items-center gap-2 pb-1 sm:col-span-1">
                     <Badge variant="secondary" className="rounded-full font-mono" data-testid={`switch-type-label-${i}`}>
                       {preview}
                     </Badge>

@@ -15,7 +15,7 @@ function fixture(role: string | undefined) {
     auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
     db: {
       get,
-      query: vi.fn(() => {
+      query: vi.fn((_table: string): unknown => {
         throw new Error("Unauthorized client query reached the database");
       }),
     },
@@ -28,6 +28,18 @@ async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown>) 
 }
 
 describe("client read authorization rejects unknown roles", () => {
+  it("does not return a legacy linked client from another tenant to a customer", async () => {
+    const { ctx } = fixture("customer");
+    ctx.db.query.mockImplementation(() => {
+      return {
+        withIndex: () => ({
+          first: async () => ({ _id: "client-b", tenantId: "tenant-b", userId: "user-a", balanceDue: 100 }),
+        }),
+      };
+    });
+    await expect(invoke(list, ctx, {})).resolves.toEqual([]);
+  });
+
   it.each([
     ["list", list, {}],
     ["withMeta", withMeta, {}],

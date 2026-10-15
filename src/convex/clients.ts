@@ -58,7 +58,7 @@ export const list = query({
         .query("clients")
         .withIndex("by_user", (q) => q.eq("userId", user._id))
         .first();
-      return own ? [withoutCachedBalance(own)] : [];
+      return own && tenantId && own.tenantId === tenantId ? [withoutCachedBalance(own)] : [];
     }
     requireClientStaffRole(user.role);
 

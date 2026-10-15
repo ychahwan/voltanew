@@ -1,5 +1,28 @@
 # Engineering changes
 
+## 2026-10-14 — Prevent bill-number reuse after legacy imports
+
+- Number allocation now takes the greater of the tenant counter and the highest existing tenant bill number from the indexed sequence. A missing or lagging counter cannot restart at `#1`; unsafe numeric history fails closed. Added tests for legacy, lagging, foreign-tenant and invalid-counter cases. No historical bill numbers were altered. The separate all-tenant numbering status/backfill still needs a bounded, chronology-preserving design.
+- Public and internal numbering backfill now also respect a counter ahead of surviving bills, validate duplicate/unsafe legacy numbers and sequence overflow before assigning, and retain the existing period/creation-time order. This closes number reuse after a deletion without rewriting any existing number. Large-tenant backfill still needs an indexed pagination design.
+- Numbering status now uses bounded sampling and indexed missing/highest-number reads. Public/internal historical backfill fails before writing when a tenant has more than 500 bills; the Bills UI states the manual-review requirement instead of offering an unsafe action. This is an operational limit pending a resumable backfill, not a claim that large histories are numbered.
+- Numbering status also flags duplicate/invalid legacy numbers and unsafe counters for administrator review, even when no bill is unnumbered, instead of showing an invalid next number or an action that is guaranteed to fail.
+- Filtered staff payment queries now apply their status predicate in the existing tenant/status index before joining collection display data. This reduces reads for pending-only approval views without changing all-history results or financial totals.
+- Collection currency totals now query only pending/approved rows and reject malformed or overflowing minor-unit amounts rather than showing misleading financial summaries. Stored payments and billing policy were not changed.
+
+## 2026-10-14 — Make bulk bill void reconcile client balances
+
+- `bills.voidAllForPeriod` now recomputes each affected client's cached balance from non-void bills and approved payments in the same mutation instead of subtracting from a potentially stale cache. It uses a shared bounded history budget and smaller pages (default 25, max 50) to fail closed on oversized transactions. Bill payment-existence checks in void/delete paths read one indexed row rather than full payment histories.
+- Added a handler regression with an intentionally stale cache and an unaffected earlier bill. No production bill or client balance was changed; Convex-runtime transaction-budget and concurrency verification remains open.
+- Direct bill, print and period reads now fail closed on a foreign client link or inconsistent payment tenant/client/currency/amount. Added regressions for malformed legacy links; existing data was not altered.
+
+## 2026-10-14 — Reconcile Bills overrides, tenant print scope and Collections actions
+
+- Bills print/detail/client reads now require the active tenant and matching bill/client ownership even for platform administrators. Print lookups normalize malformed string IDs and omit inaccessible rows. Invalid year/month inputs are rejected server-side; the page skips invalid-period queries.
+- Repeated Paid overrides include existing approved office settlements rather than creating another adjustment. Single-bill void refuses pending or approved collections and recalculates the client balance. Overdue cards use remaining due, exclude undated/zero-due bills, and separate currencies. Pending collection printouts are labeled as pending; generic bill printouts are statements.
+- Collection notes cannot impersonate reserved office adjustment markers. Collections row review is per-record busy, uses generated payment IDs, and customer collection reads reject a legacy cross-tenant client link. The mobile Settings switch-type editor now stacks on narrow screens.
+- User creation/password reset and tenant creation now block duplicate in-flight submissions and keep their dialogs open while awaiting the action. Their paired form fields also stack on narrow screens. Backend account/tenant authorization remains unchanged.
+- Added handler and pure-render regressions. No production bill, collection, payment, balance, or deployment was changed. Local handler doubles do not establish Convex runtime concurrency behavior.
+
 ## 2026-10-14 — Add optional mobile task completion photos
 
 - Mobile task completion now prompts for up to five camera/library photos, permits removal or completion without photos, and leaves task status unchanged on cancel. Photos are stored separately from the task's reference image. A task-visible upload URL and atomic status mutation enforce tenant/task authorization and consume each upload intent; task deletion and shared-storage checks include these photo records. Added backend tests for assignment authorization, cross-tenant denial, skipped photos, invalid references, and preservation of the original image.

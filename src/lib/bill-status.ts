@@ -148,6 +148,7 @@ export function summarizeOverdueAgeing(
     const bucket = overdueAgeBucket(b.dueDate, now);
     if (!bucket) continue;
     const due = b.dueAmount ?? Math.max(0, b.total - (b.paidAmount ?? 0));
+    if (due <= 0) continue;
     const entry = acc.get(bucket) ?? { bucket, count: 0, amount: 0 };
     entry.count += 1;
     entry.amount += due;

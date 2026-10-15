@@ -61,6 +61,12 @@ function fixture(role = "tenant_admin") {
             return cursor;
           },
           collect: async () => selected,
+          order: (direction: string) => {
+            if (direction !== "desc") throw new Error("Expected descending bill number lookup");
+            selected.sort((a, b) => Number(b.number ?? -1) - Number(a.number ?? -1));
+            return cursor;
+          },
+          first: async () => selected[0] ?? null,
           unique: async () => {
             if (selected.length > 1) throw new Error("Expected unique row");
             return selected[0] ?? null;
@@ -113,6 +119,14 @@ describe("bill generation idempotency", () => {
       .rejects.toThrow(/at most 200 clients/);
     expect(tables.bills).toHaveLength(0);
     expect(tables.clients[0]?.balanceDue).toBe(0);
+  });
+
+  it("rejects a non-calendar billing period before writing a bill", async () => {
+    const { ctx, tables } = fixture();
+    await expect(invoke(ctx, 0, 9)).rejects.toThrow(/Invalid billing period/);
+    await expect(invoke(ctx, 2026.5, 9)).rejects.toThrow(/Invalid billing period/);
+    await expect(invoke(ctx, 2026, 13)).rejects.toThrow(/Invalid billing period/);
+    expect(tables.bills).toHaveLength(0);
   });
 
   it("denies bill generation to an office operator before reading or writing bills", async () => {

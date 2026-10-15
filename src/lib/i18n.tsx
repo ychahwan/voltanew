@@ -712,6 +712,10 @@ export const AR: Record<string, string> = {
   Regenerate: "إعادة الإنشاء",
   "{count} of {total} bills have no government number yet (next: #{next}). New bills are numbered automatically.":
     "{count} من {total} فاتورة بلا رقم حكومي بعد (التالي: #{next}). تُرقَّم الفواتير الجديدة تلقائيًا.",
+  "Historical bill numbering requires review because this tenant has more than 500 bills. New bills are numbered automatically.":
+    "يتطلب ترقيم الفواتير التاريخية مراجعة لأن لدى هذه المؤسسة أكثر من 500 فاتورة. تُرقَّم الفواتير الجديدة تلقائيًا.",
+  "Bill number history or counter is invalid. An administrator must review it before numbering can continue.":
+    "سجل أرقام الفواتير أو العداد غير صالح. يجب أن يراجعه المسؤول قبل متابعة الترقيم.",
   "Assigned sequential numbers to {count} bill(s)": "تم إسناد أرقام متسلسلة إلى {count} فاتورة",
   "All bills already numbered": "كل الفواتير مرقّمة",
   "Failed to assign numbers": "فشل إسناد الأرقام",
@@ -729,6 +733,10 @@ export const AR: Record<string, string> = {
   "{count} regenerated": "أُعيد إنشاء {count}",
   "{count} old voided": "أُلغيت {count} قديمة",
   "{count} kept (paid)": "أُبقيت {count} (مدفوعة)",
+  "{count} kept (collections recorded)": "أُبقيت {count} (توجد تحصيلات مسجلة)",
+  "Void operation paused after {count} bills. Some may remain; check this period before retrying.": "توقف إلغاء الفواتير بعد إلغاء {count}. قد تبقى فواتير؛ راجع هذه الفترة قبل إعادة المحاولة.",
+  "Billing year": "سنة الفوترة",
+  "Enter a billing year from 1900 to 9999.": "أدخل سنة فوترة بين 1900 و9999.",
   "Regenerated {period}: {parts}": "أُعيد إنشاء {period}: {parts}",
   "nothing to do": "لا شيء للقيام",
   "Generation failed": "فشل الإنشاء",
@@ -741,6 +749,9 @@ export const AR: Record<string, string> = {
     "يمكن تحصيل {collectable} فقط الآن — {pending} بانتظار الاعتماد",
   "Amount exceeds remaining due ({amount})": "المبلغ يتجاوز المستحق المتبقي ({amount})",
   "Collection recorded — pending admin approval": "سُجّل التحصيل — بانتظار اعتماد الإدارة",
+  "Collection acknowledgement": "إشعار استلام التحصيل",
+  "Print collection acknowledgement": "طباعة إشعار استلام التحصيل",
+  "Bill changed or is no longer available. Reopen collection to continue.": "تغيرت الفاتورة أو لم تعد متاحة. أعد فتح التحصيل للمتابعة.",
   "Payment receipt": "إيصال دفعة",
   "Failed to record collection": "فشل تسجيل التحصيل",
   Subtotal: "المجموع الفرعي",
@@ -751,6 +762,11 @@ export const AR: Record<string, string> = {
   "Delete this bill?": "حذف هذه الفاتورة؟",
   "The bill for {client} ({period}, {amount}) will be removed permanently. If any payment was recorded, the server will refuse — void it instead.":
     "ستُزال فاتورة {client} ({period}، {amount}) نهائيًا. إن سُجّلت أي دفعة سيرفض الخادم — ألغِها بدلًا من ذلك.",
+  "The bill for {client} ({period}, {amount}) will be removed permanently. A bill with any recorded collection must be retained.":
+    "ستُزال فاتورة {client} ({period}، {amount}) نهائيًا. يجب الاحتفاظ بأي فاتورة لها تحصيل مسجل.",
+  "Void this bill?": "إلغاء هذه الفاتورة؟",
+  "Void the bill for {client} ({period}, {amount})? Bills with any recorded collection cannot be voided.":
+    "هل تريد إلغاء فاتورة {client} ({period}، {amount})؟ لا يمكن إلغاء فاتورة لها أي تحصيل مسجل.",
   "Delete permanently": "حذف نهائي",
   "Record collection": "تسجيل تحصيل",
   "Partial payments are allowed — the bill stays open until fully covered. Goes to admin for approval.":
@@ -1146,6 +1162,13 @@ export const AR: Record<string, string> = {
 
   "Back": "رجوع",
   "Preparing receipts…": "جارٍ تجهيز الإيصالات…",
+  "Preparing bill statements…": "جارٍ تجهيز كشوف الفواتير…",
+  "No bill statements to show — the bills may be unavailable.": "لا كشوف فواتير للعرض — قد تكون الفواتير غير متاحة.",
+  "Bill statements": "كشوف الفواتير",
+  "Preview below, then print — you'll stay on this page.": "عاين أدناه ثم اطبع؛ ستبقى في هذه الصفحة.",
+  "Preparing statement…": "جارٍ تجهيز الكشف…",
+  "No statement to show — the bill may be unavailable.": "لا كشف للعرض — قد تكون الفاتورة غير متاحة.",
+  "{count} statement(s) ready": "{count} كشف جاهز للطباعة",
   "No receipts to show — the bills may have been voided or are unavailable.": "لا إيصالات للعرض — ربما أُلغيت الفواتير أو أنها غير متاحة.",
   "AI meter readings": "قراءات العدادات بالذكاء الاصطناعي",
   "Photograph a cabinet, tag the month — the AI reads every switch's meter value and inserts the readings automatically (one photo per minute is processed).": "صوّر خزنة وحدّد الشهر — يقرأ الذكاء الاصطناعي قيمة عداد كل مفتاح ويدخل القراءات تلقائيًا (تُعالج صورة واحدة كل دقيقة).",
@@ -1646,11 +1669,13 @@ export const AR: Record<string, string> = {
   "Voiding…": "جارٍ الإلغاء…",
   "Void all bills for {period}?": "إلغاء جميع فواتير {period}؟",
   "Bills without approved payments are voided and their amounts removed from client balances. Bills with approved payments are kept. Pending collections on voided bills are rejected. Regenerate the bills afterwards with “Generate bills”. This cannot be undone in one click.": "تُلغى الفواتير بدون مدفوعات معتمدة ويُخصم مبلغها من أرصدة العملاء. تُبقى الفواتير ذات المدفوعات المعتمدة. تُرفض التحصيلات المعلقة على الفواتير الملغاة. أعد إنشاء الفواتير بعد ذلك عبر «إنشاء الفواتير». لا يمكن التراجع بنقرة واحدة.",
+  "Bills without any recorded collections are voided. Bills with pending or approved collections are kept. Regenerate afterwards with Generate bills. This cannot be undone in one click.": "تُلغى الفواتير التي لا تحتوي على تحصيلات مسجلة. وتُبقى الفواتير ذات التحصيلات المعلقة أو المعتمدة. أعد إنشاء الفواتير لاحقًا عبر إنشاء الفواتير. لا يمكن التراجع بنقرة واحدة.",
   "Voided bills for {period}: {parts}": "فواتير {period} الملغاة: {parts}",
   "{count} voided": "أُلغيت {count}",
   "Nothing to void for {period}": "لا شيء لإلغائه في {period}",
   "Failed to void bills": "فشل إلغاء الفواتير",
   "Void every bill of this month that has no approved payment": "إلغاء كل فواتير الشهر التي لا تملك مدفوعات معتمدة",
+  "Void bills in this month without recorded collections": "إلغاء فواتير هذا الشهر التي لا تحتوي على تحصيلات مسجلة",
   "Print bill": "طباعة الفاتورة",
   "Overdue ageing": "أعمار الفواتير المتأخرة",
   "No overdue bills — collections are on track.": "لا فواتير متأخرة — التحصيل على المسار الصحيح.",

@@ -1,5 +1,22 @@
 # Verification and test coverage
 
+## Current Bills/Collections audit run — 2026-10-14
+
+- Collection-total and numbering-status continuation (2026-10-15): `rtk npm run typecheck`, `rtk npm run build`, and `rtk git diff --check` passed; `rtk npx vitest run --maxWorkers=1` passed **734 tests across 87 files**; `rtk npm run lint` passed with 0 errors/159 warnings. `paymentsAuthorization.test.ts` covers indexed pending/approved total reads, ignored malformed rejected history, invalid active amounts, and safe-integer overflow. `billNumbersIntegrity.test.ts` now checks duplicate-history, unsafe-counter, role denial and tenant isolation for status. No Convex runtime or authenticated E2E was run.
+
+- Bounded numbering and payment-query continuation (2026-10-15): `rtk npm run typecheck` passed; `rtk npx vitest run --maxWorkers=1` passed **731 tests across 87 files**; `rtk npm run lint` passed with 0 errors/159 warnings; `rtk npm run build` and `rtk git diff --check` passed. Added public/internal large-history fail-closed, indexed numbering status, indexed pending-payment filter, and customer payment-status tests. These handler fixtures do not model Convex query budgets or concurrent transactions; no live/production backfill was run.
+
+- Numbering backfill continuation (2026-10-15): `rtk npm run typecheck` passed; `rtk npx vitest run --maxWorkers=1` passed **727 tests across 87 files**; `rtk npm run lint` passed with 0 errors/159 warnings; `rtk npm run build` and `rtk git diff --check` passed. `billNumbersIntegrity.test.ts` now covers public/internal counter-ahead backfill, duplicate-number denial, office-role denial, and foreign-tenant preservation. No Convex runtime, production numbering audit or E2E was run.
+
+- Numbering continuation: `rtk npx vitest run --maxWorkers=1` passed **722 tests across 87 files** after the indexed bill-number allocation change. A prior `--maxWorkers=2` attempt failed on a test-double missing `.order()` and also saw two worker-start timeouts; the double was fixed, focused tests passed, and the complete one-worker rerun passed. TypeScript, production build and `git diff --check` passed; lint finished with 0 errors and 159 warnings. This is handler-level evidence, not Convex-runtime concurrency proof.
+
+- Continuation: after canonical bulk-void and bill-link checks, the full Vitest suite passed **719 tests across 86 files**, TypeScript passed, lint passed with 0 errors/160 warnings, the production build passed, and `git diff --check` passed. Bulk-void handler tests verify stale-cache replacement and invalid page-size denial; direct-read tests verify foreign client/payment links fail closed. No disposable Convex runtime, authenticated browser, E2E, or production smoke test was run.
+
+- `rtk npm run typecheck`: passed after the final source/test edits.
+- `rtk npx vitest run --maxWorkers=2`: 86 files, 715 tests passed. New `billsIntegrity.test.ts` and `receipt.test.ts` cover override replay, tenant print scope, void/pending protection, overdue due/currency views, and pending-vs-receipt print language. Expanded payment/client handler tests cover reserved-note spoofing, foreign joins and legacy cross-tenant customer links.
+- `rtk npm run lint`: passed with 0 errors and 160 warnings (prior documented baseline 177). Most remaining warnings are outside this batch; affected Bills/Settings files still have existing React effect warnings.
+- `rtk npm run build` and `rtk git diff --check`: passed. Build still reports an empty `convex-vendor` chunk. No authenticated browser/mobile RTL, Convex-runtime OCC/load, E2E or production smoke test was run. These results do not establish production readiness.
+
 ## Commands available
 
 - `rtk npm run typecheck` (`tsc -b`)

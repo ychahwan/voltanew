@@ -163,6 +163,7 @@ describe("summarizeOverdueAgeing", () => {
       [
         bill({ status: "paid", paidAmount: 2100, dueDate: now - DAY }),
         bill({ status: "void", dueDate: now - DAY }),
+        bill({ status: "partial", paidAmount: 2100, dueDate: now - DAY }),
         bill({ dueDate: now + DAY }),
         bill({ dueDate: now - DAY }),
       ],

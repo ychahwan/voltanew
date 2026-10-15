@@ -1,5 +1,60 @@
 # Audit findings
 
+## P1 — Bill number counter could restart below legacy numbers (fixed in code)
+
+- Evidence: `allocateBillNumber` inserted counter value `1` when the counter row was absent, without checking existing numbered bills. A tenant with pre-counter numbered bills could issue a duplicate government bill number.
+- Fix: allocation reads the tenant's highest number via `by_tenant_number` in descending order, advances from the maximum of it and the counter, and rejects unsafe sequence values. Tests cover missing/lagging counters and foreign-tenant rows. Convex index ordering was checked against official documentation; concurrent transaction/OCC behavior remains to be verified in a disposable runtime. Existing duplicate numbers, if any, require a read-only audit and explicit correction policy.
+
+## P1 — Numbering backfill could reuse reserved numbers (fixed in code)
+
+- Evidence: public and internal `assignMissingNumbers` started at the maximum number still present on bills, ignoring a higher `counters` value. If a numbered bill had been removed, the backfill could reuse a previously allocated number. It also did not reject duplicate or unsafe legacy numbers before assigning more.
+- Fix: both paths start at the maximum of current bill numbers and the tenant counter, validate existing uniqueness and safe integer bounds before writes, and retain chronological ordering of missing bills. Tests cover public/internal paths, denied office role, tenant scope and duplicate-history rejection. These handler tests do not prove Convex runtime concurrency; the bounded large-history policy is described below.
+
+## P1 — Large historical numbering could exceed a single mutation's limits (bounded; scalable backfill pending)
+
+- Evidence: the numbering status query and public/internal backfills collected every tenant bill. Backfill also potentially patched every missing number and due date in one transaction.
+- Fix: the status query reads at most 501 bills, uses the `by_tenant_number` index for missing-number and maximum-number lookups, and does not present sampled counts as exact totals. It also detects invalid/duplicate legacy numbers or unsafe counters in bounded histories and does not advertise an invalid next number. Both backfill entry points reject histories above 500 bills before writing; the Bills screen explains that review is needed. This is a fail-closed safety bound, not a large-tenant backfill solution. A resumable, chronology-preserving protocol needs explicit policy and Convex-runtime testing before large histories are numbered. No historical bill was changed by this code edit.
+
+## P2 — Collection status queries read unrelated payment statuses (fixed for filtered calls)
+
+- Evidence: `payments.list` and `payments.listWithBill` selected every tenant payment through `by_tenant_status`, then applied an optional status filter in memory. Mobile pending-approval views therefore read approved/rejected history and `listWithBill` prepared unnecessary joins.
+- Fix: staff calls with a status use the existing composite index's status equality before collecting rows. Customer `payments.list` now honors its status argument while continuing to hide rejected rows; previously it ignored that filter. The unfiltered Collections feed and exact all-time totals still read full tenant histories; pagination/aggregate design remains open.
+
+## P1 — Collection totals accepted malformed and unsafe financial amounts (fixed in code)
+
+- Evidence: `payments.totalsByCurrency` added persisted payment amounts without checking that each was a positive safe integer in minor currency units or that per-status/combined sums remained safe integers. Legacy malformed rows could therefore produce fractional, `NaN`, or imprecise totals.
+- Fix: the query reads only pending and approved rows using the tenant/status index and fails closed on invalid amounts or overflow, without changing stored money or settlement rules. Rejected rows do not affect totals. Handler tests cover malformed rejected and approved values plus combined overflow; deployed Convex data has not been audited.
+
+## P1 — Repeated Paid override could duplicate office settlement (fixed in code)
+
+- Evidence: `src/convex/bills.ts` omitted approved `Office settlement` rows from override reconciliation. Applying Paid twice could add another full settlement, overstating approved money.
+- Fix: both reserved office markers are reconciled; `payments.record` rejects caller notes matching them. Handler tests cover replay and marker spoofing. No historical rows were changed.
+
+## P1 — Bill printing and customer collection reads had tenant-edge leaks (fixed in code)
+
+- Evidence: direct bill reads treated platform admin as an unrestricted tenant bypass even when a workspace was selected. Legacy customer/client links and payment joins could cross a tenant boundary if records were inconsistent.
+- Fix: current tenant and bill/client relationship are verified in Bills reads; `payments.list/listWithBill` require matching customer, payment and tenant ownership; `clients.list` does not return a foreign linked customer. Handler tests cover platform print denial and legacy cross-tenant collection links. Convex-runtime horizontal-access checks remain pending.
+
+## P1 — Malformed bill-to-client/payment links could leak identity or misstate due (fixed in code)
+
+- Evidence: staff `bills.detail` and `listForPrint` checked the bill tenant but could still return a linked client from a different tenant. Bill detail/print and period views counted by-bill payment rows without checking payment tenant, client or currency against the bill.
+- Fix: direct reads omit bills whose client is missing or foreign; bill payment views fail closed on inconsistent links or unsafe amounts rather than presenting foreign money as received. Handler regressions cover both malformed associations. A separately reviewed data audit is needed before deciding how to repair any existing inconsistent records; no production records were changed.
+
+## P1 — Voiding and overdue views could misstate financial position (fixed in code)
+
+- Evidence: single-bill void allowed pending collections and did not recompute the client cache; overdue summary counted full bill totals and undated rows. Mixed currencies were displayed as one settings currency.
+- Fix: void refuses recorded collections, validates bill/client ownership, and recalculates client balance. Overdue/ageing use remaining due, exclude undated or zero-due rows, and render separate currencies. Bulk void now recomputes affected clients from authoritative history under a shared bounded budget instead of subtracting from the cache; a failed page rolls back in a Convex transaction. Handler tests cover a stale cached balance. Runtime budget/concurrency verification remains open.
+
+## P2 — Collection row review and Settings editor reliability (fixed in code)
+
+- Evidence: row approval/rejection in `Collections.tsx` cast IDs to `any` and had no per-row in-flight guard. The Settings switch-type editor used a fixed four-column grid on narrow screens.
+- Fix: generated query row types and IDs replace the casts; per-record busy state prevents repeated row clicks; the editor stacks two columns on mobile. Visual mobile/RTL browser verification remains open.
+
+## P2 — Admin account forms allowed repeated external actions (fixed in UI; server idempotency open)
+
+- Evidence: Users create/reset and Tenants create buttons stayed active while their Convex actions were pending. Rapid clicks could start overlapping auth/tenant work, especially problematic because tenant creation spans separate operations.
+- Fix: synchronous in-flight guards disable repeats and keep dialogs open until completion; paired fields stack on mobile. Server-side idempotency and partial-failure compensation still need a separate integration design and test.
+
 ## P1 — AI OCR output became billable without human review (fixed)
 
 - Evidence: prior `aiReading` processing inserted into `readings`; billing consumes readings.

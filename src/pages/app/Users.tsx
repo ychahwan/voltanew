@@ -2,7 +2,7 @@ import { useQuery, useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
@@ -60,6 +60,10 @@ export default function Users() {
   const resetPassword = useAction(api.users.resetPassword);
 
   const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const [resetting, setResetting] = useState(false);
+  const resettingRef = useRef(false);
   const [form, setForm] = useState<{
     name: string;
     phone: string;
@@ -185,7 +189,7 @@ export default function Users() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Dialog open={open} onOpenChange={setOpen}>
+          <Dialog open={open} onOpenChange={(next) => { if (!creatingRef.current) setOpen(next); }}>
             <DialogTrigger asChild>
               <Button>
                 <Plus className="size-4" /> {t("New user")}
@@ -199,7 +203,7 @@ export default function Users() {
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label>{t("Name")}</Label>
                     <Input
@@ -283,12 +287,16 @@ export default function Users() {
               <DialogFooter>
                 <Button
                   disabled={
+                    creating ||
                     !form.name ||
                     !form.phone ||
                     form.tempPassword.length < 8 ||
                     (isPlatformAdmin && !effectiveTenantId)
                   }
                   onClick={async () => {
+                    if (creatingRef.current) return;
+                    creatingRef.current = true;
+                    setCreating(true);
                     try {
                       if (isPlatformAdmin && !effectiveTenantId) return;
                       // Only platform admins pass a tenant target; an empty
@@ -313,6 +321,9 @@ export default function Users() {
                       setForm({ name: "", phone: "", role: ROLES.OFFICE_OPERATOR, tempPassword: "", tenantId: "" });
                     } catch (e) {
                       toast.error(friendlyError(e, t("Failed")));
+                    } finally {
+                      creatingRef.current = false;
+                      setCreating(false);
                     }
                   }}
                 >
@@ -325,7 +336,7 @@ export default function Users() {
       </div>
 
       {/* Reset password dialog */}
-      <Dialog open={!!resetTarget} onOpenChange={(o) => !o && setResetTarget(null)}>
+      <Dialog open={!!resetTarget} onOpenChange={(next) => { if (!next && !resettingRef.current) setResetTarget(null); }}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>{t("Reset password")}</DialogTitle>
@@ -352,9 +363,11 @@ export default function Users() {
           </div>
           <DialogFooter>
             <Button
-              disabled={resetPasswordValue.length < 8}
+              disabled={resetting || resetPasswordValue.length < 8}
               onClick={async () => {
-                if (!resetTarget) return;
+                if (!resetTarget || resettingRef.current) return;
+                resettingRef.current = true;
+                setResetting(true);
                 try {
                   await resetPassword({
                     userId: resetTarget._id,
@@ -365,6 +378,9 @@ export default function Users() {
                   setResetPasswordValue("");
                 } catch (e) {
                   toast.error(friendlyError(e, t("Failed")));
+                } finally {
+                  resettingRef.current = false;
+                  setResetting(false);
                 }
               }}
             >

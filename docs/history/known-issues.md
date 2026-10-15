@@ -2,6 +2,7 @@
 
 ## P1
 
+- Historical bill numbering above 500 bills is intentionally blocked before writes. A resumable backfill needs an explicit policy for reserved government numbers if an old bill is deleted or changed after reservation, plus a decision on whether new bill generation may continue during the run. Do not implement partial numbering or reuse a reserved number by assumption. No production numbering audit/backfill has run.
 - Existing `clients.balanceDue` rows may retain stale values from historical partial payments. The admin Settings page offers a tenant-scoped preview and one-client-at-a-time audited correction; no production/customer-data reconciliation was run. The Staff Clients table and mobile search now derive displayed amounts from bill/payment history and fail closed when a bounded read cannot verify them. Remaining bill-generation/cache-maintenance paths still use `balanceDue`; validate through reconciliation before changing legacy rows.
 - Convex-runtime OCC/concurrency tests are still not configured; local handler doubles do not prove serializable concurrent payment/read mutations.
 - AI upload lease recovery has handler coverage only. Its optional attempt-count schema field has not been applied to any deployment, and cron recovery/OCC behavior remains unverified in Convex runtime.
@@ -23,4 +24,4 @@
 ## P3
 
 - No payment processor/webhook integration was identified in source; external operational processes are unknown.
-- Global lint currently has 177 warnings in the latest recorded full run; see `../quality/test-coverage.md`. Do not treat unrelated warnings as fixed.
+- Global lint currently has 159 warnings in the latest recorded full run; see `../quality/test-coverage.md`. Do not treat unrelated warnings as fixed.

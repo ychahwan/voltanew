@@ -11,16 +11,18 @@ import { requireTenantAdmin, requireTenantId, canManageSettings } from "./roles"
 export const billNumberCounterKey = (tenantId: Id<"tenants">) =>
   `${tenantId}:bill_number`;
 
+// Backfilling is one transaction so the legacy duplicate check and the
+// chronological assignment see the same snapshot. Never collect an unbounded
+// tenant history or start a partial backfill without a resumable protocol.
+export const MAX_ATOMIC_NUMBER_BACKFILL_BILLS = 500;
+
 /**
  * Atomically reserve the next sequential bill number for a tenant.
  *
- * Convex mutations are serialized per table-document, so read-modify-patch on
- * the single counter document is race-free: concurrent billing runs each get a
- * distinct, strictly-increasing number. A missing counter is created on first
- * use starting from 1. Gap-free numbering is a best effort: numbers allocated
- * inside a mutation that later throws are not rolled back — for government
- * sequences this is the industry-standard "documented gap" model; the audit
- * event log explains any gap.
+ * The mutation reads the counter and the highest existing tenant bill number.
+ * Convex transaction conflicts cause concurrent allocations to retry against
+ * the current values. Historical bills may predate the counter, so creating a
+ * counter at 1 without inspecting those bills could duplicate a number.
  */
 export async function allocateBillNumber(
   ctx: MutationCtx,
@@ -31,12 +33,27 @@ export async function allocateBillNumber(
     .query("counters")
     .withIndex("by_key", (q) => q.eq("key", key))
     .unique();
+  const highestNumberedBill = await ctx.db
+    .query("bills")
+    .withIndex("by_tenant_number", (q) => q.eq("tenantId", tenantId))
+    .order("desc")
+    .first();
+  const existingMax = highestNumberedBill?.number ?? 0;
+  if (
+    !Number.isSafeInteger(existingMax) || existingMax < 0 ||
+    (counter && (!Number.isSafeInteger(counter.value) || counter.value < 0))
+  ) {
+    throw new Error("Bill number history is invalid; numbering requires review");
+  }
+  const next = Math.max(existingMax, counter?.value ?? 0) + 1;
+  if (!Number.isSafeInteger(next)) {
+    throw new Error("Bill number sequence exceeds safe integer range");
+  }
 
   if (!counter) {
-    await ctx.db.insert("counters", { key, value: 1 });
-    return 1;
+    await ctx.db.insert("counters", { key, value: next });
+    return next;
   }
-  const next = counter.value + 1;
   await ctx.db.patch(counter._id, { value: next });
   return next;
 }
@@ -61,6 +78,37 @@ async function bumpCounterTo(
   }
 }
 
+/** Validate legacy numbering before a backfill can write new numbers. */
+async function startingBackfillNumber(
+  ctx: MutationCtx,
+  tenantId: Id<"tenants">,
+  bills: readonly Doc<"bills">[],
+  missingCount: number,
+): Promise<number> {
+  const seen = new Set<number>();
+  let maxExisting = 0;
+  for (const bill of bills) {
+    if (bill.number === undefined) continue;
+    if (!Number.isSafeInteger(bill.number) || bill.number < 1 || seen.has(bill.number)) {
+      throw new Error("Existing bill numbers require review before backfill");
+    }
+    seen.add(bill.number);
+    maxExisting = Math.max(maxExisting, bill.number);
+  }
+  const counter = await ctx.db
+    .query("counters")
+    .withIndex("by_key", (q) => q.eq("key", billNumberCounterKey(tenantId)))
+    .unique();
+  if (counter && (!Number.isSafeInteger(counter.value) || counter.value < 0)) {
+    throw new Error("Bill number counter requires review before backfill");
+  }
+  const start = Math.max(maxExisting, counter?.value ?? 0);
+  if (!Number.isSafeInteger(start + missingCount)) {
+    throw new Error("Bill number sequence exceeds safe integer range");
+  }
+  return start;
+}
+
 /**
  * Numbering status for the settings/bills UI: how many bills exist, how many
  * still lack a number, and where the sequence currently stands.
@@ -72,24 +120,53 @@ export const numberingStatus = query({
     if (!tenantId) return null;
     canManageSettings(user);
 
-    const bills = await ctx.db
+    const sampledBills = await ctx.db
       .query("bills")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_ATOMIC_NUMBER_BACKFILL_BILLS + 1);
+    const largeHistory = sampledBills.length > MAX_ATOMIC_NUMBER_BACKFILL_BILLS;
+    const bills = largeHistory ? [] : sampledBills;
+    const hasMissing = largeHistory
+      ? Boolean(await ctx.db
+        .query("bills")
+        .withIndex("by_tenant_number", (q) => q.eq("tenantId", tenantId).eq("number", undefined))
+        .first())
+      : bills.some((bill) => bill.number === undefined);
     const unnumbered = bills.filter((b) => b.number === undefined).length;
-    const maxNumber = bills.reduce((m, b) => Math.max(m, b.number ?? 0), 0);
+    const highestNumberedBill = await ctx.db
+      .query("bills")
+      .withIndex("by_tenant_number", (q) => q.eq("tenantId", tenantId))
+      .order("desc")
+      .first();
+    const maxNumber = highestNumberedBill?.number ?? 0;
     const counter = await ctx.db
       .query("counters")
       .withIndex("by_key", (q) =>
         q.eq("key", billNumberCounterKey(tenantId)),
       )
       .unique();
+    const seen = new Set<number>();
+    const invalidBillNumbers = bills.some((bill) => {
+      if (bill.number === undefined) return false;
+      if (!Number.isSafeInteger(bill.number) || bill.number < 1 || seen.has(bill.number)) return true;
+      seen.add(bill.number);
+      return false;
+    });
+    const nextNumber = Math.max(maxNumber, counter?.value ?? 0) + 1;
+    const invalidSequence = invalidBillNumbers ||
+      !Number.isSafeInteger(maxNumber) || maxNumber < 0 ||
+      (counter !== null && (!Number.isSafeInteger(counter.value) || counter.value < 0)) ||
+      !Number.isSafeInteger(nextNumber);
+    const reviewReason = invalidSequence ? "invalid_sequence" : largeHistory ? "large_history" : null;
     return {
-      totalBills: bills.length,
-      numbered: bills.length - unnumbered,
-      unnumbered,
+      totalBills: largeHistory ? null : bills.length,
+      numbered: largeHistory ? null : bills.length - unnumbered,
+      unnumbered: largeHistory ? null : unnumbered,
+      hasMissing,
+      requiresManualReview: reviewReason !== null,
+      reviewReason,
       maxNumber,
-      nextNumber: Math.max(maxNumber, counter?.value ?? 0) + 1,
+      nextNumber: invalidSequence ? null : nextNumber,
     };
   },
 });
@@ -103,17 +180,17 @@ export const numberingStatus = query({
 export const assignMissingNumbers = mutation({
   args: {},
   handler: async (ctx) => {
-    const user = await requireTenantAdmin(ctx);
+    await requireTenantAdmin(ctx);
     const { tenantId } = await requireTenantId(ctx);
     if (!tenantId) throw new Error("No tenant assigned to this account");
 
     const bills = await ctx.db
       .query("bills")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-
-    // Backfill due dates while we're here (older bills predate the field).
-    await backfillDueDates(ctx, tenantId, bills);
+      .take(MAX_ATOMIC_NUMBER_BACKFILL_BILLS + 1);
+    if (bills.length > MAX_ATOMIC_NUMBER_BACKFILL_BILLS) {
+      throw new Error("Bill history is too large for atomic numbering; manual review is required");
+    }
 
     // Keep existing numbers; only fill the holes in chronological order.
     const missing = bills
@@ -124,10 +201,14 @@ export const assignMissingNumbers = mutation({
           a.month - b.month ||
           a.createdAt - b.createdAt,
       );
-    if (missing.length === 0) return { assigned: 0 };
+    if (missing.length === 0) {
+      await backfillDueDates(ctx, tenantId, bills);
+      return { assigned: 0 };
+    }
 
-    const maxExisting = bills.reduce((m, b) => Math.max(m, b.number ?? 0), 0);
-    let n = maxExisting;
+    let n = await startingBackfillNumber(ctx, tenantId, bills, missing.length);
+    // Backfill due dates while we're here (older bills predate the field).
+    await backfillDueDates(ctx, tenantId, bills);
     const now = Date.now();
     for (const b of missing) {
       n += 1;
@@ -170,17 +251,22 @@ export const assignMissingNumbersInternal = internalMutation({
     const bills = await ctx.db
       .query("bills")
       .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
-      .collect();
-    await backfillDueDates(ctx, args.tenantId, bills);
+      .take(MAX_ATOMIC_NUMBER_BACKFILL_BILLS + 1);
+    if (bills.length > MAX_ATOMIC_NUMBER_BACKFILL_BILLS) {
+      throw new Error("Bill history is too large for atomic numbering; manual review is required");
+    }
     const missing = bills
       .filter((b) => b.number === undefined)
       .sort(
         (a, b) =>
           a.year - b.year || a.month - b.month || a.createdAt - b.createdAt,
       );
-    if (missing.length === 0) return { assigned: 0 };
-    const maxExisting = bills.reduce((m, b) => Math.max(m, b.number ?? 0), 0);
-    let n = maxExisting;
+    if (missing.length === 0) {
+      await backfillDueDates(ctx, args.tenantId, bills);
+      return { assigned: 0 };
+    }
+    let n = await startingBackfillNumber(ctx, args.tenantId, bills, missing.length);
+    await backfillDueDates(ctx, args.tenantId, bills);
     for (const b of missing) {
       n += 1;
       await ctx.db.patch(b._id, { number: n });

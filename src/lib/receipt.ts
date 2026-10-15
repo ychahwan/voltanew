@@ -60,8 +60,8 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
   <div class="receipt">
     <header>
       <h1>${esc(tenant)}</h1>
-      <p class="muted">Utility receipt · Station status: ${esc(station)}</p>
-      <h2>Payment Receipt — ${esc(periodLabel(b.year, b.month))}</h2>
+      <p class="muted">Bill statement · Station status: ${esc(station)}</p>
+      <h2>Bill statement — ${esc(periodLabel(b.year, b.month))}</h2>
     </header>
     <section class="meta">
       <div>
@@ -74,13 +74,13 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
         )}</p>
       </div>
       <div class="r">
-        <p class="muted">Receipt for bill</p>
+        <p class="muted">Bill</p>
         <p class="mono">${
           b.number !== undefined ? esc(`#${b.number}`) : esc(b._id.slice(-8).toUpperCase())
         }</p>
         <p class="muted">${new Date().toLocaleDateString()}</p>
         ${
-          b.dueAmount > 0 && b.dueDate
+          b.status !== "void" && b.dueAmount > 0 && b.dueDate
             ? `<p class="muted">Due date: ${new Date(b.dueDate).toLocaleDateString()}</p>`
             : ""
         }
@@ -95,14 +95,16 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
         <tr class="total"><td colspan="3">Total</td><td class="r">${money(b.total, b.currency)}</td></tr>
         <tr><td colspan="3">Paid</td><td class="r">${money(b.paidAmount, b.currency)}</td></tr>
         ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="4">VAT / TVA included in total where shown as a line above</td></tr>` : ""}
-        ${
-          b.dueAmount > 0
+        ${b.status === "void"
+          ? `<tr><td colspan="4">CANCELLED — no payment due on this bill</td></tr>`
+          : b.dueAmount > 0
             ? `<tr><td colspan="3">Remaining due</td><td class="r">${money(b.dueAmount, b.currency)}</td></tr>`
-            : `<tr class="paid"><td colspan="4">✓ PAID IN FULL</td></tr>`
-        }
+            : b.paidAmount >= b.total && b.total > 0
+              ? `<tr class="paid"><td colspan="4">✓ PAID IN FULL</td></tr>`
+              : `<tr><td colspan="4">No balance due</td></tr>`}
       </tfoot>
     </table>
-    <p class="foot muted">Thank you for your payment. Keep this receipt for your records.</p>
+    <p class="foot muted">Statement of this bill and its approved payments. This is not a receipt for an individual collection.</p>
   </div>`;
 }
 
@@ -111,6 +113,7 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
  * the visit, plus the bill's remaining balance. Used by the collect dialog.
  */
 export function paymentReceiptHtml(opts: {
+  paymentId: string;
   billId: string;
   year: number;
   month: number;
@@ -131,8 +134,8 @@ export function paymentReceiptHtml(opts: {
   <div class="receipt">
     <header>
       <h1>${esc(o.tenantName)}</h1>
-      <p class="muted">Payment receipt · Station status: ${esc(o.stationStatus)}</p>
-      <h2>Cash / Transfer Receipt — ${esc(periodLabel(o.year, o.month))}</h2>
+      <p class="muted">Collection acknowledgement · Pending approval · Station status: ${esc(o.stationStatus)}</p>
+      <h2>Collection receipt — ${esc(periodLabel(o.year, o.month))}</h2>
     </header>
     <section class="meta">
       <div>
@@ -141,8 +144,9 @@ export function paymentReceiptHtml(opts: {
         <p class="muted">${esc(o.clientAddress)}</p>
       </div>
       <div class="r">
-        <p class="muted">Against bill</p>
-        <p class="mono">${esc(o.billId.slice(-8).toUpperCase())}</p>
+        <p class="muted">Collection ID</p>
+        <p class="mono">${esc(o.paymentId)}</p>
+        <p class="muted">Against bill ${esc(o.billId.slice(-8).toUpperCase())}</p>
         <p class="muted">${new Date().toLocaleString()}</p>
       </div>
     </section>
@@ -152,10 +156,10 @@ export function paymentReceiptHtml(opts: {
         <tr><td colspan="2">Paid on previous visits</td><td class="r">${money(o.paidBefore, o.currency)}</td></tr>
         <tr class="total"><td colspan="2">Amount received now</td><td class="r">${money(o.amountReceived, o.currency)}</td></tr>
         <tr><td colspan="2">Method</td><td class="r">${esc(o.method)}</td></tr>
-        <tr><td colspan="2">Balance remaining</td><td class="r">${money(o.remainingDue, o.currency)}</td></tr>
+        <tr><td colspan="2">Balance if this collection is approved</td><td class="r">${money(o.remainingDue, o.currency)}</td></tr>
       </tfoot>
     </table>
-    <p class="foot muted">Partial payment acknowledged. The remaining balance stays due on the account.</p>
+    <p class="foot muted">Collection recorded and awaiting approval. Approved account balance has not changed yet.</p>
   </div>`;
 }
 
