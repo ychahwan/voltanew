@@ -40,6 +40,16 @@ export function formatTotals(totals: CurrencyTotal[]): string {
   );
 }
 
+/** Display unpaid bill amounts without treating unlike currencies as additive. */
+export function formatBillBalance(bills: { dueAmount: number; currency: string }[]): string {
+  return formatTotals(totalsByCurrency(
+    bills.filter((bill) => bill.dueAmount > 0).map((bill) => ({
+      amount: bill.dueAmount,
+      currency: bill.currency,
+    })),
+  ));
+}
+
 export function formatMoney(cents: number, currency: string): string {
   const sign = cents < 0 ? "-" : "";
   const abs = Math.abs(cents);
@@ -59,7 +69,7 @@ export function parseAmountToCents(input: string): number | null {
   const [whole, frac = ""] = cleaned.split(".");
   const cents =
     Number(whole) * 100 + Number((frac + "00").slice(0, 2) || "0");
-  return Number.isFinite(cents) && cents > 0 ? cents : null;
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 }
 
 /** Compact month label: `2026-09` → "Sep 2026". */

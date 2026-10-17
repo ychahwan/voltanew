@@ -20,6 +20,7 @@ import { audit } from "./events";
 import {
   calculateClientBalance,
   getAuthoritativeClientBalance,
+  getAuthoritativeClientBalanceBreakdown,
   MAX_BALANCE_HISTORY_DOCUMENTS,
   type BalanceHistoryReadBudget,
 } from "./clientBalance";
@@ -209,9 +210,9 @@ export const myProfile = query({
       .query("clients")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
       .first();
-    if (!client) return null;
+    if (!client || client.tenantId !== tenantId) return null;
 
-    const [settings, cables, switches, cabinets] = await Promise.all([
+    const [settings, cableRows, switchRows, cabinets] = await Promise.all([
       ctx.db
         .query("settings")
         .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
@@ -220,6 +221,8 @@ export const myProfile = query({
       ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
       ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
     ]);
+    const cables = cableRows.filter((cable) => cable.tenantId === tenantId);
+    const switches = switchRows.filter((sw) => sw.tenantId === tenantId);
 
     const hasCable = cables.some((c) => c.status !== "archived");
     const hasElectricity = switches.some((s) => s.status !== "archived");
@@ -294,7 +297,7 @@ export const get = query({
     const client = await ctx.db.get(args.id);
     if (!client) return null;
     if (user.role === ROLES.CUSTOMER) {
-      return client.userId === user._id ? client : null;
+      return client.userId === user._id && client.tenantId === tenantId ? client : null;
     }
     if (!tenantId || client.tenantId !== tenantId) return null;
     return client;
@@ -313,7 +316,7 @@ export const balance = query({
     if (!client) return null;
 
     if (user.role === ROLES.CUSTOMER) {
-      if (client.userId !== user._id) return null;
+      if (client.userId !== user._id || client.tenantId !== tenantId) return null;
     } else {
       requireClientStaffRole(user.role);
       if (!tenantId || client.tenantId !== tenantId) return null;
@@ -354,22 +357,28 @@ export const detail = query({
     const client = await ctx.db.get(clientId);
     if (!client) return null;
     if (user.role === ROLES.CUSTOMER) {
-      if (client.userId !== user._id) return null;
+      if (client.userId !== user._id || client.tenantId !== tenantId) return null;
     } else if (client.tenantId !== tenantId) {
       return null;
     }
 
-    const [cables, switches, readings, bills, payments] = await Promise.all([
+    const [cableRows, switchRows, sourceReadingRows, billRows, paymentRows] = await Promise.all([
       ctx.db.query("tvCables").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
       ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
       ctx.db.query("readings").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
       ctx.db.query("bills").withIndex("by_client_period", (q) => q.eq("clientId", client._id)).collect(),
       ctx.db.query("payments").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
     ]);
+    const cables = cableRows.filter((row) => row.tenantId === client.tenantId);
+    const switches = switchRows.filter((row) => row.tenantId === client.tenantId);
+    const readings = sourceReadingRows.filter((row) => row.tenantId === client.tenantId);
+    const bills = billRows.filter((row) => row.tenantId === client.tenantId);
+    const payments = paymentRows.filter((row) => row.tenantId === client.tenantId);
 
     // Direct read — the previous global users-table scan (by phone index,
     // ALL tenants) only ever needed this one row and could hit the read cap.
-    const linkedUser = client.userId ? await ctx.db.get(client.userId) : null;
+    const linkedUserRow = client.userId ? await ctx.db.get(client.userId) : null;
+    const linkedUser = linkedUserRow?.tenantId === client.tenantId ? linkedUserRow : null;
 
     const switchCode = (id: string) => switches.find((s) => s._id === id)?.code ?? "—";
     const balanceDue = calculateClientBalance(client.tenantId, bills, payments);
@@ -723,15 +732,22 @@ export const quickSearch = query({
     const results = [];
     for (const client of matches) {
       let balanceDue: number | null = null;
+      let balanceByCurrency: { currency: string; amount: number }[] | null = null;
       if (!historyUnavailable) {
         try {
-          balanceDue = await getAuthoritativeClientBalance(
+          balanceByCurrency = await getAuthoritativeClientBalanceBreakdown(
             ctx,
             tenantId,
             client._id,
             balanceBudget,
           );
+          const combined = balanceByCurrency.reduce((sum, row) => sum + row.amount, 0);
+          if (!Number.isSafeInteger(combined)) {
+            throw new Error("Cannot calculate balance: combined history exceeds safe integer cents");
+          }
+          balanceDue = combined;
         } catch (error) {
+          balanceByCurrency = null;
           if (
             error instanceof Error &&
             error.message.includes("history exceeds the safe reconciliation limit")
@@ -755,6 +771,7 @@ export const quickSearch = query({
         phone: client.phone,
         address: client.address,
         balanceDue,
+        balanceByCurrency,
         status: client.status,
       });
     }

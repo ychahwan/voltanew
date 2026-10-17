@@ -13,7 +13,7 @@ vi.mock("@convex-dev/auth/server", async (importOriginal) => {
   return { ...actual, ...auth };
 });
 
-import { createTenant, resetPassword } from "../users";
+import { changeMyPassword, createTenant, resetPassword } from "../users";
 
 type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
@@ -25,11 +25,14 @@ function actionContext(options?: {
   targetRole?: string;
   targetTenantId?: string;
   archived?: boolean;
+  mustChangePassword?: boolean;
 }) {
   const caller = {
     _id: "caller",
     role: options?.role ?? "tenant_admin",
     tenantId: options?.tenantId ?? "tenant-a",
+    phone: "+10000000001",
+    mustChangePassword: options?.mustChangePassword ?? false,
   };
   const target = {
     _id: "target",
@@ -110,6 +113,70 @@ describe("password reset action authorization", () => {
       account: { id: "+10000000002", secret: "new-temporary-password" },
     });
     expect(mutated).toEqual(["users:markMustChangePassword"]);
+  });
+
+  it("blocks an admin with temporary credentials from resetting another password", async () => {
+    const { ctx, queried, mutated } = actionContext({ mustChangePassword: true });
+
+    await expect(invoke(ctx)).rejects.toThrow(/Password change required/);
+    expect(queried).toEqual(["users:meInternal"]);
+    expect(auth.modifyAccountCredentials).not.toHaveBeenCalled();
+    expect(mutated).toEqual([]);
+  });
+
+  it("allows the same user to change their own temporary password", async () => {
+    const { ctx, mutated } = actionContext({ mustChangePassword: true });
+    auth.retrieveAccount.mockResolvedValue({ user: { _id: "caller" } });
+
+    await (changeMyPassword as unknown as Handler)._handler(ctx, {
+      currentPassword: "old-temporary-password",
+      newPassword: "new-permanent-password",
+    });
+
+    expect(auth.modifyAccountCredentials).toHaveBeenCalledWith(ctx, {
+      provider: "phonepassword",
+      account: { id: "+10000000001", secret: "new-permanent-password" },
+    });
+    expect(mutated).toEqual(["users:markMustChangePassword"]);
+  });
+
+  it("does not clear the password-change requirement when the password is unchanged", async () => {
+    const { ctx, mutated } = actionContext({ mustChangePassword: true });
+    auth.retrieveAccount.mockResolvedValue({ user: { _id: "caller" } });
+
+    await expect((changeMyPassword as unknown as Handler)._handler(ctx, {
+      currentPassword: "same-temporary-password",
+      newPassword: "same-temporary-password",
+    })).rejects.toThrow(/different from the current password/);
+
+    expect(auth.modifyAccountCredentials).not.toHaveBeenCalled();
+    expect(mutated).toEqual([]);
+  });
+
+  it("does not rotate credentials when current-password verification returns no account", async () => {
+    const { ctx, mutated } = actionContext({ mustChangePassword: true });
+    auth.retrieveAccount.mockResolvedValue(null);
+
+    await expect((changeMyPassword as unknown as Handler)._handler(ctx, {
+      currentPassword: "incorrect-password",
+      newPassword: "new-permanent-password",
+    })).rejects.toThrow(/Current password is incorrect/);
+
+    expect(auth.modifyAccountCredentials).not.toHaveBeenCalled();
+    expect(mutated).toEqual([]);
+  });
+
+  it("does not rotate credentials for an account linked to a different user", async () => {
+    const { ctx, mutated } = actionContext({ mustChangePassword: true });
+    auth.retrieveAccount.mockResolvedValue({ user: { _id: "other-user" } });
+
+    await expect((changeMyPassword as unknown as Handler)._handler(ctx, {
+      currentPassword: "old-temporary-password",
+      newPassword: "new-permanent-password",
+    })).rejects.toThrow(/Current password is incorrect/);
+
+    expect(auth.modifyAccountCredentials).not.toHaveBeenCalled();
+    expect(mutated).toEqual([]);
   });
 });
 

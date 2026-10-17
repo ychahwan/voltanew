@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useMutation, useQuery } from "convex/react";
-import { Button, Card, Chip, Empty, ErrorText, Loading, ScreenHeader, SectionTitle, statusTone } from "@/components/ui";
+import { Redirect } from "expo-router";
+import { Button, Card, Chip, Empty, ErrorText, Loading, ScreenHeader } from "@/components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/api";
 import { typeScale } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
-import { formatMoney, formatTotals, monthLabel, timeAgo, totalsByCurrency } from "@/lib/money";
+import { formatMoney, formatTotals, timeAgo, totalsByCurrency } from "@/lib/money";
 import { friendlyError } from "@/lib/errors";
+import { useCurrentUser } from "@/lib/useCurrentUser";
+import { homeRouteForRole } from "@/lib/roles";
 
 /**
  * Admin approvals inbox — pending collections with approve/reject.
@@ -15,16 +18,21 @@ import { friendlyError } from "@/lib/errors";
  * screen simply renders the same `payments.listWithBill` feed the web uses.
  */
 export default function Approvals() {
+  const { user } = useCurrentUser();
+  const isAdmin = user?.role === "tenant_admin" || user?.role === "platform_admin";
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
-  const payments = useQuery(api.payments.listWithBill, { status: "pending" });
+  const payments = useQuery(api.payments.listWithBill, isAdmin ? { status: "pending" } : "skip");
   const approve = useMutation(api.payments.approve);
   const reject = useMutation(api.payments.reject);
+  const approveMany = useMutation(api.payments.approveMany);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [collectorFilter, setCollectorFilter] = useState("all");
+  const [approvingAll, setApprovingAll] = useState(false);
 
+  if (!isAdmin) return <Redirect href={homeRouteForRole(user?.role)} />;
   if (payments === undefined) return <Loading label="Loading pending collections…" />;
 
   const act = async (id: string, action: "approve" | "reject") => {
@@ -50,27 +58,83 @@ export default function Approvals() {
     ]);
   };
 
-  const totals = totalsByCurrency(payments ?? []);
-  const collectors = [...new Set((payments ?? []).map((p) => p.collectorName).filter(Boolean))] as string[];
-  const visiblePayments = (payments ?? []).filter((p) => collectorFilter === "all" || p.collectorName === collectorFilter);
+  /**
+   * Approve everything the admin is currently looking at — "All collectors"
+   * approves the whole inbox; a collector chip approves only that collector's
+   * rows. Uses payments.approveMany (admin-only, tenant-guarded, capped at
+   * 500 per call — chunked here for larger inboxes). Same per-bill due checks
+   * as isolated approval; rows that would over-cover the bill are rejected
+   * by the server and reported in the summary.
+   */
+  const confirmApproveAll = () => {
+    const ids = visible.map((p) => p._id);
+    if (ids.length === 0) return;
+    const scope = collectorFilter === "all" ? "" : ` by ${collectorFilter}`;
+    Alert.alert("Approve all", `Approve all ${ids.length} pending collection${ids.length === 1 ? "" : "s"}${scope}?`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Approve", onPress: () => void approveAll(ids) },
+    ]);
+  };
+
+  const approveAll = async (ids: string[]) => {
+    setApprovingAll(true);
+    setError(null);
+    try {
+      let approved = 0;
+      let rejected = 0;
+      for (let i = 0; i < ids.length; i += 500) {
+        const res = await approveMany({ ids: ids.slice(i, i + 500) as never });
+        approved += res.approved;
+        rejected += res.rejected;
+      }
+      Alert.alert(
+        "Done",
+        `${approved} approved${rejected ? ` · ${rejected} rejected (exceed the remaining due)` : ""}.`,
+      );
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setApprovingAll(false);
+    }
+  };
+
+  // Approvals reviews field collections: only rows recorded by an actual
+  // Collector role appear here. Collections entered by admins stay visible
+  // in the web Collections screen; they are not this screen's concern.
+  const collectorRows = (payments ?? []).filter((p) => p.collectorRole === "collector");
+  const totals = totalsByCurrency(collectorRows);
+  const collectors = [...new Set(collectorRows.map((p) => p.collectorName).filter(Boolean))] as string[];
+  const visible = collectorRows.filter((p) => collectorFilter === "all" || p.collectorName === collectorFilter);
+  const visibleTotals = totalsByCurrency(visible);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <FlatList
-        data={visiblePayments}
+        data={visible}
         keyExtractor={(p) => p._id}
         contentContainerStyle={{ padding: 16, paddingTop: 16 + insets.top, gap: 10, paddingBottom: 120 }}
         ListHeaderComponent={
           <>
           <ScreenHeader title="Approvals" subtitle={
-              (payments ?? []).length > 0
-                ? `${payments.length} pending · ${formatTotals(totals)}`
+              collectorRows.length > 0
+                ? `${collectorRows.length} pending · ${formatTotals(totals)}`
                 : "Collections recorded by your team appear here."
             } />
           {collectors.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.collectorFilters}>
             <CollectorFilter label="All collectors" active={collectorFilter === "all"} onPress={() => setCollectorFilter("all")} />
             {collectors.map((collector) => <CollectorFilter key={collector} label={collector} active={collectorFilter === collector} onPress={() => setCollectorFilter(collector)} />)}
           </ScrollView>}
+          {visible.length > 0 && (
+            <View style={s.approveAllWrap}>
+              <Button
+                title={`Approve all (${visible.length} · ${formatTotals(visibleTotals)})`}
+                icon="checkmark-done-outline"
+                loading={approvingAll}
+                disabled={approvingAll}
+                onPress={confirmApproveAll}
+              />
+            </View>
+          )}
           </>
         }
         ListEmptyComponent={<Empty text="Nothing pending. All caught up. ✅" />}
@@ -124,6 +188,7 @@ const s = StyleSheet.create({
 
   collectorFilters: { gap: 8, paddingBottom: 14, paddingRight: 16 },
   collectorFilter: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
+  approveAllWrap: { marginBottom: 14 },
 
   cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
   amount: { fontSize: 24, fontWeight: "800" },

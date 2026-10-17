@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { create, createTemplate, imageUrl, list as listTasks, updateDetails, updateStatus } from "../tasks";
+import { create, createTemplate, imageUrl, list as listTasks, staffDirectory, templateDirectory, updateDetails, updateStatus } from "../tasks";
 
 type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
@@ -11,6 +11,7 @@ function fixture(role = "office_operator") {
     "tenant-a": { _id: "tenant-a", archived: false },
     "customer-a": { _id: "customer-a", role: "customer", tenantId: "tenant-a" },
     "field-a": { _id: "field-a", role: "field_operator", tenantId: "tenant-a" },
+    "admin-a": { _id: "admin-a", role: "tenant_admin", tenantId: "tenant-a", name: "Tenant Admin" },
     "field-other": { _id: "field-other", role: "field_operator", tenantId: "tenant-b" },
     "template-a": {
       _id: "template-a",
@@ -65,6 +66,37 @@ describe("task assignment authorization", () => {
       assigneeId: "customer-a",
     })).rejects.toThrow(/Assignee not found/);
     expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("rejects assigning a task to the tenant admin — only field/office operators and collectors receive work", async () => {
+    const { ctx, insert } = fixture();
+    await expect(invoke(create, ctx, {
+      title: "Private operational task",
+      priority: "high",
+      assigneeId: "admin-a",
+    })).rejects.toThrow(/Assignee not found/);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("rejects the tenant admin as a template default assignee", async () => {
+    const { ctx, insert } = fixture("tenant_admin");
+    await expect(invoke(createTemplate, ctx, {
+      name: "Cabinet check",
+      title: "Inspect cabinet",
+      priority: "medium",
+      triggerStatus: "offline",
+      defaultAssigneeId: "admin-a",
+    })).rejects.toThrow(/Assignee not found/);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("rejects changing an existing task assignee to the tenant admin", async () => {
+    const { ctx, patch } = fixture();
+    await expect(invoke(updateDetails, ctx, {
+      id: "task-a",
+      assigneeId: "admin-a",
+    })).rejects.toThrow(/Assignee not found/);
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it("rejects a customer as a template default assignee", async () => {
@@ -150,6 +182,26 @@ describe("task assignment authorization", () => {
 });
 
 describe("task access authorization", () => {
+  it("returns no task or directory rows to customers before data reads", async () => {
+    const { ctx } = fixture("customer");
+    const query = vi.fn();
+    const guardedCtx = { ...ctx, db: { ...ctx.db, query } };
+    await expect(invoke(listTasks, guardedCtx, {})).resolves.toEqual([]);
+    await expect(invoke(staffDirectory, guardedCtx, {})).resolves.toEqual([]);
+    await expect(invoke(templateDirectory, guardedCtx, {})).resolves.toEqual([]);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unrecognized role before task or directory data reads", async () => {
+    const { ctx } = fixture("unknown_role");
+    const query = vi.fn();
+    const guardedCtx = { ...ctx, db: { ...ctx.db, query } };
+    for (const handler of [listTasks, staffDirectory, templateDirectory]) {
+      await expect(invoke(handler, guardedCtx, {})).rejects.toThrow(/no recognized role/);
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it("prevents customers from reading or changing tasks even if legacy data assigned one", async () => {
     const { ctx, get, patch } = fixture("customer");
     await expect(invoke(imageUrl, ctx, { id: "task-a" })).rejects.toThrow(/staff only/);

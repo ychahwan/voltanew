@@ -1,0 +1,162 @@
+import { describe, expect, it, vi } from "vitest";
+import { listCollect } from "../bills";
+
+type Handler = {
+  _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
+};
+
+/**
+ * Fixture mirroring the in-memory db harness used by paymentsAuthorization.
+ * Network topology drives zone membership: cables/switches connect each
+ * client to cabinets; only cabinets in "North" are linked to client-a, so a
+ * collector assigned to North may collect bill-a but never bill-b/due.
+ */
+function fixture(role = "collector", userId = "user-a") {
+  const rows: Record<string, Record<string, unknown>[]> = {
+    users: [
+      { _id: "user-a", role, tenantId: "tenant-a" },
+      { _id: "collector-north", role: "collector", tenantId: "tenant-a" },
+    ],
+    tenants: [{ _id: "tenant-a", archived: false }],
+    clients: [
+      { _id: "client-a", tenantId: "tenant-a", code: "CL-000001", name: "Ahmad", family: "Salem", phone: "03123456", status: "active", address: "x" },
+      { _id: "client-b", tenantId: "tenant-a", code: "CL-000002", name: "Sara", family: "Karam", phone: "03777777", status: "active", address: "x" },
+    ],
+    cabinets: [
+      { _id: "cab-north", tenantId: "tenant-a", zone: "North", code: "TV-0001", kind: "tv" },
+      { _id: "cab-south", tenantId: "tenant-a", zone: "South", code: "TV-0002", kind: "tv" },
+    ],
+    tvCables: [
+      { _id: "cable-a", tenantId: "tenant-a", clientId: "client-a", cabinetId: "cab-north" },
+      { _id: "cable-b", tenantId: "tenant-a", clientId: "client-b", cabinetId: "cab-south" },
+    ],
+    switches: [],
+    bills: [
+      // client-a (North): one open + one partial bill
+      { _id: "bill-a1", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "open", number: 10, currency: "USD", total: 1000, createdAt: 1, updatedAt: 1 },
+      { _id: "bill-a2", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "partial", number: 11, currency: "USD", total: 2000, createdAt: 2, updatedAt: 2 },
+      // client-b (South): outside a North collector's scope
+      { _id: "bill-b1", tenantId: "tenant-a", clientId: "client-b", year: 2026, month: 5, status: "open", number: 12, currency: "USD", total: 3000, createdAt: 3, updatedAt: 3 },
+      // paid + void rows of the period must never appear on the worklist
+      { _id: "bill-a3", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "paid", number: 13, currency: "USD", total: 4000, createdAt: 4, updatedAt: 4 },
+      { _id: "bill-a4", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "void", number: 14, currency: "USD", total: 5000, createdAt: 5, updatedAt: 5 },
+      // other tenant: never visible from tenant-a
+      { _id: "bill-x", tenantId: "tenant-b", clientId: "client-x", year: 2026, month: 5, status: "open", number: 1, currency: "USD", total: 999, createdAt: 9, updatedAt: 9 },
+    ],
+    payments: [],
+    zoneStaffAssignments: [
+      { _id: "za-1", tenantId: "tenant-a", userId: "collector-north", zone: "North", kind: "collector" },
+      { _id: "za-2", tenantId: "tenant-b", userId: "collector-north", zone: "Elsewhere", kind: "collector" },
+    ],
+  };
+  const ctx = {
+    auth: { getUserIdentity: async () => ({ subject: userId }) },
+    db: {
+      get: vi.fn(async (id: string) =>
+        Object.values(rows).flat().find((row) => row._id === id) ?? null,
+      ),
+      query: (table: string) => {
+        let selected = [...(rows[table] ?? [])];
+        const cursor = {
+          withIndex: (index: string, select: (q: unknown) => unknown) => {
+            const q = {
+              eq: (field: string, value: unknown) => {
+                selected = selected.filter((row) => row[field] === value);
+                return q;
+              },
+            };
+            select(q);
+            return cursor;
+          },
+          // listCollect sorts its scans in memory; keep collect() simple.
+          collect: async () => selected,
+          first: async () => selected[0] ?? null,
+        };
+        return cursor;
+      },
+    },
+  };
+  return { ctx, rows };
+}
+
+async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown> = {}) {
+  return (fn as Handler)._handler(ctx, {
+    year: 2026,
+    month: 5,
+    paginationOpts: { numItems: 10, cursor: "0" },
+    ...args,
+  });
+}
+
+type Result = {
+  page: Array<{ _id: string; dueAmount: number; client: { name: string } | null; zone?: string }>;
+  isDone: boolean;
+  continueCursor: string;
+  total: number;
+  zones: string[];
+};
+
+describe("bills.listCollect — collector worklist", () => {
+  it("scopes a zone-assigned collector to open/partial bills in their own zones", async () => {
+    const { ctx } = fixture("collector", "collector-north");
+    const result = await invoke(listCollect, ctx) as Result;
+    expect(result.zones).toEqual(["North"]);
+    expect(result.page.map((row) => row._id)).toEqual(["bill-a1", "bill-a2"]);
+    expect(result.total).toBe(2);
+    expect(result.isDone).toBe(true);
+    expect(result.page[0].zone).toBe("North");
+    expect(result.page[0].client?.name).toBe("Ahmad");
+  });
+
+  it("shows the whole tenant to staff without zone assignments", async () => {
+    const { ctx } = fixture("tenant_admin", "user-a");
+    const result = await invoke(listCollect, ctx) as Result;
+    expect(result.zones).toEqual([]);
+    expect(result.page.map((row) => row._id)).toEqual(["bill-a1", "bill-a2", "bill-b1"]);
+  });
+
+  it("rejects customers", async () => {
+    const { ctx } = fixture("customer", "user-a");
+    await expect(invoke(listCollect, ctx)).rejects.toThrow(/Forbidden/);
+  });
+
+  it("filters by client name, family, and phone parts", async () => {
+    const { ctx } = fixture("collector", "collector-north");
+    expect(((await invoke(listCollect, ctx, { q: "ahmad" })) as Result).page.map((r) => r._id))
+      .toEqual(["bill-a1", "bill-a2"]);
+    expect(((await invoke(listCollect, ctx, { q: "salem" })) as Result).page.map((r) => r._id))
+      .toEqual(["bill-a1", "bill-a2"]);
+    expect(((await invoke(listCollect, ctx, { q: "03123456" })) as Result).page.map((r) => r._id))
+      .toEqual(["bill-a1", "bill-a2"]);
+    // Search cannot widen the zone scope.
+    expect(((await invoke(listCollect, ctx, { q: "sara" })) as Result).page).toEqual([]);
+  });
+
+  it("paginates deterministically by bill number", async () => {
+    const { ctx } = fixture("tenant_admin", "user-a");
+    const first = await invoke(listCollect, ctx, {
+      paginationOpts: { numItems: 2, cursor: "0" },
+    }) as Result;
+    expect(first.page.map((r) => r._id)).toEqual(["bill-a1", "bill-a2"]);
+    expect(first.isDone).toBe(false);
+    expect(first.total).toBe(3);
+
+    const second = await invoke(listCollect, ctx, {
+      paginationOpts: { numItems: 2, cursor: first.continueCursor },
+    }) as Result;
+    expect(second.page.map((r) => r._id)).toEqual(["bill-b1"]);
+    expect(second.isDone).toBe(true);
+    expect(second.total).toBe(3);
+  });
+
+  it("carries live payment state into dueAmount for page rows", async () => {
+    const { ctx, rows } = fixture("collector", "collector-north");
+    rows.payments.push(
+      { _id: "pay-1", tenantId: "tenant-a", billId: "bill-a1", clientId: "client-a", amount: 400, currency: "USD", status: "approved" },
+      { _id: "pay-2", tenantId: "tenant-a", billId: "bill-a1", clientId: "client-a", amount: 100, currency: "USD", status: "pending" },
+    );
+    const result = await invoke(listCollect, ctx) as Result;
+    const a1 = result.page.find((row) => row._id === "bill-a1");
+    expect(a1?.dueAmount).toBe(500); // 1000 − 400 approved − 100 pending
+  });
+});

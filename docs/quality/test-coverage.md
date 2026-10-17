@@ -1,5 +1,24 @@
 # Verification and test coverage
 
+## Assignment roles + collector-only approvals — 2026-10-17
+
+- Added three regressions to `tasksAuthorization.test.ts` (create/template-default/update-details assigning the tenant admin are all rejected with "Assignee not found"); full suite `npx vitest run` passed **787 tests**. Root `tsc -b`, `npx tsc -p mobile/tsconfig.json --noEmit`, and ESLint on the changed files passed (0 errors). `deploy:render:dev` exit 0; live `tasks.staffDirectory` verified to return only office/field operators and collectors. On-device: collector-scoped "Approve all" approved only the Demo Collector row while admin-entered pending rows remained untouched; collector Collect worklist and deep-link guard verified on the emulator. Both APKs rebuilt. Unexecuted: prod push of the assignment roles change, and an on-device check of the mobile task edit sheet chips (server guard verified by tests + live directory).
+
+## Mobile approvals bulk approve, client bill status & Collect pagination fix — 2026-10-17
+
+- `mobile-bill-status.test.ts` covers paid/settling/pending-reserved bills collapsing to "Paid", partially-paid and untouched bills staying as-is, void exclusion, and outstanding-balance aggregation via `customerOutstanding`. `rtk npx vitest run` passed **784 tests across 94 files**; root `tsc -b`, `tsc -p mobile/tsconfig.json --noEmit`, and ESLint on the changed files (0 errors) passed. The Collect-screen pagination fix is verified against the live dev deployment by role and by server function behavior (collector zone square vs tenant-wide admin vs customer rejection); native-device UI of "Approve all", My-bills badges and the Collect worklist, plus Convex-runtime concurrency of chunked `approveMany` calls from one admin session, remain unexecuted.
+- Follow-up (same day, emulator on-device): the stagnant native-device items above were executed on an Android 16 emulator with the rebuilt dev APK. Tenant Admin sign-in → Approvals rendered "Approve all (2 · $172.60)", confirm dialog approved both pending collections (server summary "2 approved."), inbox showed "Nothing pending"; no Collect tab for the admin role. Demo Customer sign-in → My bills showed $0 outstanding after the approvals and History ordered Nov 2026 above Oct 2026 with "paid" chips on reserved/fully-paid bills. `bills.collectScope` was also deployed to prod (`deploy:render:prod`, exit 0; confirmed via `convex function-spec`). Remaining unexecuted: collector role device walkthrough (zone-scoped worklist) and Convex-runtime concurrency of chunked `approveMany` calls from one admin session.
+
+## Mobile role-boundary continuation — 2026-10-17
+
+- `rtk npx vitest run` passed **761 tests across 90 files**; `rtk npm run typecheck`, `rtk npx tsc -p mobile/tsconfig.json --noEmit`, and `rtk npm run build` passed. `rtk npm run lint` passed with **0 errors/155 warnings** (previous recorded count 159). Added payment-query office/field/unknown-role denials, malformed-role tenant-scope denial, task-list/directory denial, and mobile role-tab tests. Native device/deep-link UI tests, authenticated E2E, and Convex-runtime authorization/OCC remain unexecuted.
+
+- Mobile bill-balance follow-up: `mobileMoney.test.ts` covers mixed USD/LBP outstanding display, settled/empty state, and safe-integer input overflow. `rtk npx vitest run` passed **764 tests across 91 files**; root and mobile TypeScript checks, lint (0 errors/155 warnings), web build, and `git diff --check` passed. Native-device rendering remains unverified.
+
+- Web Client Detail balance follow-up: `rtk npx vitest run` passed **766 tests across 92 files**; root TypeScript, lint (0 errors/155 warnings), web build, and `git diff --check` passed. `amountsByCurrency.test.ts` covers mixed-currency grouping, invalid amounts, and overflow. This is display evidence, not a migration or validation of existing mixed-currency client cache rows. Convex-runtime concurrency and authenticated E2E remain unexecuted.
+
+- Collector quick-search currency follow-up: `rtk npx vitest run` passed **768 tests across 92 files**; root/mobile TypeScript, lint (0 errors/155 warnings), web build, and `git diff --check` passed. `clientsQuickSearchBalance.test.ts` verifies per-currency bill dues and fail-closed mismatched approved-payment currency under the existing bounded tenant history read. Native-device and Convex-runtime concurrency tests remain unexecuted.
+
 ## Current Bills/Collections audit run — 2026-10-14
 
 - Collection-total and numbering-status continuation (2026-10-15): `rtk npm run typecheck`, `rtk npm run build`, and `rtk git diff --check` passed; `rtk npx vitest run --maxWorkers=1` passed **734 tests across 87 files**; `rtk npm run lint` passed with 0 errors/159 warnings. `paymentsAuthorization.test.ts` covers indexed pending/approved total reads, ignored malformed rejected history, invalid active amounts, and safe-integer overflow. `billNumbersIntegrity.test.ts` now checks duplicate-history, unsafe-counter, role denial and tenant isolation for status. No Convex runtime or authenticated E2E was run.
@@ -66,3 +85,9 @@
 - `rtk npx convex codegen` completed after network-enabled retry and generated the overview API binding. Convex CLI documents codegen as not modifying deployed functions; no deployment, migration, or production job was requested. Typecheck/build still do not prove deployed schema compatibility.
 
 The full Vitest suite and build passing do not imply full authorization-matrix completion or production readiness.
+
+## 2026-10-15 — Customer tenant boundary and temporary-password gate
+
+- `rtk bunx vitest run`: 89 files/752 tests passed after the tenant-boundary and temporary-password changes. New tests reproduce and then deny malformed cross-tenant client links, mismatched related rows, direct operations using temporary credentials, unchanged-password rotation, null current-password verification, and a verified account belonging to a different user; same-tenant reads and legitimate password rotation remain covered.
+- `rtk npm run typecheck`, `rtk bunx tsc --noEmit -p mobile/tsconfig.json`, `rtk npm run build`, and `rtk git diff --check` passed. `rtk npm run lint` exited with 0 errors and 159 warnings, unchanged from the preceding full run.
+- No Convex-runtime integration, native mobile build, production data operation, or deployment was run. Handler doubles do not prove every public entry point or concurrent session behavior.

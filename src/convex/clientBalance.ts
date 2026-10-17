@@ -131,6 +131,52 @@ export async function getAuthoritativeClientBalance(
   clientId: Id<"clients">,
   budget?: BalanceHistoryReadBudget,
 ): Promise<number> {
+  const { bills, payments } = await loadAuthorizedBalanceHistory(ctx, tenantId, clientId, budget);
+  return calculateClientBalance(tenantId, bills, payments);
+}
+
+/** Outstanding bill amounts grouped by their historical currency for display. */
+export async function getAuthoritativeClientBalanceBreakdown(
+  ctx: Pick<QueryCtx, "db">,
+  tenantId: Id<"tenants">,
+  clientId: Id<"clients">,
+  budget?: BalanceHistoryReadBudget,
+): Promise<{ currency: string; amount: number }[]> {
+  const { bills, payments } = await loadAuthorizedBalanceHistory(ctx, tenantId, clientId, budget);
+  const dueByBill = new Map<string, { currency: string; due: number }>();
+  for (const bill of bills) {
+    if (bill.tenantId !== tenantId || bill.status === "void") continue;
+    if (!Number.isSafeInteger(bill.total) || bill.total < 0) {
+      throw new Error("Cannot calculate balance: a bill total is not non-negative safe integer cents");
+    }
+    dueByBill.set(bill._id, { currency: bill.currency, due: bill.total });
+  }
+  for (const payment of payments) {
+    if (payment.tenantId !== tenantId || payment.status !== "approved") continue;
+    const bill = dueByBill.get(payment.billId);
+    if (!bill) continue;
+    if (payment.currency !== bill.currency || !Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
+      throw new Error("Cannot calculate balance: an approved payment is invalid for its bill currency");
+    }
+    bill.due = Math.max(0, bill.due - payment.amount);
+  }
+  const totals = new Map<string, number>();
+  for (const { currency, due } of dueByBill.values()) {
+    const next = (totals.get(currency) ?? 0) + due;
+    totals.set(currency, requireSafeBalance(next));
+  }
+  return [...totals.entries()]
+    .filter(([, amount]) => amount > 0)
+    .map(([currency, amount]) => ({ currency, amount }))
+    .sort((a, b) => a.currency === "USD" ? -1 : b.currency === "USD" ? 1 : a.currency.localeCompare(b.currency));
+}
+
+async function loadAuthorizedBalanceHistory(
+  ctx: Pick<QueryCtx, "db">,
+  tenantId: Id<"tenants">,
+  clientId: Id<"clients">,
+  budget?: BalanceHistoryReadBudget,
+): Promise<Awaited<ReturnType<typeof loadBalanceHistory>>> {
   const client = await ctx.db.get(clientId);
   if (!client || client.tenantId !== tenantId) {
     throw new Error("Client not found in this tenant");
@@ -157,8 +203,7 @@ export async function getAuthoritativeClientBalance(
   } else {
     history = await loadBalanceHistory(ctx.db, clientId);
   }
-  const { bills, payments } = history;
-  return calculateClientBalance(tenantId, bills, payments);
+  return history;
 }
 
 function requireSafeBalance(balance: number): number {

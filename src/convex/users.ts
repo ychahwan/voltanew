@@ -9,7 +9,7 @@ import {
 } from "@convex-dev/auth/server";
 import { normalizePhone } from "./auth/phonePassword";
 import { ROLES, roleValidator, type Role } from "./schema";
-import { assertTenantActive } from "./roles";
+import { assertPasswordReady, assertTenantActive } from "./roles";
 import { audit } from "./events";
 import type { Doc, Id } from "./_generated/dataModel";
 
@@ -25,7 +25,7 @@ export const currentUserRole = query({
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
     const user = await ctx.db.get(userId);
-    return user?.role ?? null;
+    return user && !user.mustChangePassword ? user.role ?? null : null;
   },
 });
 
@@ -142,7 +142,7 @@ export const myPermissions = query({
       return { canManageClients: false, canManageSettings: false };
     }
     const user = await ctx.db.get(userId);
-    if (!user) return { canManageClients: false, canManageSettings: false };
+    if (!user || user.mustChangePassword) return { canManageClients: false, canManageSettings: false };
     return {
       canManageClients:
         user.role === ROLES.TENANT_ADMIN ||
@@ -169,6 +169,9 @@ export const updateProfile = mutation({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user) throw new Error("Not authenticated");
+    assertPasswordReady(user);
     await ctx.db.patch(userId, { name: args.name.trim() });
   },
 });
@@ -211,6 +214,7 @@ export const bootstrapAdmin = mutation({
     if (userId === null) throw new Error("Not authenticated");
     const meUser = await ctx.db.get(userId);
     if (!meUser) throw new Error("Not authenticated");
+    assertPasswordReady(meUser);
     if (meUser.role) return meUser._id;
 
     // SECURITY: the "admin already exists" check must see EVERY user. Scanning
@@ -240,7 +244,9 @@ async function requireCaller(
   // Note: internal functions are called via the untyped anyApi refs — the
   // generated api barrel would create circular type inference (see file top).
   const user = await ctx.runQuery(api.users.meInternal, { userId });
-  return user ? { userId, user } : null;
+  if (!user) return null;
+  assertPasswordReady(user);
+  return { userId, user };
 }
 
 /** Action contexts have no db handle; resolve tenant state through an internal query. */
@@ -482,12 +488,18 @@ export const changeMyPassword = action({
       throw new Error("New password must be at least 8 characters");
     }
     try {
-      await retrieveAccount(ctx, {
+      const account = await retrieveAccount(ctx, {
         provider: "phonepassword",
         account: { id: meUser.phone, secret: args.currentPassword },
       });
+      if (!account || account.user._id !== userId) {
+        throw new Error("Current password is incorrect");
+      }
     } catch {
       throw new Error("Current password is incorrect");
+    }
+    if (args.newPassword === args.currentPassword) {
+      throw new Error("New password must be different from the current password");
     }
     await modifyAccountCredentials(ctx, {
       provider: "phonepassword",

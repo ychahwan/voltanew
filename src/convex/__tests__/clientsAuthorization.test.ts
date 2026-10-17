@@ -54,7 +54,7 @@ describe("client read authorization rejects unknown roles", () => {
 
   it("denies an unexpected role rather than treating it as staff", async () => {
     const { ctx } = fixture("billing_superuser");
-    await expect(invoke(list, ctx, {})).rejects.toThrow(/recognized staff role/);
+    await expect(invoke(list, ctx, {})).rejects.toThrow(/no recognized role/);
     expect(ctx.db.query).not.toHaveBeenCalled();
   });
 

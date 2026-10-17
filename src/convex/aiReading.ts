@@ -24,7 +24,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ROLES } from "./schema";
 import { recalculateSwitchReadingChain, writeReadingWithChain } from "./readings";
-import { assertTenantActive, requireTenantId, requireUser } from "./roles";
+import { assertPasswordReady, assertTenantActive, requireTenantId, requireUser } from "./roles";
 import { audit } from "./events";
 import { buildPrompt, parseAiMeters } from "../lib/ai-meter";
 import { callAi, normalizeProvider, resolveModel } from "../lib/ai-providers";
@@ -324,6 +324,7 @@ export const viewerRole = internalQuery({
       role: user.role,
       tenantId: user.tenantId ?? null,
       tenantActive: !tenant?.archived,
+      mustChangePassword: user.mustChangePassword ?? false,
     };
   },
 });
@@ -334,6 +335,7 @@ export const processNow = action({
   handler: async (ctx) => {
     const viewer = await ctx.runQuery(internal.aiReading.viewerRole, {});
     if (!viewer) throw new Error("Not authenticated");
+    assertPasswordReady(viewer);
     if (!viewer.role || !UPLOAD_MANAGER_ROLES.includes(viewer.role)) {
       throw new Error("Forbidden: operators/admins only");
     }

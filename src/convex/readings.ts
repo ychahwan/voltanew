@@ -151,13 +151,14 @@ export const listByClient = query({
     const { user, tenantId } = await requireTenantId(ctx);
     const client = await ctx.db.get(args.clientId);
     if (!client) return [];
-    if (user.role === ROLES.CUSTOMER && client.userId !== user._id) return [];
+    if (user.role === ROLES.CUSTOMER && (client.userId !== user._id || client.tenantId !== tenantId)) return [];
     if (user.role !== ROLES.CUSTOMER && client.tenantId !== tenantId) return [];
-    return await ctx.db
+    const readings = await ctx.db
       .query("readings")
       .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
       .order("desc")
       .collect();
+    return readings.filter((reading) => reading.tenantId === tenantId);
   },
 });
 

@@ -1,10 +1,12 @@
 import { v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 import {
   query,
   mutation,
   internalMutation,
   internalQuery,
   type MutationCtx,
+  type QueryCtx,
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { computeBillLines, aggregatePaymentsByBill } from "../lib/bill-math";
@@ -155,6 +157,268 @@ export const list = query({
     );
   },
 });
+
+/**
+ * Paginated collector worklist for the mobile Collect screen: open/partial
+ * bills for one period, optionally filtered by a free-text query (client
+ * name, family, phone, or code), and — when the signed-in staff member has
+ * zone assignments — restricted to clients in THEIR zones. The zone scope is
+ * enforced here on the server; the UI cannot widen it.
+ *
+ * Staff without any zone assignment (tenant admins / operators) see the
+ * whole tenant, matching the web Bills screen. Customers are rejected —
+ * they have their own bills view.
+ *
+ * Pagination token is a plain offset into the (deterministically sorted)
+ * filtered array, recomputed from the same stable scan each call.
+ */
+/**
+ * Shared scope for the collector worklist (listCollect + collectScope): the
+ * caller's zone assignments in THIS tenant, and the client → zone map built
+ * the same way as payments.list (client → cables/switches → cabinet.zone,
+ * "first zoned cabinet wins", cables before switches). The map is built from
+ * three tenant-wide scans only when a zone scope is actually in play.
+ */
+async function collectorZoneScope(
+  ctx: QueryCtx,
+  tenantId: Id<"tenants">,
+  userId: Id<"users">,
+): Promise<{ myZones: string[]; zoneByClient: Map<string, string> | null }> {
+  const assignments = await ctx.db
+    .query("zoneStaffAssignments")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .collect();
+  const myZones = [
+    ...new Set(assignments.filter((a) => a.tenantId === tenantId).map((a) => a.zone)),
+  ];
+  if (myZones.length === 0) return { myZones, zoneByClient: null };
+
+  const [cables, switches, cabinets] = await Promise.all([
+    ctx.db.query("tvCables").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
+    ctx.db.query("switches").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
+    ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
+  ]);
+  const cabById = new Map(cabinets.map((c) => [c._id, c]));
+  const cabinetIdsByClient = new Map<string, Id<"cabinets">[]>();
+  for (const cable of cables) {
+    if (cable.tenantId !== tenantId) continue;
+    const list = cabinetIdsByClient.get(cable.clientId) ?? [];
+    list.push(cable.cabinetId);
+    cabinetIdsByClient.set(cable.clientId, list);
+  }
+  for (const sw of switches) {
+    if (sw.tenantId !== tenantId) continue;
+    const list = cabinetIdsByClient.get(sw.clientId) ?? [];
+    list.push(sw.cabinetId);
+    cabinetIdsByClient.set(sw.clientId, list);
+  }
+  const zoneByClient = new Map<string, string>();
+  for (const [clientId, cabinetIds] of cabinetIdsByClient) {
+    for (const cabinetId of cabinetIds) {
+      const cabinet = cabById.get(cabinetId);
+      if (cabinet?.tenantId === tenantId && cabinet.zone) {
+        zoneByClient.set(clientId, cabinet.zone);
+        break;
+      }
+    }
+  }
+  return { myZones, zoneByClient };
+}
+
+/**
+ * Matched open/partial collect candidates for a period — the zone filter and
+ * the free-text search are applied here (server-side; the UI cannot widen
+ * either). Shared by listCollect (paginated rows) and collectScope (count).
+ */
+async function collectCandidates(
+  ctx: QueryCtx,
+  tenantId: Id<"tenants">,
+  year: number,
+  month: number,
+  zoneScope: { myZones: string[]; zoneByClient: Map<string, string> | null },
+  q: string | undefined,
+): Promise<CollectCandidate[]> {
+  // Only collectable statuses: open + partial (two bounded index scans).
+  const billRows = (
+    await Promise.all(
+      (["open", "partial"] as const).map((status) =>
+        ctx.db
+          .query("bills")
+          .withIndex("by_tenant_period_status", (q2) =>
+            q2.eq("tenantId", tenantId).eq("year", year).eq("month", month).eq("status", status),
+          )
+          .collect(),
+      ),
+    )
+  ).flat();
+  billRows.sort(
+    (a, b) =>
+      (a.number ?? Number.MAX_SAFE_INTEGER) - (b.number ?? Number.MAX_SAFE_INTEGER) ||
+      b._creationTime - a._creationTime,
+  );
+
+  const needle = q?.trim().toLowerCase() ?? "";
+  const parts = needle ? needle.split(/\s+/) : [];
+
+  const matched: CollectCandidate[] = [];
+  for (const bill of billRows) {
+    if (zoneScope.zoneByClient) {
+      const zone = zoneScope.zoneByClient.get(bill.clientId);
+      if (!zone || !zoneScope.myZones.includes(zone)) continue;
+    }
+    if (parts.length > 0) {
+      const client = await ctx.db.get(bill.clientId);
+      if (!client || client.tenantId !== tenantId) continue;
+      const hay = [
+        client.name,
+        client.family ?? "",
+        `${client.name} ${client.family ?? ""}`.trim(),
+        client.phone ?? "",
+        client.code,
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!parts.every((part) => hay.includes(part))) continue;
+    }
+    matched.push({ bill, zone: zoneScope.zoneByClient?.get(bill.clientId) });
+  }
+  return matched;
+}
+
+/**
+ * Collector worklist metadata without the bills: the caller's zone scopes and
+ * how many open/partial bills match the same scope+search filter that
+ * listCollect applies. Lets the mobile Collect screen render its "Your
+ * zones" note and "N open" counter without attaching them to a paginated
+ * query (convex-react flattens paginated results into the row array). Same
+ * authorization as listCollect.
+ */
+export const collectScope = query({
+  args: {
+    year: v.number(),
+    month: v.number(),
+    q: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    requireBillingPeriod(args.year, args.month);
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER) {
+      throw new Error("Forbidden: customers use their own bills screen");
+    }
+    if (!tenantId) return { zones: [] as string[], total: 0 };
+    const zoneScope = await collectorZoneScope(ctx, tenantId, user._id);
+    const matched = await collectCandidates(ctx, tenantId, args.year, args.month, zoneScope, args.q);
+    return { zones: zoneScope.myZones, total: matched.length };
+  },
+});
+
+export const listCollect = query({
+  args: {
+    year: v.number(),
+    month: v.number(),
+    q: v.optional(v.string()),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args) => {
+    requireBillingPeriod(args.year, args.month);
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER) {
+      throw new Error("Forbidden: customers use their own bills screen");
+    }
+    const empty = { page: [] as CollectRow[], isDone: true, continueCursor: "0", total: 0, zones: [] as string[] };
+    if (!tenantId) return empty;
+
+    const zoneScope = await collectorZoneScope(ctx, tenantId, user._id);
+    const matched = await collectCandidates(ctx, tenantId, args.year, args.month, zoneScope, args.q);
+
+    const numItems = Math.min(Math.max(1, args.paginationOpts.numItems), 50);
+    const cursorOffset = Math.max(0, Number.parseInt(args.paginationOpts.cursor ?? "0", 10) || 0);
+    const pageStart = cursorOffset >= matched.length ? matched.length : cursorOffset;
+    const page = matched.slice(pageStart, pageStart + numItems);
+
+    // Enrich ONLY the returned page (client identity + live payment state)
+    // so loading more stays cheap regardless of tenant size.
+    const rows: CollectRow[] = await Promise.all(
+      page.map(async ({ bill, zone }) => {
+        const client = await ctx.db.get(bill.clientId);
+        const payments = await ctx.db
+          .query("payments")
+          .withIndex("by_bill", (q) => q.eq("billId", bill._id))
+          .collect();
+        assertBillPaymentLinks(bill, payments);
+        const paidAmount = payments
+          .filter((p) => p.status === "approved")
+          .reduce((s, p) => s + p.amount, 0);
+        const pendingAmount = payments
+          .filter((p) => p.status === "pending")
+          .reduce((s, p) => s + p.amount, 0);
+        return {
+          _id: bill._id,
+          _creationTime: bill._creationTime,
+          number: bill.number,
+          year: bill.year,
+          month: bill.month,
+          currency: bill.currency,
+          status: bill.status,
+          total: bill.total,
+          dueDate: bill.dueDate,
+          updatedAt: bill.updatedAt,
+          paidAmount,
+          pendingAmount,
+          dueAmount: Math.max(0, bill.total - paidAmount - pendingAmount),
+          client: client && client.tenantId === tenantId
+            ? {
+                _id: client._id,
+                code: client.code,
+                name: client.name,
+                family: client.family,
+                phone: client.phone,
+              }
+            : null,
+          zone,
+        };
+      }),
+    );
+
+    const isDone = pageStart + page.length >= matched.length;
+    return { page: rows, isDone, continueCursor: String(pageStart + page.length), total: matched.length, zones: zoneScope.myZones };
+  },
+});
+
+/** One row of the collector worklist (see listCollect). */
+type CollectCandidate = {
+  bill: Doc<"bills">;
+  zone: string | undefined;
+};
+
+/**
+ * Shapes of the paginated worklist returned by listCollect — mirrors the
+ * fields the mobile Collect screen renders plus the joined client identity
+ * and distribution zone.
+ */
+type CollectRow = {
+  _id: Id<"bills">;
+  _creationTime: number;
+  number: number | undefined;
+  year: number;
+  month: number;
+  currency: "USD" | "LBP";
+  status: Doc<"bills">["status"];
+  total: number;
+  dueDate: number | undefined;
+  updatedAt: number;
+  paidAmount: number;
+  pendingAmount: number;
+  dueAmount: number;
+  client: {
+    _id: Id<"clients">;
+    code: string;
+    name: string;
+    family: string | undefined;
+    phone: string | undefined;
+  } | null;
+  zone: string | undefined;
+};
 
 export const listForClient = query({
   args: { clientId: v.id("clients") },

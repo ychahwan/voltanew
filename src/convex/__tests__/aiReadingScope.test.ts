@@ -46,6 +46,20 @@ describe("manual AI upload processing scope", () => {
     ).rejects.toThrow(/active tenant/);
   });
 
+  it("does not start a worker before a temporary password is changed", async () => {
+    const runAction = async () => {
+      throw new Error("worker must not start");
+    };
+    const handler = processNow as unknown as {
+      _handler: (ctx: unknown, args: Record<string, never>) => Promise<void>;
+    };
+
+    await expect(handler._handler({
+      runQuery: async () => ({ role: "tenant_admin", tenantId: "tenant-a", tenantActive: true, mustChangePassword: true }),
+      runAction,
+    }, {})).rejects.toThrow(/Password change required/);
+  });
+
   it("uses the tenant/status compound index for scoped pending uploads", async () => {
     const indexCalls: string[] = [];
     const equality: unknown[][] = [];

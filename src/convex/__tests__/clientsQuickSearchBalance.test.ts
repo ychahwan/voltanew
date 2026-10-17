@@ -38,6 +38,7 @@ function fixture(historySize = 1, secondClientHistorySize = 0) {
         tenantId: "tenant-a",
         clientId: "client-a",
         status: "open",
+        currency: "USD",
         total: index === 0 ? 1_000 : 1,
       })),
       ...Array.from({ length: secondClientHistorySize }, (_, index) => ({
@@ -45,6 +46,7 @@ function fixture(historySize = 1, secondClientHistorySize = 0) {
         tenantId: "tenant-a",
         clientId: "client-b",
         status: "open",
+        currency: "USD",
         total: 100,
       })),
     ],
@@ -54,6 +56,7 @@ function fixture(historySize = 1, secondClientHistorySize = 0) {
       clientId: "client-a",
       billId: "bill-0",
       status: "approved",
+      currency: "USD",
       amount: 250,
     }],
   };
@@ -85,7 +88,7 @@ function fixture(historySize = 1, secondClientHistorySize = 0) {
       },
     },
   };
-  return { ctx, readCounter };
+  return { ctx, readCounter, tables };
 }
 
 const invoke = (ctx: unknown, q: string) =>
@@ -97,6 +100,29 @@ describe("client quick search balance integrity", () => {
     await expect(invoke(ctx, "ada")).resolves.toMatchObject([
       { _id: "client-a", balanceDue: 750 },
     ]);
+  });
+
+  it("returns separate outstanding amounts for historical bills in different currencies", async () => {
+    const { ctx, tables } = fixture();
+    tables.bills.push({
+      _id: "bill-lbp", tenantId: "tenant-a", clientId: "client-a",
+      status: "open", currency: "LBP", total: 3000,
+    });
+    await expect(invoke(ctx, "ada")).resolves.toMatchObject([{
+      _id: "client-a",
+      balanceByCurrency: [
+        { currency: "USD", amount: 750 },
+        { currency: "LBP", amount: 3000 },
+      ],
+    }]);
+  });
+
+  it("marks a mismatched-currency approved payment balance unavailable", async () => {
+    const { ctx, tables } = fixture();
+    tables.payments[0].currency = "LBP";
+    await expect(invoke(ctx, "ada")).resolves.toMatchObject([{
+      _id: "client-a", balanceDue: null, balanceByCurrency: null,
+    }]);
   });
 
   it("marks an over-limit balance unavailable rather than returning a stale cached amount", async () => {

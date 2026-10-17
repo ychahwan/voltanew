@@ -1,5 +1,32 @@
 import { ROLES, type Role } from "./api";
 
+/** Every route file inside (app)/ — expo-router registers ALL of them. */
+export const ALL_APP_ROUTES = [
+  "home",
+  "tasks",
+  "scan",
+  "collections",
+  "approvals",
+  "bills",
+  "search",
+] as const;
+
+/**
+ * Can this role have this (app)/ route open? Pure logic so tests (and the
+ * layout) share ONE source of truth.
+ *
+ * FAIL-CLOSED semantics: a route that is unknown to the app (a future screen
+ * file not yet in ALL_APP_ROUTES, or a bogus deep link like "unknownpage")
+ * is NOT allowed, so the layout redirects rather than rendering it. The
+ * anonymous group header segment ("(app)" with no screen) is treated as
+ * neutral to avoid redirect loops during navigation transitions.
+ */
+export function isRouteAllowed(routeName: string | undefined, role: Role | undefined): boolean {
+  if (!routeName || routeName === "" || routeName === "(app)") return true;
+  if (!(ALL_APP_ROUTES as readonly string[]).includes(routeName)) return false;
+  return tabsForRole(role).some((tab) => tab.href === `/(app)/${routeName}`);
+}
+
 /**
  * Role-aware landing route. Mirrors the web app's role gates, but oriented
  * around each role's primary on-site job:
@@ -35,12 +62,15 @@ export function homeRouteForRole(role: Role | undefined): AppRoute {
 }
 
 /**
- * Platform admins administer the whole platform (all tenants) from the web
- * dashboard — the mobile app is scoped to a single tenant's field work, so
- * platform_admin sign-ins are blocked and shown a "use the web" screen.
+ * Mobile is for recognized tenant roles only. Platform admins administer
+ * tenants on the web, and unassigned/malformed roles are blocked here.
  */
-export function mobileAllowed(role: Role | undefined): boolean {
-  return role !== ROLES.PLATFORM_ADMIN;
+export function mobileAllowed(role: unknown): boolean {
+  return role === ROLES.TENANT_ADMIN ||
+    role === ROLES.OFFICE_OPERATOR ||
+    role === ROLES.FIELD_OPERATOR ||
+    role === ROLES.COLLECTOR ||
+    role === ROLES.CUSTOMER;
 }
 
 /** Human labels for roles (used on the login screen / profile chip). */
@@ -94,7 +124,6 @@ export function tabsForRole(role: Role | undefined): TabDef[] {
     case ROLES.OFFICE_OPERATOR:
       return [
         { href: "/(app)/tasks", label: "Tasks", icon: "clipboard" },
-        { href: "/(app)/approvals", label: "Approvals", icon: "check" },
       ];
     case ROLES.CUSTOMER:
       return [{ href: "/(app)/bills", label: "My bills", icon: "receipt" }];

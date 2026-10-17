@@ -2,13 +2,13 @@ import { useMemo, useState } from "react";
 import { FlatList, StyleSheet, Text, View } from "react-native";
 import { useQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
-import { Card, Chip, ChipTone, Empty, Loading, Row, ScreenHeader, SectionTitle, statusTone } from "@/components/ui";
+import { Card, Chip, ChipTone, Empty, Loading, Row, ScreenHeader, statusTone } from "@/components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/api";
 import { typeScale } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
-import { formatMoney, monthLabel, timeAgo } from "@/lib/money";
-import { useCurrentUser } from "@/lib/useCurrentUser";
+import { formatBillBalance, formatMoney, monthLabel, timeAgo } from "@/lib/money";
+import { customerBillStatus, customerOutstanding } from "@/lib/billStatus";
 
 /**
  * Customer view — read-only bills for the client account linked to this user
@@ -17,8 +17,6 @@ import { useCurrentUser } from "@/lib/useCurrentUser";
 export default function MyBills() {
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
-  const { user } = useCurrentUser();
-  const now = new Date();
   const [view, setView] = useState<"current" | "history">("current");
 
   // Resolve the client account linked to this user (server returns only the
@@ -31,25 +29,32 @@ export default function MyBills() {
   );
   const profile = useQuery(api.clients.myProfile, {});
 
-  const current = useMemo(
+  // "This month" re-evaluates the calendar each time the bills data
+  // refetches, so a long-open session picks up a month rollover too.
+  const current = useMemo(() => {
+    const d = new Date();
+    return (bills ?? []).filter(
+      (b) => b.year === d.getFullYear() && b.month === d.getMonth() + 1,
+    );
+  }, [bills]);
+  // History reads newest first — the server returns oldest-first (for the
+  // staff "previous unpaid" logic), so invert it here for the client.
+  const history = useMemo(
     () =>
-      (bills ?? []).filter(
-        (b) => b.year === now.getFullYear() && b.month === now.getMonth() + 1,
+      [...(bills ?? [])].sort(
+        (a, b) => b.year - a.year || b.month - a.month || b.createdAt - a.createdAt,
       ),
     [bills],
   );
-  const rows = view === "current" ? current : (bills ?? []);
+  const rows = view === "current" ? current : history;
 
-  const balanceDue = useMemo(
-    () => (bills ?? []).reduce((s, b) => s + (b.dueAmount ?? 0), 0),
-    [bills],
-  );
+  // Client-facing balance: bills whose total is reserved (paid, or pending
+  // approval covering the full total) read as settled — see lib/billStatus.
+  const balanceDue = useMemo(() => formatBillBalance(customerOutstanding(bills ?? [])), [bills]);
 
   if (clients === undefined || (clientId && bills === undefined)) {
     return <Loading label="Loading your bills…" />;
   }
-
-  const currency = (bills ?? [])[0]?.currency ?? "USD";
 
   return (
     <FlatList
@@ -63,7 +68,7 @@ export default function MyBills() {
           {profile ? <ClientProfileCard profile={profile} /> : null}
           <Card style={{ backgroundColor: t.primarySoft, borderColor: t.primary }}>
             <Text style={[s.balanceLabel, { color: t.textMuted }]}>Outstanding balance</Text>
-            <Text style={[s.balance, { color: t.primary }]}>{formatMoney(balanceDue, currency)}</Text>
+            <Text style={[s.balance, { color: t.primary }]}>{balanceDue}</Text>
           </Card>
           <View style={s.tabs}>
             <TabBtn label="This month" active={view === "current"} onPress={() => setView("current")} />
@@ -81,7 +86,12 @@ export default function MyBills() {
           <Empty icon="person-outline" text="No client account is linked to this login." />
         )
       }
-      renderItem={({ item: b }) => (
+      renderItem={({ item: b }) => {
+        // Client-facing status: DB 'open' bills whose full total is reserved
+        // (approved or pending-approval) read as 'paid' — the approval
+        // workflow is internal, never shown to the client.
+        const displayedStatus = customerBillStatus(b);
+        return (
         <Card>
           <View style={s.cardTop}>
             <View style={{ flexShrink: 1, gap: 2 }}>
@@ -90,19 +100,23 @@ export default function MyBills() {
               </Text>
               <Text style={[s.muted, { color: t.textMuted }]}>updated {timeAgo(b.createdAt)}</Text>
             </View>
-            <Chip label={b.status} tone={statusTone(b.status)} />
+            <Chip
+              label={displayedStatus}
+              tone={statusTone(displayedStatus)}
+            />
           </View>
           <View style={{ marginTop: 6 }}>
             <Row label="Total" value={formatMoney(b.total, b.currency)} />
             {b.paidAmount > 0 ? (
               <Row label="Paid" value={formatMoney(b.paidAmount, b.currency)} tone="success" />
             ) : null}
-            {(b.dueAmount ?? 0) > 0 ? (
+            {displayedStatus === "paid" ? null : (b.dueAmount ?? 0) > 0 ? (
               <Row label="Due" value={formatMoney(b.dueAmount, b.currency)} tone="warning" />
             ) : null}
           </View>
         </Card>
-      )}
+        );
+      }}
     />
   );
 }

@@ -37,6 +37,7 @@ export const list = query({
         .sort((a, b) => b.createdAt - a.createdAt);
     }
 
+    canCollect(user);
     if (!tenantId) return [];
     const status = args.status;
     let payments = await ctx.db
@@ -77,6 +78,7 @@ export const listWithBill = query({
         .collect();
       payments = payments.filter((p) => p.tenantId === tenantId && p.status !== "rejected");
     } else {
+      canCollect(user);
       if (!tenantId) return [];
       const status = args.status;
       payments = await ctx.db
@@ -174,6 +176,7 @@ export const totalsByCurrency = query({
     const user = await requireUser(ctx);
     const { tenantId } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER || !tenantId) return [];
+    canCollect(user);
 
     const [pendingPayments, approvedPayments] = await Promise.all([
       ctx.db

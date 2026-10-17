@@ -9,6 +9,26 @@ export function fmtMoney(cents: number, currency = "USD"): string {
   })} ${currency}`;
 }
 
+/** Aggregate integer minor units only within the same currency. */
+export function amountsByCurrency(
+  rows: readonly { amount: number; currency: string }[],
+): { currency: string; amount: number }[] {
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.amount) || row.amount < 0) {
+      throw new Error("Cannot display an invalid financial amount");
+    }
+    const next = (totals.get(row.currency) ?? 0) + row.amount;
+    if (!Number.isSafeInteger(next)) {
+      throw new Error("Currency total exceeds safe integer cents");
+    }
+    totals.set(row.currency, next);
+  }
+  return [...totals.entries()]
+    .map(([currency, amount]) => ({ currency, amount }))
+    .sort((a, b) => a.currency === "USD" ? -1 : b.currency === "USD" ? 1 : a.currency.localeCompare(b.currency));
+}
+
 /** parse user input "12.5" -> 1250 cents */
 export function parseMoneyToCents(input: string): number {
   const s = input.trim();

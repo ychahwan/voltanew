@@ -48,11 +48,11 @@ export const listTvCables = query({
     if (user.role === ROLES.CUSTOMER) {
       if (!args.clientId) return [];
       const client = await ctx.db.get(args.clientId);
-      if (!client || client.userId !== user._id) return [];
-      return await ctx.db
+      if (!client || client.userId !== user._id || client.tenantId !== tenantId) return [];
+      return (await ctx.db
         .query("tvCables")
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
-        .collect();
+        .collect()).filter((cable) => cable.tenantId === tenantId);
     }
 
     canViewNetwork(user);
@@ -63,18 +63,18 @@ export const listTvCables = query({
       // tenant-private).
       const client = await ctx.db.get(args.clientId);
       if (!client || client.tenantId !== tenantId) return [];
-      return await ctx.db
+      return (await ctx.db
         .query("tvCables")
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
-        .collect();
+        .collect()).filter((cable) => cable.tenantId === tenantId);
     }
     if (args.cabinetId) {
       const cabinet = await ctx.db.get(args.cabinetId);
       if (!cabinet || cabinet.tenantId !== tenantId) return [];
-      return await ctx.db
+      return (await ctx.db
         .query("tvCables")
         .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.cabinetId!))
-        .collect();
+        .collect()).filter((cable) => cable.tenantId === tenantId);
     }
     return await ctx.db
       .query("tvCables")
@@ -412,11 +412,11 @@ export const listSwitches = query({
     if (user.role === ROLES.CUSTOMER) {
       if (!args.clientId) return [];
       const client = await ctx.db.get(args.clientId);
-      if (!client || client.userId !== user._id) return [];
-      return await ctx.db
+      if (!client || client.userId !== user._id || client.tenantId !== tenantId) return [];
+      return (await ctx.db
         .query("switches")
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
-        .collect();
+        .collect()).filter((sw) => sw.tenantId === tenantId);
     }
 
     canViewNetwork(user);
@@ -428,18 +428,18 @@ export const listSwitches = query({
       // codes, prices, waived flags) by passing foreign client ids.
       const client = await ctx.db.get(args.clientId);
       if (!client || client.tenantId !== tenantId) return [];
-      return await ctx.db
+      return (await ctx.db
         .query("switches")
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
-        .collect();
+        .collect()).filter((sw) => sw.tenantId === tenantId);
     }
     if (args.cabinetId) {
       const cabinet = await ctx.db.get(args.cabinetId);
       if (!cabinet || cabinet.tenantId !== tenantId) return [];
-      return await ctx.db
+      return (await ctx.db
         .query("switches")
         .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.cabinetId!))
-        .collect();
+        .collect()).filter((sw) => sw.tenantId === tenantId);
     }
     return await ctx.db
       .query("switches")

@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
 import { Button, Card, Chip, Empty, ErrorText, Loading, ScreenHeader, SectionTitle, statusTone, TextField } from "@/components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,14 +8,20 @@ import { api, type Id } from "@/lib/api";
 import { convex } from "@/lib/convex";
 import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
-import { formatMoney, monthLabel, parseAmountToCents, timeAgo } from "@/lib/money";
+import { formatMoney, monthLabel, parseAmountToCents } from "@/lib/money";
 import { friendlyError } from "@/lib/errors";
 import { paymentReceiptHtml, printReceiptsHtml } from "@/lib/receipt";
 
+const PAGE_SIZE = 25;
+
 /**
  * Collector workflow: pick a billing period → see open/partial bills →
- * record a cash collection. Payments are created as `pending` and reviewed
- * by an admin (server-enforced) — the collector never handles approval.
+ * record a cash collection. Bills are loaded progressively (25 at a time)
+ * and are filtered server-side to the zones assigned to the signed-in
+ * collector (staff without zone assignments see the whole tenant). A search
+ * field narrows the worklist by client name, family, phone, or code.
+ * Payments are created as `pending` and reviewed by an admin
+ * (server-enforced) — the collector never handles approval.
  */
 export default function Collections() {
   const insets = useSafeAreaInsets();
@@ -24,9 +30,31 @@ export default function Collections() {
   const [periodIdx, setPeriodIdx] = useState(0);
   const period = periods?.[periodIdx];
 
-  const bills = useQuery(
-    api.bills.list,
-    period ? { year: period.year, month: period.month } : "skip",
+  // Search-as-you-type, debounced so each keystroke doesn't refetch a page.
+  const [search, setSearch] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const bills = usePaginatedQuery(
+    api.bills.listCollect,
+    period ? { year: period.year, month: period.month, q: searchQuery || undefined } : "skip",
+    { initialNumItems: PAGE_SIZE },
+  );
+  // convex-react flattens paginated queries: `results` IS the row array
+  // (chunks of `page` concatenated), NOT an object with page/zones/total.
+  // Zone scope and the matched count come from the separate collectScope
+  // query (same server-side zone/search filters as listCollect).
+  const billRows = useMemo(
+    () =>
+      (bills.results ?? []).filter((b) => b.status === "open" || b.status === "partial"),
+    [bills.results],
+  );
+  const scope = useQuery(
+    api.bills.collectScope,
+    period ? { year: period.year, month: period.month, q: searchQuery || undefined } : "skip",
   );
 
   const record = useMutation(api.payments.record);
@@ -38,12 +66,7 @@ export default function Collections() {
   const [printAfterCollect, setPrintAfterCollect] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const collectable = useMemo(
-    () => (bills ?? []).filter((b) => b.status === "open" || b.status === "partial"),
-    [bills],
-  );
-
-  if (periods === undefined || (period && bills === undefined)) {
+  if (periods === undefined || (period && bills.status === "LoadingFirstPage")) {
     return <Loading label="Loading billing periods…" />;
   }
 
@@ -56,14 +79,14 @@ export default function Collections() {
 
   const submitCollect = async () => {
     if (!collecting || !period) return;
-    const bill = bills?.find((b) => b._id === collecting);
+    const bill = billRows.find((b) => b._id === collecting);
     if (!bill) return;
     const cents = parseAmountToCents(amount);
     if (cents === null) {
       setError("Enter a valid amount, e.g. 12.50");
       return;
     }
-    const due = bill.total - bill.paidAmount - bill.pendingAmount;
+    const due = bill.dueAmount;
     if (cents > due) {
       setError(`Amount exceeds remaining due (${formatMoney(due, bill.currency)})`);
       return;
@@ -110,19 +133,34 @@ export default function Collections() {
     }
   };
 
-  const collectingBill = collecting ? bills?.find((b) => b._id === collecting) : null;
-  const collectingDue =
-    collectingBill && collectingBill.total - collectingBill.paidAmount - collectingBill.pendingAmount;
+  const collectingBill = collecting ? billRows.find((b) => b._id === collecting) ?? null : null;
+  const collectingDue = collectingBill?.dueAmount ?? 0;
+  const scopedZones = scope?.zones ?? [];
+  const totalInScope = scope?.total ?? 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <FlatList
-        data={collectable}
+        data={billRows}
         keyExtractor={(b) => b._id}
+        onEndReached={() => {
+          if (bills.status === "CanLoadMore") bills.loadMore(PAGE_SIZE);
+        }}
+        onEndReachedThreshold={0.4}
         contentContainerStyle={{ padding: 16, paddingTop: 16 + insets.top, gap: 10, paddingBottom: 120 }}
         ListHeaderComponent={
           <View style={{ gap: 12, marginBottom: 6 }}>
             <ScreenHeader title="Collect" />
+            {/* Search by client name or phone */}
+            <TextField
+              label="Search"
+              placeholder="Client name, family, or phone…"
+              value={search}
+              onChangeText={setSearch}
+              autoCorrect={false}
+              autoCapitalize="none"
+              clearButtonMode="while-editing"
+            />
             {/* Period switcher */}
             <View style={s.chipWrap}>
               {(periods ?? []).slice(0, 12).map((p, i) => (
@@ -142,14 +180,40 @@ export default function Collections() {
                 <Text style={[s.muted, { color: t.textMuted }]}>No billing periods yet — the office generates bills monthly.</Text>
               ) : null}
             </View>
-            <SectionTitle right={<Text style={[s.count, { color: t.textMuted }]}>{collectable.length} open</Text>}>
+            {scopedZones.length > 0 ? (
+              <Text style={[s.zoneNote, { color: t.textMuted }]} numberOfLines={2}>
+                Your zones: {scopedZones.join(" · ")}
+              </Text>
+            ) : null}
+            <SectionTitle right={<Text style={[s.count, { color: t.textMuted }]}>
+              {billRows.length} of {totalInScope} open
+            </Text>}>
               Open bills
             </SectionTitle>
           </View>
         }
-        ListEmptyComponent={<Empty text="No open bills in this period." />}
+        ListEmptyComponent={
+          bills.status !== "LoadingFirstPage" ? (
+            <Empty
+              text={
+                searchQuery
+                  ? `No open bills match “${searchQuery}”.`
+                  : "No open bills in this period."
+              }
+            />
+          ) : null
+        }
+        ListFooterComponent={
+          bills.status === "LoadingMore" ? (
+            <Text style={[s.footer, { color: t.textMuted }]}>Loading more…</Text>
+          ) : bills.status === "CanLoadMore" ? (
+            <Button title="Load more" small variant="outline" onPress={() => bills.loadMore(PAGE_SIZE)} />
+          ) : bills.status === "Exhausted" && billRows.length > 0 ? (
+            <Text style={[s.footer, { color: t.textMuted }]}>End of list ({billRows.length} shown).</Text>
+          ) : null
+        }
         renderItem={({ item: bill }) => {
-          const due = bill.total - bill.paidAmount - bill.pendingAmount;
+          const due = bill.dueAmount;
           return (
             <Card>
               <View style={s.cardTop}>
@@ -157,8 +221,15 @@ export default function Collections() {
                   <Text style={[s.billNumber, { color: t.text }]} numberOfLines={1}>
                     {bill.number ? `#${bill.number}` : "Bill"} · {monthLabel(bill.year, bill.month)}
                   </Text>
+                  <Text style={[s.muted, { color: t.text }]} numberOfLines={1}>
+                    {bill.client
+                      ? `${bill.client.name}${bill.client.family ? ` ${bill.client.family}` : ""}`
+                      : "Client unknown"}
+                  </Text>
                   <Text style={[s.muted, { color: t.textMuted }]} numberOfLines={1}>
-                    {bill.currency} · updated {timeAgo(bill.updatedAt)}
+                    {bill.client?.code ? `${bill.client.code}` : ""}
+                    {bill.client?.phone ? ` · ${bill.client.phone}` : ""}
+                    {bill.zone ? ` · ${bill.zone}` : ""}
                   </Text>
                 </View>
                 <Chip label={bill.status} tone={statusTone(bill.status)} />
@@ -189,8 +260,11 @@ export default function Collections() {
             <Text style={[s.sheetTitle, { color: t.text }]}>Record cash payment</Text>
             {collectingBill ? (
               <Text style={[s.sheetSub, { color: t.textMuted }]}>
+                {collectingBill.client
+                  ? `${collectingBill.client.name}${collectingBill.client.family ? ` ${collectingBill.client.family}` : ""} · `
+                  : ""}
                 Bill {collectingBill.number ? `#${collectingBill.number}` : ""} · due{" "}
-                {formatMoney(collectingDue ?? 0, collectingBill.currency)}
+                {formatMoney(collectingDue, collectingBill.currency)}
               </Text>
             ) : null}
             <TextField
@@ -246,6 +320,7 @@ const s = StyleSheet.create({
     paddingVertical: 6,
     overflow: "hidden",
   },
+  zoneNote: { fontSize: typeScale.xs, fontWeight: "600" },
   muted: { fontSize: typeScale.sm },
   cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
   billNumber: { fontSize: typeScale.lg, fontWeight: "700" },
@@ -253,6 +328,7 @@ const s = StyleSheet.create({
   amount: { fontSize: 26, fontWeight: "800" },
   dueLabel: { fontSize: typeScale.sm },
   pendingNote: { fontSize: typeScale.xs, fontWeight: "600" },
+  footer: { fontSize: typeScale.sm, textAlign: "center", paddingVertical: 8 },
   sheetBackdrop: { flex: 1, justifyContent: "flex-end" },
   sheet: {
     borderTopLeftRadius: 24,

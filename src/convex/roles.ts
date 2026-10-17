@@ -5,6 +5,13 @@ import { ROLES, type Role } from "./schema";
 
 export type AppUser = Doc<"users">;
 
+/** Temporary credentials may authenticate only to complete password rotation. */
+export function assertPasswordReady(user: Pick<AppUser, "mustChangePassword">): void {
+  if (user.mustChangePassword) {
+    throw new Error("Password change required before accessing the workspace");
+  }
+}
+
 export async function getCurrentUser(
   ctx: QueryCtx | MutationCtx,
 ): Promise<AppUser | null> {
@@ -16,6 +23,7 @@ export async function getCurrentUser(
 export async function requireUser(ctx: QueryCtx | MutationCtx): Promise<AppUser> {
   const user = await getCurrentUser(ctx);
   if (!user) throw new Error("Not authenticated");
+  assertPasswordReady(user);
   return user;
 }
 
@@ -50,8 +58,8 @@ export async function requireTenantId(
   // User role is optional for auth/bootstrap compatibility, but an account
   // without an assigned role must never fall through to staff-only branches
   // in tenant-scoped handlers.
-  if (!user.role) {
-    throw new Error("Forbidden: account has no assigned role");
+  if (!user.role || (!isStaffRole(user.role) && user.role !== ROLES.CUSTOMER)) {
+    throw new Error("Forbidden: account has no recognized role");
   }
   if (overrideTenantId && user.role === ROLES.PLATFORM_ADMIN) {
     return { user, tenantId: overrideTenantId };
@@ -75,6 +83,7 @@ export async function requireTenantId(
  * them. Platform admins are exempt: they manage the archive toggle.
  */
 export async function assertTenantActive(ctx: QueryCtx | MutationCtx, user: AppUser): Promise<void> {
+  assertPasswordReady(user);
   if (user.role === ROLES.PLATFORM_ADMIN || !user.tenantId) return;
   const tenant = await ctx.db.get(user.tenantId);
   if (tenant?.archived) {

@@ -9,6 +9,7 @@ import {
   query,
 } from "./_generated/server";
 import { ROLES } from "./schema";
+import { assertPasswordReady } from "./roles";
 import { deleteStorageIfUnreferenced } from "./storageReferences";
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
@@ -85,6 +86,7 @@ export const stats = query({
     if (!caller || caller.role !== ROLES.PLATFORM_ADMIN) {
       throw new Error("Forbidden: platform admins only");
     }
+    assertPasswordReady(caller);
     const tenant = await ctx.db.get(args.tenantId);
     if (!tenant) return null;
 
@@ -133,6 +135,7 @@ export const setArchived = mutation({
     if (!caller || caller.role !== ROLES.PLATFORM_ADMIN) {
       throw new Error("Forbidden: platform admins only");
     }
+    assertPasswordReady(caller);
     const tenant = await ctx.db.get(args.tenantId);
     if (!tenant) throw new Error("Tenant not found");
     await ctx.db.patch(
@@ -304,11 +307,12 @@ export const deleteTenant = action({
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not authenticated");
     const caller = (await ctx.runQuery(api.users.meInternal, { userId })) as
-      | { role?: string }
+      | { role?: string; mustChangePassword?: boolean }
       | null;
     if (!caller || caller.role !== ROLES.PLATFORM_ADMIN) {
       throw new Error("Forbidden: platform admins only");
     }
+    assertPasswordReady(caller);
     const tenant = (await ctx.runQuery(api.tenantAdmin.getTenantInternal, {
       tenantId: args.tenantId,
     })) as { name: string } | null;

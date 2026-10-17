@@ -2,15 +2,15 @@ import { useState } from "react";
 import { Text, StyleSheet, Pressable, Modal, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
-import { Redirect, Tabs } from "expo-router";
+import { Redirect, Tabs, useSegments } from "expo-router";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
-import { api } from "@/lib/api";
+import { api, type Role } from "@/lib/api";
 import { typeScale } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
 import { useCurrentUser } from "@/lib/useCurrentUser";
-import { homeRouteForRole, mobileAllowed, roleLabel, tabsForRole } from "@/lib/roles";
+import { ALL_APP_ROUTES, homeRouteForRole, isRouteAllowed, mobileAllowed, roleLabel, tabsForRole } from "@/lib/roles";
 import { Loading } from "@/components/ui";
 import { signOutAndReset } from "@/lib/session";
 
@@ -25,18 +25,17 @@ const ICONS: Record<string, React.ComponentProps<typeof Ionicons>["name"]> = {
 };
 
 /**
- * Every route file inside (app)/ — expo-router registers ALL of them, so each
- * one must appear here: either as a visible tab for this role, or explicitly
- * hidden with href:null. A route missing from a role's tab list is HIDDEN,
- * never shown by accident. (Data access is enforced server-side regardless;
- * this is purely UI.)
+ * Every route file inside (app)/ must appear in lib/roles ALL_APP_ROUTES:
+ * either as a visible tab for the role, or explicitly hidden with href:null.
+ * A route missing from a role's tab list is HIDDEN, never shown by accident.
+ * (Data access is enforced server-side regardless; this is purely UI.)
  */
-const ALL_APP_ROUTES = ["home", "tasks", "scan", "collections", "approvals", "bills", "search"] as const;
 
 /**
  * Authenticated area. Guards session + role, then renders the role's tabs.
  */
 export default function AppLayout() {
+  const segments = useSegments();
   const { isLoading, isAuthenticated, user } = useCurrentUser();
   const { signOut } = useAuthActions();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -57,6 +56,14 @@ export default function AppLayout() {
 
   const tabs = tabsForRole(user?.role);
   const visible = new Map(tabs.map((tab) => [tab.href.replace("/(app)/", ""), tab]));
+  const currentScreen = segments[segments.length - 1];
+  // A hidden tab is still addressable by a deep link. Keep the visible route
+  // aligned with the role — FAIL-CLOSED: unknown or unlisted screens redirect
+  // too, so a future route file can never render outside its role's tabs.
+  // Convex handlers remain the authorization boundary either way.
+  if (!isRouteAllowed(currentScreen, user?.role)) {
+    return <Redirect href={homeRouteForRole(user?.role)} />;
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -245,7 +252,7 @@ function ArchivedBlocked() {
  * Shown to platform admins who sign in on mobile: their role is web-only.
  * Sign out is offered so a shared device can switch accounts.
  */
-function MobileBlocked({ role }: { role: string | undefined }) {
+function MobileBlocked({ role }: { role: Role | undefined }) {
   const { signOut } = useAuthActions();
   const { t } = useTheme();
   return (
@@ -258,11 +265,11 @@ function MobileBlocked({ role }: { role: string | undefined }) {
       >
         <Ionicons name="desktop-outline" size={30} color={t.night} />
       </LinearGradient>
-      <Text style={[blocked.title, { color: t.text }]}>Web only</Text>
+      <Text style={[blocked.title, { color: t.text }]}>{role === "platform_admin" ? "Web only" : "No mobile access"}</Text>
       <Text style={[blocked.body, { color: t.textMuted }]}>
-        The {roleLabel(role as never)?.toLowerCase() ?? "platform admin"} role
-        manages all tenants from the web dashboard. Mobile is limited to
-        tenant field work.
+        {role === "platform_admin"
+          ? "Platform administrators manage tenants from the web dashboard. Mobile is limited to tenant field work."
+          : "This account needs an assigned mobile role. Contact an administrator."}
       </Text>
       <Pressable
         style={[blocked.signOut, { borderColor: t.danger }]}

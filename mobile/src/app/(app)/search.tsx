@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { Ionicons } from "@expo/vector-icons";
 import {
   Button,
@@ -25,10 +26,12 @@ import { api, type Id } from "@/lib/api";
 import { convex } from "@/lib/convex";
 import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
-import { formatMoney, monthLabel, parseAmountToCents } from "@/lib/money";
+import { formatBillBalance, formatMoney, monthLabel, parseAmountToCents } from "@/lib/money";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 import { friendlyError } from "@/lib/errors";
 import { receiptHtml, paymentReceiptHtml, printReceiptsHtml } from "@/lib/receipt";
+
+type SearchClient = FunctionReturnType<typeof api.clients.quickSearch>[number];
 
 /**
  * Client search — a "Google search" for people and their bills.
@@ -41,7 +44,8 @@ export default function ClientSearch() {
   const { user } = useCurrentUser();
   const { t } = useTheme();
   const [q, setQ] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedClient, setSelectedClient] = useState<SearchClient | null>(null);
+  const selectedId = selectedClient?._id ?? null;
   const [payModal, setPayModal] = useState<{
     billId: string;
     label: string;
@@ -59,13 +63,9 @@ export default function ClientSearch() {
     user?.role === "tenant_admin" || user?.role === "platform_admin";
 
   const results = useQuery(api.clients.quickSearch, { q });
-  const client = useQuery(
-    api.clients.get,
-    selectedId ? { id: selectedId as Id<"clients"> } : "skip",
-  );
   const bills = useQuery(
     api.bills.listForClientWithState,
-    selectedId ? { clientId: selectedId as Id<"clients"> } : "skip",
+    selectedId ? { clientId: selectedId } : "skip",
   );
 
   const recordPayment = useMutation(api.payments.record);
@@ -80,8 +80,8 @@ export default function ClientSearch() {
   const openBillCount = (bills ?? []).filter(
     (b) => b.status === "open" || b.status === "partial",
   ).length;
-  const totalDue = (bills ?? []).reduce((s, b) => s + b.dueAmount, 0);
-  const currency = (bills ?? [])[0]?.currency ?? "USD";
+  const hasOutstanding = (bills ?? []).some((bill) => bill.dueAmount > 0);
+  const outstandingBalance = formatBillBalance(bills ?? []);
 
   const submitPayment = async () => {
     if (!payModal) return;
@@ -179,7 +179,7 @@ export default function ClientSearch() {
           value={q}
           onChangeText={(v) => {
             setQ(v);
-            if (v.length < 2) setSelectedId(null);
+            if (v.length < 2) setSelectedClient(null);
           }}
           placeholder="Name, family, phone or code…"
           placeholderTextColor={t.textMuted}                    style={[s.searchInput, { color: t.text }]}
@@ -189,13 +189,13 @@ export default function ClientSearch() {
           returnKeyType="search"
         />
         {q ? (
-          <Pressable hitSlop={8} onPress={() => { setQ(""); setSelectedId(null); }}>
+          <Pressable hitSlop={8} onPress={() => { setQ(""); setSelectedClient(null); }}>
             <Ionicons name="close-circle" size={18} color={t.textMuted} />
           </Pressable>
         ) : null}
       </View>
 
-      {!selectedId ? (
+      {!selectedClient ? (
         <View style={{ gap: 8 }}>
           {q.trim().length < 2 ? (
             <Empty
@@ -208,7 +208,7 @@ export default function ClientSearch() {
             <Empty icon="search-outline" text={`No clients match “${q}”.`} />
           ) : (
             results.map((c) => (
-              <Card key={c._id} onPress={() => setSelectedId(c._id)}>
+              <Card key={c._id} onPress={() => setSelectedClient(c)}>
                 <View style={s.resultRow}>
                   <View style={[s.resultAvatar, { backgroundColor: t.violetSoft }]}>
                     <Text style={[s.resultAvatarText, { color: t.violet }]}>
@@ -224,11 +224,11 @@ export default function ClientSearch() {
                       {[c.code, c.phone, c.address].filter(Boolean).join(" · ")}
                     </Text>
                   </View>
-                  {c.balanceDue === null ? (
+                  {c.balanceByCurrency === null ? (
                     <Chip label="balance unavailable" tone="neutral" icon="help-circle" />
-                  ) : c.balanceDue > 0 ? (
+                  ) : c.balanceByCurrency.length > 0 ? (
                     <Chip
-                      label={formatMoney(c.balanceDue, "USD")}
+                      label={c.balanceByCurrency.map(({ amount, currency }) => formatMoney(amount, currency)).join(" · ")}
                       tone="warning"
                       icon="alert-circle"
                     />
@@ -247,26 +247,26 @@ export default function ClientSearch() {
             <View style={s.resultRow}>
               <View style={[s.resultAvatar, { backgroundColor: t.violetSoft }]}>
                 <Text style={[s.resultAvatarText, { color: t.violet }]}>
-                  {client ? (client.name[0] ?? "?").toUpperCase() : "•"}
+                  {(selectedClient.name[0] ?? "?").toUpperCase()}
                 </Text>
               </View>
               <View style={{ flex: 1, gap: 1 }}>
                 <Text style={[s.resultName, { color: t.text }]} numberOfLines={1}>
-                  {client ? `${client.name} ${client.family ?? ""}` : "…"}
+                  {`${selectedClient.name} ${selectedClient.family ?? ""}`}
                 </Text>
                 <Text style={[s.resultSub, { color: t.textMuted }]} numberOfLines={1}>
-                  {client ? [client.code, client.phone].filter(Boolean).join(" · ") : ""}
+                  {[selectedClient.code, selectedClient.phone].filter(Boolean).join(" · ")}
                 </Text>
               </View>
-              <Pressable onPress={() => setSelectedId(null)} hitSlop={8}>
+              <Pressable onPress={() => setSelectedClient(null)} hitSlop={8}>
                 <Ionicons name="close" size={20} color={t.textMuted} />
               </Pressable>
             </View>
             <View style={[s.balanceRow, { borderTopColor: t.border }]}>
               <View>
                 <Text style={[s.balanceLabel, { color: t.textMuted }]}>Outstanding</Text>
-                <Text style={[s.balanceValue, { color: t.text }, totalDue > 0 && { color: t.warning }]}>
-                  {formatMoney(totalDue, currency)}
+                <Text style={[s.balanceValue, { color: t.text }, hasOutstanding && { color: t.warning }]}>
+                  {outstandingBalance}
                 </Text>
               </View>
               <Chip

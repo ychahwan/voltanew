@@ -80,6 +80,17 @@ async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown> =
 }
 
 describe("payment query authorization and tenant isolation", () => {
+  it.each(["office_operator", "field_operator", "unknown_role"])(
+    "denies %s access to tenant-wide collection records and totals",
+    async (role) => {
+      const { ctx, indexedPaymentFilters } = fixture(role);
+      await expect(invoke(list, ctx)).rejects.toThrow(/Forbidden/);
+      await expect(invoke(listWithBill, ctx)).rejects.toThrow(/Forbidden/);
+      await expect(invoke(totalsByCurrency, ctx)).rejects.toThrow(/Forbidden/);
+      expect(indexedPaymentFilters).toEqual([]);
+    },
+  );
+
   it("limits staff payment results to the caller tenant", async () => {
     const { ctx } = fixture("collector");
     const paymentRows = await invoke(list, ctx) as Array<{ _id: string }>;

@@ -25,7 +25,7 @@ export const templateDirectory = query({
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId) return [];
-    if (user.role === ROLES.CUSTOMER) return [];
+    if (!isStaffRole(user.role)) return [];
     return await ctx.db
       .query("taskTemplates")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
@@ -56,8 +56,7 @@ async function requireAssignableAssignee(
   if (
     !assignee ||
     assignee.tenantId !== tenantId ||
-    !isStaffRole(assignee.role) ||
-    assignee.role === ROLES.PLATFORM_ADMIN
+    !isAssignableTaskRole(assignee.role)
   ) {
     throw new Error("Assignee not found in your tenant");
   }
@@ -181,7 +180,22 @@ export const removeTemplate = mutation({
  * - everyone else: nothing
  */
 
-/** Directory of tenant staff for the assignee picker (admins + operators). */
+/**
+ * Roles that can be assigned work: field operators, collectors and office
+ * operators only. Tenant/platform admins manage work, they don't receive
+ * it — assignment pickers and the server-side guard agree on this set.
+ */
+export function isAssignableTaskRole(
+  role: string | undefined,
+): role is "office_operator" | "field_operator" | "collector" {
+  return (
+    role === ROLES.OFFICE_OPERATOR ||
+    role === ROLES.FIELD_OPERATOR ||
+    role === ROLES.COLLECTOR
+  );
+}
+
+/** Directory of assignable staff for the assignee picker (operators + collectors). */
 export const staffDirectory = query({
   args: {},
   handler: async (ctx) => {
@@ -189,22 +203,17 @@ export const staffDirectory = query({
     if (!tenantId) return [];
     // Any staff member may read the directory to render assignment UIs,
     // but only staff roles get a result at all.
-    if (user.role === ROLES.CUSTOMER) return [];
-    // Assignable people = the tenant's operators/collectors/tenant admin.
-    // Platform admins belong to no workspace (tenantId null) and customers
-    // receive work, not do it — neither should appear in assignment pickers.
+    if (!isStaffRole(user.role)) return [];
+    // Assignable people = the tenant's office/field operators and
+    // collectors. Platform admins belong to no workspace (tenantId null),
+    // admins manage work rather than receive it, and customers receive
+    // work, not do it — none appear in assignment pickers.
     const users = await ctx.db
       .query("users")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .collect();
     return users
-      .filter(
-        (u) =>
-          u.role === ROLES.TENANT_ADMIN ||
-          u.role === ROLES.OFFICE_OPERATOR ||
-          u.role === ROLES.FIELD_OPERATOR ||
-          u.role === ROLES.COLLECTOR,
-      )
+      .filter((u) => isAssignableTaskRole(u.role))
       .map((u) => ({
         _id: u._id,
         name: u.name ?? u.phone ?? "Unnamed",
@@ -272,7 +281,7 @@ export const list = query({
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId) return [];
-    if (user.role === ROLES.CUSTOMER) return [];
+    if (!isStaffRole(user.role)) return [];
 
     const isAdmin = user.role === ROLES.TENANT_ADMIN || user.role === ROLES.PLATFORM_ADMIN;
     let rows;

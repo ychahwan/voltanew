@@ -53,7 +53,7 @@ import { MapItemDialog } from "@/components/MapItemDialog";
 import { HistoryTimeline } from "@/components/HistoryTimeline";
 import { SwitchDetailsDialog } from "@/components/SwitchDetailsDialog";
 import { BillPopup } from "@/components/BillPopup";
-import { fmtMoney, parseMoneyToCents, MONTH_NAMES, formatDueDate } from "@/lib/format";
+import { amountsByCurrency, fmtMoney, parseMoneyToCents, MONTH_NAMES, formatDueDate } from "@/lib/format";
 import { LIMITS } from "@/lib/limits";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
@@ -238,7 +238,11 @@ export default function ClientDetail() {
   // ── Bills tab: accumulated values + settle/print ───────────────────────────
   const bills = billsWithState ?? [];
   const unpaid = bills.filter((b) => b.dueAmount > 0);
-  const unpaidTotal = unpaid.reduce((s, b) => s + b.dueAmount, 0);
+  const unpaidDisplay = billsWithState === undefined
+    ? "…"
+    : amountsByCurrency(unpaid.map((b) => ({ amount: b.dueAmount, currency: b.currency })))
+      .map(({ amount, currency: billCurrency }) => fmtMoney(amount, billCurrency))
+      .join(" · ") || fmtMoney(0, currency);
   const lastUnpaid = unpaid.length ? unpaid[unpaid.length - 1] : null;
 
   const handleSettlePrevious = async () => {
@@ -598,7 +602,7 @@ export default function ClientDetail() {
             <CardContent className="px-4 text-right">
               <p className="text-xs text-rose-600 dark:text-rose-300">{tr("Balance due")}</p>
               <p className="text-lg font-semibold text-rose-700 dark:text-rose-200">
-                {fmtMoney(c.balanceDue, currency)}
+                {unpaidDisplay}
               </p>
             </CardContent>
           </Card>
@@ -664,7 +668,7 @@ export default function ClientDetail() {
                 <Coins className="size-3.5" /> {tr("Open charges")}
               </span>
               <span className="font-semibold text-foreground">
-                {fmtMoney(data.counts.openBalance, currency)}
+                {unpaidDisplay}
               </span>
             </div>
           </CardContent>
@@ -704,7 +708,7 @@ export default function ClientDetail() {
                     : tr("{count} unpaid bill(s) accumulated", { count: unpaid.length })}
                 </p>
                 <p className="text-lg font-semibold tracking-tight text-amber-900 dark:text-amber-200">
-                  {fmtMoney(unpaidTotal, currency)}
+                  {unpaidDisplay}
                 </p>
               </div>
             </div>

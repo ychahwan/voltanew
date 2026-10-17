@@ -29,7 +29,7 @@ import {
   type Dataset as InsightsDataset,
 } from "../lib/analyst-insights";
 import { ROLES } from "./schema";
-import { assertTenantActive } from "./roles";
+import { assertPasswordReady, assertTenantActive } from "./roles";
 import {
   callAi,
   normalizeProvider,
@@ -380,7 +380,7 @@ export const viewer = internalQuery({
   handler: async (ctx, args) => {
     const u = await ctx.db.get(args.userId);
     if (!u) return null;
-    return { role: u.role, tenantId: u.tenantId ?? null };
+    return { role: u.role, tenantId: u.tenantId ?? null, mustChangePassword: u.mustChangePassword ?? false };
   },
 });
 
@@ -593,8 +593,10 @@ export const ask = action({
     const viewer = (await ctx.runQuery(internal.analyst.viewer, { userId })) as {
       role: string | undefined;
       tenantId: Id<"tenants"> | null;
+      mustChangePassword: boolean;
     } | null;
     if (!viewer) throw new Error("Not authenticated");
+    assertPasswordReady(viewer);
     requireAdminRole(viewer.role);
     // Archive gate (action ctx has no db — probe via internal query).
     if (viewer.tenantId) {

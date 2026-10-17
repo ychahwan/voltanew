@@ -77,7 +77,31 @@ describe("tenant scope requires an assigned role", () => {
       db: { get: dbGet },
     };
 
-    await expect(requireTenantId(ctx as never)).rejects.toThrow(/no assigned role/);
+    await expect(requireTenantId(ctx as never)).rejects.toThrow(/no recognized role/);
+    expect(dbGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an unrecognized non-empty role before tenant data access", async () => {
+    const user = { _id: "user-a", role: "legacy_unknown", tenantId: "tenant-a" };
+    const dbGet = vi.fn(async (id: string) => id === "user-a" ? user : { _id: "tenant-a", archived: false });
+    const ctx = {
+      auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+      db: { get: dbGet },
+    };
+
+    await expect(requireTenantId(ctx as never)).rejects.toThrow(/no recognized role/);
+    expect(dbGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects ordinary tenant access until a temporary password is changed", async () => {
+    const user = { _id: "user-a", role: ROLES.TENANT_ADMIN, tenantId: "tenant-a", mustChangePassword: true };
+    const dbGet = vi.fn(async (id: string) => id === "user-a" ? user : { _id: "tenant-a", archived: false });
+    const ctx = {
+      auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+      db: { get: dbGet },
+    };
+
+    await expect(requireTenantId(ctx as never)).rejects.toThrow(/Password change required/);
     expect(dbGet).toHaveBeenCalledTimes(1);
   });
 });

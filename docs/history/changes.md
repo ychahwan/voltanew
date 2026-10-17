@@ -1,5 +1,27 @@
 # Engineering changes
 
+## 2026-10-17 — Assignment roles restricted to operators/collectors; mobile approvals show collector rows only
+
+- Follow-up: the backend change was pushed to the prod Convex deployment via `deploy:render:prod` (exit 0); `tasks.js:staffDirectory` confirmed in the prod function spec and the Render prod redeploy is `live`. The prod-APK assignee picker now agrees with the server-side assignable-role guard.
+
+- Task assignment pickers (mobile edit sheet, web Tasks page, StatusTaskPrompt, template default assignee) now offer only field operators, collectors, and office operators. `tasks.staffDirectory` returns just those roles and the shared `requireAssignableAssignee` guard (create/template/update) enforces the same set server-side via the new `isAssignableTaskRole` helper, so a crafted client cannot assign work to an admin, platform admin, or customer. Deployed to dev; `staffDirectory` verified live to exclude the tenant admin. Regression tests cover create/template/update assignment to a tenant admin being rejected.
+- The mobile Approvals inbox now lists only rows recorded by an actual Collector role (`collectorRole === "collector"`): collections entered by admins remain visible in the web Collections screen but no longer appear in, nor are they counted by, the mobile approval inbox, its chips, or "Approve all". Verified on-device: after the change the inbox showed only the Demo Collector row ("1 pending · $2.50") while three admin-entered pending collections remained pending server-side; confirming "Approve all" approved exactly that one row.
+- On-device collector walkthrough completed with the rebuilt dev APK: the Collect worklist renders fully ("25 of 331 open", "Your zones: Zone A — North", Nov 2026 bills for Zone A — North clients with due/pending-approval amounts and Record cash payment actions), tabs are Tasks/Collect/Search (no Approvals for this role), and a `volta://approvals` deep-link attempt stayed on the collector's allowed screen.
+- During verification a second collector row was recorded on dev ("filter-demo collector row", $2.50 on bill #11934) and three admin-entered smoke rows ($21/$12/$6) remain pending in dev data. No production deployment or data changed; both APKs rebuilt.
+
+## 2026-10-17 — Prod backend push and on-device smoke test
+
+- The full verified function set (including `bills.collectScope`) was deployed to the prod Convex deployment (scintillating-coyote-167) via `deploy:render:prod` (exit 0); `collectScope` confirmed present through `convex function-spec`, and the Render prod redeploy was started by the pipeline. No data, schema, or business rule changed — code-only push.
+- On-device smoke test (emulator, dev APK): signed out a stale Collector session, then as the Demo Tenant Admin the Approvals screen rendered the new filter-aware "Approve all (2 · $172.60)" button with a confirm dialog; confirming approved both pending collections (server summary "2 approved."), leaving the inbox empty ("Nothing pending. All caught up."). The bottom tabs show no Collect entry for the tenant-admin role. As the Demo Customer, My bills shows $0 outstanding reflecting the just-approved collections; History lists Nov 2026 before Oct 2026 (newest period first) and every reserved/fully-paid bill shows the "paid" chip. During the run two login attempts failed only because of emulator text-entry artifacts (stray character in the fields), not app behavior.
+
+## 2026-10-17 — Mobile approvals bulk approve, client-facing bill status, demo account passwords
+
+- Mobile Approvals gains a filter-aware "Approve all": the button approves exactly what is visible (whole inbox, or one collector via the existing collector chips) through `payments.approveMany` — admin-only and tenant-guarded server-side, chunked at the 500-document mutation cap, with a confirm dialog and an approved/rejected summary. Per-bill due-limit logic is unchanged; rows exceeding the remaining due are rejected by the server and reported.
+- Fixed a real runtime bug in the mobile Collect screen introduced earlier this week: convex-react 1.46 flattens paginated queries, so `results` is the row array — the screen was reading `results.page/zones/total`, which are undefined, meaning the worklist and zone note never rendered (a missing mobile `tsc` run masked it; Metro builds do not typecheck). `zones` and the matched count now come from a new bounded `bills.collectScope` query (same tenant/role/zone/search authorization as `listCollect`), with the scope logic factored into shared server helpers. Verified live on dev: collector gets its own zone scope (333 open bills in "Zone A — North"), tenant admin sees the whole tenant (1016), customers are rejected.
+- Mobile "My bills" now renders a client-facing status model (`mobile/src/lib/billStatus.ts`): bills whose full total is reserved — backed by approved payments, or by pending collections awaiting approval — show as **Paid** to the customer instead of exposing internal states like "Payment pending"; the header Outstanding balance treats those as settled, and the Due row is hidden on such bills. Keeps partial/unpaid bills as "Due"/"Partially paid". Display-only, the DB and staff views still keep open|partial|paid|void plus pending amounts. History now lists newest period first (the server returns oldest-first for the staff accumulate-unpaid workflow).
+- Demo accounts on the dev deployment (adept-butterfly-775): two accounts did not accept either given password; reset via the in-product admin flow (`users.resetPassword` as the demo tenant admin, then self-serve `changeMyPassword`) so all five demo accounts now sign in with `qqqq1111`. The collector's rotating old password `qqqq11111` now no longer applies. No user or tenant record other than those passwords was modified.
+- Added regressions for the customer status mapping (`src/lib/__tests__/mobile-bill-status.test.ts`). Full suite green, typecheck and ESLint clean; dev and prod APKs rebuilt.
+
 ## 2026-10-14 — Prevent bill-number reuse after legacy imports
 
 - Number allocation now takes the greater of the tenant counter and the highest existing tenant bill number from the indexed sequence. A missing or lagging counter cannot restart at `#1`; unsafe numeric history fails closed. Added tests for legacy, lagging, foreign-tenant and invalid-counter cases. No historical bill numbers were altered. The separate all-tenant numbering status/backfill still needs a bounded, chronology-preserving design.
@@ -269,3 +291,47 @@ Historical provenance for entries before this dated change is unknown. Git histo
 - The staff directory now requests current-page balances from indexed bill/payment history through a tenant-scoped batch query capped at 100 client IDs and one shared 8,000-document read budget. Missing/foreign clients and invalid or over-budget source histories never fall back to `clients.balanceDue`.
 - Removed the legacy balance field from general `clients.list` and `clients.withMeta` results so picker/workflow consumers cannot accidentally present stale values. The Staff Clients table shows an explicit unavailable state; cached-value sorting and “Due > 0” filtering were removed because they could misclassify clients.
 - Added regression coverage for canonical balances, cross-tenant redaction, bounded budget and page size, cache omission, and customer-role denial. This does not reconcile or modify stored customer balances; the audited Settings workflow remains manual.
+
+## 2026-10-15 — Customer client-read tenant boundary
+
+- Customer `clients.get`, `balance`, `detail`, and `myProfile`, plus `readings.listByClient`, `network.listTvCables`, and `network.listSwitches`, now require the linked client to belong to the authenticated customer's active tenant. This closes a conditional cross-tenant read if a legacy or otherwise inconsistent client/user link exists; the existing `clients.list` check already enforced both conditions.
+- Client detail/profile, client readings, and network list results also omit related rows whose own tenant disagrees with the authorized client or cabinet; client detail does not expose a mismatched linked user's identity.
+- Added regression coverage for mismatched links, mismatched related rows, and normal same-tenant customer access. No client links, readings, network assets, or financial records were modified.
+
+## 2026-10-15 — Enforce temporary-password rotation on the backend
+
+- Shared Convex user/tenant guards and the public admin, upload-processing, Analyst, and user-management entry points now reject ordinary operations while `mustChangePassword` is set. Sign-in, self-account/status probes, and `users.changeMyPassword` remain available so the user can complete rotation.
+- `changeMyPassword` no longer clears the flag when the new password equals the current temporary password, current-password verification returns no account, or the verified account belongs to another user. Added denial and legitimate-rotation regressions. No stored credentials or customer data were changed during verification.
+
+## 2026-10-15 — Mobile role-boundary and collection read hardening
+
+- Tenant-wide payment list, enriched collection list, and aggregate totals now require collector or administrator role on the backend; customer self-payment access remains unchanged. Office/field operators can no longer fetch collection data by calling those public queries directly.
+- Mobile navigation removes the office-operator Approvals tab and redirects direct links to hidden role-inappropriate screens. The admin Approvals screen also skips its collection query for non-admin roles. These are UX defense-in-depth; Convex authorization remains authoritative.
+- Mobile collector Search now renders the selected-client header from the tenant-scoped quick-search result instead of calling `clients.get`, which intentionally denies collectors. No broader client-detail permission was granted.
+- Added role-denial/payment-query tests and mobile role-tab tests. Convex runtime authorization/concurrency checks remain outstanding.
+
+## 2026-10-17 — Mobile Collect worklist hardening
+
+- The mobile Collect screen now loads bills through `bills.listCollect`, a paginated, zone-scoped, searchable worklist: staff with `zoneStaffAssignments` see only bills whose clients' first zoned cabinet (cables before switches) is in their own zones, unassigned staff see the whole tenant, customers are rejected, and only returned pages are payment-enriched. Regression tests cover scoping, search-cannot-widen-zone-scope, cursor pagination, and due-amount math.
+- The (app)/ route layout guard is now fail-closed via shared `isRouteAllowed`: unknown or unlisted (app)/ route deep links redirect to the role home, so a future route file can never render outside a role's tab set; test coverage added to `mobileRoleTabs.test.ts`.
+- Audit pass over the mobile-reachable API surface confirmed every screen's queries/mutations enforce role + tenant server-side (`payments.approve/reject` admin-only, `payments.record` collector/admin, meter uploads restricted to operator/admin roles, `clients.quickSearch` staff-only, settings stripped of secrets with a reduced customer projection); tokens live in SecureStore, sign-out revokes and cleans remembered identifiers, and `mustChangePassword` blocks every tenant-scoped handler until rotation completes.
+
+## 2026-10-17 — Task read-role consistency
+
+- The shared tenant resolver now rejects unrecognized non-empty roles as well as unassigned roles before any tenant-scoped handler proceeds; missing/unknown role tests verify no tenant lookup follows. Task list, staff directory, and template directory also use the recognized-staff predicate, matching direct task access; denied-role tests verify no task/directory table read occurs.
+- Mobile only admits explicitly listed tenant roles; unassigned/malformed roles see a blocked screen, and platform administrators remain web-only. Added mobile-role regression coverage.
+
+## 2026-10-17 — Mobile bill balance display
+
+- Mobile collector Search and customer My Bills now display unpaid balances per currency instead of adding USD and LBP cents and labeling the sum as the first bill's currency. The shared mobile money helper keeps the existing `$0` empty state; no stored amounts or billing calculations changed.
+- The mobile payment amount parser now rejects values above safe integer cents before submission, matching the backend's validation. Added mixed-currency, empty-state, and overflow regression tests.
+
+## 2026-10-17 — Client Detail outstanding display
+
+- Web Client Detail now renders its three outstanding/charges summaries from live per-bill due amounts grouped by currency. Previously it labeled a scalar sum of unlike currencies using the tenant's current settings currency. No bill, payment, cached client balance, or settlement mutation changed.
+- Added pure grouping tests for mixed currencies, invalid amounts, and safe-integer overflow. The underlying single-currencyless client balance cache remains a documented policy/model risk rather than being silently migrated.
+
+## 2026-10-17 — Collector quick-search currency breakdown
+
+- The tenant-scoped, bounded client quick-search history read now also derives outstanding amounts by each bill's historical currency. Mobile Search uses that breakdown instead of labeling a currencyless scalar as USD. Mismatched-currency approved payment history fails the chip closed as unavailable; the search result, client identity, and bill workflow remain available.
+- Preserved the existing scalar `balanceDue` response for compatibility and did not change persisted client balances or billing calculations. Added mixed-currency and malformed-history handler tests.
