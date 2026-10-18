@@ -23,12 +23,24 @@ export function resolveServicePrice(
   const { mode, value } = override;
 
   if (mode === "fixed") {
-    if (!Number.isInteger(value) || value < 0) return official ?? null;
+    if (!Number.isSafeInteger(value) || value < 0) return official ?? null;
     return value;
   }
 
   // percent
-  if (!Number.isInteger(value) || value <= 0) return official ?? null;
+  if (!Number.isSafeInteger(value) || value <= 0) return official ?? null;
   if (official === null || official === undefined) return null;
-  return Math.round((official * value) / 100);
+  if (!Number.isSafeInteger(official) || official < 0) {
+    throw new Error("Official price must be non-negative safe integer cents");
+  }
+  // Both operands are integer values by the pricing contract. BigInt keeps
+  // their product exact even when the intermediate exceeds Number's exact
+  // range; remainder >= 50 preserves Math.round's positive half-up behavior.
+  const numerator = BigInt(official) * BigInt(value);
+  const rounded = numerator / 100n + (numerator % 100n >= 50n ? 1n : 0n);
+  const result = Number(rounded);
+  if (!Number.isSafeInteger(result)) {
+    throw new Error("Resolved price exceeds safe integer cents");
+  }
+  return result;
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useQuery } from "convex/react";
 import { BarChart } from "react-native-gifted-charts";
 import { LinearGradient } from "expo-linear-gradient";
@@ -8,7 +8,7 @@ import { QueryBoundary } from "@/components/QueryBoundary";
 import { api } from "@/lib/api";
 import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
-import { formatMoney, formatTotals, monthLabel, timeAgo, totalsByCurrency } from "@/lib/money";
+import { formatMoney, formatTotals, timeAgo, totalsByCurrency } from "@/lib/money";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 import { roleLabel } from "@/lib/roles";
 import { router } from "expo-router";
@@ -44,25 +44,7 @@ export default function Home() {
 function HomeInner() {
   const { user } = useCurrentUser();
   const { t } = useTheme();
-  const settings = useQuery(api.settings.get, {});
-  const payments = useQuery(api.payments.listWithBill, {});
-  const cabinets = useQuery(api.cabinets.list, {});
-  const tasks = useQuery(api.tasks.list, {});
-  const uploads = useQuery(api.aiReading.listUploads, {});
-  const events = useQuery(api.events.recent, { limit: 8 });
-  const expensesSummary = useQuery(api.expenses.summary, {});
-
-  const loading =
-    settings === undefined ||
-    payments === undefined ||
-    cabinets === undefined ||
-    tasks === undefined ||
-    uploads === undefined ||
-    events === undefined ||
-    expensesSummary === undefined;
-
   const [range, setRange] = useState<Range>("day");
-
   // Window start: today = local midnight; week = 7 days back; month = calendar month start.
   const rangeStart = useMemo(() => {
     const now = new Date();
@@ -73,33 +55,36 @@ function HomeInner() {
     return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   }, [range]);
 
-  const inRange = (ts: number | undefined) =>
-    typeof ts === "number" && ts >= rangeStart;
+  const settings = useQuery(api.settings.get, {});
+  const dashboardActivity = useQuery(api.payments.dashboardActivity, { since: rangeStart });
+  const collectionTotals = useQuery(api.payments.totalsByCurrency, {});
+  const cabinets = useQuery(api.cabinets.list, {});
+  const tasks = useQuery(api.tasks.list, {});
+  const uploads = useQuery(api.aiReading.listUploads, {});
+  const events = useQuery(api.events.recent, { limit: 8 });
+  const expensesSummary = useQuery(api.expenses.summary, {});
 
-  const paymentRows = payments ?? [];
+  const loading =
+    settings === undefined ||
+    dashboardActivity === undefined ||
+    collectionTotals === undefined ||
+    cabinets === undefined ||
+    tasks === undefined ||
+    uploads === undefined ||
+    events === undefined ||
+    expensesSummary === undefined;
 
-  // ── Per-collector collections (approved OR pending in range) ─────────────
-  // Counted at face value (matching the hero "collected" figure): collections
-  // usually sit PENDING until an admin approves them — counting approved only
-  // rendered an all-zero chart. Keyed by collector AND currency — USD and LBP
-  // are never added together; a collector paid in both currencies gets one
-  // bar per currency.
+  // The server returns exact per-collector/currency activity for the selected
+  // date window, or an explicit tooMany state instead of a partial aggregate.
   const collectorChart = useMemo(() => {
-    if (loading) return [];
-    const map = new Map<string, { name: string; total: number; count: number; currency: string }>();
-    for (const p of paymentRows) {
-      if (p.status === "rejected") continue;
-      const ts = p.createdAt;
-      if (!inRange(ts)) continue;
-      const key = `${String(p.collectedBy)}:${p.currency}`;
-      const name = p.collectorName || "Unknown";
-      const entry = map.get(key) ?? { name, total: 0, count: 0, currency: p.currency };
-      entry.total += p.amount;
-      entry.count += 1;
-      map.set(key, entry);
-    }
-    return [...map.values()].sort((a, b) => b.total - a.total).slice(0, 6);
-  }, [loading, payments, range]);
+    if (loading || dashboardActivity?.tooMany) return [];
+    return (dashboardActivity?.byCollectorCurrency ?? []).slice(0, 6).map((entry) => ({
+      name: entry.collectorName,
+      total: entry.total,
+      count: entry.count,
+      currency: entry.currency,
+    }));
+  }, [loading, dashboardActivity]);
 
   // ── Open tasks per field operator ────────────────────────────────────────
   const openByField = useMemo(() => {
@@ -121,12 +106,11 @@ function HomeInner() {
   const alerts = useMemo(() => {
     if (loading) return [];
     const out: { icon: string; color: string; text: string; route?: string }[] = [];
-    const pendingCount = paymentRows.filter((p) => p.status === "pending").length;
-    if (pendingCount > 0) {
+    if (dashboardActivity?.hasPending) {
       out.push({
         icon: "cash-outline",
         color: t.info,
-        text: `${pendingCount} collection${pendingCount > 1 ? "s" : ""} awaiting approval`,
+        text: "Collections awaiting approval",
         route: "/(app)/approvals",
       });
     }
@@ -152,27 +136,40 @@ function HomeInner() {
       out.push({ icon: "timer-outline", color: t.warning, text: `${overdue} task${overdue > 1 ? "s" : ""} past due` });
     }
     return out;
-  }, [loading, payments, cabinets, uploads, tasks, t]);
+  }, [loading, dashboardActivity, cabinets, uploads, tasks, t]);
 
   // ── All-time money stats (period-independent) ────────────────────────────
   // Per-currency totals rendered as "$1,234 · £500,000" — never a single
   // mixed sum (matches expenseTotalsByCurrency on the web).
-  const approvedTotal = formatTotals(
-    totalsByCurrency(paymentRows.filter((p) => p.status === "approved")),
-  );
-  const pendingTotal = formatTotals(
-    totalsByCurrency(paymentRows.filter((p) => p.status === "pending")),
-  );
+  const approvedTotal =
+    collectionTotals?.available === false
+      ? "Unavailable"
+      : formatTotals(
+          (collectionTotals?.totals ?? [])
+            .filter((total) => total.approved > 0)
+            .map((total) => ({ currency: total.currency, total: total.approved })),
+        );
+  const pendingTotal =
+    collectionTotals?.available === false
+      ? "Unavailable"
+      : formatTotals(
+          (collectionTotals?.totals ?? [])
+            .filter((total) => total.pending > 0)
+            .map((total) => ({ currency: total.currency, total: total.pending })),
+        );
   const openTasks = (tasks ?? []).filter((task) => task.status !== "done").length;
   const station = settings?.stationStatus ?? "operational";
 
   // Range-scoped money (collected in range, any non-rejected status counted
   // at face value — same rule as the chart below).
-  const collectedInRange = formatTotals(
-    totalsByCurrency(
-      paymentRows.filter((p) => p.status !== "rejected" && inRange(p.createdAt)),
-    ),
-  );
+  const collectedInRange = dashboardActivity?.tooMany
+    ? "Unavailable"
+    : formatTotals(totalsByCurrency(
+        (dashboardActivity?.byCollectorCurrency ?? []).map((entry) => ({
+          amount: entry.total,
+          currency: entry.currency,
+        })),
+      ));
 
   const expensesFor = (r: Range): number => {
     const s = expensesSummary;
@@ -250,6 +247,11 @@ function HomeInner() {
         <Stat label="Collected" value={approvedTotal} icon="checkmark-done" tone="success" />
         <Stat label="Pending" value={pendingTotal} icon="hourglass" tone="warning" />
       </View>
+      {collectionTotals?.available === false && (
+        <Text style={{ color: t.textMuted, fontSize: 12, marginTop: 6 }}>
+          All-time collection totals exceed the safe history limit and are unavailable.
+        </Text>
+      )}
       <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
         <Stat label={`Expenses · ${rangeLabel(range)} · USD`} value={formatMoney(expensesFor(range), "USD")} icon="cart-outline" tone="danger" />
         <Stat label="Open tasks" value={String(openTasks)} icon="clipboard" tone="info" />
@@ -257,7 +259,9 @@ function HomeInner() {
 
       {/* Collections per collector */}
       <SectionTitle>Collections by collector · {rangeLabel(range)}</SectionTitle>
-      {collectorChart.length === 0 ? (
+      {dashboardActivity?.tooMany ? (
+        <Empty icon="alert-circle-outline" text="Too many collections in this period to summarize safely. Choose a shorter period or review Collections." />
+      ) : collectorChart.length === 0 ? (
         <Empty icon="cash-outline" text={`No collections ${rangeLabel(range).toLowerCase()}.`} />
       ) : (
         <Card>
@@ -416,11 +420,14 @@ const s = StyleSheet.create({
     borderRadius: radius.lg,
     marginBottom: 12,
     padding: 16,
+    // Leave room for the floating profile chip (38px + 16 margin) so the
+    // station chip is never overlapped by it.
+    paddingRight: 58,
     borderWidth: 1,
   },
   heroRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   heroOverlay: { flex: 1, gap: 2 },
-  heroChip: { marginLeft: 10 },
+  heroChip: { marginLeft: 10, maxWidth: 110 },
   greet: { fontSize: typeScale.xl, fontWeight: "800" },
   greetSub: { fontSize: typeScale.sm, marginTop: 2 },
   heroMoney: { fontSize: typeScale.lg, fontWeight: "800", marginTop: 8 },

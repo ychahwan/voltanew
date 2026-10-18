@@ -127,18 +127,19 @@ export function totalsWithFallback(
 
 // ── Bulk-approve scope ───────────────────────────────────────────────────────
 
-export type BulkScope = "selection" | "filtered" | "all";
+export type BulkScope = "selection" | "filtered" | "loaded" | "all";
 
 /**
- * Scope resolution for the bulk button: explicit selection wins, then the
- * rows the table currently shows, then every pending collection. The count of
- * *still-pending, still-visible* selected ids is passed in so a selection that
- * has been filtered out of view no longer silently drives the scope.
+ * Explicit selection wins, then filtered rows, then loaded rows. "All" is
+ * only safe once pagination is complete. A filtered-out selection cannot
+ * silently drive the scope.
  */
 export function resolveBulkScope(
   selectedVisiblePendingCount: number,
   narrowed: boolean,
+  hasMore = false,
 ): BulkScope {
   if (selectedVisiblePendingCount > 0) return "selection";
-  return narrowed ? "filtered" : "all";
+  if (narrowed) return "filtered";
+  return hasMore ? "loaded" : "all";
 }

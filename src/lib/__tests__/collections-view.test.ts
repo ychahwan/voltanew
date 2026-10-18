@@ -118,6 +118,11 @@ describe("resolveBulkScope", () => {
     expect(resolveBulkScope(0, false)).toBe("all");
   });
 
+  it("limits the default bulk scope to loaded rows while older pages remain", () => {
+    expect(resolveBulkScope(0, false, true)).toBe("loaded");
+    expect(resolveBulkScope(0, true, true)).toBe("filtered");
+  });
+
   it("a selection filtered out of view no longer drives the scope (regression)", () => {
     // Selected rows exist but none remain visible under the active filter.
     expect(resolveBulkScope(0, true)).toBe("filtered");

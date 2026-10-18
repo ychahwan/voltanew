@@ -74,8 +74,9 @@ export default function AppLayout() {
           tabBarInactiveTintColor: t.textMuted,
           tabBarStyle: {
             position: "absolute",
-            // Floating pill — clears the gesture nav bar via safe-area insets.
-            bottom: insets.bottom + 8,
+            // Floating pill — bottom margin keeps the label text clear of the
+            // Android gesture-nav bar (insets.bottom overlaps its top edge).
+            bottom: Math.max(insets.bottom, 16) + 10,
             left: 14,
             right: 14,
             height: 64,
@@ -91,7 +92,11 @@ export default function AppLayout() {
             elevation: 10,
           },
           tabBarLabelStyle: { fontSize: 10.5, fontWeight: "700" },
-          sceneStyle: { backgroundColor: t.bg, paddingBottom: 0 },
+          // Floating pill is absolutely positioned, so scenes get no automatic
+          // bottom inset. Pad the scene container so list content always ends
+          // ABOVE the pill instead of scrolling behind it (pill 64 tall +
+          // bottom offset ~58 + breathing room).
+          sceneStyle: { backgroundColor: t.bg, paddingBottom: 64 + Math.max(insets.bottom, 16) + 10 + 16 },
         }}
       >
         {ALL_APP_ROUTES.map((name) => {

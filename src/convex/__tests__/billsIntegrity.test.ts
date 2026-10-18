@@ -155,7 +155,11 @@ describe("bill financial and tenant integrity", () => {
     tables.payments[0].amount = 600;
     tables.bills[1].tenantId = "tenant-a";
     tables.bills[1].dueDate = undefined;
-    await expect(invoke(overdueSummary, ctx, {})).resolves.toEqual({ count: 1, amount: 400 });
+    await expect(invoke(overdueSummary, ctx, {})).resolves.toMatchObject({
+      available: true,
+      count: 1,
+      currencies: [{ currency: "USD", count: 1, amount: 400 }],
+    });
   });
 
   it("keeps overdue totals in their original bill currencies", async () => {
@@ -167,11 +171,56 @@ describe("bill financial and tenant integrity", () => {
     tables.bills[1].currency = "LBP";
     tables.bills[1].dueDate = Date.now() - 86_400_000;
     const result = await invoke(overdueAgeingSummary, ctx, {}) as {
+      available: boolean;
       count: number;
       currencies: Array<{ currency: string; count: number; amount: number }>;
     };
+    expect(result.available).toBe(true);
     expect(result.count).toBe(2);
     expect(result.currencies.map(({ currency, count, amount }) => ({ currency, count, amount })))
       .toEqual([{ currency: "USD", count: 1, amount: 400 }, { currency: "LBP", count: 1, amount: 500 }]);
+  });
+
+  it("returns no partial ageing result when overdue bill history exceeds its bound", async () => {
+    const { ctx, tables } = fixture();
+    tables.bills = Array.from({ length: 1_001 }, (_, index) => ({
+      _id: `overdue-${index}`,
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      year: 2026,
+      month: 9,
+      currency: "USD",
+      total: 1_000,
+      status: "open",
+      dueDate: Date.now() - 86_400_000,
+      lines: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }));
+    await expect(invoke(overdueAgeingSummary, ctx, {})).resolves.toEqual({
+      available: false,
+      count: 0,
+      currencies: [],
+    });
+  });
+
+  it("returns no partial ageing result when linked payment history exceeds its bound", async () => {
+    const { ctx, tables } = fixture();
+    tables.bills[0].status = "open";
+    tables.payments = Array.from({ length: 1_501 }, (_, index) => ({
+      _id: `payment-${index}`,
+      tenantId: "tenant-a",
+      billId: "bill-a",
+      clientId: "client-a",
+      amount: 1,
+      currency: "USD",
+      status: "approved",
+      createdAt: Date.now(),
+    }));
+    await expect(invoke(overdueAgeingSummary, ctx, {})).resolves.toEqual({
+      available: false,
+      count: 0,
+      currencies: [],
+    });
   });
 });

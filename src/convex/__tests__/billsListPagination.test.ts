@@ -1,0 +1,193 @@
+import { describe, expect, it, vi } from "vitest";
+import { list } from "../bills";
+
+type Row = Record<string, unknown> & { _id: string };
+type Handler = {
+  _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
+};
+
+function fixture(options?: {
+  role?: string;
+  bills?: Row[];
+  payments?: Row[];
+  userId?: string;
+}) {
+  const role = options?.role ?? "tenant_admin";
+  const rows: Record<string, Row[]> = {
+    users: [{ _id: options?.userId ?? "user-a", role, tenantId: "tenant-a" }],
+    tenants: [{ _id: "tenant-a", archived: false }],
+    clients: [
+      { _id: "client-a", tenantId: "tenant-a", userId: role === "customer" ? options?.userId ?? "user-a" : undefined },
+    ],
+    bills: options?.bills ?? [
+      { _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "partial", total: 1_000, currency: "USD", createdAt: 1, updatedAt: 1, lines: [] },
+      { _id: "bill-foreign", tenantId: "tenant-b", clientId: "client-b", year: 2026, month: 5, status: "open", total: 5_000, currency: "USD", createdAt: 2, updatedAt: 2, lines: [] },
+    ],
+    payments: options?.payments ?? [
+      { _id: "approved", tenantId: "tenant-a", billId: "bill-a", clientId: "client-a", amount: 300, currency: "USD", status: "approved" },
+      { _id: "pending", tenantId: "tenant-a", billId: "bill-a", clientId: "client-a", amount: 200, currency: "USD", status: "pending" },
+      { _id: "rejected", tenantId: "tenant-a", billId: "bill-a", clientId: "client-a", amount: 900, currency: "USD", status: "rejected" },
+    ],
+  };
+  const paginateSizes: number[] = [];
+  const takeSizes: number[] = [];
+  const ctx = {
+    auth: { getUserIdentity: async () => ({ subject: options?.userId ?? "user-a" }) },
+    db: {
+      get: vi.fn(async (id: string) => Object.values(rows).flat().find((row) => row._id === id) ?? null),
+      query: (table: string) => {
+        let selected = [...(rows[table] ?? [])];
+        const cursor = {
+          withIndex: (_name: string, select: (q: unknown) => unknown) => {
+            const q = {
+              eq: (field: string, value: unknown) => {
+                selected = selected.filter((row) => row[field] === value);
+                return q;
+              },
+            };
+            select(q);
+            return cursor;
+          },
+          filter: (predicate: (q: { field: (field: string) => string; eq: (field: string, value: unknown) => unknown; neq: (field: string, value: unknown) => unknown }) => unknown) => {
+            const q = {
+              field: (field: string) => field,
+              eq: (field: string, value: unknown) => ({ field, value, op: "eq" }),
+              neq: (field: string, value: unknown) => ({ field, value, op: "neq" }),
+            };
+            const condition = predicate(q) as { field: string; value: unknown; op: string };
+            selected = selected.filter((row) => condition.op === "eq"
+              ? row[condition.field] === condition.value
+              : row[condition.field] !== condition.value);
+            return cursor;
+          },
+          paginate: async ({ numItems, cursor: offset }: { numItems: number; cursor: string | null }) => {
+            paginateSizes.push(numItems);
+            const start = Number(offset ?? 0);
+            const page = selected.slice(start, start + numItems);
+            const next = start + page.length;
+            return { page, isDone: next >= selected.length, continueCursor: String(next) };
+          },
+          take: async (count: number) => {
+            takeSizes.push(count);
+            return selected.slice(0, count);
+          },
+          first: async () => selected[0] ?? null,
+        };
+        return cursor;
+      },
+    },
+  };
+  return { ctx, paginateSizes, takeSizes };
+}
+
+async function invoke(ctx: unknown, args: Record<string, unknown> = {}) {
+  return (list as unknown as Handler)._handler(ctx, {
+    year: 2026,
+    month: 5,
+    paginationOpts: { numItems: 25, cursor: null },
+    ...args,
+  });
+}
+
+describe("bills.list pagination and financial enrichment", () => {
+  it("scopes bills to the active tenant and keeps approved/pending totals separate", async () => {
+    const { ctx } = fixture();
+    const result = await invoke(ctx) as { page: Array<Record<string, unknown>>; isDone: boolean };
+    expect(result.isDone).toBe(true);
+    expect(result.page).toHaveLength(1);
+    expect(result.page[0]).toMatchObject({
+      _id: "bill-a",
+      paymentSummaryAvailable: true,
+      paidAmount: 300,
+      pendingAmount: 200,
+      dueAmount: 700,
+    });
+  });
+
+  it("caps requested bill pages and advances by cursor", async () => {
+    const bills = Array.from({ length: 30 }, (_, index) => ({
+      _id: `bill-${index}`,
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      year: 2026,
+      month: 5,
+      status: "open",
+      total: 100,
+      currency: "USD",
+      createdAt: index,
+      updatedAt: index,
+      lines: [],
+    }));
+    const { ctx, paginateSizes } = fixture({ bills, payments: [] });
+    const first = await invoke(ctx, { paginationOpts: { numItems: 50, cursor: null } }) as {
+      page: Array<{ _id: string }>;
+      isDone: boolean;
+      continueCursor: string;
+    };
+    expect(first.page).toHaveLength(25);
+    expect(first.isDone).toBe(false);
+    expect(paginateSizes).toEqual([25]);
+
+    const second = await invoke(ctx, { paginationOpts: { numItems: 50, cursor: first.continueCursor } }) as {
+      page: Array<{ _id: string }>;
+      isDone: boolean;
+    };
+    expect(second.page).toHaveLength(5);
+    expect(second.isDone).toBe(true);
+    expect(paginateSizes).toEqual([25, 25]);
+  });
+
+  it("fails closed rather than returning partial payment totals over the page budget", async () => {
+    const bill = { _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "open", total: 9_000, currency: "USD", createdAt: 1, updatedAt: 1, lines: [] };
+    const payments = Array.from({ length: 3_501 }, (_, index) => ({
+      _id: `payment-${index}`,
+      tenantId: "tenant-a",
+      billId: "bill-a",
+      clientId: "client-a",
+      amount: 1,
+      currency: "USD",
+      status: "approved",
+    }));
+    const { ctx, takeSizes } = fixture({ bills: [bill], payments });
+    const result = await invoke(ctx) as { page: Array<Record<string, unknown>> };
+    expect(takeSizes).toEqual([3_501]);
+    expect(result.page[0]).toMatchObject({ paymentSummaryAvailable: false });
+    expect(result.page[0]).not.toHaveProperty("paidAmount");
+    expect(result.page[0]).not.toHaveProperty("dueAmount");
+  });
+
+  it("shares one payment-read budget across the page and marks later summaries unavailable", async () => {
+    const bills = [
+      { _id: "bill-first", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "open", total: 9_000, currency: "USD", createdAt: 1, updatedAt: 1, lines: [] },
+      { _id: "bill-second", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "open", total: 9_000, currency: "USD", createdAt: 2, updatedAt: 2, lines: [] },
+    ];
+    const payments = Array.from({ length: 3_501 }, (_, index) => ({
+      _id: `payment-${index}`,
+      tenantId: "tenant-a",
+      billId: index < 3_500 ? "bill-first" : "bill-second",
+      clientId: "client-a",
+      amount: 1,
+      currency: "USD",
+      status: "approved",
+    }));
+    const { ctx, takeSizes } = fixture({ bills, payments });
+    const result = await invoke(ctx) as { page: Array<Record<string, unknown>> };
+    const first = result.page.find((bill) => bill._id === "bill-first");
+    const second = result.page.find((bill) => bill._id === "bill-second");
+    expect(first).toMatchObject({ paymentSummaryAvailable: true, paidAmount: 3_500, dueAmount: 5_500 });
+    expect(second).toMatchObject({ paymentSummaryAvailable: false });
+    expect(second).not.toHaveProperty("paidAmount");
+    expect(takeSizes).toEqual([3_501, 1]);
+  });
+
+  it("returns only the authenticated customer's own tenant bill history", async () => {
+    const bills = [
+      { _id: "own", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "open", total: 100, currency: "USD", createdAt: 1, updatedAt: 1, lines: [] },
+      { _id: "void", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "void", total: 200, currency: "USD", createdAt: 2, updatedAt: 2, lines: [] },
+      { _id: "foreign", tenantId: "tenant-b", clientId: "client-a", year: 2026, month: 5, status: "open", total: 300, currency: "USD", createdAt: 3, updatedAt: 3, lines: [] },
+    ];
+    const { ctx } = fixture({ role: "customer", bills, payments: [] });
+    const result = await invoke(ctx) as { page: Array<{ _id: string }> };
+    expect(result.page.map((row) => row._id)).toEqual(["own"]);
+  });
+});

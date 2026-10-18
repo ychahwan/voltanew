@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { listCollect } from "../bills";
+import {
+  listCollect,
+  collectScope,
+  MAX_COLLECTOR_BILLS_PER_STATUS,
+  MAX_COLLECTOR_PAGE_PAYMENT_ROWS,
+  MAX_COLLECTOR_TOPOLOGY_ROWS,
+} from "../bills";
 
 type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
@@ -70,6 +76,7 @@ function fixture(role = "collector", userId = "user-a") {
           },
           // listCollect sorts its scans in memory; keep collect() simple.
           collect: async () => selected,
+          take: async (count: number) => selected.slice(0, count),
           first: async () => selected[0] ?? null,
         };
         return cursor;
@@ -89,6 +96,7 @@ async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown> =
 }
 
 type Result = {
+  available?: boolean;
   page: Array<{ _id: string; dueAmount: number; client: { name: string } | null; zone?: string }>;
   isDone: boolean;
   continueCursor: string;
@@ -118,6 +126,12 @@ describe("bills.listCollect — collector worklist", () => {
   it("rejects customers", async () => {
     const { ctx } = fixture("customer", "user-a");
     await expect(invoke(listCollect, ctx)).rejects.toThrow(/Forbidden/);
+  });
+
+  it.each(["office_operator", "field_operator"])("denies %s access to the collector worklist", async (role) => {
+    const { ctx } = fixture(role, "user-a");
+    await expect(invoke(listCollect, ctx)).rejects.toThrow(/Forbidden/);
+    await expect(invoke(collectScope, ctx)).rejects.toThrow(/Forbidden/);
   });
 
   it("filters by client name, family, and phone parts", async () => {
@@ -158,5 +172,40 @@ describe("bills.listCollect — collector worklist", () => {
     const result = await invoke(listCollect, ctx) as Result;
     const a1 = result.page.find((row) => row._id === "bill-a1");
     expect(a1?.dueAmount).toBe(500); // 1000 − 400 approved − 100 pending
+  });
+
+  it("fails closed when either status scan exceeds its safe bill limit", async () => {
+    const { ctx, rows } = fixture("tenant_admin", "user-a");
+    rows.bills.push(...Array.from({ length: MAX_COLLECTOR_BILLS_PER_STATUS + 1 }, (_, index) => ({
+      _id: `open-${index}`, tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5,
+      status: "open", number: 100 + index, currency: "USD", total: 100, createdAt: index, updatedAt: index,
+    })));
+
+    const result = await invoke(listCollect, ctx) as Result;
+    expect(result.available).toBe(false);
+    expect(result.page).toEqual([]);
+  });
+
+  it("fails closed if the zone topology required for authorization is too large", async () => {
+    const { ctx, rows } = fixture("collector", "collector-north");
+    rows.tvCables.push(...Array.from({ length: MAX_COLLECTOR_TOPOLOGY_ROWS + 1 }, (_, index) => ({
+      _id: `cable-${index}`, tenantId: "tenant-a", clientId: "client-a", cabinetId: "cab-north",
+    })));
+
+    const result = await invoke(listCollect, ctx) as Result;
+    expect(result.available).toBe(false);
+    expect(result.page).toEqual([]);
+  });
+
+  it("fails closed instead of returning a partial page when its payment-read budget is exceeded", async () => {
+    const { ctx, rows } = fixture("tenant_admin", "user-a");
+    rows.payments.push(...Array.from({ length: MAX_COLLECTOR_PAGE_PAYMENT_ROWS + 1 }, (_, index) => ({
+      _id: `pay-${index}`, tenantId: "tenant-a", billId: "bill-a1", clientId: "client-a",
+      amount: 1, currency: "USD", status: "approved",
+    })));
+
+    const result = await invoke(listCollect, ctx) as Result;
+    expect(result.available).toBe(false);
+    expect(result.page).toEqual([]);
   });
 });

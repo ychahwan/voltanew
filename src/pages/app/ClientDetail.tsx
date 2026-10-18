@@ -91,7 +91,8 @@ type CableRow = Detail["cables"][number];
 type SwitchRow = Detail["switches"][number];
 type PaymentRow = Detail["payments"][number];
 
-type BillWithState = FunctionReturnType<typeof api.bills.listForClientWithState>[number];
+type ClientBillsResult = FunctionReturnType<typeof api.bills.listForClientWithState>;
+type BillWithState = Extract<ClientBillsResult, { available: true }>["bills"][number];
 
 function PayStateBadge({ b }: { b: BillWithState }) {
   const { t } = useLanguage();
@@ -236,11 +237,13 @@ export default function ClientDetail() {
   const c = data.client;
 
   // ── Bills tab: accumulated values + settle/print ───────────────────────────
-  const bills = billsWithState ?? [];
+  const bills = billsWithState?.available ? billsWithState.bills : [];
   const unpaid = bills.filter((b) => b.dueAmount > 0);
   const unpaidDisplay = billsWithState === undefined
     ? "…"
-    : formatAmountsByCurrency(
+    : !billsWithState.available
+      ? tr("Bill history unavailable because it exceeds the safe read limit.")
+      : formatAmountsByCurrency(
       unpaid.map((b) => ({ amount: b.dueAmount, currency: b.currency })),
       currency,
     );
@@ -704,7 +707,9 @@ export default function ClientDetail() {
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">
-                  {unpaid.length === 0
+                  {billsWithState?.available === false
+                    ? tr("Bill history unavailable")
+                    : unpaid.length === 0
                     ? tr("All bills settled — nothing outstanding")
                     : tr("{count} unpaid bill(s) accumulated", { count: unpaid.length })}
                 </p>
@@ -713,7 +718,7 @@ export default function ClientDetail() {
                 </p>
               </div>
             </div>
-            {isAdmin && lastUnpaid && (
+            {isAdmin && lastUnpaid && billsWithState?.available && (
               <Button onClick={handleSettlePrevious} disabled={settling} size="sm">
                 <Stamp className="mr-1.5 size-4" />
                 {settling
@@ -722,6 +727,11 @@ export default function ClientDetail() {
               </Button>
             )}
           </div>
+          {billsWithState?.available === false && (
+            <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              {tr("Bill history unavailable because it exceeds the safe read limit.")}
+            </p>
+          )}
           <DataTable
             columns={billCols}
             rows={bills}

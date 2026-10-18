@@ -46,7 +46,6 @@ import { useLanguage } from "@/lib/i18n";
 import {
   OVERDUE_AGE_BAR,
   OVERDUE_AGE_LABEL,
-  type OverdueAgeBucket,
 } from "@/lib/bill-status";
 
 // ── Chart helpers ─────────────────────────────────────────────────────────────
@@ -102,19 +101,6 @@ const CHART_COLORS = [
   "var(--chart-5)",
 ];
 
-type Analytics = {
-  trend: Array<{
-    key: string;
-    label: string;
-    billed: number;
-    collected: number;
-    outstanding: number;
-    billCount: number;
-  }>;
-  methodTotals: { cash: number; transfer: number };
-  outcome: { paid: number; partial: number; open: number; total: number };
-};
-
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function Overview() {
@@ -133,20 +119,30 @@ export default function Overview() {
   const overviewSummary = useQuery(api.overview.summary, {});
   const settings = useQuery(api.settings.get, {});
   const events = useQuery(api.events.recent, { limit: 12 });
-  const analytics = useQuery(api.bills.analytics, {}) as Analytics | null | undefined;
-  const expensesByCategory = useQuery(api.bills.expensesByCategory, {}) as
-    | Array<{ name: string; amount: number }>
-    | undefined;
-  const ageing = useQuery(api.bills.overdueAgeingSummary, {}) as
-    | {
-        count: number;
-        amount: number;
-        buckets: { bucket: OverdueAgeBucket; count: number; amount: number }[];
-      }
-    | null
-    | undefined;
+  const analytics = useQuery(api.bills.analytics, {});
+  const expensesByCategory = useQuery(api.bills.expensesByCategory, {});
+  const ageing = useQuery(api.bills.overdueAgeingSummary, {});
   const seedDemo = useAction(api.demo.createDummyData);
   const currency = settings?.currency ?? "USD";
+  const billedPeriod = totals?.available
+    ? totals.totals.map((row) => fmtMoney(row.total, row.currency)).join(" · ") || fmtMoney(0, currency)
+    : totals?.available === false ? tr("Unavailable") : "…";
+  const paidPeriod = totals?.available
+    ? totals.totals.map((row) => fmtMoney(row.paid, row.currency)).join(" · ") || fmtMoney(0, currency)
+    : totals?.available === false ? tr("Unavailable") : "…";
+  const paidRates = totals?.available
+    ? totals.totals
+        .filter((row) => row.total > 0)
+        .map((row) => `${Math.round((row.paid / row.total) * 100)}% ${row.currency}`)
+        .join(" · ")
+    : undefined;
+  const analyticsUnavailableMessage = analytics && !analytics.available
+    ? analytics.reason === "mixed_currencies"
+      ? tr("Financial chart unavailable for mixed currencies.")
+      : analytics.reason === "history_limit"
+        ? tr("Financial chart unavailable because the source history exceeds the safe limit.")
+        : tr("Financial chart unavailable because the source contains invalid financial data.")
+    : tr("Unavailable");
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
@@ -185,30 +181,29 @@ export default function Overview() {
             <MetricCard
               icon={ReceiptText}
               label={tr("Billed ({period})", { period: label })}
-              value={totals ? fmtMoney(totals.total, currency) : "…"}
-              sub={totals ? `${totals.count} ${tr("bills")}` : undefined}
+              value={billedPeriod}
+              sub={totals?.available ? `${totals.totals.reduce((sum, row) => sum + row.count, 0)} ${tr("bills")}` : undefined}
             />
             <MetricCard
               icon={HandCoins}
               label={tr("Collected (paid)")}
-              value={totals ? fmtMoney(totals.paid, currency) : "…"}
-              sub={
-                totals && totals.total > 0
-                  ? `${Math.round((totals.paid / totals.total) * 100)}% ${tr("of billed")}`
-                  : undefined
-              }
+              value={paidPeriod}
+              sub={paidRates ? `${paidRates} ${tr("of billed")}` : undefined}
             />
             <MetricCard
               icon={Users}
               label={tr("Active clients")}
-              value={overviewSummary ? String(overviewSummary.activeClients) : "…"}
+              value={overviewSummary === undefined ? "…" : overviewSummary.available ? String(overviewSummary.activeClients) : tr("Unavailable")}
+              sub={overviewSummary?.available === false ? tr("Summary unavailable beyond the safe record limit.") : undefined}
             />
             <MetricCard
               icon={Boxes}
               label={tr("Cabinets")}
-              value={overviewSummary ? String(overviewSummary.cabinetCount) : "…"}
+              value={overviewSummary === undefined ? "…" : overviewSummary.available ? String(overviewSummary.cabinetCount) : tr("Unavailable")}
               sub={
-                overviewSummary
+                overviewSummary?.available === false
+                  ? tr("Summary unavailable beyond the safe record limit.")
+                  : overviewSummary?.available
                   ? `${overviewSummary.attentionCabinets} ${tr("need attention")}`
                   : undefined
               }
@@ -224,7 +219,7 @@ export default function Overview() {
                     <TrendingUp className="size-4 text-primary" />
                     {tr("Billed vs collected — last 6 months")}
                   </span>
-                  {analytics && (
+                  {analytics?.available && (
                     <Badge variant="outline" className="gap-1 rounded-full font-normal">
                       {analytics.trend.reduce((s, t) => s + t.billCount, 0)} {tr("bills")}
                     </Badge>
@@ -232,8 +227,12 @@ export default function Overview() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                {!analytics ? (
+                {analytics === undefined ? (
                   <ChartSkeleton />
+                ) : !analytics || !analytics.available ? (
+                  <div className="flex h-[260px] items-center justify-center rounded-xl border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+                    {analyticsUnavailableMessage}
+                  </div>
                 ) : (
                   <ChartContainer
                     config={{
@@ -292,7 +291,7 @@ export default function Overview() {
                     </AreaChart>
                   </ChartContainer>
                 )}
-                {analytics && (
+                {analytics?.available && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                     <ChartDot color="var(--chart-1)" label={`${tr("Billed")} ${fmtMoney(analytics.trend.reduce((s, t) => s + t.billed, 0), currency)}`} />
                     <ChartDot color="var(--chart-5)" label={`${tr("Collected")} ${fmtMoney(analytics.trend.reduce((s, t) => s + t.collected, 0), currency)}`} />
@@ -310,8 +309,12 @@ export default function Overview() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                {!analytics ? (
+                {analytics === undefined ? (
                   <ChartSkeleton />
+                ) : !analytics || !analytics.available ? (
+                  <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+                    {analyticsUnavailableMessage}
+                  </div>
                 ) : analytics.methodTotals.cash + analytics.methodTotals.transfer === 0 ? (
                   <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-border text-center text-sm text-muted-foreground">
                     {tr("No approved payments yet this month.")}
@@ -370,9 +373,13 @@ export default function Overview() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                {!analytics || analytics.outcome.total === 0 ? (
+                {!analytics || !analytics.available || analytics.outcome.total === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    {analytics ? tr("No bills for this period yet.") : tr("Loading…")}
+                    {analytics === undefined
+                      ? tr("Loading…")
+                      : analytics?.available
+                        ? tr("No bills for this period yet.")
+                        : analyticsUnavailableMessage}
                   </p>
                 ) : (
                   <>
@@ -417,46 +424,60 @@ export default function Overview() {
               <CardContent className="space-y-4">
                 {!ageing ? (
                   <p className="text-sm text-muted-foreground">{tr("Loading…")}</p>
+                ) : ageing.available === false ? (
+                  <div className="flex min-h-[140px] items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
+                    {tr("Overdue totals unavailable because this workspace exceeds the safe history-read limit.")}
+                  </div>
                 ) : ageing.count === 0 ? (
                   <div className="flex h-[140px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
                     {tr("No overdue bills — collections are on track.")}
                   </div>
                 ) : (
-                  <>
-                    <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
-                      {ageing.buckets.map((entry) => (
-                        <div
-                          key={entry.bucket}
-                          className={OVERDUE_AGE_BAR[entry.bucket]}
-                          style={{
-                            width: `${Math.max(4, (entry.amount / Math.max(1, ageing.amount)) * 100)}%`,
-                          }}
-                          title={`${tr(OVERDUE_AGE_LABEL[entry.bucket])} · ${fmtMoney(entry.amount, currency)}`}
-                        />
-                      ))}
-                    </div>
-                    <div className="space-y-2 text-sm">
-                      {ageing.buckets.map((entry) => (
-                        <div
-                          key={entry.bucket}
-                          className="flex items-center justify-between gap-2"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span
-                              className={`size-2.5 rounded-full ${OVERDUE_AGE_BAR[entry.bucket]}`}
-                            />
-                            {tr(OVERDUE_AGE_LABEL[entry.bucket])}
-                          </span>
-                          <span className="tabular-nums text-muted-foreground">
-                            {entry.count} {tr("bills")} ·{" "}
-                            <span className="font-medium text-foreground">
-                              {fmtMoney(entry.amount, currency)}
-                            </span>
+                  <div className="space-y-5">
+                    {ageing.currencies.map((currencyAgeing) => (
+                      <section key={currencyAgeing.currency} aria-label={currencyAgeing.currency}>
+                        <div className="mb-2 flex items-baseline justify-between gap-2 text-sm">
+                          <span className="font-medium">{currencyAgeing.currency}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {currencyAgeing.count} {tr("bills")} · {fmtMoney(currencyAgeing.amount, currencyAgeing.currency)}
                           </span>
                         </div>
-                      ))}
-                    </div>
-                  </>
+                        <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
+                          {currencyAgeing.buckets.map((entry) => (
+                            <div
+                              key={entry.bucket}
+                              className={OVERDUE_AGE_BAR[entry.bucket]}
+                              style={{
+                                width: `${Math.max(4, (entry.amount / Math.max(1, currencyAgeing.amount)) * 100)}%`,
+                              }}
+                              title={`${tr(OVERDUE_AGE_LABEL[entry.bucket])} · ${fmtMoney(entry.amount, currencyAgeing.currency)}`}
+                            />
+                          ))}
+                        </div>
+                        <div className="mt-2 space-y-2 text-sm">
+                          {currencyAgeing.buckets.map((entry) => (
+                            <div
+                              key={entry.bucket}
+                              className="flex items-center justify-between gap-2"
+                            >
+                              <span className="flex items-center gap-2">
+                                <span
+                                  className={`size-2.5 rounded-full ${OVERDUE_AGE_BAR[entry.bucket]}`}
+                                />
+                                {tr(OVERDUE_AGE_LABEL[entry.bucket])}
+                              </span>
+                              <span className="tabular-nums text-muted-foreground">
+                                {entry.count} {tr("bills")} ·{" "}
+                                <span className="font-medium text-foreground">
+                                  {fmtMoney(entry.amount, currencyAgeing.currency)}
+                                </span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -474,9 +495,15 @@ export default function Overview() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                {!expensesByCategory ? (
+                {expensesByCategory === undefined ? (
                   <ChartSkeleton />
-                ) : expensesByCategory.length === 0 ? (
+                ) : !expensesByCategory.available ? (
+                  <div className="flex h-[180px] items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
+                    {expensesByCategory.reason === "history_limit"
+                      ? tr("Expense chart unavailable because expense history exceeds the safe limit.")
+                      : tr("Expense chart unavailable because source data is inconsistent.")}
+                  </div>
+                ) : expensesByCategory.categories.length === 0 ? (
                   <div className="flex h-[180px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
                     {tr("No expenses recorded yet.")}
                   </div>
@@ -487,7 +514,7 @@ export default function Overview() {
                   >
                     <BarChart
                       layout="vertical"
-                      data={expensesByCategory}
+                      data={expensesByCategory.categories}
                       margin={{ left: 8, right: 16, top: 4 }}
                     >
                       <CartesianGrid horizontal={false} strokeDasharray="3 3" />
@@ -511,7 +538,7 @@ export default function Overview() {
                         content={<MoneyTooltip currency={currency} />}
                       />
                       <Bar dataKey="amount" radius={[0, 6, 6, 0]} barSize={18}>
-                        {expensesByCategory.map((_, i) => (
+                        {expensesByCategory.categories.map((_, i) => (
                           <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
                         ))}
                       </Bar>

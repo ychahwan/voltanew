@@ -42,6 +42,31 @@ export function roundMoney(m: Money): Money {
   return requireSafeInteger(Math.round(m), "Rounded money in cents");
 }
 
+/** Apply a decimal percentage to integer cents using exact decimal arithmetic.
+ * Percentage settings are represented as JS numbers, but their string form is
+ * the user-entered decimal value (including scientific notation for extremes).
+ */
+export function applyPercentMoney(amount: Money, percent: number): Money {
+  requireSafeInteger(amount, "Money amount in cents");
+  if (amount < 0) throw new Error("Money amount in cents must be non-negative");
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    throw new Error("Percentage must be between 0 and 100");
+  }
+
+  const match = String(percent).match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i);
+  if (!match) throw new Error("Percentage must be a valid decimal number");
+  const fraction = match[2] ?? "";
+  const exponent = Number(match[3] ?? 0);
+  const scale = fraction.length - exponent;
+  const digits = BigInt(`${match[1]}${fraction}`);
+  const rateNumerator = scale >= 0 ? digits : digits * 10n ** BigInt(-scale);
+  const rateDenominator = scale >= 0 ? 10n ** BigInt(scale) : 1n;
+  const numerator = BigInt(amount) * rateNumerator;
+  const denominator = rateDenominator * 100n;
+  const rounded = (numerator + denominator / 2n) / denominator;
+  return requireSafeInteger(Number(rounded), "Percentage amount in cents");
+}
+
 export function formatMoney(m: Money, currency: "USD" | "LBP" = "USD"): string {
   const value = m / 100;
   const formatted = value.toLocaleString("en-US", {

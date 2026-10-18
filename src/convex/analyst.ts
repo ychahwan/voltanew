@@ -40,11 +40,9 @@ import {
 } from "../lib/ai-providers";
 import type { Id } from "./_generated/dataModel";
 import { normalizeApprovedOpenAiBaseUrl } from "../lib/security";
-import { calculateTenantOutstanding } from "./clientBalance";
-import type {
-  BalanceClient,
-  TenantBalanceBill,
-  TenantBalancePayment,
+import {
+  calculateTenantOutstandingByBill,
+  calculateTenantOutstandingByCurrency,
 } from "./clientBalance";
 
 // 8 rounds starved multi-query questions (insights + several grouped queries
@@ -177,8 +175,21 @@ export function buildOverview(
 ) {
   const nonVoid = data.bills.filter((b) => b.status !== "void");
   const thisPeriod = { year: new Date(now).getFullYear(), month: new Date(now).getMonth() + 1 };
-  const sum = (rows: Record<string, unknown>[], f: string) =>
-    rows.reduce((a, r) => a + (typeof r[f] === "number" ? (r[f] as number) : 0), 0);
+  const sumByCurrency = (rows: Record<string, unknown>[], amountField: string) => {
+    const totals = new Map<string, number>();
+    for (const row of rows) {
+      const currency = requiredString(row, "currency");
+      const amount = requiredNumber(row, amountField);
+      if (!Number.isSafeInteger(amount) || amount < 0) {
+        throw new Error(`Invalid financial source amount: ${amountField}`);
+      }
+      const total = (totals.get(currency) ?? 0) + amount;
+      if (!Number.isSafeInteger(total)) throw new Error(`Financial total exceeds safe integer cents: ${currency}`);
+      totals.set(currency, total);
+    }
+    return [...totals].map(([currency, amount]) => ({ currency, amount }))
+      .sort((a, b) => a.currency.localeCompare(b.currency));
+  };
 
   const approved = data.payments.filter((p) => p.status === "approved");
   const pending = data.payments.filter((p) => p.status === "pending");
@@ -197,28 +208,55 @@ export function buildOverview(
     const d = String(e.date ?? "");
     return d.startsWith(`${thisPeriod.year}-${String(thisPeriod.month).padStart(2, "0")}`);
   });
-  const overdue = nonVoid.filter((b) => typeof b.dueDate === "number" && (b.dueDate as number) < now && (b.status === "open" || b.status === "partial"));
-  const outstanding = calculateTenantOutstanding(
+  const clients = data.clients.map((client) => ({
+    _id: requiredString(client, "_id"),
+    tenantId: requiredString(client, "tenantId"),
+  }));
+  const bills = data.bills.map((bill) => ({
+    _id: requiredString(bill, "_id"),
+    clientId: requiredString(bill, "clientId"),
+    tenantId: requiredString(bill, "tenantId"),
+    status: requiredString(bill, "status"),
+    total: requiredNumber(bill, "total"),
+    currency: requiredString(bill, "currency"),
+    year: bill.year,
+    month: bill.month,
+    dueDate: bill.dueDate,
+  }));
+  const payments = data.payments.map((payment) => ({
+    clientId: requiredString(payment, "clientId"),
+    billId: requiredString(payment, "billId"),
+    tenantId: requiredString(payment, "tenantId"),
+    status: requiredString(payment, "status"),
+    amount: requiredNumber(payment, "amount"),
+    currency: requiredString(payment, "currency"),
+  }));
+  const billById = new Map(bills.map((bill) => [bill._id, bill]));
+  for (const payment of payments) {
+    if (payment.status !== "approved" && payment.status !== "pending") continue;
+    const bill = billById.get(payment.billId);
+    if (
+      !bill || bill.status === "void" || bill.tenantId !== payment.tenantId ||
+      bill.clientId !== payment.clientId || bill.currency !== payment.currency
+    ) {
+      throw new Error("Invalid financial source: payment is inconsistent with its bill");
+    }
+  }
+  const outstandingByCurrency = calculateTenantOutstandingByCurrency(
     tenantId,
-    data.clients.map((client): BalanceClient => ({
-      _id: requiredString(client, "_id"),
-      tenantId: requiredString(client, "tenantId"),
-    })),
-    data.bills.map((bill): TenantBalanceBill => ({
-      _id: requiredString(bill, "_id"),
-      clientId: requiredString(bill, "clientId"),
-      tenantId: requiredString(bill, "tenantId"),
-      status: requiredString(bill, "status"),
-      total: requiredNumber(bill, "total"),
-    })),
-    data.payments.map((payment): TenantBalancePayment => ({
-      clientId: requiredString(payment, "clientId"),
-      billId: requiredString(payment, "billId"),
-      tenantId: requiredString(payment, "tenantId"),
-      status: requiredString(payment, "status"),
-      amount: requiredNumber(payment, "amount"),
-    })),
+    clients,
+    bills,
+    payments,
   );
+  const overdueBills = bills.filter((bill) => typeof bill.dueDate === "number" && bill.dueDate < now && bill.status !== "void");
+  const overdueByBill = calculateTenantOutstandingByBill(tenantId, clients, overdueBills, payments)
+    .filter((bill) => bill.amount > 0);
+  const overdueByCurrency = new Map<string, number>();
+  for (const bill of overdueByBill) {
+    const total = (overdueByCurrency.get(bill.currency) ?? 0) + bill.amount;
+    if (!Number.isSafeInteger(total)) throw new Error(`Overdue total exceeds safe integer cents: ${bill.currency}`);
+    overdueByCurrency.set(bill.currency, total);
+  }
 
   return {
     tenant: {
@@ -251,17 +289,18 @@ export function buildOverview(
       openTasks: data.tasks.filter((t) => t.status !== "done").length,
     },
     money: {
-      billedAllTime: sum(nonVoid, "total"),
-      billedThisMonth: sum(monthBills, "total"),
-      collectedAllTime: sum(approved, "amount"),
-      pendingApprovalAmount: sum(pending, "amount"),
+      billedAllTimeByCurrency: sumByCurrency(nonVoid, "total"),
+      billedThisMonthByCurrency: sumByCurrency(monthBills, "total"),
+      collectedAllTimeByCurrency: sumByCurrency(approved, "amount"),
+      pendingApprovalByCurrency: sumByCurrency(pending, "amount"),
       pendingCount: pending.length,
-      collectedThisMonth: sum(monthPayments, "amount"),
-      outstanding,
-      overdueCount: overdue.length,
-      overdueAmount: sum(overdue, "total"),
-      expensesAllTime: sum(data.expenses, "amount"),
-      expensesThisMonth: sum(monthExpenses, "amount"),
+      collectedThisMonthByCurrency: sumByCurrency(monthPayments, "amount"),
+      outstandingByCurrency,
+      overdueCount: overdueByBill.length,
+      overdueByCurrency: [...overdueByCurrency].map(([currency, amount]) => ({ currency, amount }))
+        .sort((a, b) => a.currency.localeCompare(b.currency)),
+      expensesAllTimeByCurrency: sumByCurrency(data.expenses, "amount"),
+      expensesThisMonthByCurrency: sumByCurrency(monthExpenses, "amount"),
     },
     usage: {
       kwhThisMonth: data.readings

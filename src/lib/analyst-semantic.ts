@@ -40,10 +40,11 @@ network and the money flow are:
     archived; waived = never billed.
   • A TV CABLE connects a client to a TV cabinet. Every active cable bills a
     monthly TV fee (its price, or settings.defaultCablePrice).
-  • A CLIENT is a subscriber account (name+family, code CL-xxxxxx). One client
+    • A CLIENT is a subscriber account (name+family, code CL-xxxxxx). One client
     can have 0..n switches (electricity) and 0..n cables (TV) across cabinets.
-    status: active | suspended | archived; waived = exempt from bill
-    generation. balanceDue (cents) = their total outstanding.
+     status: active | suspended | archived; waived = exempt from bill
+    generation. Outstanding is derived from non-void bills less approved
+    payments, grouped by each bill's currency; never sum currencies together.
 
   THE MONEY FLOW (monthly cycle)
   1. READINGS: field operators read every consumption switch (or AI extracts
@@ -55,7 +56,7 @@ network and the money flow are:
   3. COLLECTION: collectors visit clients, take cash/transfer, record PAYMENTS
      against the bill (status pending). Admins APPROVE or REJECT each payment.
      Only approved = real money; pending = awaiting review; rejected = never
-     happened. Bills track materialized paidAmount/pendingAmount/dueAmount.
+     happened. Bill list/detail views derive paid/pending/due amounts from payments.
   4. EXPENSES: the utility's costs (grid rent, fuel, maintenance, salaries…)
      recorded per category with ISO date; status pending (unpaid) | paid.
   5. NET RESULT = collected (approved) − expenses for the period.
@@ -81,11 +82,10 @@ export const DATA_DICTIONARY: TableDoc[] = [
   {
     name: "clients",
     description:
-      "Subscribers of the utility. One row per customer account; balances are denormalized and kept in sync.",
+      "Subscribers of the utility. One row per customer account. Financial balances are derived from bills and approved payments, not the cached client field.",
     columns: [
       { name: "code", desc: "account code like CL-000123" },
       { name: "status", desc: "active | suspended | archived" },
-      { name: "balanceDue", desc: "integer cents, current total outstanding across all open/partial bills" },
       { name: "waived", desc: "true = exempt from bill generation" },
     ],
   },
@@ -155,10 +155,10 @@ export const DATA_DICTIONARY: TableDoc[] = [
       { name: "year / month", desc: "billing period" },
       { name: "number", desc: "sequential invoice number (may be missing on legacy rows)" },
       { name: "total", desc: "integer cents, grand total including VAT" },
+      { name: "currency", desc: "historical bill currency; do not combine totals across currencies" },
       { name: "lines", desc: 'array of { key, label, unitPrice, quantity, amount }; key prefix "tv:" = TV line, "sw:" = electricity line, "vat" = VAT' },
       { name: "kwh", desc: "consumption billed on this bill when present" },
       { name: "status", desc: "draft | open | partial | paid | void" },
-      { name: "paidAmount / pendingAmount / dueAmount", desc: "materialized integer-cent totals kept in sync by the payments engine (may be missing on legacy rows)" },
       { name: "dueDate", desc: "payment deadline in epoch ms" },
       { name: "createdAt", desc: "epoch ms" },
     ],
@@ -169,6 +169,7 @@ export const DATA_DICTIONARY: TableDoc[] = [
       "Collections recorded against bills by collectors; admins approve or reject them.",
     columns: [
       { name: "amount", desc: "integer cents, always positive" },
+      { name: "currency", desc: "currency recorded on this collection" },
       { name: "method", desc: "cash | transfer" },
       { name: "status", desc: "pending | approved | rejected" },
       { name: "collectedBy", desc: "the collector user id" },
@@ -212,7 +213,7 @@ export const DATA_DICTIONARY: TableDoc[] = [
     name: "settings",
     description: "One row of tenant configuration.",
     columns: [
-      { name: "currency", desc: "USD | LBP — ALL money in the tenant is this currency" },
+      { name: "currency", desc: "USD | LBP — tenant's current default; historical bill/payment/expense rows retain their own currency" },
       { name: "kwhRate / switchFixedCost / defaultCablePrice", desc: "integer cents; switchFixedCost is billed once per active switch" },
       { name: "usdToLbpRate", desc: "LBP per 1 USD (display reference)" },
       { name: "vatEnabled / vatRatePercent", desc: "VAT configuration" },
@@ -232,39 +233,39 @@ export interface MetricDoc {
 export const METRICS: MetricDoc[] = [
   {
     name: "Billed (revenue charged)",
-    formula: "sum(bills.total) over the selected period/status set",
+    formula: "sum(bills.total) over the selected period/status set, grouped by bill currency",
     notes:
       "Gross amount invoiced including VAT. Exclude void bills unless the question says otherwise.",
   },
   {
     name: "Collected (cash received)",
-    formula: 'sum(payments.amount) where status = "approved"',
+    formula: 'sum(payments.amount) where status = "approved", grouped by payment currency',
     notes:
       "Only approved payments are real money. Pending = awaiting admin approval. Rejected = never happened. Collector \"Office adjustment/settlement\" synthetic rows may exist inside approved; the reconcile engine keeps bills exact, no manual correction needed.",
   },
   {
     name: "Outstanding / due",
     formula:
-      "sum over non-void bills of (total) − (sum of approved payments for that bill) − (sum of pending payments for that bill)",
+      "for each currency, sum over non-void bills of max(0, total − sum of approved payments for that bill)",
     notes:
-      "A bill's remaining due. bills.dueAmount / clients.balanceDue hold the same numbers pre-aggregated and kept in sync — prefer them for ranking.",
+      "Use the overview's outstandingByCurrency or derive from bills and approved payments. Pending payments reserve collection capacity but are not received and do not reduce the canonical ledger balance. Never use cached clients.balanceDue or add amounts across currencies.",
   },
   {
     name: "Collection rate",
-    formula: "Collected ÷ Billed (same period), as a percentage",
-    notes: "State both numbers when reporting the rate.",
+    formula: "Collected ÷ Billed (same period and currency), as a percentage",
+    notes: "Compute separately for each currency and state both same-currency numbers when reporting the rate.",
   },
   {
     name: "Overdue",
     formula:
-      "non-void bill with dueDate < today AND remaining due > 0",
-    notes: "Overdue amount = remaining due of those bills.",
+      "non-void bill with dueDate < today AND remaining due > 0; remaining due is total minus approved payments",
+    notes: "Overdue amount = remaining due of those bills, grouped by bill currency. Pending collections do not reduce the ledger balance.",
   },
   {
     name: "Net result (profit)",
-    formula: "Collected (approved) − Expenses (sum of expenses.amount in the same period)",
+    formula: "Collected (approved) − Expenses (same period and currency)",
     notes:
-      "Conservative cash-basis view. If the question asks about accrual, also show Billed − Expenses and label it clearly.",
+      "Compute separately per currency. Conservative cash-basis view. If the question asks about accrual, also show Billed − Expenses in that currency and label it clearly.",
   },
   {
     name: "Service mix of a bill",
@@ -321,7 +322,7 @@ export const JOIN_MAP = [
 
 export const SEMANTIC_RULES = [
   "ALL money columns are integer cents. Divide by 100 for the major unit; never round intermediate sums.",
-  "The tenant currency (settings.currency) applies to every money value; state amounts with its symbol.",
+  "settings.currency is only the current default; historical rows carry their own currency. Group every financial amount by the row/bill currency and never add different currencies.",
   'A bill status of "partial" means partially paid and still open; "settling" is a UI label for open bills that have pending payments — in the data it is still status open/partial with pending payments.',
   'Paid = status "paid". Never count payments against void bills.',
   "Periods are year + month integers on bills/readings; expenses use ISO date strings — convert with care.",
@@ -462,7 +463,7 @@ export const ANALYSIS_LEVELS = [
 export const TOOLS_DOC = `You run in a loop. On every turn you may call ONE tool; the result comes back
 and you continue until you can answer. Tools:
 
-1. overview  — {} → tenant snapshot: settings, counts, billed/collected/outstanding totals,
+1. overview  — {} → tenant snapshot: settings, counts, billed/collected/outstanding totals grouped by currency,
    this-month figures, expense totals. Call this FIRST for any "how are we doing" question.
 2. insights  — {} → proactive health report: a prioritized list of detected issues across six
    domains (payments, collectors, operators, expenses, consumption, network), each with a
@@ -516,7 +517,7 @@ ${ONTOLOGY}
 
 CONTEXT
 • Today: ${ctx.today}
-• Tenant currency: ${ctx.currency} — every money value is in this currency (cents internally).
+• Tenant default currency: ${ctx.currency}. Historical financial records retain their own currency; report each currency separately and never add their amounts together (all amounts are integer cents).
 • Distribution zones: ${ctx.zones.length ? ctx.zones.join(", ") : "(none configured)"}
 • VAT: ${ctx.vatEnabled ? `enabled at ${ctx.vatRatePercent ?? 0}% (line key "vat")` : "disabled for this tenant"}
 ${ctx.level ? `• The admin asked for a "${ctx.level}" level analysis.` : ""}

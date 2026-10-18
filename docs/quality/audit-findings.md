@@ -18,7 +18,7 @@
 ## P2 — Collection status queries read unrelated payment statuses (fixed for filtered calls)
 
 - Evidence: `payments.list` and `payments.listWithBill` selected every tenant payment through `by_tenant_status`, then applied an optional status filter in memory. Mobile pending-approval views therefore read approved/rejected history and `listWithBill` prepared unnecessary joins.
-- Fix: staff calls with a status use the existing composite index's status equality before collecting rows. Customer `payments.list` now honors its status argument while continuing to hide rejected rows; previously it ignored that filter. The unfiltered Collections feed and exact all-time totals still read full tenant histories; pagination/aggregate design remains open.
+- Fix: staff calls with a status use the existing composite index's status equality before collecting rows. Customer `payments.list` now honors its status argument while continuing to hide rejected rows; previously it ignored that filter. The review feed is cursor-paginated. All-time totals are capped at 8,000 rows per status and fail closed above that bound; exact larger-tenant rollups remain open.
 
 ## P1 — Collection totals accepted malformed and unsafe financial amounts (fixed in code)
 
@@ -361,3 +361,93 @@ This is a partial evidence-based audit, not a declaration that all routes, Conve
 - Fix: bulk approval now preflights the aggregate result before writes; office settlement validates every bill/payment relationship and uses the same checked aggregator as bill views.
 - Tests: handler regressions verify overflow denial before any payment write and malformed historical collection denial before settlement writes.
 - Remaining: in-memory handler doubles do not establish Convex OCC or transaction rollback under concurrent execution; verify in a disposable Convex runtime before production reliance.
+
+## P1 — Percentage tariff conversion used an inexact floating intermediate (fixed in code)
+
+- Evidence: `resolveServicePrice` calculated percentage overrides as `(official * percent) / 100` using `number`; reproduction with `official=9,007,199,254,740,950` cents and `percent=3` returned `270,215,977,642,228` cents, while exact half-up arithmetic returns `270,215,977,642,229`.
+- Risk: a tariff-derived line could be off by one or more cents for sufficiently large values despite integer-cent storage.
+- Fix: positive integer percentage pricing now uses exact `BigInt` multiplication/division and the existing half-up rounding rule; unsafe official inputs and outputs fail closed. Fixed overrides also require safe integer cents. Existing percentages and rounding semantics are preserved.
+- Tests: cover the reproduced one-cent mismatch, half-cent rounding, unsafe official values, and computed prices outside safe-integer range.
+- Follow-up: fractional VAT precision was subsequently resolved by treating the accepted JavaScript numeric rate's decimal string as the configured decimal rate and applying exact positive half-up rounding. See “VAT and generated consumption metadata” below. This preserves the existing rounding behavior rather than defining a new rate policy.
+
+## P1 — VAT and generated consumption metadata were not exact/complete (fixed in code)
+
+- Evidence: `computeBillLines` rounded VAT with a floating-point multiplication despite accepting decimal VAT percentages, and bills generated from per-switch `sw:*:kwh` draft lines did not populate the bill-level `kwh` field (that field was set only by the legacy aggregate-consumption path).
+- Risk: large financial values could produce a one-cent VAT discrepancy, invalid VAT data could silently suppress tax, and generated consumption bills were missing their billed-consumption summary metadata even though the line amount was correct.
+- Fix: VAT now uses exact decimal-rational `BigInt` arithmetic with positive half-up rounding and enforces the existing 0–100% setting bounds at the calculation boundary. Bill calculation derives its aggregate kWh metadata from the actual per-switch consumption lines without duplicating charges; malformed negative/non-finite quantities are rejected.
+- Tests: exact percentage cases (including decimal, scientific notation, and large safe integer cents), invalid rates/quantities, and an end-to-end period bill generation test covering kWh rate conversion, VAT, cached balance update, and idempotent retry.
+- Remaining: no production data was read or corrected. Meter rollover/replacement and mixed-currency scalar cache semantics remain explicit policy/data-model limitations documented in the payment workflow.
+
+## P1 — AI Analyst exposed stale and cross-currency financial totals (fixed in code)
+
+- Evidence: `analyst-query.ts` allowed provider-facing selection/filtering/aggregation of cached `clients.balanceDue`; `buildOverview` summed all bill/payment/expense minor units into single numbers regardless of currency; overdue amount summed full bill totals and did not subtract approved payments.
+- Risk: AI-generated rankings and summaries could use stale cache values, treat unlike currencies as additive, and overstate overdue receivables for partially paid bills.
+- Fix: removed the cache field from the AI query allowlist and updated the semantic dictionary; overview billed/collected/pending/expense/outstanding/overdue totals are now grouped by currency. Outstanding and overdue derive from non-void bills less approved payments (pending collections remain reservations, not received amounts). Invalid/inconsistent financial sources fail closed.
+- Tests: AI query validation rejects `clients.balanceDue`; overview handler tests cover currency separation, stale cache exclusion, partial overdue due, pending reservation exclusion, and cross-currency collection/expense totals.
+- Remaining: the AI Analyst still collects full tenant datasets for its bounded in-memory tool loop; query-history performance and provider behavior need separate runtime testing. No production data was accessed.
+
+## P1 — Overview billed-period summary combined currencies (fixed in code)
+
+- Evidence: `bills.totalsByPeriod` reduced all non-void bill totals to one scalar, and `Overview.tsx` formatted that scalar using the tenant's current default currency. Bill rows preserve their historical currency, so USD and LBP values could be represented as one false amount.
+- Risk: the billed and paid KPI cards could misstate financial totals for tenants with historical mixed-currency records.
+- Fix: period totals are now grouped by bill currency and the Overview renders each currency separately. The query reads at most 8,001 period bills and returns an explicit unavailable state above 8,000 rather than a partial sum or an unbounded query. Invalid/overflowing amounts fail closed.
+- Tests: `billsTotalsByPeriod.test.ts` verifies currency separation, exclusion of void/foreign bills, amount validation, and the no-partial-results cap.
+- Remaining: Overview's other historical analytics datasets and `bills.listPeriods` need continued bounded-query review; no production records were inspected.
+
+## P1 — Bills worklist scanned the tenant's full payment history (fixed with bounded pages)
+
+- Evidence: `bills.list` collected every bill in a selected period and then collected all approved and pending payments across the tenant to enrich those rows. A busy tenant could exceed Convex's per-function read/return limits, preventing Bills from loading; returned datasets and frontend filtering grew with tenant history.
+- Fix: the Bills query now cursor-paginates at 25 bill rows and enriches only that page with a shared 3,500-payment read budget. When a page exceeds the payment budget, affected rows omit payment totals and display an explicit unavailable state; collection, override, void and payment-dependent status actions are disabled for those rows. Bills filters/search explicitly describe that they currently cover loaded rows.
+- Tests: `billsListPagination.test.ts` covers tenant/customer scope, cursor progression and page cap, approved/pending/rejected arithmetic, and shared-budget fail-closed behavior.
+- Remaining: order is deterministic within each fetched page but follows the existing period/status index across pages, not a globally bill-number-sorted cursor. `listPeriods`, client bill histories, and print/detail enrichment still need separate scale review. No production runtime/OCC behavior or data was exercised.
+
+## P1 — Overdue ageing scanned unbounded ledgers and Overview assumed the wrong response shape (fixed in code)
+
+- Evidence: `bills.overdueAgeingSummary` collected every open and partial bill plus every tenant approved and pending payment. Separately, Overview asserted this currency-grouped query returned `{amount,buckets}` at the top level, while the backend actually returns `{count,currencies:[{currency,amount,buckets}]}`; any non-empty result could render undefined fields and invalid chart widths.
+- Risk: large tenants could lose the overdue report to Convex read limits, and ordinary overdue data could crash or misstate the Overview card. Combining currencies would also make the ratio meaningless.
+- Fix: the query now bounds candidates at 500 open plus 500 partial bills, and tenant payment history at 1,500 approved plus 1,500 pending rows, within the function read budget. It returns an explicit unavailable state rather than partial receivables. Overview now consumes the generated response type and renders bucket totals separately per currency; Bills shows the unavailable state.
+- Tests: bill handler tests cover correct currency-separated remaining due and fail-closed bill/payment-history caps. TypeScript verifies the frontend/backend response contract.
+- Follow-up: the legacy `bills.overdueSummary` endpoint now shares the bounded currency-aware implementation. No in-repository frontend consumer was found; external consumers should migrate from the old cross-currency scalar `amount` to `currencies`. No browser/E2E or disposable Convex runtime was run.
+
+## P2 — Bill-period directory enumerated the full tenant ledger (fixed with explicit cap)
+
+- Evidence: `bills.listPeriods` collected all tenant bills to build month counts for web Bills and mobile Collections period selectors.
+- Risk: lifetime bill history could exceed query read/return limits and break both period pickers.
+- Fix: the query reads at most 8,001 documents and returns either complete exact period counts or an explicit unavailable state; it never emits partial counts. Web directs operators to enter a month/year; mobile falls back to month-by-month browsing.
+- Tests: `billPeriods.test.ts` covers exact tenant counts/order, customer behavior, and no-partial-results overflow.
+- Remaining: large tenants cannot get historical exact period counts from the capped directory; a durable period rollup/backfill is a separate schema and operations decision.
+
+## P1 — Overview bill analytics scanned unbounded history and mixed currencies (fixed with fail-closed bounds)
+
+- Evidence: `bills.analytics` collected every bill in each of six periods and every approved tenant payment. It summed bill/payment minor units across all currencies, while Overview formatted the result using the tenant's current default currency.
+- Risk: larger histories could exceed Convex transaction limits and take down the Overview query; mixed historical currencies could produce plausible but financially false trend and payment-method totals.
+- Fix: each period now reads at most 251 bills and the tenant payment scan at most 1,501 approved rows, returning an explicit unavailable reason above those bounds. The query refuses to aggregate if the source window contains multiple currencies, validates relevant payment links and integer-cent totals, and reports malformed or overpaid source history as unavailable. Overview consumes the inferred query result and presents an explanatory empty state instead of fabricated totals.
+- Tests: `billsAnalytics.test.ts` covers exact single-currency calculations, mixed-currency refusal, both read caps, and inconsistent payment associations. These handler tests do not simulate Convex OCC or the production query runtime.
+
+## P2 — Overview expense chart collected the complete tenant ledger (fixed with explicit bounds)
+
+- Evidence: `bills.expensesByCategory` collected every tenant expense, then looked up each distinct USD category individually. Overview also asserted a bare array response instead of consuming an inferred result contract.
+- Risk: lifetime expense history could exceed Convex read/byte limits; unsafe cents or a legacy cross-tenant category association could produce misleading chart totals.
+- Fix: the query reads at most 1,500 tenant expenses, validates USD amounts and the tenant ownership of every referenced chart category, checks aggregate safe-integer bounds, and returns unavailable rather than partial output. Overview now uses inferred types and distinguishes unavailable from no expenses.
+- Tests: `expensesAnalytics.test.ts` covers tenant/currency filtering, exact aggregation, history overflow, invalid amounts, foreign category references, and customer behavior.
+
+## P2 — Overview aggregate counts collected all tenant clients and cabinets (fixed with explicit cap)
+
+- Evidence: `overview.summary` collected every client and cabinet document to calculate three small staff dashboard counts.
+- Risk: growing tenant tables could exhaust query read/byte limits and prevent the Overview summary from loading.
+- Fix: both indexed tenant reads are capped at 1,000 documents; if either exceeds the bound, the query returns an explicit unavailable union instead of sampled counts. Overview renders “Unavailable” rather than treating overflow as zero. Existing role and tenant scoping are unchanged.
+- Tests: `overviewAuthorization.test.ts` covers aggregate-only authorized output, customer response, and overflow for either table.
+
+## P1 — Office settlement read unbounded client/payment history (fixed with atomic refusal caps)
+
+- Evidence: `bills.settlePrevious` collected every bill for the client and then collected payment history for each prior bill before generating settlement payments and refreshing the cached balance.
+- Risk: a long-lived client could exceed Convex's read limits or create an oversized single transaction; there was no explicit preflight cap for the settlement scan.
+- Fix: the handler now caps client history at 1,000 bills and shares the existing 8,000-document client-balance budget across bill discovery, per-bill payment validation, and canonical balance refresh. It refuses oversized history before settlement writes; no partial batch semantics or financial policy changed.
+- Tests: `billsSettlement.test.ts` covers bill-history and payment-history overflow with no settlement entries or events created, plus existing future-pending and malformed-history cases. The local handler double does not prove transaction rollback/OCC.
+
+## P1 — Collection review loaded and enriched an unbounded tenant history (partially fixed)
+
+- Evidence: `payments.listWithBill` collected every tenant payment and joined bills, collectors, and per-client network assets before returning the complete result to the web Collections and mobile Approvals screens.
+- Risk: read cost and response size grew with the tenant's lifetime payment history; a tenant beyond Convex's per-function limits could lose the entire review screen, and the frontends needed all rows in memory to offer bulk actions.
+- Fix: added `payments.listWithBillPage`, tenant/status/time and client/tenant/time indexes, a hard 100-row backend page cap, and a shared enrichment helper limited to the returned page. Web and mobile review screens now cursor-paginate and explicitly label bulk actions as loaded-page actions while more rows remain. The mobile dashboard now uses `payments.dashboardActivity`, which performs indexed selected-period aggregation with a 1,000-row cap and returns an explicit overflow state instead of partial totals. Tests cover tenant scoping, status/index use, cursor progression, caller page-size capping, customer rejected-row exclusion, role denial, dashboard amount aggregation, overflow, and safe-integer checks.
+- Follow-up: `totalsByCurrency` now reads at most 8,001 pending and 8,001 approved rows, returning no partial aggregate when either status exceeds 8,000; web and mobile identify that state explicitly. Exact totals for larger tenants still require a durable rollup/backfill/repair design. Other overview/analytics queries may have independent unbounded scans; no truncation or stored-balance approximation was introduced.

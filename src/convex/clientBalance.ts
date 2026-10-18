@@ -15,6 +15,8 @@ type BalanceBill = {
 export type BalanceClient = { _id: string; tenantId: string };
 export type TenantBalanceBill = BalanceBill & { clientId: string };
 export type TenantBalancePayment = BalancePayment & { clientId: string };
+export type CurrencyBalanceBill = TenantBalanceBill & { currency: string };
+export type CurrencyBalancePayment = TenantBalancePayment & { currency: string };
 
 type BalancePayment = {
   tenantId: string;
@@ -91,6 +93,60 @@ export function calculateTenantOutstanding(
     );
     return requireSafeBalance(sum + balance);
   }, 0));
+}
+
+/** Canonical outstanding balances grouped by the bill's original currency.
+ * Approved payments reduce the ledger balance; pending collections remain
+ * reservations and do not count as received or reduce this balance.
+ */
+export function calculateTenantOutstandingByCurrency(
+  tenantId: string,
+  clients: readonly BalanceClient[],
+  bills: readonly CurrencyBalanceBill[],
+  payments: readonly CurrencyBalancePayment[],
+): { currency: string; amount: number }[] {
+  const byCurrency = new Map<string, number>();
+  for (const bill of calculateTenantOutstandingByBill(tenantId, clients, bills, payments)) {
+    byCurrency.set(bill.currency, requireSafeBalance((byCurrency.get(bill.currency) ?? 0) + bill.amount));
+  }
+  return [...byCurrency].map(([currency, amount]) => ({ currency, amount }))
+    .sort((a, b) => a.currency.localeCompare(b.currency));
+}
+
+export function calculateTenantOutstandingByBill(
+  tenantId: string,
+  clients: readonly BalanceClient[],
+  bills: readonly CurrencyBalanceBill[],
+  payments: readonly CurrencyBalancePayment[],
+): { billId: string; currency: string; amount: number }[] {
+  const clientIds = new Set(
+    clients.filter((client) => client.tenantId === tenantId).map((client) => client._id),
+  );
+  const dueByBill = new Map<string, {
+    clientId: string;
+    currency: string;
+    due: number;
+  }>();
+  for (const bill of bills) {
+    if (bill.tenantId !== tenantId || !clientIds.has(bill.clientId) || bill.status === "void") continue;
+    if (!Number.isSafeInteger(bill.total) || bill.total < 0 || !bill.currency) {
+      throw new Error("Cannot calculate balance: bill amount or currency is invalid");
+    }
+    dueByBill.set(bill._id, { clientId: bill.clientId, currency: bill.currency, due: bill.total });
+  }
+  for (const payment of payments) {
+    if (payment.tenantId !== tenantId || payment.status !== "approved") continue;
+    const bill = dueByBill.get(payment.billId);
+    if (!bill) continue;
+    if (
+      payment.clientId !== bill.clientId || payment.currency !== bill.currency ||
+      !Number.isSafeInteger(payment.amount) || payment.amount <= 0
+    ) {
+      throw new Error("Cannot calculate balance: approved payment is inconsistent with its bill");
+    }
+    bill.due = Math.max(0, bill.due - payment.amount);
+  }
+  return [...dueByBill].map(([billId, { currency, due }]) => ({ billId, currency, amount: due }));
 }
 
 const RECONCILIATION_PAGE_SIZE = 1;

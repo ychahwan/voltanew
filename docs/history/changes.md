@@ -1,5 +1,49 @@
 # Engineering changes
 
+## 2026-10-18 — Bound Overview tenant summary reads
+
+- `overview.summary` no longer collects unbounded client and cabinet tables. It reads at most 1,000 of each and returns an explicit unavailable state if either table exceeds its cap; the Overview cards no longer confuse a partial count with an exact count.
+- Updated the summary return validator and extended `overviewAuthorization.test.ts` with independent client/cabinet overflow cases. Focused tests passed (1 file/4 tests); full suite passed (**848 tests across 101 files**) with `--maxWorkers=1` after a parallel run encountered a Vitest worker-start timeout. Web/mobile TypeScript, lint (0 errors/148 warnings), production build, and `git diff --check` passed. Tenant authorization and zeroed customer response remain unchanged.
+
+## 2026-10-18 — Bound office settlement history reads
+
+- `bills.settlePrevious` previously collected a client's complete bill history and unbounded payment history per bill. It now limits bill discovery to 1,000 and shares the canonical 8,000-row budget with its payment scans and balance refresh. Oversized history fails before settlement writes; established pending-payment scope, settlement ordering, money arithmetic, and event behavior are unchanged.
+- Added overflow cases to `billsSettlement.test.ts`; focused tests passed (2 files/18 tests). Full suite passed (**846 tests across 101 files**); web/mobile TypeScript, production build, and `git diff --check` passed. Full lint completed with 0 errors/148 warnings. No production data or billing rules changed; Convex runtime rollback/OCC remains unverified.
+
+## 2026-10-18 — Bound Overview expense-category analytics
+
+- `bills.expensesByCategory` no longer collects the full tenant expense ledger. It caps the source at 1,500 rows, validates chart amounts and category tenant ownership, and emits an unavailable state instead of partial totals. Overview now consumes its inferred result type and shows an error-style empty state distinct from “no expenses”. The chart remains USD-only, preserving its existing comparability rule.
+- Added `expensesAnalytics.test.ts` for tenant/currency filtering, aggregate values, overflow, invalid data, foreign category references, and customer behavior. Focused tests passed (2 files/9 tests); full suite passed (**844 tests across 101 files**); web/mobile TypeScript, production build, and `git diff --check` passed. Full lint completed with 0 errors/148 warnings; changed-path lint had only 3 React Refresh warnings in `src/lib/i18n.tsx`. No browser/E2E or Convex-runtime/OCC test was run. No data, accounting rules, or schema changed.
+
+## 2026-10-18 — Bound and currency-guard Overview bill analytics
+
+- `bills.analytics` previously collected unbounded six-month bill history and all approved tenant payments, then combined potentially mixed-currency minor units. It now bounds each monthly bill scan to 250 and approved payments to 1,500, verifies relevant links and safe totals, and returns unavailable rather than partial or cross-currency results. Overview shows the reason instead of rendering misleading chart values.
+- Added `billsAnalytics.test.ts` for single-currency arithmetic, mixed currency, both caps, and invalid source associations. Focused suite passed (3 files/22 tests); full suite passed (**840 tests across 100 files**); web/mobile TypeScript, production build, and `git diff --check` passed. Full lint completed with 0 errors/148 warnings; changed-path lint had only 3 React Refresh warnings in `src/lib/i18n.tsx`. No browser/E2E or Convex-runtime/OCC check was run. No billing policy or stored financial records changed.
+
+## 2026-10-18 — Bound bill-period enumeration
+
+- `bills.listPeriods` no longer collects a tenant's complete bill history. It returns exact grouped periods only when all source rows are within 8,000; larger histories return `available:false` with no partial counts. Web offers direct month/year selection, and mobile Collections provides month-by-month browsing when the period list is too large.
+- Added `billPeriods.test.ts` for tenant scoping, count/order, customer response, and overflow. Focused period/overdue/list tests passed (3 files/22 tests). Full suite passed (**835 tests across 99 files**); web and mobile TypeScript checks, production build, and `git diff --check` passed. Full lint completed with 0 errors and 148 warnings. No schema, billing, or financial-state policy changed; browser/E2E and live Convex-runtime/OCC checks were not run.
+
+## 2026-10-18 — Bound overdue ageing and repair Overview response handling
+
+- Both `bills.overdueAgeingSummary` and the legacy `bills.overdueSummary` now share one bounded, currency-aware implementation. It caps candidates at 500 open plus 500 partial bills, and tenant payment history at 1,500 approved plus 1,500 pending rows, validates relationships, and returns an explicit unavailable result on overflow. This stays below the Convex query read budget with indexed reads and auth reads.
+- Found and repaired a separate frontend contract bug: Overview asserted the currency-grouped ageing result was a flat `{amount,buckets}` object. It now uses inferred Convex types and renders each currency independently; Bills and Overview show the unavailable state.
+- Handler tests cover currency-separated remaining due and both caps. The final combined focused suite passed 22 tests; full suite passed (**835 tests across 99 files**); web/mobile TypeScript, full lint (0 errors/148 warnings), production build, and `git diff --check` passed. No E2E or live Convex runtime/OCC test was run. The legacy scalar amount was removed because currencies cannot be summed; no in-repository consumer of `bills.overdueSummary` exists.
+
+## 2026-10-18 — Paginate Bills and bound payment enrichment
+
+- The web Bills query now returns at most 25 rows per cursor page instead of collecting the selected period and all tenant approved/pending payments. Payment links are validated per bill under one 3,500-document page budget. If the budget is exceeded, affected rows expose no paid/pending/due values; the UI states that limitation and disables collection, override, void, and payment-derived status actions for those rows. Search/filters state that they cover loaded pages.
+- Added handler regressions for tenant/customer isolation, bounded cursor pages, approved/pending/rejected totals, and shared-budget fail-closed behavior. Existing billing arithmetic and mutation validation remain authoritative.
+- Verification: focused suite passed (4 files/25 tests); full suite passed (**830 tests across 98 files**); web and mobile typechecks, full lint (0 errors/149 warnings), production build, and `git diff --check` passed. Changed-path lint reported only pre-existing React Refresh and set-state-in-effect warnings. No browser/E2E or live Convex-runtime/OCC test was run.
+- Remaining risks: cross-page ordering is the compound period/status index order (bill-number order is only within a page); `listPeriods`, client bill histories, and print/detail paths remain separate scale-review targets. No live Convex OCC/runtime, browser E2E, production data, or deployment check was performed.
+
+## 2026-10-18 — Keep Overview billed-period totals currency-safe
+
+- `bills.totalsByPeriod` now groups historical bill totals by their stored currency rather than summing unlike minor units and formatting them as the tenant's current default currency. The query is capped at 8,000 bills and explicitly returns unavailable above the cap; unsafe amounts/aggregate overflow fail closed. Overview shows the per-currency billed and paid totals and rate.
+- Added `billsTotalsByPeriod.test.ts` for USD/LBP separation, void exclusion, bounded behavior, and invalid amounts. Final local verification passed: 825 tests/97 files, web and mobile TypeScript, production build, and diff check; lint completed with 0 errors/149 warnings. No authenticated browser, E2E, or disposable Convex concurrency run was available.
+- Remaining financial verification is not a claim of zero bugs: the Bills page and several tenant-wide summaries still need bounded/paginated query work, and financial mutation concurrency/OCC needs a disposable Convex runtime. See `docs/quality/remediation-plan.md`.
+
 ## 2026-10-17 — Assignment roles restricted to operators/collectors; mobile approvals show collector rows only
 
 - Follow-up: the backend change was pushed to the prod Convex deployment via `deploy:render:prod` (exit 0); `tasks.js:staffDirectory` confirmed in the prod function spec and the Render prod redeploy is `live`. The prod-APK assignee picker now agrees with the server-side assignable-role guard.
@@ -346,3 +390,51 @@ Historical provenance for entries before this dated change is unknown. Git histo
 
 - Bulk payment approval now checks the cross-bill aggregate result total before writes; office settlement validates its bill/payment links and derives approved totals through the shared safe aggregator.
 - Added deterministic handler tests for pre-write overflow denial and malformed collection history. Focused suite passed (6 files/55 tests); Convex OCC/rollback behavior remains unverified in a live disposable runtime.
+- Final verification: `rtk npx vitest run` passed (94 files/801 tests), `rtk npm run typecheck` passed, `rtk npm run lint` completed with 0 errors/152 warnings, and `rtk npm run build` passed. No E2E or live Convex-runtime test was run.
+
+## 2026-10-18 — Exact percentage tariff conversion
+
+- Percentage price overrides now use exact integer multiplication/division and preserve the existing half-up cent rule; unsafe official or resolved prices fail closed. Fractional VAT behavior was deliberately left unchanged pending a documented precision contract.
+- A regression test records a reproduced one-cent error from the old floating-point path at 3% of 9,007,199,254,740,950 cents. Focused pricing/bill-draft/billing tests passed (3 files/45 tests), full suite passed (94 files/803 tests), TypeScript passed, lint had 0 errors/152 warnings, and production build passed. No E2E or disposable Convex-runtime concurrency test was run.
+
+## 2026-10-18 — Convex local-runtime readiness probe
+
+- A one-time `convex dev --dev-deployment local --once` probe loaded schema, indexes, and functions into a fresh local backend on `127.0.0.1:3210`; no production data, deployment, or job was touched, and no financial integration/concurrency test was run against it.
+- The installed CLI unexpectedly created a new development-project metadata record in the Convex dashboard despite the local deployment flag, and wrote local deployment configuration to the ignored `.env.local`. No further cloud action was taken; the existing environment file was preserved because its prior state could not be established safely.
+- Do not automate this bootstrap until the external project/config side effects are reviewed and an isolated project lifecycle is agreed.
+
+## 2026-10-18 — Paginated collection review feeds
+
+- Added an indexed, cursor-paginated `payments.listWithBillPage` query with a 100-row maximum page size and page-only relationship enrichment. Web Collections and mobile Approvals now progressively load records; bulk actions are explicitly limited to loaded/filtered rows while more pages remain.
+- Added backend handler coverage for tenant/customer scoping, role denial, index selection, status filtering, cursor progression, and page-size caps, plus view-model tests for safe loaded-page bulk scopes.
+- The mobile dashboard still uses the legacy full-history enriched feed and `totalsByCurrency` remains exact but scans full pending/approved history. Preserve those semantics pending a bounded recent-summary and durable rollup design; large-tenant readiness is not established.
+- Verification after this batch: full suite 95 files/809 tests passed, TypeScript passed, build passed, lint had 0 errors/153 warnings, and `git diff --check` passed. Targeted lint had 0 errors and 3 existing React Refresh warnings in the shared i18n module. Browser and Convex transaction-concurrency checks remain unrun.
+
+## 2026-10-18 — Bounded mobile dashboard collections summary
+
+- Replaced the mobile admin dashboard's full-history enriched payment subscription with an indexed selected-period summary grouped by collector and currency. The query reads at most 1,001 records; above 1,000 it explicitly marks the range unavailable and returns no partial totals. Pending alerts use a tenant/status existence query; all-time financial cards still use the exact existing currency aggregate.
+- Added handler tests for period and tenant filtering, currency separation, rejected rows, pending existence, role denial, unsafe amounts, aggregate overflow, and cap behavior. The exact all-time aggregate remains an unbounded history scan and is not represented as large-tenant-ready.
+- Verification: full suite 96 files/813 tests passed, web and mobile TypeScript checks and production web build passed, lint completed with 0 errors/149 warnings, and `git diff --check` passed. No E2E/native mobile binary build or live Convex concurrency test was run.
+
+## 2026-10-18 — Bounded client bill-history enrichment
+
+- Client Detail's bill history no longer loads every bill and all payment rows without a limit. It caps at 1,000 linked bills and a shared 8,000-payment history budget, and returns unavailable (not partial amounts) when either limit is exceeded or a linked bill has a mismatched tenant. The public bill detail query also caps payment enrichment at 8,000 and fails closed above that limit.
+- The page displays a translated unavailable state and disables accumulated-balance settlement when source history cannot be verified. Added handler regressions for exact paid/pending/due amounts, bill and payment limits, and corrupt tenant links.
+- Verification: focused suite passed (5 tests); full Vitest suite passed (102 files/853 tests); typecheck passed; production build passed; full lint completed with 0 errors/148 warnings before the final detail-query cap, and changed-path lint afterward reported only 3 existing `react-refresh/only-export-components` warnings in i18n; `git diff --check` passed. No E2E or live Convex transaction test was run.
+
+## 2026-10-18 — Exact billing conversion and consumption metadata
+
+- Replaced floating-point VAT multiplication with exact decimal-rational integer-cent rounding, preserving half-up rounding and enforcing the existing 0–100% configuration range at the billing boundary. Invalid bill quantities now fail closed.
+- Bills generated from per-switch consumption lines now retain their aggregate billed kWh in the bill-level field without duplicating line charges. An integration-style handler test covers reading → kWh charge → VAT → bill/client balance and retry idempotency.
+- Verification: 821 tests across 96 files passed; web and mobile TypeScript checks passed; lint completed with 0 errors/149 warnings; production web build and `git diff --check` passed. No live Convex OCC, E2E, or production-data check was run.
+
+## 2026-10-18 — AI Analyst currency-safe financial summaries
+
+- Removed cached `clients.balanceDue` from AI-selectable query fields and corrected the semantic contract. Overview billed, collected, pending, expenses, outstanding, and overdue amounts are grouped by the historical record currency; outstanding/overdue derive from non-void bills less approved payments, with pending collections remaining reservations.
+- Added regression coverage for mixed-currency amounts, partial-payment overdue computation, pending exclusion, stale-cache rejection, and currency-mismatched collection history fail-closed behavior.
+- Verification: full suite passed (821 tests/96 files); web and mobile TypeScript checks passed; lint completed with 0 errors/149 warnings; production web build and `git diff --check` passed. Changed-path ESLint reported no issues. No production data/provider calls were used.
+
+## 2026-10-18 — Bounded all-time collection totals
+
+- Replaced unbounded `collect()` calls in `payments.totalsByCurrency` with indexed reads capped at 8,001 pending and 8,001 approved rows. The query returns an explicit unavailable state if either set exceeds 8,000; it never emits partial totals. Web Collections and mobile Overview render the unavailable state, while filtered Web totals remain explicitly scoped to loaded rows.
+- Added authorization/query regressions for indexed totals, invalid amounts, and the high-history fail-closed state. Verification: full suite passed (822 tests/96 files); web and mobile TypeScript passed; lint completed with 0 errors/149 warnings; build and `git diff --check` passed. The changed i18n module retains 3 existing React Refresh warnings. Exact large-tenant lifetime totals still require a durable rollup/backfill design.

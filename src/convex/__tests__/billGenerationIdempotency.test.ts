@@ -113,6 +113,50 @@ describe("bill generation idempotency", () => {
     expect(tables.events.filter((event) => event.type === "bill.created")).toHaveLength(1);
   });
 
+  it("bills the period reading at the configured kWh rate and updates the cached balance once", async () => {
+    const { ctx, tables } = fixture();
+    tables.settings[0].kwhRate = 2;
+    tables.settings[0].vatEnabled = true;
+    tables.settings[0].vatRatePercent = 10;
+    tables.tvCables = [];
+    tables.switches.push({
+      _id: "switch-a",
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      cabinetId: "cabinet-a",
+      code: "SW-001",
+      type: "10A",
+      status: "active",
+      billingMode: "consumption",
+      priceMode: "official",
+    });
+    tables.readings.push({
+      _id: "reading-a",
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      switchId: "switch-a",
+      year: 2026,
+      month: 9,
+      prevValue: 1000,
+      currValue: 1125,
+      kwh: 125,
+    });
+
+    await expect(invoke(ctx, 2026, 9)).resolves.toEqual({ created: 1, skipped: 0 });
+    expect(tables.bills[0]).toMatchObject({ total: 275, kwh: 125 });
+    expect(tables.bills[0]?.lines).toContainEqual(expect.objectContaining({
+      key: "sw:SW-001:kwh",
+      quantity: 125,
+      unitPrice: 2,
+      amount: 250,
+    }));
+    expect(tables.clients[0]?.balanceDue).toBe(275);
+
+    await expect(invoke(ctx, 2026, 9)).resolves.toEqual({ created: 0, skipped: 1 });
+    expect(tables.bills).toHaveLength(1);
+    expect(tables.clients[0]?.balanceDue).toBe(275);
+  });
+
   it("rejects an oversized public batch before generating any bills", async () => {
     const { ctx, tables } = fixture();
     await expect(invoke(ctx, 2026, 9, Array.from({ length: 201 }, () => "client-a")))

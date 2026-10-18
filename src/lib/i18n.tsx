@@ -166,6 +166,13 @@ export const AR: Record<string, string> = {
   Balance: "الرصيد",
   "Balance due": "الرصيد المستحق",
   "Balance unavailable": "الرصيد غير متاح",
+  "Unavailable": "غير متاح",
+  "Summary unavailable beyond the safe record limit.": "الملخص غير متاح لتجاوز الحد الآمن للسجلات.",
+  "Financial chart unavailable for mixed currencies.": "المخطط المالي غير متاح لاختلاف العملات.",
+  "Financial chart unavailable because the source history exceeds the safe limit.": "المخطط المالي غير متاح لتجاوز سجل المصدر الحد الآمن.",
+  "Financial chart unavailable because the source contains invalid financial data.": "المخطط المالي غير متاح لوجود بيانات مالية غير صالحة في المصدر.",
+  "Expense chart unavailable because expense history exceeds the safe limit.": "مخطط المصروفات غير متاح لتجاوز سجل المصروفات الحد الآمن.",
+  "Expense chart unavailable because source data is inconsistent.": "مخطط المصروفات غير متاح بسبب عدم اتساق بيانات المصدر.",
   Cabinet: "الخزنة",
   Location: "الموقع",
   "GPS": "إحداثيات",
@@ -533,6 +540,9 @@ export const AR: Record<string, string> = {
   "Open charges": "مستحقات مفتوحة",
   Payments: "الدفعات",
   "All bills settled — nothing outstanding": "كل الفواتير مسوّاة — لا شيء مستحق",
+  "Bill history unavailable": "سجل الفواتير غير متاح",
+  "Bill history unavailable because it exceeds the safe read limit.":
+    "سجل الفواتير غير متاح لأنه يتجاوز حد القراءة الآمن.",
   "{count} unpaid bill(s) accumulated": "{count} فاتورة غير مدفوعة متراكمة",
   "Settle previous & print{count}": "تسوية السابقة والطباعة{count}",
   "Map existing cable": "ربط كابل موجود",
@@ -811,14 +821,34 @@ export const AR: Record<string, string> = {
   "Approving…": "جارٍ الاعتماد…",
   "Approve all ({count})": "الموافقة على الكل ({count})",
   "Approve filtered ({count})": "الموافقة على المفلترة ({count})",
+  "Approve loaded ({count})": "الموافقة على التحصيلات المحمّلة ({count})",
   "Approve selected ({count})": "الموافقة على المحددة ({count})",
   "Approve {count} selected collection(s)?": "الموافقة على {count} تحصيل محدد؟",
+  "Approve {count} loaded pending collection(s)?": "الموافقة على {count} تحصيل معلّق محمّل؟",
   "Approve all pending collections?": "الموافقة على كل التحصيلات المعلقة؟",
   "{count} pending collection(s) will be approved and the covered bills marked paid. If any pending amount exceeds a bill's remaining due, those are rejected instead. This cannot be undone in one click.":
     "ستُعتمد {count} تحصيل معلق وتُعلّم الفواتير المغطاة مدفوعة. إن تجاوز أي مبلغ معلق المستحق المتبقي لفاتورة، تُرفض بدلاً من ذلك. لا يمكن التراجع بنقرة واحدة.",
   All: "الكل",
   "Collected total": "إجمالي المحصّل",
   "Filtered": "مُصفّى",
+  "All-time": "الإجمالي منذ البداية",
+  "All-time collection totals exceed the safe history limit; filtered totals cover loaded records only.": "إجماليات التحصيل منذ البداية تتجاوز حد السجل الآمن؛ الإجماليات المصفّاة تشمل السجلات المحمّلة فقط.",
+  "All-time collection totals exceed the safe history limit and are unavailable.": "إجماليات التحصيل منذ البداية تتجاوز حد السجل الآمن وغير متاحة.",
+  "Loading collections…": "جارٍ تحميل التحصيلات…",
+  "Load more collections": "تحميل المزيد من التحصيلات",
+  "Load more bills": "تحميل المزيد من الفواتير",
+  "Search and filters currently cover loaded bills only. Load more to include more bills.":
+    "يشمل البحث والتصفية الفواتير المحمّلة فقط؛ حمّل المزيد لتضمين فواتير إضافية.",
+  "Payment summary unavailable": "ملخص الدفعات غير متاح",
+  "Overdue totals unavailable because this workspace exceeds the safe history-read limit.":
+    "إجماليات المتأخرات غير متاحة لأن مساحة العمل تتجاوز حد قراءة السجل الآمن.",
+  "The complete billing-period list exceeds the safe history-read limit. Choose a month and year above to open a period directly.":
+    "تتجاوز قائمة فترات الفوترة الكاملة حد قراءة السجل الآمن. اختر الشهر والسنة أعلاه لفتح الفترة مباشرة.",
+  "Payment totals are hidden for affected bills because their history exceeds the safe query limit. Financial actions are disabled for those bills.":
+    "أُخفيت إجماليات الدفعات للفواتير المتأثرة لأن سجلها يتجاوز حد الاستعلام الآمن. الإجراءات المالية معطّلة لهذه الفواتير.",
+  "Search, filters, totals, and bulk actions cover loaded records; load more to include older collections.":
+    "يشمل البحث والتصفية والإجماليات والإجراءات المجمعة السجلات المحمّلة؛ حمّل المزيد لتضمين التحصيلات الأقدم.",
+  "{count} loaded collection(s) awaiting your approval": "{count} تحصيل محمّل بانتظار موافقتك",
   "{count} collection(s) awaiting your approval": "{count} تحصيل بانتظار موافقتك",
   "No collections yet. Collectors can record payments from the Bills page.":
     "لا تحصيلات بعد. يمكن للمحصلين تسجيل الدفعات من صفحة الفواتير.",

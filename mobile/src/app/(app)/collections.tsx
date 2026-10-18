@@ -26,9 +26,21 @@ const PAGE_SIZE = 25;
 export default function Collections() {
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
-  const periods = useQuery(api.bills.listPeriods, {});
+  const periodResult = useQuery(api.bills.listPeriods, {});
   const [periodIdx, setPeriodIdx] = useState(0);
-  const period = periods?.[periodIdx];
+  const [manualPeriod, setManualPeriod] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() + 1 };
+  });
+  const periods = periodResult?.available ? periodResult.periods : [];
+  const period = periodResult?.available === false ? manualPeriod : periods[periodIdx];
+
+  const shiftManualPeriod = (delta: number) => {
+    setManualPeriod((current) => {
+      const next = new Date(current.year, current.month - 1 + delta, 1);
+      return { year: next.getFullYear(), month: next.getMonth() + 1 };
+    });
+  };
 
   // Search-as-you-type, debounced so each keystroke doesn't refetch a page.
   const [search, setSearch] = useState("");
@@ -66,13 +78,20 @@ export default function Collections() {
   const [printAfterCollect, setPrintAfterCollect] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  if (periods === undefined || (period && bills.status === "LoadingFirstPage")) {
+  if (periodResult === undefined || (period && bills.status === "LoadingFirstPage")) {
     return <Loading label="Loading billing periods…" />;
   }
 
-  const openCollect = (billId: string, dueCents: number, currency: string) => {
+  const openCollect = (billId: string, dueCents: number) => {
     setCollecting(billId);
-    setAmount((dueCents / 100).toFixed(currency === "LBP" ? 0 : 2));
+    // Prefill must never exceed the bill's remaining due:
+    // - whole amounts (always true for LBP) → plain number, matching the
+    //   whole-LBP display convention in money.ts
+    // - partial cents → the exact value with 2 decimals; a toFixed(0) round
+    //   could round UP past the due check and fail the prefill instantly.
+    const whole = Math.floor(dueCents / 100);
+    const frac = dueCents % 100;
+    setAmount(frac === 0 ? String(whole) : (dueCents / 100).toFixed(2));
     setNote("");
     setError(null);
   };
@@ -136,7 +155,10 @@ export default function Collections() {
   const collectingBill = collecting ? billRows.find((b) => b._id === collecting) ?? null : null;
   const collectingDue = collectingBill?.dueAmount ?? 0;
   const scopedZones = scope?.zones ?? [];
-  const totalInScope = scope?.total ?? 0;
+  const totalInScope = scope?.available ? scope.total : null;
+  const worklistUnavailable = scope?.available === false || (
+    scope?.available === true && scope.total > 0 && bills.status === "Exhausted" && billRows.length === 0
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -162,31 +184,50 @@ export default function Collections() {
               clearButtonMode="while-editing"
             />
             {/* Period switcher */}
-            <View style={s.chipWrap}>
-              {(periods ?? []).slice(0, 12).map((p, i) => (
-                <Text
-                  key={`${p.year}-${p.month}`}
-                  onPress={() => setPeriodIdx(i)}
-                  style={[
-                    s.chip,
-                    { color: t.text, borderColor: t.border, backgroundColor: t.surfaceAlt },
-                    i === periodIdx && { color: t.onPrimary, backgroundColor: t.primary, borderColor: t.primary },
-                  ]}
-                >
-                  {monthLabel(p.year, p.month)}
+            {periodResult.available === false ? (
+              <View style={{ gap: 8, borderWidth: 1, borderColor: t.border, borderRadius: radius.md, padding: 12, backgroundColor: t.surface }}>
+                <Text style={[s.muted, { color: t.textMuted }]}>
+                  Billing history is too large to list every period. Browse a month directly.
                 </Text>
-              ))}
-              {(periods ?? []).length === 0 ? (
-                <Text style={[s.muted, { color: t.textMuted }]}>No billing periods yet — the office generates bills monthly.</Text>
-              ) : null}
-            </View>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => shiftManualPeriod(-1)} style={[s.chip, { borderColor: t.border, backgroundColor: t.surfaceAlt }]}>
+                    <Text style={{ color: t.text }}>‹</Text>
+                  </Pressable>
+                  <Text style={[s.chip, { color: t.onPrimary, backgroundColor: t.primary, borderColor: t.primary }]}>
+                    {monthLabel(manualPeriod.year, manualPeriod.month)}
+                  </Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={() => shiftManualPeriod(1)} style={[s.chip, { borderColor: t.border, backgroundColor: t.surfaceAlt }]}>
+                    <Text style={{ color: t.text }}>›</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View style={s.chipWrap}>
+                {periods.slice(0, 12).map((p, i) => (
+                  <Text
+                    key={`${p.year}-${p.month}`}
+                    onPress={() => setPeriodIdx(i)}
+                    style={[
+                      s.chip,
+                      { color: t.text, borderColor: t.border, backgroundColor: t.surfaceAlt },
+                      i === periodIdx && { color: t.onPrimary, backgroundColor: t.primary, borderColor: t.primary },
+                    ]}
+                  >
+                    {monthLabel(p.year, p.month)}
+                  </Text>
+                ))}
+                {periods.length === 0 ? (
+                  <Text style={[s.muted, { color: t.textMuted }]}>No billing periods yet — the office generates bills monthly.</Text>
+                ) : null}
+              </View>
+            )}
             {scopedZones.length > 0 ? (
               <Text style={[s.zoneNote, { color: t.textMuted }]} numberOfLines={2}>
                 Your zones: {scopedZones.join(" · ")}
               </Text>
             ) : null}
             <SectionTitle right={<Text style={[s.count, { color: t.textMuted }]}>
-              {billRows.length} of {totalInScope} open
+              {worklistUnavailable ? "Unavailable" : `${billRows.length} of ${totalInScope ?? 0} open`}
             </Text>}>
               Open bills
             </SectionTitle>
@@ -196,7 +237,9 @@ export default function Collections() {
           bills.status !== "LoadingFirstPage" ? (
             <Empty
               text={
-                searchQuery
+                worklistUnavailable
+                  ? "This collection list exceeds the safe data limit. Narrow the billing period or contact an administrator."
+                  : searchQuery
                   ? `No open bills match “${searchQuery}”.`
                   : "No open bills in this period."
               }
@@ -246,7 +289,7 @@ export default function Collections() {
               <Button
                 title="Record cash payment"
                 small
-                onPress={() => openCollect(bill._id, due, bill.currency)}
+                onPress={() => openCollect(bill._id, due)}
               />
             </Card>
           );

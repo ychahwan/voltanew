@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
@@ -118,7 +118,7 @@ function BillKindBadge({ kind }: { kind: BillKind }) {
   );
 }
 
-type Bill = FunctionReturnType<typeof api.bills.list>[number];
+type Bill = FunctionReturnType<typeof api.bills.list>["page"][number];
 type Client = FunctionReturnType<typeof api.clients.list>[number];
 
 export default function Bills() {
@@ -128,7 +128,12 @@ export default function Bills() {
   const { year, month, setMonth, setYear } = usePeriod();
   const validPeriod = Number.isInteger(year) && year >= 1900 && year <= 9999 && Number.isInteger(month) && month >= 1 && month <= 12;
 
-  const bills = useQuery(api.bills.list, validPeriod ? { year, month } : "skip");
+  const billPage = usePaginatedQuery(
+    api.bills.list,
+    validPeriod ? { year, month } : "skip",
+    { initialNumItems: 25 },
+  );
+  const bills = billPage.results;
   const clients = useQuery(api.clients.list, {});
   const clientById = useMemo(
     () => new Map<Id<"clients">, Client>(clients?.map((client) => [client._id, client]) ?? []),
@@ -215,7 +220,7 @@ export default function Bills() {
   const collectLive = collectFor
     ? (bills?.find((x) => x._id === collectFor._id) ?? null)
     : null;
-  const collectableNow = collectLive
+  const collectableNow = collectLive?.paymentSummaryAvailable
     ? Math.max(
         0,
         (collectLive.dueAmount ??
@@ -352,8 +357,8 @@ export default function Bills() {
     // Live bill state — approved/pending may have changed since the dialog
     // opened. The server counts approved + pending against the total, so the
     // most that can be collected right now is due minus pending reservations.
-    const live = bills?.find((x) => x._id === collectFor._id);
-    if (!live || (live.status !== "open" && live.status !== "partial")) {
+    const live = bills.find((x) => x._id === collectFor._id);
+    if (!live || !live.paymentSummaryAvailable || (live.status !== "open" && live.status !== "partial")) {
       toast.error(t("Bill changed or is no longer available. Reopen collection to continue."));
       return;
     }
@@ -489,13 +494,13 @@ export default function Bills() {
           <span
             className={cn(
               "text-xs",
-              isBillOverdueLike(b)
+              b.paymentSummaryAvailable && isBillOverdueLike(b)
                 ? "font-medium text-rose-600 dark:text-rose-400"
                 : "text-muted-foreground",
             )}
           >
             {formatDueDate(b.dueDate)}
-            {isBillOverdueLike(b) && ` · ${t("overdue")}`}
+            {b.paymentSummaryAvailable && isBillOverdueLike(b) && ` · ${t("overdue")}`}
           </span>
         ),
     },
@@ -523,6 +528,9 @@ export default function Bills() {
       align: "right",
       sortable: false,
       render: (b) => {
+        if (!b.paymentSummaryAvailable) {
+          return <span className="text-xs text-muted-foreground">{t("Payment summary unavailable")}</span>;
+        }
         const paid = b.paidAmount ?? 0;
         const pending = b.pendingAmount ?? 0;
         if (b.status === "paid") {
@@ -548,8 +556,11 @@ export default function Bills() {
     {
       key: "status",
       header: t("Status"),
-      value: (b) => BILL_DISPLAY_STATE_LABEL[billDisplayState(b)],
+      value: (b) => b.paymentSummaryAvailable ? BILL_DISPLAY_STATE_LABEL[billDisplayState(b)] : t("Unavailable"),
       render: (b) => {
+        if (!b.paymentSummaryAvailable) {
+          return <Badge variant="outline">{t("Payment summary unavailable")}</Badge>;
+        }
         const state = billDisplayState(b);
         return (
           <Badge
@@ -568,7 +579,7 @@ export default function Bills() {
       align: "right",
       render: (b) => (
         <div className="flex justify-end gap-1">
-          {canOverride && b.status !== "void" && (
+          {canOverride && b.paymentSummaryAvailable && b.status !== "void" && (
             <Button
               variant="ghost"
               size="icon"
@@ -586,6 +597,7 @@ export default function Bills() {
             </Button>
           )}
           {canCollect &&
+            b.paymentSummaryAvailable &&
             b.total > 0 &&
             (b.status === "open" || b.status === "partial") &&
             // Hide Collect when the bill is already fully covered (approved +
@@ -615,7 +627,7 @@ export default function Bills() {
           {/* Print the bill for anything fully covered by money (approved or
               pending): already-paid bills, and collected bills whose sum
               equals the bill value even while approval is outstanding. */}
-          {canCollect &&
+          {canCollect && b.paymentSummaryAvailable &&
             (billDisplayState(b) === "paid" ||
               billDisplayState(b) === "payment_pending") && (
             <Button
@@ -630,7 +642,7 @@ export default function Bills() {
               <Printer className="size-4" />
             </Button>
           )}
-          {canVoid && b.status !== "void" && b.status !== "paid" && (
+          {canVoid && b.paymentSummaryAvailable && b.status !== "void" && b.status !== "paid" && (
             <Button
               variant="ghost"
               size="icon"
@@ -659,6 +671,11 @@ export default function Bills() {
               <span className="ml-1 font-medium text-rose-600 dark:text-rose-400">
                 {" "}{t("{count} overdue bill(s)", { count: overdueAgeing.count })} (
                 {overdueAgeing.currencies.map((entry) => fmtMoney(entry.amount, entry.currency)).join(" · ")})
+              </span>
+            )}
+            {overdueAgeing?.available === false && (
+              <span className="ml-1 font-medium text-amber-700 dark:text-amber-300">
+                {t("Overdue totals unavailable because this workspace exceeds the safe history-read limit.")}
               </span>
             )}
           </p>
@@ -746,6 +763,11 @@ export default function Bills() {
           ))}
         </div>
       )}
+      {overdueAgeing?.available === false && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          {t("Overdue totals unavailable because this workspace exceeds the safe history-read limit.")}
+        </div>
+      )}
 
       {canNumber && numberingStatus && (numberingStatus.hasMissing || numberingStatus.reviewReason === "invalid_sequence") && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm dark:border-amber-900 dark:bg-amber-950/40">
@@ -789,18 +811,18 @@ export default function Bills() {
 
       {!validPeriod ? (
         <p className="text-sm text-destructive">{t("Enter a billing year from 1900 to 9999.")}</p>
-      ) : !bills ? (
+      ) : billPage.status === "LoadingFirstPage" ? (
         <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
-      ) : bills.length === 0 && billPeriods && billPeriods.length > 0 ? (
+      ) : bills.length === 0 && billPage.status === "Exhausted" && billPeriods?.available && billPeriods.periods.length > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-900 dark:bg-sky-950/40">
           <p className="text-sky-900 dark:text-sky-200">
             {t("No bills in {period}. Bills exist for {count} other period(s):", {
               period: periodLabel(year, month),
-              count: billPeriods.length,
+              count: billPeriods.periods.length,
             })}
           </p>
           <div className="flex flex-wrap gap-1.5">
-            {billPeriods.map((p) => (
+            {billPeriods.periods.map((p) => (
               <button
                 key={`${p.year}-${p.month}`}
                 type="button"
@@ -814,6 +836,10 @@ export default function Bills() {
               </button>
             ))}
           </div>
+        </div>
+      ) : bills.length === 0 && billPage.status === "Exhausted" && billPeriods?.available === false ? (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          {t("The complete billing-period list exceeds the safe history-read limit. Choose a month and year above to open a period directly.")}
         </div>
       ) : (
         <div className="rounded-2xl border bg-card p-4 shadow-sm">
@@ -842,7 +868,7 @@ export default function Bills() {
                 options: [
                   { value: "yes", label: t("Overdue only") },
                 ],
-                match: (b, v) => v === "yes" && isBillOverdueLike(b),
+                match: (b, v) => v === "yes" && b.paymentSummaryAvailable && isBillOverdueLike(b),
               },
               {
                 key: "status",
@@ -850,14 +876,14 @@ export default function Bills() {
                 options: (Object.keys(BILL_DISPLAY_STATE_LABEL) as BillDisplayState[]).map(
                   (s) => ({ value: s, label: t(BILL_DISPLAY_STATE_LABEL[s]) }),
                 ),
-                match: (b, v) => billDisplayState(b) === v,
+                match: (b, v) => b.paymentSummaryAvailable && billDisplayState(b) === v,
               },
               {
                 key: "due",
                 label: t("Due"),
                 options: [{ value: "due", label: t("Due > 0") }],
                 match: (b, v) =>
-                  v === "due" &&
+                  v === "due" && b.paymentSummaryAvailable &&
                   (b.dueAmount ?? Math.max(0, b.total - (b.paidAmount ?? 0))
                   ) > 0,
               },
@@ -870,6 +896,25 @@ export default function Bills() {
               </span>
             }
           />
+          {bills.some((bill) => !bill.paymentSummaryAvailable) && (
+            <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              {t("Payment totals are hidden for affected bills because their history exceeds the safe query limit. Financial actions are disabled for those bills.")}
+            </p>
+          )}
+          {billPage.status !== "Exhausted" && (
+            <div className="mt-3 flex flex-col items-center gap-2">
+              <p className="text-xs text-muted-foreground">
+                {t("Search and filters currently cover loaded bills only. Load more to include more bills.")}
+              </p>
+              <Button
+                variant="outline"
+                disabled={billPage.status === "LoadingMore"}
+                onClick={() => billPage.loadMore(25)}
+              >
+                {billPage.status === "LoadingMore" ? t("Loading…") : t("Load more bills")}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -916,7 +961,9 @@ export default function Bills() {
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <BillKindBadge kind={billKind(detail)} />
-                {detail.paidAmount !== undefined && detail.status !== "void" && (() => {
+                {!detail.paymentSummaryAvailable && detail.status !== "void" ? (
+                  <p className="text-xs text-muted-foreground">{t("Payment summary unavailable")}</p>
+                ) : detail.paidAmount !== undefined && detail.status !== "void" && (() => {
                   const paid = detail.paidAmount ?? 0;
                   const due = detail.dueAmount ?? Math.max(0, detail.total - paid);
                   return (
@@ -1055,6 +1102,7 @@ export default function Bills() {
             // the dialog is open (e.g. an admin approved a payment meanwhile).
             const live = collectLive;
             if (!live) return <p className="text-sm text-muted-foreground">{t("Bill changed or is no longer available. Reopen collection to continue.")}</p>;
+            if (!live.paymentSummaryAvailable) return <p className="text-sm text-muted-foreground">{t("Payment summary unavailable")}</p>;
             const cur = live.currency;
             const paid = live.paidAmount ?? 0;
             const due = live.dueAmount ?? Math.max(0, live.total - paid);

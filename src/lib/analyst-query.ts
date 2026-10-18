@@ -38,7 +38,7 @@ export const RESOURCE_FIELDS: Record<AnalystResource, string[]> = {
   // The provider receives only fields explicitly selected through this
   // whitelist. Exclude direct identity/contact and precise-location fields;
   // account codes remain available for staff to resolve results in Volta.
-  clients: ["code", "status", "waived", "balanceDue", "createdAt"],
+  clients: ["code", "status", "waived", "createdAt"],
   cabinets: ["kind", "code", "zone", "status"],
   tvCables: ["cabinetId", "clientId", "code", "price", "status", "waived"],
   switches: ["cabinetId", "clientId", "code", "cableCode", "type", "billingMode", "price", "status", "waived"],

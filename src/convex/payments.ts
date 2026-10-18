@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { query, mutation, internalMutation, type MutationCtx } from "./_generated/server";
+import { paginationOptsValidator } from "convex/server";
+import { query, mutation, internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, requireStaff, canCollect, canApprovePayments } from "./roles";
 import { ROLES, currencyValidator } from "./schema";
@@ -93,101 +94,139 @@ export const listWithBill = query({
     }
     payments.sort((a, b) => b.createdAt - a.createdAt);
 
-    // Resolve the bill period, collector display name, and the client's
-    // distribution zone (via their cabinet link) for each payment.
-    // Zone lookup: client → cables/switches → cabinet.zone. Instead of
-    // scanning the tenant's ENTIRE cables/switches/cabinets tables, read only
-    // the cabinets linked to the clients actually on this page, via the
-    // by_client indexes — far fewer reads on large tenants. Memoized per
-    // client (many payments share a client). Customers may have no tenantId
-    // — skip the lookup rather than dropping their rows.
-    const zoneByClient = new Map<string, string>();
-    if (tenantId) {
-      const clientIds = [...new Set(payments.map((p) => p.clientId))];
-      for (const clientId of clientIds) {
-        if (zoneByClient.has(clientId)) continue;
-        const [cables, switches] = await Promise.all([
-          ctx.db
-            .query("tvCables")
-            .withIndex("by_client", (q) => q.eq("clientId", clientId))
-            .collect(),
-          ctx.db
-            .query("switches")
-            .withIndex("by_client", (q) => q.eq("clientId", clientId))
-            .collect(),
-        ]);
-        // Set preserves first-seen order: cables first, then switches — the
-        // same "first zoned cabinet wins" priority as the previous scan.
-        const cabinetIds = new Set<Id<"cabinets">>();
-        for (const c of cables) if (c.tenantId === tenantId) cabinetIds.add(c.cabinetId);
-        for (const s of switches) if (s.tenantId === tenantId) cabinetIds.add(s.cabinetId);
-        for (const cabinetId of cabinetIds) {
-          const cabinet = await ctx.db.get(cabinetId);
-          if (cabinet?.tenantId === tenantId && cabinet.zone) {
-            zoneByClient.set(clientId, cabinet.zone);
-            break;
-          }
+    return enrichPaymentRows(ctx, payments, tenantId);
+  },
+});
+
+/** Bounded, cursor-paginated equivalent used by the web and mobile review inboxes. */
+export const listWithBillPage = query({
+  args: {
+    status: v.optional(v.union(v.literal("pending"), v.literal("approved"), v.literal("rejected"))),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const { tenantId } = await requireTenantId(ctx);
+    const paginationOpts = {
+      ...args.paginationOpts,
+      numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 100),
+    };
+    let page;
+    if (user.role === ROLES.CUSTOMER) {
+      const own = await ctx.db
+        .query("clients")
+        .withIndex("by_user", (q) => q.eq("userId", user._id))
+        .first();
+      if (!own || !tenantId || own.tenantId !== tenantId) {
+        return { page: [], isDone: true, continueCursor: "" };
+      }
+      let paymentsQuery = ctx.db
+        .query("payments")
+        .withIndex("by_client_tenant_createdAt", (q) => q.eq("clientId", own._id).eq("tenantId", tenantId))
+        .order("desc")
+        .filter((q) => q.neq(q.field("status"), "rejected"));
+      if (args.status) {
+        paymentsQuery = paymentsQuery.filter((q) => q.eq(q.field("status"), args.status));
+      }
+      page = await paymentsQuery.paginate(paginationOpts);
+    } else {
+      canCollect(user);
+      if (!tenantId) return { page: [], isDone: true, continueCursor: "" };
+      const status = args.status;
+      const paymentsQuery = status
+        ? ctx.db.query("payments").withIndex("by_tenant_status_createdAt", (q) =>
+            q.eq("tenantId", tenantId).eq("status", status),
+          )
+        : ctx.db.query("payments").withIndex("by_tenant_createdAt", (q) => q.eq("tenantId", tenantId));
+      page = await paymentsQuery.order("desc").paginate(paginationOpts);
+    }
+    return { ...page, page: await enrichPaymentRows(ctx, page.page, tenantId) };
+  },
+});
+
+async function enrichPaymentRows(
+  ctx: QueryCtx,
+  payments: Doc<"payments">[],
+  tenantId: Id<"tenants"> | null,
+) {
+  const zoneByClient = new Map<string, string>();
+  if (tenantId) {
+    const clientIds = [...new Set(payments.map((p) => p.clientId))];
+    for (const clientId of clientIds) {
+      const [cables, switches] = await Promise.all([
+        ctx.db.query("tvCables").withIndex("by_client", (q) => q.eq("clientId", clientId)).collect(),
+        ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", clientId)).collect(),
+      ]);
+      const cabinetIds = new Set<Id<"cabinets">>();
+      for (const cable of cables) if (cable.tenantId === tenantId) cabinetIds.add(cable.cabinetId);
+      for (const sw of switches) if (sw.tenantId === tenantId) cabinetIds.add(sw.cabinetId);
+      for (const cabinetId of cabinetIds) {
+        const cabinet = await ctx.db.get(cabinetId);
+        if (cabinet?.tenantId === tenantId && cabinet.zone) {
+          zoneByClient.set(clientId, cabinet.zone);
+          break;
         }
       }
     }
-
-    // Resolve joined fields with memoized reads: a bill/collector is shared
-    // by many payments (bulk-collected months), and naive per-row `db.get`s
-    // ran 2 reads × N payments — blowing the 4096-read function cap on large
-    // tenants. Unique ids are fetched once in parallel.
-    const billIds = [...new Set(payments.map((p) => p.billId))];
-    const collectorIds = [...new Set(payments.map((p) => p.collectedBy))];
-    const [billRows, collectorRows] = await Promise.all([
-      Promise.all(billIds.map((id) => ctx.db.get(id))),
-      Promise.all(collectorIds.map((id) => ctx.db.get(id))),
-    ]);
-    const billById = new Map<string, Doc<"bills">>(
-      billRows.filter((b): b is Doc<"bills"> => b !== null).map((b) => [b._id, b]),
-    );
-    const collectorById = new Map<string, Doc<"users">>(
-      collectorRows.filter((u): u is Doc<"users"> => u !== null).map((u) => [u._id, u]),
-    );
-
-    return payments.map((p) => {
-      const billRecord = billById.get(p.billId);
-      const bill = billRecord?.tenantId === p.tenantId && billRecord.clientId === p.clientId ? billRecord : null;
-      const collectorRecord = collectorById.get(p.collectedBy);
-      const collector = collectorRecord?.tenantId === p.tenantId || collectorRecord?.role === ROLES.PLATFORM_ADMIN ? collectorRecord : null;
-      return {
-        ...p,
-        billYear: bill?.year,
-        billMonth: bill?.month,
-        billNumber: bill?.number,
-        collectorName: collector?.name ?? collector?.phone ?? "—",
-        collectorRole: collector?.role,
-        clientZone: zoneByClient.get(p.clientId) ?? "",
-      };
-    });
-  },
-});
+  }
+  const billIds = [...new Set(payments.map((p) => p.billId))];
+  const collectorIds = [...new Set(payments.map((p) => p.collectedBy))];
+  const [billRows, collectorRows] = await Promise.all([
+    Promise.all(billIds.map((id) => ctx.db.get(id))),
+    Promise.all(collectorIds.map((id) => ctx.db.get(id))),
+  ]);
+  const billById = new Map<string, Doc<"bills">>(billRows.filter((row): row is Doc<"bills"> => row !== null).map((row) => [row._id, row]));
+  const collectorById = new Map<string, Doc<"users">>(collectorRows.filter((row): row is Doc<"users"> => row !== null).map((row) => [row._id, row]));
+  return payments.map((payment) => {
+    const billRecord = billById.get(payment.billId);
+    const bill = billRecord?.tenantId === payment.tenantId && billRecord.clientId === payment.clientId ? billRecord : null;
+    const collectorRecord = collectorById.get(payment.collectedBy);
+    const collector = collectorRecord?.tenantId === payment.tenantId || collectorRecord?.role === ROLES.PLATFORM_ADMIN ? collectorRecord : null;
+    return {
+      ...payment,
+      billYear: bill?.year,
+      billMonth: bill?.month,
+      billNumber: bill?.number,
+      collectorName: collector?.name ?? collector?.phone ?? "—",
+      collectorRole: collector?.role,
+      clientZone: zoneByClient.get(payment.clientId) ?? "",
+    };
+  });
+}
 
 /**
  * Per-currency totals over this tenant's payments — powers the Collections
  * summary card without streaming every row to the client.
  */
+const MAX_COLLECTION_TOTAL_HISTORY = 8_000;
+
 export const totalsByCurrency = query({
   args: {},
   handler: async (ctx) => {
     const user = await requireUser(ctx);
     const { tenantId } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER || !tenantId) return [];
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { available: true as const, totals: [] };
+    }
     canCollect(user);
 
     const [pendingPayments, approvedPayments] = await Promise.all([
       ctx.db
         .query("payments")
         .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "pending"))
-        .collect(),
+        .take(MAX_COLLECTION_TOTAL_HISTORY + 1),
       ctx.db
         .query("payments")
         .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "approved"))
-        .collect(),
+        .take(MAX_COLLECTION_TOTAL_HISTORY + 1),
     ]);
+
+    if (
+      pendingPayments.length > MAX_COLLECTION_TOTAL_HISTORY ||
+      approvedPayments.length > MAX_COLLECTION_TOTAL_HISTORY
+    ) {
+      return { available: false as const, totals: [] };
+    }
 
     // Aggregate server-side; group currency first so per-currency totals are
     // O(currencies), not O(rows), on the aggregation pass.
@@ -210,7 +249,7 @@ export const totalsByCurrency = query({
     for (const payment of pendingPayments) addPayment(payment.currency, "pending", payment.amount);
     for (const payment of approvedPayments) addPayment(payment.currency, "approved", payment.amount);
     // Stable, readable order: USD first, then alphabetical (matches lib).
-    return [...byCurrency.entries()]
+    const totals = [...byCurrency.entries()]
       .map(([currency, t]) => {
         const total = t.pending + t.approved;
         if (!Number.isSafeInteger(total)) {
@@ -225,6 +264,88 @@ export const totalsByCurrency = query({
             ? 1
             : a.currency.localeCompare(b.currency),
       );
+    return { available: true as const, totals };
+  },
+});
+
+/**
+ * Compact, bounded activity summary for the mobile admin dashboard. The
+ * caller supplies the selected period start (local-day/week/month boundaries
+ * are a UI concern); if the period is too dense, return an explicit state
+ * instead of a partial financial total.
+ */
+const MAX_DASHBOARD_ACTIVITY_ROWS = 1_000;
+
+export const dashboardActivity = query({
+  args: { since: v.number() },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    canCollect(user);
+    if (!Number.isSafeInteger(args.since) || args.since < 0) {
+      throw new Error("Invalid dashboard collection period");
+    }
+    if (!tenantId) {
+      return { tooMany: false, hasPending: false, byCollectorCurrency: [] };
+    }
+
+    const [recentPayments, pendingPayment] = await Promise.all([
+      ctx.db
+        .query("payments")
+        .withIndex("by_tenant_createdAt", (q) =>
+          q.eq("tenantId", tenantId).gte("createdAt", args.since),
+        )
+        .order("desc")
+        .take(MAX_DASHBOARD_ACTIVITY_ROWS + 1),
+      ctx.db
+        .query("payments")
+        .withIndex("by_tenant_status", (q) =>
+          q.eq("tenantId", tenantId).eq("status", "pending"),
+        )
+        .first(),
+    ]);
+
+    if (recentPayments.length > MAX_DASHBOARD_ACTIVITY_ROWS) {
+      return { tooMany: true, hasPending: pendingPayment !== null, byCollectorCurrency: [] };
+    }
+
+    const totals = new Map<Id<"users">, Map<string, { total: number; count: number }>>();
+    for (const payment of recentPayments) {
+      if (payment.status === "rejected") continue;
+      if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
+        throw new Error("Dashboard activity contains an invalid collection amount");
+      }
+      const currencies = totals.get(payment.collectedBy) ?? new Map();
+      const current = currencies.get(payment.currency) ?? { total: 0, count: 0 };
+      const total = current.total + payment.amount;
+      if (!Number.isSafeInteger(total)) {
+        throw new Error("Dashboard activity total exceeds safe integer cents");
+      }
+      currencies.set(payment.currency, { total, count: current.count + 1 });
+      totals.set(payment.collectedBy, currencies);
+    }
+
+    const collectors = await Promise.all(
+      [...totals.keys()].map(async (collectorId) => [collectorId, await ctx.db.get(collectorId)] as const),
+    );
+    const collectorById = new Map(collectors);
+    const byCollectorCurrency = [...totals].flatMap(([collectorId, currencies]) => {
+      const collector = collectorById.get(collectorId);
+      const name = collector?.tenantId === tenantId || collector?.role === ROLES.PLATFORM_ADMIN
+        ? collector.name ?? collector.phone ?? "Unknown"
+        : "Unknown";
+      return [...currencies].map(([currency, total]) => ({
+        collectedBy: collectorId,
+        collectorName: name,
+        currency,
+        ...total,
+      }));
+    });
+
+    return {
+      tooMany: false,
+      hasPending: pendingPayment !== null,
+      byCollectorCurrency: byCollectorCurrency.sort((a, b) => b.total - a.total),
+    };
   },
 });
 

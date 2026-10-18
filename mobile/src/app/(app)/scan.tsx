@@ -75,8 +75,10 @@ export default function Scan() {
   }
 
   if (!perm.granted) {
+    // insets.top clears the status bar; +64 also clears the floating profile
+    // chip (top 14 + height 38 + gap), so the card's corner never sits under it.
     return (
-      <ScrollView contentContainerStyle={s.padWrap}>
+      <ScrollView contentContainerStyle={[s.padWrap, { paddingTop: 64 + insets.top, paddingBottom: 120 }]}>
         <Card>
           <Text style={[s.permTitle, { color: t.text }]}>Camera access needed</Text>
           <Text style={[s.permBody, { color: t.textMuted }]}>

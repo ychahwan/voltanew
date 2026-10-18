@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
@@ -50,7 +50,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router";
 
-type Payment = FunctionReturnType<typeof api.payments.listWithBill>[number];
+type Payment = FunctionReturnType<typeof api.payments.listWithBillPage>["page"][number];
 
 export default function Collections() {
   const { t } = useLanguage();
@@ -59,7 +59,12 @@ export default function Collections() {
   const canReview =
     role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
 
-  const payments = useQuery(api.payments.listWithBill, {});
+  const paymentPage = usePaginatedQuery(
+    api.payments.listWithBillPage,
+    {},
+    { initialNumItems: 50 },
+  );
+  const payments = paymentPage.results;
   const clients = useQuery(api.clients.list, {});
   const approve = useMutation(api.payments.approve);
   const approveMany = useMutation(api.payments.approveMany);
@@ -88,18 +93,18 @@ export default function Collections() {
     setVisibleKeys(keys);
     setVisibleReady(true);
   }, []);
-  const pendingCount = (payments ?? []).filter((p) => p.status === "pending").length;
+  const pendingCount = payments.filter((p) => p.status === "pending").length;
   const pendingTotal = pendingCount;
   // Distinct filter options derived from live data.
   const collectorOptions = collectorFilterOptions(payments);
   const zoneOptions = [
     ...new Set(
-      (payments ?? [])
+      payments
         .map((p) => p.clientZone ?? "")
         .filter(Boolean),
     ),
   ].sort((a, b) => a.localeCompare(b));
-  const noZone = (payments ?? []).some((p) => !p.clientZone);
+  const noZone = payments.some((p) => !p.clientZone);
 
   // O(1) client name/code lookups (was: per-row array scans).
   const clientIndex = useMemo(() => buildClientIndex(clients), [clients]);
@@ -110,23 +115,24 @@ export default function Collections() {
   // via onVisibleRowsChange. Everything below consumes these keys directly —
   // a single source of truth, no duplicated filter/search semantics.
   const paymentsById = useMemo(
-    () => new Map<string, Payment>((payments ?? []).map((p) => [p._id, p])),
+    () => new Map<string, Payment>(payments.map((p) => [p._id, p])),
     [payments],
   );
   const visibleRows = useMemo(
     () =>
       visibleReady
         ? visibleKeys.map((k) => paymentsById.get(k)).filter((row): row is Payment => row !== undefined)
-        : (payments ?? []),
+        : payments,
     [visibleReady, visibleKeys, paymentsById, payments],
   );
 
   // Scope resolution for the bulk button: explicit selection wins, then the
-  // rows the table currently shows, then every pending collection. Selection
+  // filtered rows, then loaded rows, and only after pagination completes all
+  // pending collections. Selection
   // is intersected with the visible set, so rows the user filtered out no
   // longer silently drive the bulk scope.
   const pendingRows = useMemo(
-    () => (payments ?? []).filter((p) => p.status === "pending"),
+    () => payments.filter((p) => p.status === "pending"),
     [payments],
   );
   const filteredPending = useMemo(
@@ -152,23 +158,26 @@ export default function Collections() {
     [selectedIds, visibleKeySet, paymentsById],
   );
   const narrowed = useMemo(
-    () => visibleReady && visibleKeys.length < (payments ?? []).length,
+    () => visibleReady && visibleKeys.length < payments.length,
     [visibleReady, visibleKeys, payments],
   );
+  const hasMore = paymentPage.status === "CanLoadMore" || paymentPage.status === "LoadingMore";
   const bulkScope = resolveBulkScope(
     selectedVisiblePending.length,
     narrowed,
+    hasMore,
   );
   const bulkCount =
     bulkScope === "selection"
       ? selectedVisiblePending.length
       : bulkScope === "filtered"
         ? filteredPending.length
-        : pendingCount;
+        : bulkScope === "loaded" || bulkScope === "all"
+          ? pendingCount
+          : 0;
 
-  // Totals card mirrors the visible row set. Currencies with no visible rows
-  // keep rendering (zeros) so the card doesn't vanish when a filter excludes
-  // everything the user was looking at.
+  // Filtered totals are derived from loaded rows and explicitly labeled;
+  // unfiltered totals come from the authoritative all-time server aggregate.
   const visibleTotals = useMemo(
     () => paymentTotals(visibleRows),
     [visibleRows],
@@ -179,8 +188,14 @@ export default function Collections() {
   // so unrelated changes don't invalidate the card).
   const allTotals = useQuery(api.payments.totalsByCurrency);
   const totals = useMemo(
-    () => totalsWithFallback(allTotals ?? [], visibleTotals),
-    [allTotals, visibleTotals],
+    () => narrowed
+      ? allTotals?.available
+        ? totalsWithFallback(allTotals.totals, visibleTotals)
+        : visibleTotals
+      : allTotals?.available
+        ? allTotals.totals
+        : [],
+    [allTotals, visibleTotals, narrowed],
   );
 
   const doApproveBulk = async () => {
@@ -470,7 +485,9 @@ export default function Collections() {
                       ? t("Approve all ({count})", { count: bulkCount })
                       : bulkScope === "filtered"
                         ? t("Approve filtered ({count})", { count: bulkCount })
-                        : t("Approve selected ({count})", { count: bulkCount })}
+                        : bulkScope === "loaded"
+                          ? t("Approve loaded ({count})", { count: bulkCount })
+                          : t("Approve selected ({count})", { count: bulkCount })}
                 </Button>
               </AlertDialogTrigger>
               <AlertDialogContent>
@@ -478,7 +495,9 @@ export default function Collections() {
                   <AlertDialogTitle>
                     {bulkScope === "all"
                       ? t("Approve all pending collections?")
-                      : t("Approve {count} selected collection(s)?", { count: bulkCount })}
+                      : bulkScope === "loaded"
+                        ? t("Approve {count} loaded pending collection(s)?", { count: bulkCount })
+                        : t("Approve {count} selected collection(s)?", { count: bulkCount })}
                   </AlertDialogTitle>
                   <AlertDialogDescription>
                     {t("{count} pending collection(s) will be approved and the covered bills marked paid. If any pending amount exceeds a bill's remaining due, those are rejected instead. This cannot be undone in one click.", { count: bulkCount })}
@@ -496,11 +515,18 @@ export default function Collections() {
         </div>
       </div>
 
-      {!payments ? (
+      {paymentPage.status === "LoadingFirstPage" ? (
         <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
       ) : (
         <>
           {/* Totals summary — per currency, respecting the status filter */}
+          {allTotals?.available === false && (
+            <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+              {narrowed
+                ? t("All-time collection totals exceed the safe history limit; filtered totals cover loaded records only.")
+                : t("All-time collection totals exceed the safe history limit and are unavailable.")}
+            </p>
+          )}
           {totals.length > 0 && (
             <div className="grid gap-3 sm:grid-cols-2">
               {totals.map((tt) => (
@@ -516,6 +542,11 @@ export default function Collections() {
                           {narrowed && (
                             <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
                               {t("Filtered")}
+                            </span>
+                          )}
+                          {!narrowed && hasMore && (
+                            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              {t("All-time")}
                             </span>
                           )}
                         </p>
@@ -550,12 +581,14 @@ export default function Collections() {
             {canReview && pendingTotal > 0 && (
               <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
                 <Clock className="size-4 text-amber-600" />
-                {t("{count} collection(s) awaiting your approval", { count: pendingTotal })}
+                {hasMore
+                  ? t("{count} loaded collection(s) awaiting your approval", { count: pendingTotal })
+                  : t("{count} collection(s) awaiting your approval", { count: pendingTotal })}
               </p>
             )}
             <DataTable
               columns={columns}
-              rows={payments ?? []}
+              rows={payments}
               rowKey={(p) => p._id}
               pageSize={10}
               searchPlaceholder={t("Search client…")}
@@ -613,6 +646,20 @@ export default function Collections() {
                 </span>
               }
             />
+            {paymentPage.status === "CanLoadMore" || paymentPage.status === "LoadingMore" ? (
+              <div className="flex flex-col items-center gap-2 py-4">
+                <p className="text-xs text-muted-foreground">
+                  {t("Search, filters, totals, and bulk actions cover loaded records; load more to include older collections.")}
+                </p>
+                <Button
+                  variant="outline"
+                  disabled={paymentPage.status === "LoadingMore"}
+                  onClick={() => paymentPage.loadMore(50)}
+                >
+                  {paymentPage.status === "LoadingMore" ? t("Loading…") : t("Load more collections")}
+                </Button>
+              </div>
+            ) : null}
           </div>
         </>
       )}

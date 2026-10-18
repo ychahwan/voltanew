@@ -29,28 +29,30 @@ export default function MyBills() {
   );
   const profile = useQuery(api.clients.myProfile, {});
 
+  const billList = bills?.available ? bills.bills : [];
+
   // "This month" re-evaluates the calendar each time the bills data
   // refetches, so a long-open session picks up a month rollover too.
   const current = useMemo(() => {
     const d = new Date();
-    return (bills ?? []).filter(
+    return billList.filter(
       (b) => b.year === d.getFullYear() && b.month === d.getMonth() + 1,
     );
-  }, [bills]);
+  }, [billList]);
   // History reads newest first — the server returns oldest-first (for the
   // staff "previous unpaid" logic), so invert it here for the client.
   const history = useMemo(
     () =>
-      [...(bills ?? [])].sort(
+      [...billList].sort(
         (a, b) => b.year - a.year || b.month - a.month || b.createdAt - a.createdAt,
       ),
-    [bills],
+    [billList],
   );
   const rows = view === "current" ? current : history;
 
   // Client-facing balance: bills whose total is reserved (paid, or pending
   // approval covering the full total) read as settled — see lib/billStatus.
-  const balanceDue = useMemo(() => formatBillBalance(customerOutstanding(bills ?? [])), [bills]);
+  const balanceDue = useMemo(() => formatBillBalance(customerOutstanding(billList)), [billList]);
 
   if (clients === undefined || (clientId && bills === undefined)) {
     return <Loading label="Loading your bills…" />;

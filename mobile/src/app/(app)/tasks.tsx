@@ -77,7 +77,7 @@ export default function Tasks() {
   const [filter, setFilter] = useState<Filter>("open");
   const [assigneeFilter, setAssigneeFilter] = useState("all");
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ id: string; message: string } | null>(null);
   const [editTask, setEditTask] = useState<TaskRow | null>(null);
   const [completionTask, setCompletionTask] = useState<TaskRow | null>(null);
 
@@ -85,6 +85,19 @@ export default function Tasks() {
   // Server rule (tasks.updateDetails): only the creator or an admin can edit
   // details; anyone involved may move status.
   const canEdit = (task: TaskRow) => isAdmin || task.creatorId === user?._id;
+
+  // Filter roster (admin only): tenant admins + operators + collectors —
+  // the four roles that appear in the assignee filter. staffDirectory only
+  // carries assignable staff (operators/collectors, feeding the assignment
+  // picker), so the tenant admin is joined here from the signed-in user,
+  // deduped by id. Customers/platform admins never route here.
+  const filterRoster = useMemo(() => {
+    const roster = [...(staff ?? [])];
+    if (user?.role === "tenant_admin" && !roster.some((p) => p._id === user._id)) {
+      roster.unshift({ _id: user._id, name: user.name || user.phone || "Tenant admin" });
+    }
+    return roster;
+  }, [staff, user]);
 
   const visible = useMemo(() => {
     if (!tasks) return [];
@@ -101,7 +114,9 @@ export default function Tasks() {
     try {
       await setStatus({ id: id as never, status });
     } catch (err) {
-      setError(friendlyError(err));
+      // Tie the message to the row so it stays visible AFTER the busy
+      // spinner clears — a transient `busyId === id` gate would hide it.
+      setError({ id, message: friendlyError(err) });
     } finally {
       setBusyId(null);
     }
@@ -118,7 +133,7 @@ export default function Tasks() {
           {isAdmin && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.assigneeFilters}>
             <FilterBtn label="Everyone" active={assigneeFilter === "all"} onPress={() => setAssigneeFilter("all")} />
             <FilterBtn label="Unassigned" active={assigneeFilter === "unassigned"} onPress={() => setAssigneeFilter("unassigned")} />
-            {(staff ?? []).map((person) => <FilterBtn key={person._id} label={person.name} active={assigneeFilter === person._id} onPress={() => setAssigneeFilter(person._id)} />)}
+            {filterRoster.map((person) => <FilterBtn key={person._id} label={person.name} active={assigneeFilter === person._id} onPress={() => setAssigneeFilter(person._id)} />)}
           </ScrollView>}
         </>}
         ListEmptyComponent={
@@ -162,7 +177,7 @@ export default function Tasks() {
                 {task.assigneeName ? ` · for ${task.assigneeName}` : ""}
               </Text>
             </View>
-            {error && busyId === task._id ? <ErrorText>{error}</ErrorText> : null}
+            {error?.id === task._id ? <ErrorText>{error.message}</ErrorText> : null}
             {task.status !== "done" || canEdit(task) ? (
               <View style={s.actions}>
                 {task.status === "todo" ? (
@@ -187,11 +202,10 @@ export default function Tasks() {
                     title="Edit"
                     variant="ghost"
                     small
-                    icon="create-outline"
-                    onPress={() => {
-                      setError(null);
-                      setEditTask(task);
-                    }}
+                    icon="create-outline"                  onPress={() => {
+                    setError(null);
+                    setEditTask(task);
+                  }}
                   />
                 ) : null}
               </View>

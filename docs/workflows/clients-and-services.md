@@ -14,6 +14,8 @@ Customer calls to `settings.get` retain public display fields (currency, service
 
 Client Detail reads normalize the route ID through Convex before loading related data; malformed IDs return the not-found state. Approved AI readings can expose their source photo to staff only after the stored upload/proposal relationship and tenant are verified. Portal customers see reading values but not cabinet source images.
 
+Client Detail bill enrichment is bounded to 1,000 linked bill records and a shared 8,000-payment budget. It withholds all accumulated totals and settlement controls if either ceiling is exceeded or a linked bill's tenant does not match the client. The public bill-detail query also caps payment enrichment at 8,000. These are intentionally unavailable states, not partial balances; a cursor-based history/aggregate path is needed for larger histories.
+
 Tenant/platform admins can clear the client detail audit timeline. Direct client events are removed; the client association is detached from current cable/switch events while the original event remains in asset history. Older assignment history is unaffected. The operation is explicitly confirmed, bounded, and itself audited. It does not delete the client, service assets, meter readings, bills, or payments. Event-retention/legal policy remains unspecified; use only where the existing admin history-clearing policy permits it.
 
 ## Legacy balance cache review

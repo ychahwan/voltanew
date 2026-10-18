@@ -154,7 +154,17 @@ export function Card({
 // ── Chip ────────────────────────────────────────────────────────────────────
 export type ChipTone = "neutral" | "success" | "danger" | "warning" | "info" | "primary";
 
-export function Chip({ label, tone = "neutral", icon }: { label: string; tone?: ChipTone; icon?: IconName }) {
+export function Chip({
+  label,
+  tone = "neutral",
+  icon,
+  style,
+}: {
+  label: string;
+  tone?: ChipTone;
+  icon?: IconName;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { t } = useTheme();
   const bg: Record<ChipTone, string> = {
     neutral: t.surfaceAlt,
@@ -173,7 +183,7 @@ export function Chip({ label, tone = "neutral", icon }: { label: string; tone?: 
     primary: t.primary,
   };
   return (
-    <View style={[s.chip, { backgroundColor: bg[tone] }]}>
+    <View style={[s.chip, { backgroundColor: bg[tone] }, style]}>
       {icon ? <Ionicons name={icon} size={12} color={fg[tone]} /> : null}
       <Text style={[s.chipText, { color: fg[tone] }]}>{label}</Text>
     </View>
@@ -496,7 +506,9 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    paddingRight: 44, // clears the floating profile chip
+    // Clears the floating profile chip (38px wide + 16px right margin) even
+    // when the right slot holds chip-sized controls (see Tasks header).
+    paddingRight: 58,
     marginBottom: 12,
   },
   headerTitle: { fontSize: typeScale.xl, fontWeight: "800", letterSpacing: -0.3 },

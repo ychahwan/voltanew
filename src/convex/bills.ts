@@ -55,10 +55,23 @@ function assertBillPaymentLinks(bill: Doc<"bills">, payments: readonly Doc<"paym
   }
 }
 
+type EnrichedBillListRow = Doc<"bills"> & {
+  paymentSummaryAvailable: boolean;
+  paidAmount?: number;
+  pendingAmount?: number;
+  dueAmount?: number;
+};
+
+export const MAX_COLLECTOR_ASSIGNMENTS = 100;
+export const MAX_COLLECTOR_TOPOLOGY_ROWS = 2_000;
+export const MAX_COLLECTOR_BILLS_PER_STATUS = 1_000;
+export const MAX_COLLECTOR_PAGE_PAYMENT_ROWS = 3_500;
+
 export const list = query({
   args: {
     year: v.number(),
     month: v.number(),
+    paginationOpts: paginationOptsValidator,
     status: v.optional(
       v.union(
         v.literal("open"),
@@ -71,86 +84,92 @@ export const list = query({
   handler: async (ctx, args) => {
     requireBillingPeriod(args.year, args.month);
     const { tenantId, user } = await requireTenantId(ctx);
-    const withPaid = async (bills: Array<Doc<"bills">>) =>
-      Promise.all(
-        bills.map(async (b) => {
-          const payments = await ctx.db
-            .query("payments")
-            .withIndex("by_bill", (q) => q.eq("billId", b._id))
-            .collect();
-          assertBillPaymentLinks(b, payments);
-          const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(b._id)
-            ?? { paidAmount: 0, pendingAmount: 0 };
-          return { ...b, paidAmount, pendingAmount, dueAmount: Math.max(0, b.total - paidAmount) };
-        }),
-      );
+    const paginationOpts = {
+      ...args.paginationOpts,
+      numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 25),
+    };
 
+    let page;
     if (user.role === ROLES.CUSTOMER) {
       const own = await ctx.db
         .query("clients")
         .withIndex("by_user", (q) => q.eq("userId", user._id))
         .first();
-      if (!own || !tenantId || own.tenantId !== tenantId) return [];
-      const bills = await ctx.db
+      if (!own || !tenantId || own.tenantId !== tenantId) {
+        return { page: [], isDone: true, continueCursor: "" };
+      }
+      let customerBills = ctx.db
         .query("bills")
         .withIndex("by_client_period", (q) =>
           q.eq("clientId", own._id).eq("year", args.year).eq("month", args.month),
-        )
-        .collect();
-      return await withPaid(bills.filter((b) => b.status !== "void" && b.tenantId === tenantId));
+        );
+      if (args.status) {
+        customerBills = customerBills.filter((q) => q.eq(q.field("status"), args.status));
+      } else {
+        customerBills = customerBills.filter((q) => q.neq(q.field("status"), "void"));
+      }
+      page = await customerBills.paginate(paginationOpts);
+    } else {
+      if (!tenantId) return { page: [], isDone: true, continueCursor: "" };
+      let tenantBills = ctx.db
+        .query("bills")
+        .withIndex("by_tenant_period_status", (q) =>
+          q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
+        );
+      if (args.status) {
+        tenantBills = tenantBills.filter((q) => q.eq(q.field("status"), args.status));
+      } else {
+        // Preserve the historic worklist default: voided bills are discoverable
+        // through History, while an explicit status filter can request them.
+        tenantBills = tenantBills.filter((q) => q.neq(q.field("status"), "void"));
+      }
+      page = await tenantBills.paginate(paginationOpts);
     }
 
-    if (!tenantId) return [];
-    let bills = await ctx.db
-      .query("bills")
-      .withIndex("by_tenant_period_status", (q) =>
-        q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
-      )
-      .collect();
-    // Convex caps query return arrays at 8192 elements. A long-lived tenant
-    // keeps every voided bill as an audit line, so the "all statuses" view
-    // eventually overflows and takes the whole page down. Void bills are not
-    // actionable in this worklist (and remain visible per-period via History
-    // and the bill-detail audit trail), so the unfiltered view returns only
-    // live bills; the Status filter still narrows within them.
-    if (!args.status) bills = bills.filter((b) => b.status !== "void");
-    if (args.status) bills = bills.filter((b) => b.status === args.status);
-    // Payment aggregation must NOT be one by_bill query per bill (N+1): on a
-    // large tenant that exceeds the 4096-read function limit and takes the
-    // whole Bills page down. Every returned row — including void bills
-    // reached via the explicit Status=Void view, which can still carry
-    // PENDING payments (voidBill only refuses approved ones) — is enriched
-    // from two bulk index scans (approved + pending for the tenant) grouped
-    // in memory by billId.
-    const paymentRows = (
-      await Promise.all(
-        (["approved", "pending"] as const).map(async (status) =>
-          ctx.db
-            .query("payments")
-            .withIndex("by_tenant_status", (q) =>
-              q.eq("tenantId", tenantId).eq("status", status),
-            )
-            .collect(),
-        ),
-      )
-    ).flat();
-    const billsById = new Map(bills.map((bill) => [bill._id, bill]));
-    for (const payment of paymentRows) {
-      const bill = billsById.get(payment.billId);
-      if (bill) assertBillPaymentLinks(bill, [payment]);
+    // Keep both the number of invoice rows and the payment-history reads below
+    // Convex function limits. Summaries are exact when available; if a busy
+    // page exceeds the shared budget, affected rows are explicitly marked
+    // unavailable instead of exposing partial paid/due amounts.
+    const MAX_BILL_PAGE_PAYMENT_ROWS = 3_500;
+    let remainingPaymentRows = MAX_BILL_PAGE_PAYMENT_ROWS;
+    let paymentBudgetExhausted = false;
+    const enriched: EnrichedBillListRow[] = [];
+    for (const bill of page.page) {
+      if (bill.tenantId !== tenantId) continue;
+      if (paymentBudgetExhausted) {
+        enriched.push({ ...bill, paymentSummaryAvailable: false });
+        continue;
+      }
+      const payments = await ctx.db
+        .query("payments")
+        .withIndex("by_bill", (q) => q.eq("billId", bill._id))
+        .take(remainingPaymentRows + 1);
+      if (payments.length > remainingPaymentRows) {
+        paymentBudgetExhausted = true;
+        enriched.push({ ...bill, paymentSummaryAvailable: false });
+        continue;
+      }
+      remainingPaymentRows -= payments.length;
+      assertBillPaymentLinks(bill, payments);
+      const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(bill._id)
+        ?? { paidAmount: 0, pendingAmount: 0 };
+      enriched.push({
+        ...bill,
+        paymentSummaryAvailable: true,
+        paidAmount,
+        pendingAmount,
+        dueAmount: Math.max(0, bill.total - paidAmount),
+      });
     }
-    const byBill = aggregatePaymentsByBill(paymentRows);
-    const enriched = bills.map((b) => {
-      const agg = byBill.get(b._id) ?? { paidAmount: 0, pendingAmount: 0 };
-      return { ...b, paidAmount: agg.paidAmount, pendingAmount: agg.pendingAmount, dueAmount: Math.max(0, b.total - agg.paidAmount) };
-    });
-    // Sensible default order: sequential bill number first (unnumbered at the
-    // end), then most recent. (Sorting by total made scans unpredictable.)
-    return enriched.sort(
+    // Keep the deterministic per-page order. The indexed cursor determines
+    // page order; this sort only preserves numbered-first presentation within
+    // each fetched page without reading the entire period.
+    enriched.sort(
       (a, b) =>
         (a.number ?? Number.MAX_SAFE_INTEGER) - (b.number ?? Number.MAX_SAFE_INTEGER) ||
         b._creationTime - a._creationTime,
     );
+    return { ...page, page: enriched };
   },
 });
 
@@ -179,21 +198,30 @@ async function collectorZoneScope(
   ctx: QueryCtx,
   tenantId: Id<"tenants">,
   userId: Id<"users">,
-): Promise<{ myZones: string[]; zoneByClient: Map<string, string> | null }> {
+): Promise<
+  | { available: true; myZones: string[]; zoneByClient: Map<string, string> | null }
+  | { available: false }
+> {
   const assignments = await ctx.db
     .query("zoneStaffAssignments")
     .withIndex("by_user", (q) => q.eq("userId", userId))
-    .collect();
+    .take(MAX_COLLECTOR_ASSIGNMENTS + 1);
+  if (assignments.length > MAX_COLLECTOR_ASSIGNMENTS) return { available: false };
   const myZones = [
     ...new Set(assignments.filter((a) => a.tenantId === tenantId).map((a) => a.zone)),
   ];
-  if (myZones.length === 0) return { myZones, zoneByClient: null };
+  if (myZones.length === 0) return { available: true, myZones, zoneByClient: null };
 
   const [cables, switches, cabinets] = await Promise.all([
-    ctx.db.query("tvCables").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
-    ctx.db.query("switches").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
-    ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
+    ctx.db.query("tvCables").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).take(MAX_COLLECTOR_TOPOLOGY_ROWS + 1),
+    ctx.db.query("switches").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).take(MAX_COLLECTOR_TOPOLOGY_ROWS + 1),
+    ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).take(MAX_COLLECTOR_TOPOLOGY_ROWS + 1),
   ]);
+  if (
+    cables.length > MAX_COLLECTOR_TOPOLOGY_ROWS ||
+    switches.length > MAX_COLLECTOR_TOPOLOGY_ROWS ||
+    cabinets.length > MAX_COLLECTOR_TOPOLOGY_ROWS
+  ) return { available: false };
   const cabById = new Map(cabinets.map((c) => [c._id, c]));
   const cabinetIdsByClient = new Map<string, Id<"cabinets">[]>();
   for (const cable of cables) {
@@ -218,7 +246,7 @@ async function collectorZoneScope(
       }
     }
   }
-  return { myZones, zoneByClient };
+  return { available: true, myZones, zoneByClient };
 }
 
 /**
@@ -233,20 +261,22 @@ async function collectCandidates(
   month: number,
   zoneScope: { myZones: string[]; zoneByClient: Map<string, string> | null },
   q: string | undefined,
-): Promise<CollectCandidate[]> {
+): Promise<{ available: true; candidates: CollectCandidate[] } | { available: false }> {
   // Only collectable statuses: open + partial (two bounded index scans).
-  const billRows = (
-    await Promise.all(
-      (["open", "partial"] as const).map((status) =>
-        ctx.db
-          .query("bills")
-          .withIndex("by_tenant_period_status", (q2) =>
-            q2.eq("tenantId", tenantId).eq("year", year).eq("month", month).eq("status", status),
-          )
-          .collect(),
-      ),
-    )
-  ).flat();
+  const billRowsByStatus = await Promise.all(
+    (["open", "partial"] as const).map((status) =>
+      ctx.db
+        .query("bills")
+        .withIndex("by_tenant_period_status", (q2) =>
+          q2.eq("tenantId", tenantId).eq("year", year).eq("month", month).eq("status", status),
+        )
+        .take(MAX_COLLECTOR_BILLS_PER_STATUS + 1),
+    ),
+  );
+  if (billRowsByStatus.some((rows) => rows.length > MAX_COLLECTOR_BILLS_PER_STATUS)) {
+    return { available: false };
+  }
+  const billRows = billRowsByStatus.flat();
   billRows.sort(
     (a, b) =>
       (a.number ?? Number.MAX_SAFE_INTEGER) - (b.number ?? Number.MAX_SAFE_INTEGER) ||
@@ -278,7 +308,7 @@ async function collectCandidates(
     }
     matched.push({ bill, zone: zoneScope.zoneByClient?.get(bill.clientId) });
   }
-  return matched;
+  return { available: true, candidates: matched };
 }
 
 /**
@@ -301,10 +331,13 @@ export const collectScope = query({
     if (user.role === ROLES.CUSTOMER) {
       throw new Error("Forbidden: customers use their own bills screen");
     }
-    if (!tenantId) return { zones: [] as string[], total: 0 };
+    canCollect(user);
+    if (!tenantId) return { available: true as const, zones: [] as string[], total: 0 };
     const zoneScope = await collectorZoneScope(ctx, tenantId, user._id);
-    const matched = await collectCandidates(ctx, tenantId, args.year, args.month, zoneScope, args.q);
-    return { zones: zoneScope.myZones, total: matched.length };
+    if (!zoneScope.available) return { available: false as const, zones: [] as string[] };
+    const result = await collectCandidates(ctx, tenantId, args.year, args.month, zoneScope, args.q);
+    if (!result.available) return { available: false as const, zones: zoneScope.myZones };
+    return { available: true as const, zones: zoneScope.myZones, total: result.candidates.length };
   },
 });
 
@@ -321,11 +354,19 @@ export const listCollect = query({
     if (user.role === ROLES.CUSTOMER) {
       throw new Error("Forbidden: customers use their own bills screen");
     }
-    const empty = { page: [] as CollectRow[], isDone: true, continueCursor: "0", total: 0, zones: [] as string[] };
+    canCollect(user);
+    const empty = { available: true as const, page: [] as CollectRow[], isDone: true, continueCursor: "0", total: 0, zones: [] as string[] };
     if (!tenantId) return empty;
 
     const zoneScope = await collectorZoneScope(ctx, tenantId, user._id);
-    const matched = await collectCandidates(ctx, tenantId, args.year, args.month, zoneScope, args.q);
+    if (!zoneScope.available) {
+      return { ...empty, available: false as const };
+    }
+    const result = await collectCandidates(ctx, tenantId, args.year, args.month, zoneScope, args.q);
+    if (!result.available) {
+      return { ...empty, available: false as const, zones: zoneScope.myZones };
+    }
+    const matched = result.candidates;
 
     const numItems = Math.min(Math.max(1, args.paginationOpts.numItems), 50);
     const cursorOffset = Math.max(0, Number.parseInt(args.paginationOpts.cursor ?? "0", 10) || 0);
@@ -334,17 +375,22 @@ export const listCollect = query({
 
     // Enrich ONLY the returned page (client identity + live payment state)
     // so loading more stays cheap regardless of tenant size.
-    const rows: CollectRow[] = await Promise.all(
-      page.map(async ({ bill, zone }) => {
+    const rows: CollectRow[] = [];
+    let remainingPaymentRows = MAX_COLLECTOR_PAGE_PAYMENT_ROWS;
+    for (const { bill, zone } of page) {
         const client = await ctx.db.get(bill.clientId);
         const payments = await ctx.db
           .query("payments")
           .withIndex("by_bill", (q) => q.eq("billId", bill._id))
-          .collect();
+          .take(remainingPaymentRows + 1);
+        if (payments.length > remainingPaymentRows) {
+          return { ...empty, available: false as const, zones: zoneScope.myZones };
+        }
+        remainingPaymentRows -= payments.length;
         assertBillPaymentLinks(bill, payments);
         const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(bill._id)
           ?? { paidAmount: 0, pendingAmount: 0 };
-        return {
+        rows.push({
           _id: bill._id,
           _creationTime: bill._creationTime,
           number: bill.number,
@@ -368,12 +414,11 @@ export const listCollect = query({
               }
             : null,
           zone,
-        };
-      }),
-    );
+        });
+    }
 
     const isDone = pageStart + page.length >= matched.length;
-    return { page: rows, isDone, continueCursor: String(pageStart + page.length), total: matched.length, zones: zoneScope.myZones };
+    return { available: true as const, page: rows, isDone, continueCursor: String(pageStart + page.length), total: matched.length, zones: zoneScope.myZones };
   },
 });
 
@@ -472,10 +517,12 @@ export const detail = query({
       return null;
     }
 
+    const MAX_BILL_DETAIL_PAYMENT_ROWS = MAX_BALANCE_HISTORY_DOCUMENTS;
     const payments = await ctx.db
       .query("payments")
       .withIndex("by_bill", (q) => q.eq("billId", bill._id))
-      .collect();
+      .take(MAX_BILL_DETAIL_PAYMENT_ROWS + 1);
+    if (payments.length > MAX_BILL_DETAIL_PAYMENT_ROWS) return { available: false as const };
     assertBillPaymentLinks(bill, payments);
     const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(bill._id)
       ?? { paidAmount: 0, pendingAmount: 0 };
@@ -486,6 +533,7 @@ export const detail = query({
       .unique();
 
     return {
+      available: true as const,
       bill,
       client: client
         ? { _id: client._id, name: client.name, family: client.family, code: client.code, address: client.address, building: client.building, street: client.street }
@@ -520,48 +568,69 @@ export const listForClientWithState = query({
   handler: async (ctx, args) => {
     const { user, tenantId } = await requireTenantId(ctx);
     const client = await ctx.db.get(args.clientId);
-    if (!client) return [];
-    if (user.role === ROLES.CUSTOMER && (client.userId !== user._id || client.tenantId !== tenantId)) return [];
+    if (!client) return { available: true as const, bills: [] };
+    if (user.role === ROLES.CUSTOMER && (client.userId !== user._id || client.tenantId !== tenantId)) {
+      return { available: true as const, bills: [] };
+    }
     if (
       user.role !== ROLES.CUSTOMER &&
       (client.tenantId !== tenantId || !isStaffRole(user.role))
     ) {
-      return [];
+      return { available: true as const, bills: [] };
     }
     const bills = await ctx.db
       .query("bills")
       .withIndex("by_client_period", (q) => q.eq("clientId", args.clientId))
-      .collect();
-    const active = bills.filter((b) => b.status !== "void" && b.tenantId === client.tenantId);
-    const out = await Promise.all(
-      active.map(async (b) => {
-        const payments = await ctx.db
-          .query("payments")
-          .withIndex("by_bill", (q) => q.eq("billId", b._id))
-          .collect();
-        assertBillPaymentLinks(b, payments);
-        const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(b._id)
-          ?? { paidAmount: 0, pendingAmount: 0 };
-        return {
-          _id: b._id,
-          year: b.year,
-          month: b.month,
-          number: b.number,
-          currency: b.currency,
-          lines: b.lines,
-          total: b.total,
-          kwh: b.kwh,
-          status: b.status,
-          dueDate: b.dueDate,
-          createdAt: b.createdAt,
-          paidAmount,
-          pendingAmount,
-          dueAmount: Math.max(0, b.total - paidAmount),
-        };
-      }),
-    );
+      .take(1_001);
+    if (bills.length > 1_000) return { available: false as const };
+    if (bills.some((bill) => bill.tenantId !== client.tenantId)) return { available: false as const };
+    const active = bills.filter((bill) => bill.status !== "void");
+    let remainingPaymentRows = MAX_BALANCE_HISTORY_DOCUMENTS;
+    const out: Array<{
+      _id: Id<"bills">;
+      year: number;
+      month: number;
+      number?: number;
+      currency: string;
+      lines: Doc<"bills">["lines"];
+      total: number;
+      kwh?: number;
+      status: Doc<"bills">["status"];
+      dueDate?: number;
+      createdAt: number;
+      paidAmount: number;
+      pendingAmount: number;
+      dueAmount: number;
+    }> = [];
+    for (const bill of active) {
+      const payments = await ctx.db
+        .query("payments")
+        .withIndex("by_bill", (q) => q.eq("billId", bill._id))
+        .take(remainingPaymentRows + 1);
+      if (payments.length > remainingPaymentRows) return { available: false as const };
+      remainingPaymentRows -= payments.length;
+      assertBillPaymentLinks(bill, payments);
+      const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(bill._id)
+        ?? { paidAmount: 0, pendingAmount: 0 };
+      out.push({
+        _id: bill._id,
+        year: bill.year,
+        month: bill.month,
+        number: bill.number,
+        currency: bill.currency,
+        lines: bill.lines,
+        total: bill.total,
+        kwh: bill.kwh,
+        status: bill.status,
+        dueDate: bill.dueDate,
+        createdAt: bill.createdAt,
+        paidAmount,
+        pendingAmount,
+        dueAmount: Math.max(0, bill.total - paidAmount),
+      });
+    }
     // Oldest first so "previous unpaid" logic reads naturally.
-    return out.sort((a, b) => a.year - b.year || a.month - b.month);
+    return { available: true as const, bills: out.sort((a, b) => a.year - b.year || a.month - b.month) };
   },
 });
 
@@ -575,12 +644,17 @@ export const listPeriods = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER) return [];
-    if (!tenantId) return [];
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { available: true as const, periods: [] };
+    }
+    const MAX_BILLS_FOR_PERIOD_LIST = 8_000;
     const bills = await ctx.db
       .query("bills")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_BILLS_FOR_PERIOD_LIST + 1);
+    if (bills.length > MAX_BILLS_FOR_PERIOD_LIST) {
+      return { available: false as const, periods: [] };
+    }
     const counts = new Map<string, { year: number; month: number; count: number }>();
     for (const b of bills) {
       const key = `${b.year}-${b.month}`;
@@ -588,31 +662,54 @@ export const listPeriods = query({
       if (entry) entry.count++;
       else counts.set(key, { year: b.year, month: b.month, count: 1 });
     }
-    return [...counts.values()].sort(
-      (a, b) => b.year - a.year || b.month - a.month,
-    );
+    return {
+      available: true as const,
+      periods: [...counts.values()].sort(
+        (a, b) => b.year - a.year || b.month - a.month,
+      ),
+    };
   },
 });
+
+const MAX_BILLS_FOR_PERIOD_TOTALS = 8_000;
 
 export const totalsByPeriod = query({
   args: { year: v.number(), month: v.number() },
   handler: async (ctx, args) => {
     requireBillingPeriod(args.year, args.month);
     const { tenantId, user } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER) return { total: 0, open: 0, paid: 0, count: 0 };
-    if (!tenantId) return { total: 0, open: 0, paid: 0, count: 0 };
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { available: true as const, totals: [] };
+    }
     const bills = await ctx.db
       .query("bills")
       .withIndex("by_tenant_period_status", (q) =>
         q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
       )
-      .collect();
+      .take(MAX_BILLS_FOR_PERIOD_TOTALS + 1);
+    if (bills.length > MAX_BILLS_FOR_PERIOD_TOTALS) {
+      return { available: false as const, totals: [] };
+    }
     const active = bills.filter((b) => b.status !== "void");
+    const byCurrency = new Map<string, { total: number; open: number; paid: number; count: number }>();
+    for (const bill of active) {
+      if (!Number.isSafeInteger(bill.total) || bill.total < 0) {
+        throw new Error("Period bill totals contain an invalid amount; review is required");
+      }
+      const totals = byCurrency.get(bill.currency) ?? { total: 0, open: 0, paid: 0, count: 0 };
+      totals.total += bill.total;
+      if (bill.status === "open") totals.open += bill.total;
+      if (bill.status === "paid") totals.paid += bill.total;
+      totals.count += 1;
+      if (![totals.total, totals.open, totals.paid].every(Number.isSafeInteger)) {
+        throw new Error(`Period bill totals exceed safe integer cents: ${bill.currency}`);
+      }
+      byCurrency.set(bill.currency, totals);
+    }
     return {
-      total: active.reduce((s, b) => s + b.total, 0),
-      open: active.filter((b) => b.status === "open").reduce((s, b) => s + b.total, 0),
-      paid: active.filter((b) => b.status === "paid").reduce((s, b) => s + b.total, 0),
-      count: active.length,
+      available: true as const,
+      totals: [...byCurrency].map(([currency, totals]) => ({ currency, ...totals }))
+        .sort((a, b) => a.currency.localeCompare(b.currency)),
     };
   },
 });
@@ -1132,10 +1229,17 @@ export const settlePrevious = mutation({
       throw new Error("Bill/client relationship is inconsistent");
     }
 
+    const MAX_SETTLEMENT_BILLS = 1_000;
     const all = await ctx.db
       .query("bills")
       .withIndex("by_client_period", (q) => q.eq("clientId", bill.clientId))
-      .collect();
+      .take(MAX_SETTLEMENT_BILLS + 1);
+    if (all.length > MAX_SETTLEMENT_BILLS) {
+      throw new Error("This client's bill history exceeds the safe one-operation limit for office settlement");
+    }
+    const historyReadBudget: BalanceHistoryReadBudget = {
+      remaining: MAX_BALANCE_HISTORY_DOCUMENTS - all.length,
+    };
     const now = Date.now();
 
     // Unpaid bills oldest → newest, up to and including the selected one.
@@ -1147,10 +1251,15 @@ export const settlePrevious = mutation({
       // them before reading payment state so unrelated pending collections
       // cannot block settlement of the selected and prior periods.
       if (b.year > bill.year || (b.year === bill.year && b.month > bill.month)) continue;
-      const payments = await ctx.db
+      const paymentRows = await ctx.db
         .query("payments")
         .withIndex("by_bill", (q) => q.eq("billId", b._id))
-        .collect();
+        .take(historyReadBudget.remaining + 1);
+      if (paymentRows.length > historyReadBudget.remaining) {
+        throw new Error("This client's bill/payment history exceeds the safe office settlement read budget");
+      }
+      historyReadBudget.remaining -= paymentRows.length;
+      const payments = paymentRows;
       assertBillPaymentLinks(b, payments);
       if (payments.some((p) => p.status === "pending")) {
         throw new Error("Resolve pending collections before settling this bill period");
@@ -1218,7 +1327,7 @@ export const settlePrevious = mutation({
     }
 
     if (client && settled.length > 0) {
-      await recalculateClientBalance(ctx, bill.tenantId, bill.clientId);
+      await recalculateClientBalanceWithBudget(ctx, bill.tenantId, bill.clientId, historyReadBudget);
     }
 
     return { settled, count: settled.length };
@@ -1587,103 +1696,109 @@ async function recalcClientBalance(
 
 // ── Analytics ────────────────────────────────────────────────────────────────
 
+const MAX_OVERDUE_BILLS_PER_STATUS = 500;
+const MAX_OVERDUE_PAYMENT_ROWS = 3_000;
+
+type OverdueAgeingResult =
+  | { available: true; count: number; currencies: Array<{ currency: string; count: number; amount: number; buckets: ReturnType<typeof summarizeOverdueAgeing>["buckets"] }> }
+  | { available: false; count: 0; currencies: [] };
+
+async function summarizeTenantOverdueAgeing(
+  ctx: QueryCtx,
+  tenantId: Id<"tenants">,
+  now: number,
+): Promise<OverdueAgeingResult> {
+  const [open, partial] = await Promise.all([
+    ctx.db.query("bills")
+      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "open"))
+      .take(MAX_OVERDUE_BILLS_PER_STATUS + 1),
+    ctx.db.query("bills")
+      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "partial"))
+      .take(MAX_OVERDUE_BILLS_PER_STATUS + 1),
+  ]);
+  if (
+    open.length > MAX_OVERDUE_BILLS_PER_STATUS ||
+    partial.length > MAX_OVERDUE_BILLS_PER_STATUS
+  ) {
+    return { available: false, count: 0, currencies: [] };
+  }
+
+  const candidates = [...open, ...partial].filter(
+    (bill) => bill.tenantId === tenantId && bill.dueDate !== undefined && bill.dueDate < now,
+  );
+  if (candidates.length === 0) return { available: true, count: 0, currencies: [] };
+
+  const MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS = MAX_OVERDUE_PAYMENT_ROWS / 2;
+  const [approved, pending] = await Promise.all([
+    ctx.db.query("payments")
+      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "approved"))
+      .take(MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS + 1),
+    ctx.db.query("payments")
+      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "pending"))
+      .take(MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS + 1),
+  ]);
+  if (
+    approved.length > MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS ||
+    pending.length > MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS ||
+    approved.length + pending.length > MAX_OVERDUE_PAYMENT_ROWS
+  ) {
+    return { available: false, count: 0, currencies: [] };
+  }
+
+  const candidateById = new Map(candidates.map((bill) => [bill._id, bill]));
+  const relatedPayments = [...approved, ...pending].filter((payment) => {
+    const bill = candidateById.get(payment.billId);
+    if (!bill) return false;
+    assertBillPaymentLinks(bill, [payment]);
+    return true;
+  });
+  const byBill = aggregatePaymentsByBill(relatedPayments);
+  const currencies = (["USD", "LBP"] as const).flatMap((currency) => {
+    const ageingInput = candidates.filter((bill) => bill.currency === currency).map((bill) => {
+      const agg = byBill.get(bill._id);
+      return {
+        status: bill.status,
+        total: bill.total,
+        dueDate: bill.dueDate,
+        paidAmount: agg?.paidAmount ?? 0,
+        pendingAmount: agg?.pendingAmount ?? 0,
+      };
+    });
+    const summary = summarizeOverdueAgeing(ageingInput, now);
+    return summary.count > 0 ? [{ currency, ...summary }] : [];
+  });
+  return {
+    available: true,
+    count: currencies.reduce((count, entry) => count + entry.count, 0),
+    currencies,
+  };
+}
+
 /**
  * Overdue snapshot for the Bills screen header: how many open/partial bills
- * have passed their due date, and the oldest overdue date.
+ * have passed their due date, with amounts grouped by original currency.
  */
 export const overdueSummary = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId || user.role === ROLES.CUSTOMER) return null;
-    const now = Date.now();
-    const open = await ctx.db
-      .query("bills")
-      .withIndex("by_tenant_status", (q) =>
-        q.eq("tenantId", tenantId).eq("status", "open"),
-      )
-      .collect();
-    const partial = await ctx.db
-      .query("bills")
-      .withIndex("by_tenant_status", (q) =>
-        q.eq("tenantId", tenantId).eq("status", "partial"),
-      )
-      .collect();
-    const candidates = [...open, ...partial].filter((b) => b.dueDate !== undefined && b.dueDate < now);
-    if (candidates.length === 0) return { count: 0, amount: 0 };
-    const approved = await ctx.db
-      .query("payments")
-      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "approved"))
-      .collect();
-    const paidByBill = aggregatePaymentsByBill(approved);
-    const summary = summarizeOverdueAgeing(candidates.map((bill) => ({
-      status: bill.status,
-      total: bill.total,
-      dueDate: bill.dueDate,
-      paidAmount: paidByBill.get(bill._id)?.paidAmount ?? 0,
-    })), now);
-    return { count: summary.count, amount: summary.amount };
+    return summarizeTenantOverdueAgeing(ctx, tenantId, Date.now());
   },
 });
 
 /**
  * Overdue ageing report (7/30/60+ day buckets) over every live bill of the
- * tenant. Reads are bounded by the payments index scans: only approved and
- * pending payments are fetched and aggregated in memory (rejected ones are
- * never part of a bill's balance).
+ * tenant. Bill and payment history reads have explicit shared bounds. If the
+ * source cannot be fully verified within those bounds, return unavailable
+ * instead of a partial receivables summary.
  */
 export const overdueAgeingSummary = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId || user.role === ROLES.CUSTOMER) return null;
-    const now = Date.now();
-    const open = await ctx.db
-      .query("bills")
-      .withIndex("by_tenant_status", (q) =>
-        q.eq("tenantId", tenantId).eq("status", "open"),
-      )
-      .collect();
-    const partial = await ctx.db
-      .query("bills")
-      .withIndex("by_tenant_status", (q) =>
-        q.eq("tenantId", tenantId).eq("status", "partial"),
-      )
-      .collect();
-    // Paid/void bills are excluded by the summarizer; only open/partial
-    // balances can be overdue, so no scan of those statuses is needed.
-    const candidates = [...open, ...partial];
-    if (candidates.length === 0) {
-      return { count: 0, currencies: [] };
-    }
-    const approved = await ctx.db
-      .query("payments")
-      .withIndex("by_tenant_status", (q) =>
-        q.eq("tenantId", tenantId).eq("status", "approved"),
-      )
-      .collect();
-    const pending = await ctx.db
-      .query("payments")
-      .withIndex("by_tenant_status", (q) =>
-        q.eq("tenantId", tenantId).eq("status", "pending"),
-      )
-      .collect();
-    const byBill = aggregatePaymentsByBill([...approved, ...pending]);
-    const currencies = (["USD", "LBP"] as const).flatMap((currency) => {
-      const ageingInput = candidates.filter((bill) => bill.currency === currency).map((bill) => {
-        const agg = byBill.get(bill._id);
-        return {
-          status: bill.status,
-          total: bill.total,
-          dueDate: bill.dueDate,
-          paidAmount: agg?.paidAmount ?? 0,
-          pendingAmount: agg?.pendingAmount ?? 0,
-        };
-      });
-      const summary = summarizeOverdueAgeing(ageingInput, now);
-      return summary.count > 0 ? [{ currency, ...summary }] : [];
-    });
-    return { count: currencies.reduce((count, entry) => count + entry.count, 0), currencies };
+    return summarizeTenantOverdueAgeing(ctx, tenantId, Date.now());
   },
 });
 
@@ -1705,11 +1820,15 @@ export const analytics = query({
       periods.push({ y: d.getFullYear(), m: d.getMonth() + 1 });
     }
 
-    // Fetch all bills for the 6-month window in one index scan per period.
-    // Payments are matched in bulk (one tenant-wide approved scan, grouped by
-    // billId in memory) instead of one by_bill query per bill — the N+1
-    // pattern exceeded the 4096-read function limit on large tenants and
-    // took the Overview page down with it.
+    // Keep the complete snapshot within Convex's transaction read budget.
+    // These values are exact only when every source row is available; never
+    // expose partial chart totals when a tenant exceeds either bound.
+    const MAX_ANALYTICS_BILLS_PER_PERIOD = 250;
+    const MAX_ANALYTICS_APPROVED_PAYMENTS = 1_500;
+    const unavailable = (reason: "history_limit" | "mixed_currencies" | "invalid_financial_data") => ({
+      available: false as const,
+      reason,
+    });
     const trend = [] as Array<{
       key: string;
       label: string;
@@ -1726,26 +1845,46 @@ export const analytics = query({
         .withIndex("by_tenant_period_status", (q) =>
           q.eq("tenantId", tenantId).eq("year", p.y).eq("month", p.m),
         )
-        .collect();
+        .take(MAX_ANALYTICS_BILLS_PER_PERIOD + 1);
+      if (bills.length > MAX_ANALYTICS_BILLS_PER_PERIOD) return unavailable("history_limit");
       const active = bills.filter((b) => b.status !== "void");
+      if (active.some((bill) => !Number.isSafeInteger(bill.total) || bill.total < 0)) {
+        return unavailable("invalid_financial_data");
+      }
       for (const b of active) billById.set(b._id, b);
       windowBills.push({ y: p.y, m: p.m, active });
     }
+    const currencies = new Set([...billById.values()].map((bill) => bill.currency));
+    if (currencies.size > 1) return unavailable("mixed_currencies");
+
     const approved = await ctx.db
       .query("payments")
       .withIndex("by_tenant_status", (q) =>
         q.eq("tenantId", tenantId).eq("status", "approved"),
       )
-      .collect();
+      .take(MAX_ANALYTICS_APPROVED_PAYMENTS + 1);
+    if (approved.length > MAX_ANALYTICS_APPROVED_PAYMENTS) return unavailable("history_limit");
     const paidByBill = new Map<Id<"bills">, number>();
     const methodTotals = { cash: 0, transfer: 0 };
     const current = windowBills.find((w) => w.y === cur.y && w.m === cur.m);
     const currentIds = new Set((current?.active ?? []).map((b) => b._id));
     for (const pay of approved) {
-      if (!billById.has(pay.billId)) continue;
-      paidByBill.set(pay.billId, (paidByBill.get(pay.billId) ?? 0) + pay.amount);
+      const bill = billById.get(pay.billId);
+      if (!bill) continue;
+      if (
+        pay.tenantId !== bill.tenantId || pay.clientId !== bill.clientId ||
+        pay.currency !== bill.currency || !Number.isSafeInteger(pay.amount) || pay.amount <= 0
+      ) return unavailable("invalid_financial_data");
+      const paid = (paidByBill.get(pay.billId) ?? 0) + pay.amount;
+      if (!Number.isSafeInteger(paid) || paid > bill.total) {
+        return unavailable("invalid_financial_data");
+      }
+      paidByBill.set(pay.billId, paid);
       // Method split covers only the current period's bills (as before).
-      if (currentIds.has(pay.billId)) methodTotals[pay.method] += pay.amount;
+      if (currentIds.has(pay.billId)) {
+        methodTotals[pay.method] += pay.amount;
+        if (!Number.isSafeInteger(methodTotals[pay.method])) return unavailable("invalid_financial_data");
+      }
     }
 
     for (const w of windowBills) {
@@ -1754,6 +1893,9 @@ export const analytics = query({
       for (const b of w.active) {
         billed += b.total;
         collected += paidByBill.get(b._id) ?? 0;
+      }
+      if (!Number.isSafeInteger(billed) || !Number.isSafeInteger(collected)) {
+        return unavailable("invalid_financial_data");
       }
       trend.push({
         key: `${w.y}-${String(w.m).padStart(2, "0")}`,
@@ -1777,7 +1919,7 @@ export const analytics = query({
       total: active.length,
     };
 
-    return { trend, methodTotals, outcome };
+    return { available: true as const, trend, methodTotals, outcome };
   },
 });
 
@@ -1790,27 +1932,46 @@ export const expensesByCategory = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (!tenantId || user.role === ROLES.CUSTOMER) return [];
+    if (!tenantId || user.role === ROLES.CUSTOMER) {
+      return { available: true as const, categories: [] };
+    }
+    const MAX_EXPENSE_ROWS = 1_500;
     const expenses = await ctx.db
       .query("expenses")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_EXPENSE_ROWS + 1);
+    if (expenses.length > MAX_EXPENSE_ROWS) {
+      return { available: false as const, reason: "history_limit" as const, categories: [] };
+    }
+
     const byCat = new Map<string, number>();
-    // Category names are cached per distinct id — a per-expense ctx.db.get
-    // would re-read the same category thousands of times.
     const catNames = new Map<Id<"expenseCategories">, string>();
     for (const x of expenses) {
       if (x.currency !== "USD") continue; // single-currency chart for comparability
+      if (!Number.isSafeInteger(x.amount) || x.amount <= 0) {
+        return { available: false as const, reason: "invalid_data" as const, categories: [] };
+      }
       let name = catNames.get(x.categoryId);
       if (name === undefined) {
-        name = (await ctx.db.get(x.categoryId))?.name ?? "Other";
+        const category = await ctx.db.get(x.categoryId);
+        if (!category || category.tenantId !== tenantId) {
+          return { available: false as const, reason: "invalid_data" as const, categories: [] };
+        }
+        name = category.name;
         catNames.set(x.categoryId, name);
       }
-      byCat.set(name, (byCat.get(name) ?? 0) + x.amount);
+      const total = (byCat.get(name) ?? 0) + x.amount;
+      if (!Number.isSafeInteger(total)) {
+        return { available: false as const, reason: "invalid_data" as const, categories: [] };
+      }
+      byCat.set(name, total);
     }
-    return [...byCat.entries()]
-      .map(([name, amount]) => ({ name, amount }))
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 6);
+    return {
+      available: true as const,
+      categories: [...byCat.entries()]
+        .map(([name, amount]) => ({ name, amount }))
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 6),
+    };
   },
 });

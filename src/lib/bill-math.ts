@@ -1,7 +1,7 @@
 /**
  * Pure bill computation. (TDD: covered by billing.test.ts → computeBillLines)
  */
-import { addMoney, mulMoney, type Money } from "./billing";
+import { addMoney, applyPercentMoney, mulMoney, type Money } from "./billing";
 
 export interface DraftLine {
   key: string;
@@ -70,6 +70,14 @@ export function billServiceTypeFromLines(
 }
 
 export function computeBillLines(input: ComputeBillInput): ComputedBill {
+  for (const line of input.lines) {
+    if (!Number.isFinite(line.quantity) || line.quantity < 0) {
+      throw new Error("Bill line quantity must be finite and non-negative");
+    }
+    if (line.key.startsWith("sw:") && line.key.endsWith(":kwh") && !Number.isSafeInteger(line.quantity)) {
+      throw new Error("Consumption line quantity must be a non-negative safe integer kWh value");
+    }
+  }
   const lines: BillLine[] = input.lines.map((l) => ({
     ...l,
     amount: mulMoney(l.unitPrice, l.quantity),
@@ -77,7 +85,16 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
 
   let subTotal = lines.reduce((acc, l) => addMoney(acc, l.amount), 0);
 
-  let kwh: number | null = null;
+  const consumptionLines = lines.filter(
+    (line) => line.key.startsWith("sw:") && line.key.endsWith(":kwh"),
+  );
+  const switchConsumption = consumptionLines
+    .reduce((sum, line) => {
+      const next = sum + line.quantity;
+      if (!Number.isSafeInteger(next)) throw new Error("Bill consumption exceeds safe integer kWh");
+      return next;
+    }, 0);
+  let kwh: number | null = consumptionLines.length > 0 ? switchConsumption : null;
   if (input.kwh !== null && input.kwhRate !== null) {
     kwh = input.kwh;
     const amount = mulMoney(input.kwhRate, input.kwh);
@@ -103,16 +120,13 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
   // ── TVA / VAT (optional) ─────────────────────────────────────────────────
   // Applied on the whole net subtotal, rounded half-up to the cent. Tenants
   // with VAT off (no rate / rate 0) get no VAT line and unchanged totals.
-  const rate =
-    input.vatRatePercent !== undefined &&
-    input.vatRatePercent !== null &&
-    Number.isFinite(input.vatRatePercent) &&
-    input.vatRatePercent > 0
-      ? input.vatRatePercent
-      : 0;
+  const rate = input.vatRatePercent ?? 0;
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+    throw new Error("VAT rate must be between 0 and 100");
+  }
   let vatAmount: Money = 0;
   if (rate > 0 && subTotal > 0) {
-    vatAmount = Math.round((subTotal * rate) / 100);
+    vatAmount = applyPercentMoney(subTotal, rate);
     lines.push({
       key: "vat",
       label: `VAT / TVA (${rate}%)`,

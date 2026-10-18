@@ -103,4 +103,34 @@ describe("office bill settlement period scope", () => {
     expect(tables.payments).toHaveLength(2);
     expect(tables.events).toHaveLength(0);
   });
+
+  it("rejects a client bill history above the safe settlement cap before writing", async () => {
+    const { ctx, tables } = fixture();
+    for (let index = 0; index < 998; index++) {
+      tables.bills.push({
+        _id: `old-bill-${index}`, tenantId: "tenant-a", clientId: "client-a", year: 2020,
+        month: 1, currency: "USD", total: 100, status: "open", lines: [],
+      });
+    }
+
+    await expect((settlePrevious as unknown as Handler)._handler(ctx, { billId: "bill-mar" }))
+      .rejects.toThrow(/bill history exceeds the safe one-operation limit/);
+    expect(tables.bills.filter((bill) => bill.status === "paid")).toHaveLength(0);
+    expect(tables.payments).toHaveLength(1);
+    expect(tables.events).toHaveLength(0);
+  });
+
+  it("rejects oversized bill/payment history before inserting any settlement", async () => {
+    const { ctx, tables } = fixture();
+    tables.payments.push(...Array.from({ length: 7_998 }, (_, index) => ({
+      _id: `old-payment-${index}`, tenantId: "tenant-a", billId: "bill-jan",
+      clientId: "client-a", amount: 1, currency: "USD", status: "approved",
+    })));
+
+    await expect((settlePrevious as unknown as Handler)._handler(ctx, { billId: "bill-mar" }))
+      .rejects.toThrow(/safe office settlement read budget/);
+    expect(tables.bills.filter((bill) => bill.status === "paid")).toHaveLength(0);
+    expect(tables.payments).toHaveLength(7_999);
+    expect(tables.events).toHaveLength(0);
+  });
 });

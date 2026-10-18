@@ -53,6 +53,8 @@ describe("validateSpec", () => {
     ]) {
       expect(validateSpec({ resource, select: [`${resource}.${field}`] })).toMatch(/unknown field/);
     }
+    expect(validateSpec({ resource: "clients", select: ["clients.balanceDue"] }))
+      .toMatch(/unknown field/);
   });
 
   it("rejects groupBy without aggregate", () => {
@@ -72,8 +74,6 @@ describe("filterRows", () => {
   });
 
   it("supports operator objects (gte, ne, in)", () => {
-    const rows = filterRows(clients, "clients", { "clients.balanceDue": { gte: 1500 } });
-    expect(rows).toHaveLength(2);
     expect(filterRows(clients, "clients", { "clients.status": { ne: "active" } })).toHaveLength(1);
     expect(
       filterRows(clients, "clients", { "clients.code": { in: ["CL-1", "CL-3"] } }),
@@ -84,12 +84,12 @@ describe("filterRows", () => {
 describe("executeQuery", () => {
   it("returns capped rows with resolved id labels", () => {
     const res = executeQuery(
-      { resource: "clients", select: ["clients.code", "clients.balanceDue"], sort: { by: "clients.balanceDue", dir: "desc" } },
+      { resource: "clients", select: ["clients.code", "clients.status"], sort: { by: "clients.code", dir: "desc" } },
       clients,
       lookups,
     );
     expect(res.ok).toBe(true);
-    expect(res.rows?.[0]).toEqual({ code: "CL-3", balanceDue: 4200 });
+    expect(res.rows?.[0]).toEqual({ code: "CL-3", status: "active" });
     expect(res.totalMatching).toBe(3);
   });
 
@@ -98,14 +98,13 @@ describe("executeQuery", () => {
       {
         resource: "clients",
         groupBy: "clients.status",
-        aggregate: [{ field: "clients.balanceDue", fn: "sum" }, { fn: "count" }],
+        aggregate: [{ fn: "count" }],
       },
       clients,
     );
     expect(res.ok).toBe(true);
     expect(res.groups).toBeDefined();
-    // active group: sum 5700 across 2 clients, sorted biggest first
-    expect(res.groups?.[0]).toEqual({ key: "active", values: { "sum(balanceDue)": 5700, count: 2 } });
+    expect(res.groups?.[0]).toEqual({ key: "active", values: { count: 2 } });
   });
 
   it("refuses invalid specs instead of throwing", () => {

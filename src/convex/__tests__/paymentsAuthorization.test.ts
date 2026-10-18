@@ -57,6 +57,7 @@ function fixture(role = "tenant_admin") {
             return cursor;
           },
           collect: async () => selected,
+          take: async (count: number) => selected.slice(0, count),
           first: async () => selected[0] ?? null,
         };
         return cursor;
@@ -95,15 +96,18 @@ describe("payment query authorization and tenant isolation", () => {
     const { ctx } = fixture("collector");
     const paymentRows = await invoke(list, ctx) as Array<{ _id: string }>;
     const enrichedRows = await invoke(listWithBill, ctx) as Array<{ _id: string; billYear?: number }>;
-    const totals = await invoke(totalsByCurrency, ctx) as Array<{ currency: string; approved: number; pending: number }>;
+    const totals = await invoke(totalsByCurrency, ctx) as {
+      available: boolean;
+      totals: Array<{ currency: string; approved: number; pending: number; total: number }>;
+    };
 
     expect(paymentRows.map((row) => row._id)).not.toContain("payment-b");
     expect(enrichedRows.map((row) => row._id)).not.toContain("payment-b");
     expect(enrichedRows.find((row) => row._id === "payment-a")?.billYear).toBe(2026);
-    expect(totals).toEqual([
+    expect(totals).toEqual({ available: true, totals: [
       { currency: "USD", approved: 100, pending: 50, total: 150 },
       { currency: "LBP", approved: 75, pending: 0, total: 75 },
-    ]);
+    ] });
   });
 
   it("limits customer payment reads to their linked client and hides rejected payments", async () => {
@@ -116,7 +120,7 @@ describe("payment query authorization and tenant isolation", () => {
     expect((await invoke(list, ctx, { status: "pending" }) as Array<{ _id: string }>).map((row) => row._id)).toEqual(["payment-pending"]);
     expect((await invoke(listWithBill, ctx, { status: "pending" }) as Array<{ _id: string }>).map((row) => row._id)).toEqual(["payment-pending"]);
     await expect(invoke(list, ctx, { status: "rejected" })).resolves.toEqual([]);
-    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual([]);
+    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({ available: true, totals: [] });
   });
 
   it("pushes staff status filters into the tenant/status index before enrichment", async () => {
@@ -136,10 +140,10 @@ describe("payment query authorization and tenant isolation", () => {
     const rejected = rows.payments.find((row) => row._id === "payment-rejected");
     if (!rejected) throw new Error("Missing test payment");
     rejected.amount = Number.NaN;
-    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual([
+    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({ available: true, totals: [
       { currency: "USD", approved: 100, pending: 50, total: 150 },
       { currency: "LBP", approved: 75, pending: 0, total: 75 },
-    ]);
+    ] });
     expect(indexedPaymentFilters).toEqual([
       [["tenantId", "tenant-a"], ["status", "pending"]],
       [["tenantId", "tenant-a"], ["status", "approved"]],
@@ -154,6 +158,28 @@ describe("payment query authorization and tenant isolation", () => {
 
     approved.amount = Number.MAX_SAFE_INTEGER;
     await expect(invoke(totalsByCurrency, ctx)).rejects.toThrow(/safe integer cents/);
+  });
+
+  it("returns an explicit unavailable state instead of scanning unbounded payment history", async () => {
+    const { ctx, rows, indexedPaymentFilters } = fixture();
+    for (let index = 0; index < 8_001; index++) {
+      rows.payments.push({
+        _id: `history-${index}`,
+        tenantId: "tenant-a",
+        billId: "bill-a",
+        clientId: "client-a",
+        amount: 1,
+        currency: "USD",
+        status: "approved",
+        collectedBy: "collector-a",
+        createdAt: index,
+      });
+    }
+    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({ available: false, totals: [] });
+    expect(indexedPaymentFilters).toEqual([
+      [["tenantId", "tenant-a"], ["status", "pending"]],
+      [["tenantId", "tenant-a"], ["status", "approved"]],
+    ]);
   });
 
   it("denies collectors and foreign-tenant admins from rejecting a payment", async () => {

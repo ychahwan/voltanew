@@ -1,5 +1,50 @@
 # Verification and test coverage
 
+## AI Analyst financial consistency — 2026-10-18
+
+- `analystOutstanding.test.ts` verifies stale client cache is ignored, USD/LBP totals remain separate, approved partial payments reduce due and overdue amounts, pending rows do not reduce ledger balances, and collection/expense totals are grouped by currency. `analyst-query.test.ts` verifies `clients.balanceDue` is not selectable. Targeted suite passed (3 files/19 tests); full-suite results are recorded in `docs/history/changes.md`. Tests are deterministic and do not validate provider behavior or live transaction concurrency.
+
+## Bounded all-time collection totals — 2026-10-18
+
+- `paymentsAuthorization.test.ts` verifies tenant-scoped indexed totals, malformed amount behavior, and the explicit no-partial-results response above 8,000 approved or pending rows. Web and mobile show totals as unavailable rather than implying a truncated amount. Targeted verification and final full-suite results are recorded in `docs/history/changes.md`.
+
+## Overview billed-period totals — 2026-10-18
+
+- `billsTotalsByPeriod.test.ts` verifies USD/LBP separation, void and tenant exclusion, safe-money validation, and explicit unavailability above the 8,000-bill bound. The Overview formats each currency independently. Targeted tests passed (3 tests); full verification is recorded in the change history.
+- Final verification after this batch: `rtk npx vitest run --maxWorkers=1` passed **825 tests across 97 files**; `rtk npm run typecheck`, `rtk npx tsc --noEmit -p mobile/tsconfig.json`, `rtk npm run lint` (0 errors/149 warnings), `rtk npm run build`, and `rtk git diff --check` passed. No browser/E2E or disposable Convex runtime/OCC test was run.
+
+## Bounded Bills worklist — 2026-10-18
+
+- `billsListPagination.test.ts` covers tenant/customer boundaries, bounded 25-row cursor progression, payment-status aggregation, shared per-page history budget, and withholding totals rather than returning partial results when that budget is exhausted. Focused tests passed (4 files/25 tests); full suite passed (**830 tests across 98 files**). Web/mobile typechecks, full lint (0 errors/149 warnings), production build, and diff check passed. Browser/E2E and live Convex-runtime checks remain unrun.
+
+## Bounded overdue ageing — 2026-10-18
+
+- `billsIntegrity.test.ts` verifies remaining overdue due by original currency and no partial output above the bill/payment read limits. The Overview now relies on generated Convex return types and renders each currency's ageing buckets independently. Final full suite passed (**835 tests across 99 files**); web/mobile TypeScript, full lint (0 errors/148 warnings), production build, and `git diff --check` passed. No E2E or live Convex runtime/OCC test was run.
+
+## Bounded bill-period directory — 2026-10-18
+
+- `billPeriods.test.ts` verifies tenant-only grouping and ordering, customer empty results, and explicit unavailable behavior above 8,000 bills. The web and mobile period controls handle the unavailable state without treating it as an empty tenant. Focused period/overdue/list suite passed (3 files/22 tests); full suite passed (**835 tests across 99 files**). Web/mobile TypeScript, lint (0 errors/148 warnings), production build, and diff check passed. No browser/E2E or live Convex-runtime/OCC test was run.
+
+## Bounded, currency-safe Overview bill analytics — 2026-10-18
+
+- `billsAnalytics.test.ts` verifies exact single-currency chart values, no cross-currency aggregation, the six-month per-period bill cap, the approved-payment cap, and fail-closed behavior for inconsistent payment-to-bill associations. Focused tests passed (3 files/22 tests); full suite passed (**840 tests across 100 files**). Web/mobile TypeScript, lint (0 errors/148 warnings), production build, and diff check passed. The test uses a local handler context and does not prove Convex OCC, platform transaction limits, or browser rendering.
+
+## Bounded Overview expense-category chart — 2026-10-18
+
+- `expensesAnalytics.test.ts` verifies USD-only totals, tenant filtering, bounded expense history, invalid/unsafe amount rejection, foreign category rejection, and the customer empty response. Focused tests passed (2 files/9 tests); full suite passed (**844 tests across 101 files**). Web/mobile TypeScript, lint (0 errors/148 warnings), production build, and diff check passed. Changed-path lint had only 3 React Refresh warnings in `src/lib/i18n.tsx`. The handler uses deterministic local DB doubles; it does not prove Convex runtime read/byte accounting.
+
+## Bounded office settlement history — 2026-10-18
+
+- `billsSettlement.test.ts` verifies bill-history and shared bill/payment-history caps reject settlement before creating payments/events, while preserving earlier-period settlement despite later pending rows and refusing malformed history. Focused tests passed (2 files/18 tests); full suite passed (**846 tests across 101 files**). Web/mobile TypeScript, lint (0 errors/148 warnings), production build, and diff check passed. The local handler double cannot validate Convex transaction rollback or OCC.
+
+## Bounded Overview aggregate counts — 2026-10-18
+
+- `overviewAuthorization.test.ts` verifies aggregate-only tenant staff output, the customer zero result, and explicit unavailable results when client or cabinet history exceeds 1,000 rows. Focused tests passed (1 file/4 tests); full suite passed (**848 tests across 101 files**) using one worker after a parallel worker-start timeout. Web/mobile TypeScript, lint (0 errors/148 warnings), production build, and diff check passed. Local handler tests do not prove live Convex read-byte accounting.
+
+## Billing conversion and consumption metadata — 2026-10-18
+
+- `billing.test.ts` covers exact decimal percentage-to-cent rounding (including scientific notation and large safe cent values), invalid VAT percentages, and malformed quantities. `billGenerationIdempotency.test.ts` covers reading → per-switch kWh charge → VAT → generated bill metadata → client balance, then verifies retry idempotency. Full verification: `rtk npx vitest run --maxWorkers=1` passed **821 tests across 96 files**; `rtk npm run typecheck`, `rtk npx tsc --noEmit -p mobile/tsconfig.json`, `rtk npm run lint` (0 errors/149 warnings), `rtk npm run build`, and `rtk git diff --check` passed. No live Convex OCC or production data validation was run.
+
 ## Assignment roles + collector-only approvals — 2026-10-17
 
 - Added three regressions to `tasksAuthorization.test.ts` (create/template-default/update-details assigning the tenant admin are all rejected with "Assignee not found"); full suite `npx vitest run` passed **787 tests**. Root `tsc -b`, `npx tsc -p mobile/tsconfig.json --noEmit`, and ESLint on the changed files passed (0 errors). `deploy:render:dev` exit 0; live `tasks.staffDirectory` verified to return only office/field operators and collectors. On-device: collector-scoped "Approve all" approved only the Demo Collector row while admin-entered pending rows remained untouched; collector Collect worklist and deep-link guard verified on the emulator. Both APKs rebuilt.
@@ -80,8 +125,14 @@
 - E2E: not run. Relevant Playwright specs operate on a persistent dev dataset and include tenant-wide void/regenerate flows; the target backend environment was not verified as disposable.
 - Convex-runtime integration/concurrency tests: not run; this repository has no installed `convex-test` framework. Added handler tests use deterministic local DB doubles; true concurrent transaction guarantees need a sandbox integration stage.
 - Financial integrity regressions now reject unsafe meter-chain values, unsafe cents parsing/arithmetic and consumption conversion, and malformed/overflowing bill-payment or collection totals. Existing valid kWh × integer-cent tariff conversion and VAT rounding cases remain covered. These deterministic unit/handler tests do not exercise live Convex OCC or inspect deployed records.
+- Paginated collection-review handler tests cover role denial before payment reads, tenant/status index constraints, foreign-tenant exclusion, cursor continuation, the 100-row backend page cap, customer tenant/client scoping, and hiding rejected customer rows. `collections-view.test.ts` verifies bulk approval remains page-scoped while older cursors remain; frontend browser interactions are not yet covered.
+- Mobile dashboard collection-summary tests verify indexed date-window scoping, tenant isolation, rejected-payment exclusion, separate collector/currency totals, pending existence, role denial, malformed/overflowing cents rejection, and explicit no-partial-results behavior above the 1,000-row cap.
+- Client bill-history handler tests verify approved/pending/due aggregation, tenant-link corruption rejection, a 1,000-bill cap, and fail-closed behavior at the shared 8,000-payment limit; bill detail also fails closed over its 8,000-payment cap. The frontend displays unavailable history and prevents settlement on an incomplete dataset; browser-level behavior remains unverified.
 - 2026-10-17 verification: `rtk npx vitest run --maxWorkers=1` passed (94 files/799 tests); `rtk npm run typecheck` passed; `rtk npm run build` passed; `rtk npm run lint` completed with 0 errors and 153 warnings. One parallel test attempt had worker startup timeouts under concurrent build/lint load and was superseded by the successful single-worker run.
-- 2026-10-18 focused finance verification: 6 files/55 tests passed, including bulk approved-total overflow denial before writes and office settlement rejection of malformed approved collection history. Full-suite verification should be rerun after this batch; the above 799-test result predates these two regressions.
+- 2026-10-18 verification after settlement/approval and tariff guards: full suite passed (94 files/803 tests); typecheck and production build passed; lint completed with 0 errors/152 warnings. The six-file focused finance suite passed (55 tests), and pricing/bill-draft/billing tests passed (3 files/45 tests). No E2E or disposable Convex-runtime concurrency test was run.
+- 2026-10-18 collection pagination batch: full suite passed (95 files/809 tests); typecheck and production build passed; full lint completed with 0 errors/153 warnings. Changed-path lint reported 0 errors; the 3 warnings are existing `react-refresh/only-export-components` warnings in `src/lib/i18n.tsx`. The new pagination handler/view tests passed; no browser/E2E or live Convex OCC test was run.
+- 2026-10-18 bounded dashboard activity batch: full suite passed (96 files/813 tests); typecheck and production build passed; lint completed with 0 errors/149 warnings. The dashboard query tests verify selected-period tenant aggregation and fail-closed overflow behavior. No E2E, native mobile build, or live Convex OCC test was run.
+- Mobile type boundary for the dashboard batch: `rtk npx tsc --noEmit -p mobile/tsconfig.json` passed with no errors; this is type verification, not an Expo/native binary build or visual device test.
 - No external payments, production jobs, migrations, or production data were touched.
 - Legacy balance preview/apply is available to tenant/platform admins in Settings, but it has not been run against production. Any correction requires explicit per-client review and confirmation; clients exceeding the history cap need another design.
 - Deep Security Scan: attempted for the whole repository but terminally stopped after three discovery-worker failures because the connected account hit its usage limit. No discovery manifest or scan findings were returned; coverage is incomplete and no replacement scan was started.

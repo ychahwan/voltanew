@@ -341,6 +341,10 @@ const schema = defineSchema(
     })
       .index("by_bill", ["billId"])
       .index("by_tenant_status", ["tenantId", "status"])
+      .index("by_tenant_createdAt", ["tenantId", "createdAt"])
+      .index("by_tenant_status_createdAt", ["tenantId", "status", "createdAt"])
+      .index("by_client_createdAt", ["clientId", "createdAt"])
+      .index("by_client_tenant_createdAt", ["clientId", "tenantId", "createdAt"])
       .index("by_collector", ["collectedBy", "status"])
       .index("by_client", ["clientId"]),
 

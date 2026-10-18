@@ -77,11 +77,11 @@ export default function ClientSearch() {
     return parseAmountToCents(amount) !== null;
   })();
 
-  const openBillCount = (bills ?? []).filter(
+  const openBillCount = (bills?.available ? bills.bills : []).filter(
     (b) => b.status === "open" || b.status === "partial",
   ).length;
-  const hasOutstanding = (bills ?? []).some((bill) => bill.dueAmount > 0);
-  const outstandingBalance = formatBillBalance(bills ?? []);
+  const hasOutstanding = (bills?.available ? bills.bills : []).some((bill) => bill.dueAmount > 0);
+  const outstandingBalance = formatBillBalance(bills?.available ? bills.bills : []);
 
   const submitPayment = async () => {
     if (!payModal) return;
@@ -182,7 +182,8 @@ export default function ClientSearch() {
             if (v.length < 2) setSelectedClient(null);
           }}
           placeholder="Name, family, phone or code…"
-          placeholderTextColor={t.textMuted}                    style={[s.searchInput, { color: t.text }]}
+          placeholderTextColor={t.textMuted}
+          style={[s.searchInput, { color: t.text }]}
           autoFocus
           autoCorrect={false}
           autoCapitalize="none"
@@ -278,10 +279,15 @@ export default function ClientSearch() {
 
           {bills === undefined ? (
             <ActivityIndicator color={t.auroraA} style={{ marginTop: 12 }} />
-          ) : bills.length === 0 ? (
+          ) : !bills.available ? (
+            <Empty
+              icon="server-outline"
+              text="This client has too many bills to display here."
+            />
+          ) : bills.bills.length === 0 ? (
             <Empty icon="receipt-outline" text="No bills for this client yet." />
           ) : (
-            bills.map((b) => {
+            bills.bills.map((b) => {
               const pendingOnBill = b.pendingAmount > 0;
               return (
                 <Card key={b._id}>

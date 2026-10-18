@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMoney, centsToMoney, moneyToCents, mulMoney, roundMoney } from "../billing";
+import { addMoney, applyPercentMoney, centsToMoney, moneyToCents, mulMoney, roundMoney } from "../billing";
 import { billServiceTypeFromLines, computeBillLines } from "../bill-math";
 import { MONTHS } from "../months";
 
@@ -34,6 +34,22 @@ describe("money helpers", () => {
     expect(() => mulMoney(100, Number.POSITIVE_INFINITY)).toThrow(/finite/);
     expect(() => mulMoney(Number.MAX_SAFE_INTEGER, 2)).toThrow(/safe integer/);
   });
+
+  it("applies percentages with exact decimal half-up rounding", () => {
+    expect(applyPercentMoney(3335, 10)).toBe(334);
+    expect(applyPercentMoney(1, 50)).toBe(1);
+    expect(applyPercentMoney(1, 49)).toBe(0);
+    expect(applyPercentMoney(12345, 12.5)).toBe(1543);
+    expect(applyPercentMoney(12345, 1e-7)).toBe(0);
+    const amount = Number.MAX_SAFE_INTEGER - 100;
+    const exact = Number((BigInt(amount) * 10n + 50n) / 100n);
+    expect(applyPercentMoney(amount, 10)).toBe(exact);
+  });
+
+  it.each([-1, 100.01, Number.NaN, Number.POSITIVE_INFINITY])(
+    "rejects invalid percentage %s",
+    (percent) => expect(() => applyPercentMoney(100, percent)).toThrow(/between 0 and 100/),
+  );
 });
 
 describe("computeBillLines", () => {
@@ -69,6 +85,17 @@ describe("computeBillLines", () => {
       kwhRate: C(2),
       fixedKwhFee: null,
     })).toThrow(/safe integer/);
+  });
+
+  it("rejects malformed negative or non-finite bill quantities", () => {
+    for (const quantity of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => computeBillLines({
+        lines: [{ key: "sw:meter", label: "Meter", unitPrice: 100, quantity }],
+        kwh: null,
+        kwhRate: null,
+        fixedKwhFee: null,
+      })).toThrow(/quantity must be finite and non-negative/);
+    }
   });
 
   it("uses fixed kwh fee when no reading is available", () => {
@@ -173,6 +200,18 @@ describe("computeBillLines with VAT (TVA)", () => {
     });
     expect(r.vatAmount).toBe(0);
     expect(r.lines.some((l) => l.key === "vat")).toBe(false);
+  });
+
+  it("rejects corrupted VAT rates instead of silently billing without tax", () => {
+    for (const vatRatePercent of [-1, 100.01, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => computeBillLines({
+        lines: [{ key: "tv:1", label: "Cable A", unitPrice: 100, quantity: 1 }],
+        kwh: null,
+        kwhRate: null,
+        fixedKwhFee: null,
+        vatRatePercent,
+      })).toThrow(/VAT rate must be between 0 and 100/);
+    }
   });
 });
 

@@ -18,7 +18,19 @@
 
 `client + active service assets + period reading + current tenant tariff settings` → bill lines/total → pending collection (cash/transfer) → admin approval/rejection → bill state and client balance → event history.
 
-TV line prices, fixed switch price, per-service overrides, consumption rates, fixed infrastructure cost, and optional VAT are composed by `src/lib/bill-draft.ts` and `src/lib/bill-math.ts`. The amount representation is integer minor currency units, with VAT rounded using `Math.round`. This audit preserved those rules.
+TV line prices, fixed switch price, per-service overrides, consumption rates, fixed infrastructure cost, and optional VAT are composed by `src/lib/bill-draft.ts` and `src/lib/bill-math.ts`. The amount representation is integer minor currency units; decimal VAT percentages use exact decimal-rational arithmetic with positive half-up cent rounding. The Overview's period billed/paid summaries are grouped by each bill's stored currency; they fail closed above 8,000 period bills instead of adding unlike currencies or returning partial aggregates.
+
+The web Bills worklist is cursor-paginated (25 invoice rows per request) and caps payment-history enrichment to 3,500 documents per page. Each row exposes paid/pending/due amounts only when all linked payment rows for that bill were read and validated; over-budget rows explicitly withhold those amounts and disable financial actions. Table search/filters cover loaded pages only until more rows are loaded. The backend remains authoritative for mutations.
+
+Overdue ageing derives each bill's remaining due from approved payments, keeps its original currency, and is bounded to 500 open plus 500 partial tenant bills and at most 1,500 approved plus 1,500 pending tenant payment documents. An over-budget result is unavailable, never a partial receivable total. Overview renders the backend's per-currency ageing buckets independently.
+
+The bill-period directory groups exact tenant counts from at most 8,000 bills. Above that size it returns an explicit unavailable state rather than partial period counts. Web can open a manually selected month/year; mobile Collections switches to direct month browsing. Exact full-history period counts for larger tenants require a durable rollup/backfill design.
+
+Client Detail bill history is bounded at 1,000 linked bills and shares an 8,000-payment enrichment budget. Any overflow or cross-tenant linked bill withholds the entire history summary and disables office settlement; no partial balance is displayed as exact. The public bill-detail query also caps linked payment enrichment at 8,000. The current UI has no pagination for client bill history, so larger histories require a cursor/aggregate follow-up.
+
+The Overview six-month bill trend and current-month payment-method chart read at most 250 bills per month and 1,500 approved tenant payment rows. They refuse partial results on overflow and refuse to sum multiple bill currencies into the tenant's current display currency. Inconsistent payment links, unsafe cents, or paid amounts above a bill total also make these charts unavailable. The collection-health counts use the same bounded bill snapshot. The handler remains a bounded local-test-double check; no live Convex runtime/OCC behavior was exercised.
+
+The Overview expense-category chart is intentionally USD-only and now reads at most 1,500 tenant expense rows. It validates positive safe-integer cents and tenant ownership of referenced categories; overflow or inconsistent source associations yield an unavailable chart, not a partial top-six category ranking. Exact rankings over larger histories need a durable rollup or a separately designed bounded-period view.
 
 ## Issues addressed this phase
 
