@@ -88,4 +88,19 @@ describe("office bill settlement period scope", () => {
     expect(tables.payments.find((payment) => payment._id === "pending-apr")?.status).toBe("pending");
     expect(tables.clients[0].balanceDue).toBe(500);
   });
+
+  it("fails closed on malformed historical collections before creating settlement entries", async () => {
+    const { ctx, tables } = fixture();
+    tables.payments.push({
+      _id: "bad-payment", tenantId: "tenant-a", billId: "bill-jan",
+      clientId: "client-a", amount: 10.5, currency: "USD", status: "approved",
+    });
+    const handler = settlePrevious as unknown as Handler;
+
+    await expect(handler._handler(ctx, { billId: "bill-mar" }))
+      .rejects.toThrow(/financial amount is inconsistent/);
+    expect(tables.bills.every((bill) => bill.status === "open")).toBe(true);
+    expect(tables.payments).toHaveLength(2);
+    expect(tables.events).toHaveLength(0);
+  });
 });

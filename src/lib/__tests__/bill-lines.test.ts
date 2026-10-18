@@ -1,9 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { computeBillLines } from "../bill-math";
+import { aggregatePaymentsByBill, computeBillLines } from "../bill-math";
 import { addMoney, moneyToCents, formatMoney } from "../billing";
 import { periodLabel, parseMoneyToCents, fmtMoney } from "../format";
 
 describe("bill line aggregation edge cases", () => {
+  it("rejects invalid or overflowing payment totals used to derive bill balances", () => {
+    expect(() => aggregatePaymentsByBill([
+      { billId: "b1", amount: 1.5, status: "approved" },
+    ])).toThrow(/safe integer cents/);
+    expect(() => aggregatePaymentsByBill([
+      { billId: "b1", amount: Number.MAX_SAFE_INTEGER, status: "approved" },
+      { billId: "b1", amount: 1, status: "approved" },
+    ])).toThrow(/exceeds safe integer cents/);
+    expect(() => aggregatePaymentsByBill([
+      { billId: "b1", amount: Number.MAX_SAFE_INTEGER, status: "approved" },
+      { billId: "b1", amount: 1, status: "pending" },
+    ])).toThrow(/Combined payment total/);
+  });
+
   it("handles a client with no services (empty bill)", () => {
     const result = computeBillLines({
       lines: [],

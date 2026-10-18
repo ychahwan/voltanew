@@ -30,4 +30,10 @@ describe("calculateReadingChain", () => {
       { id: "a", year: 2026, month: 1, currValue: Number.NaN },
     ])).toThrow(/invalid/);
   });
+
+  it("rejects meter values outside the exact integer range", () => {
+    expect(() => calculateReadingChain([
+      { id: "unsafe", year: 2026, month: 1, currValue: Number.MAX_SAFE_INTEGER + 1 },
+    ])).toThrow(/invalid/);
+  });
 });

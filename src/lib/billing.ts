@@ -4,31 +4,42 @@
  */
 export type Money = number; // integer cents
 
+function requireSafeInteger(value: number, label: string): number {
+  if (!Number.isSafeInteger(value)) {
+    throw new Error(`${label} must be a safe integer`);
+  }
+  return value;
+}
+
 export function moneyToCents(input: string | number): Money {
   const s = String(input).trim();
   if (!/^\d+(\.\d{1,2})?$/.test(s)) {
     throw new Error(`Invalid money value: ${input}`);
   }
   const [whole, frac = ""] = s.split(".");
-  return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+  return requireSafeInteger(Number(whole) * 100 + Number(frac.padEnd(2, "0")), "Money amount in cents");
 }
 
 export function centsToMoney(cents: number): Money {
-  if (!Number.isInteger(cents)) throw new Error(`Not integer cents: ${cents}`);
-  return cents;
+  return requireSafeInteger(cents, `Not safe integer cents: ${cents}`);
 }
 
 export function addMoney(a: Money, b: Money): Money {
-  return a + b;
+  requireSafeInteger(a, "Money value");
+  requireSafeInteger(b, "Money value");
+  return requireSafeInteger(a + b, "Money sum in cents");
 }
 
 export function mulMoney(m: Money, quantity: number): Money {
   // round half up to the cent
-  return Math.round(m * quantity);
+  requireSafeInteger(m, "Money value");
+  if (!Number.isFinite(quantity)) throw new Error("Money quantity must be finite");
+  return requireSafeInteger(Math.round(m * quantity), "Money product in cents");
 }
 
 export function roundMoney(m: Money): Money {
-  return Math.round(m);
+  if (!Number.isFinite(m)) throw new Error("Money value must be finite");
+  return requireSafeInteger(Math.round(m), "Rounded money in cents");
 }
 
 export function formatMoney(m: Money, currency: "USD" | "LBP" = "USD"): string {

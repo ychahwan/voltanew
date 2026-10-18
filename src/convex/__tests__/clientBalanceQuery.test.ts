@@ -19,11 +19,12 @@ function fixture(
       tenantId: clientTenant,
       clientId: "client-a",
       status: "open",
+      currency: "USD",
       total: index === 0 ? 1_000 : 1,
     })),
     payments: [{
       _id: "payment-a", tenantId: clientTenant, clientId: "client-a", billId: "bill-0",
-      status: "approved", amount: 250,
+      status: "approved", currency: "USD", amount: 250,
     }],
   };
   const ctx = {
@@ -55,7 +56,9 @@ const invoke = (ctx: unknown, clientId: string) =>
 describe("client balance query authorization and integrity", () => {
   it("returns the canonical outstanding balance for the linked customer", async () => {
     const { ctx } = fixture("customer");
-    await expect(invoke(ctx, "client-a")).resolves.toEqual({ status: "available", amount: 750 });
+    await expect(invoke(ctx, "client-a")).resolves.toEqual({
+      status: "available", amount: 750, byCurrency: [{ currency: "USD", amount: 750 }],
+    });
   });
 
   it("does not expose another tenant's client balance", async () => {
@@ -70,7 +73,9 @@ describe("client balance query authorization and integrity", () => {
 
   it("allows authorized staff to read a client balance in their active tenant", async () => {
     const { ctx } = fixture("office_operator");
-    await expect(invoke(ctx, "client-a")).resolves.toEqual({ status: "available", amount: 750 });
+    await expect(invoke(ctx, "client-a")).resolves.toEqual({
+      status: "available", amount: 750, byCurrency: [{ currency: "USD", amount: 750 }],
+    });
   });
 
   it("fails closed when the client history exceeds the canonical read bound", async () => {

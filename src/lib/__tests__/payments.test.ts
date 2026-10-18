@@ -78,4 +78,14 @@ describe("paymentTotals", () => {
     expect(usd).toEqual({ currency: "USD", pending: 1000, approved: 200, total: 1200 });
     expect(lbp).toEqual({ currency: "LBP", pending: 0, approved: 50000, total: 50000 });
   });
+
+  it("rejects invalid or overflowing financial totals", () => {
+    expect(() => paymentTotals([
+      { amount: Number.NaN, currency: "USD", status: "approved" },
+    ])).toThrow(/positive safe integer cents/);
+    expect(() => paymentTotals([
+      { amount: Number.MAX_SAFE_INTEGER, currency: "USD", status: "approved" },
+      { amount: 1, currency: "USD", status: "pending" },
+    ])).toThrow(/exceeds safe integer cents/);
+  });
 });

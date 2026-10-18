@@ -21,7 +21,7 @@ export function calculateReadingChain(
     if (
       !Number.isInteger(entry.year) || entry.year < 1900 || entry.year > 9999 ||
       !Number.isInteger(entry.month) || entry.month < 1 || entry.month > 12 ||
-      !Number.isFinite(entry.currValue) || entry.currValue < 0
+      !Number.isSafeInteger(entry.currValue) || entry.currValue < 0
     ) {
       throw new Error("Reading period or meter value is invalid");
     }

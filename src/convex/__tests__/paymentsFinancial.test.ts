@@ -226,6 +226,28 @@ describe("payment approval financial invariants", () => {
     expect(tables.payments.filter((p) => p.status === "approved")).toHaveLength(1);
   });
 
+  it("fails before writes when the bulk approved total exceeds safe integer cents", async () => {
+    const { ctx, tables } = fixture({ amount: Number.MAX_SAFE_INTEGER, billTotal: Number.MAX_SAFE_INTEGER });
+    tables.clients.push({ _id: "client-b", tenantId: "tenant-a", balanceDue: Number.MAX_SAFE_INTEGER });
+    tables.bills.push({
+      _id: "bill-b", tenantId: "tenant-a", clientId: "client-b", currency: "USD",
+      total: Number.MAX_SAFE_INTEGER, status: "open",
+    });
+    tables.payments.push({
+      _id: "payment-b", tenantId: "tenant-a", clientId: "client-b", billId: "bill-b",
+      currency: "USD", amount: Number.MAX_SAFE_INTEGER, status: "pending",
+      collectedBy: "collector-a", createdAt: 2,
+    });
+    const fn = approveMany as unknown as {
+      _handler: (context: unknown, args: { ids: ["payment-a", "payment-b"] }) => Promise<unknown>;
+    };
+
+    await expect(fn._handler(ctx, { ids: ["payment-a", "payment-b"] }))
+      .rejects.toThrow(/Bulk approved collection total exceeds safe integer cents/);
+    expect(tables.payments.filter((payment) => payment.status === "pending")).toHaveLength(2);
+    expect(tables.events).toHaveLength(0);
+  });
+
   it("fails bulk approval before writes when combined bill histories exceed the aggregate read budget", async () => {
     const { ctx, tables } = fixture({ amount: 100, billTotal: 1000 });
     tables.clients.push({ _id: "client-b", tenantId: "tenant-a", balanceDue: 1000 });

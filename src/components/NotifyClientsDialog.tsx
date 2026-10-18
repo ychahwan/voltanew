@@ -4,7 +4,7 @@ import { api } from "@/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
-import { reminderPreviewBalance, renderTemplate } from "@/lib/messages";
+import { reminderPreviewFields, renderTemplate } from "@/lib/messages";
 import { useLanguage } from "@/lib/i18n";
 import {
   Dialog,
@@ -149,13 +149,13 @@ export function NotifyClientsDialog({
     open && mode === "templates" && first ? { clientId: first._id } : "skip",
   );
 
+  const reminderFields = reminderPreviewFields(authoritativeBalance, settings?.currency ?? "USD");
   const preview = first
     ? renderTemplate(tplForm.body, {
       name: first.name,
       family: first.family,
       code: first.code,
-      balance: reminderPreviewBalance(authoritativeBalance),
-      currency: settings?.currency ?? "USD",
+      ...reminderFields,
     })
     : "";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountsByCurrency } from "../format";
+import { amountsByCurrency, formatAmountsByCurrency } from "../format";
 
 describe("amountsByCurrency", () => {
   it("groups mixed-currency bill balances without cross-currency addition", () => {
@@ -21,5 +21,13 @@ describe("amountsByCurrency", () => {
       { amount: Number.MAX_SAFE_INTEGER, currency: "USD" },
       { amount: 1, currency: "USD" },
     ])).toThrow(/safe integer cents/);
+  });
+
+  it("formats each currency with its own label and uses the fallback only for zero totals", () => {
+    expect(formatAmountsByCurrency([
+      { amount: 1_250, currency: "USD" },
+      { amount: 3_000, currency: "LBP" },
+    ])).toBe("12.50 USD · 30 LBP");
+    expect(formatAmountsByCurrency([], "LBP")).toBe("0 LBP");
   });
 });

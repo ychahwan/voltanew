@@ -19,8 +19,8 @@ import { normalizePhone } from "./auth/phonePassword";
 import { audit } from "./events";
 import {
   calculateClientBalance,
-  getAuthoritativeClientBalance,
   getAuthoritativeClientBalanceBreakdown,
+  getAuthoritativeClientBalanceSummary,
   MAX_BALANCE_HISTORY_DOCUMENTS,
   type BalanceHistoryReadBudget,
 } from "./clientBalance";
@@ -140,7 +140,10 @@ export const balancesForPage = query({
   args: { clientIds: v.array(v.id("clients")) },
   returns: v.array(v.object({
     clientId: v.id("clients"),
-    amount: v.union(v.number(), v.null()),
+    byCurrency: v.union(
+      v.array(v.object({ currency: v.string(), amount: v.number() })),
+      v.null(),
+    ),
   })),
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
@@ -156,22 +159,25 @@ export const balancesForPage = query({
     const budget: BalanceHistoryReadBudget = {
       remaining: MAX_BALANCE_HISTORY_DOCUMENTS,
     };
-    const rows: Array<{ clientId: Id<"clients">; amount: number | null }> = [];
+    const rows: Array<{
+      clientId: Id<"clients">;
+      byCurrency: { currency: string; amount: number }[] | null;
+    }> = [];
     let historyUnavailable = false;
     for (const clientId of args.clientIds) {
       const client = await ctx.db.get(clientId);
       if (!client || client.tenantId !== tenantId) {
-        rows.push({ clientId, amount: null });
+        rows.push({ clientId, byCurrency: null });
         continue;
       }
       if (historyUnavailable) {
-        rows.push({ clientId, amount: null });
+        rows.push({ clientId, byCurrency: null });
         continue;
       }
       try {
         rows.push({
           clientId,
-          amount: await getAuthoritativeClientBalance(ctx, tenantId, clientId, budget),
+          byCurrency: await getAuthoritativeClientBalanceBreakdown(ctx, tenantId, clientId, budget),
         });
       } catch (error) {
         if (
@@ -180,7 +186,7 @@ export const balancesForPage = query({
             error.message.startsWith("Cannot calculate balance:"))
         ) {
           historyUnavailable = budget.remaining === 0 || error.message.includes("history exceeds");
-          rows.push({ clientId, amount: null });
+          rows.push({ clientId, byCurrency: null });
           continue;
         }
         throw error;
@@ -323,9 +329,10 @@ export const balance = query({
     }
 
     try {
+      const summary = await getAuthoritativeClientBalanceSummary(ctx, client.tenantId, client._id);
       return {
         status: "available" as const,
-        amount: await getAuthoritativeClientBalance(ctx, client.tenantId, client._id),
+        ...summary,
       };
     } catch (error) {
       if (

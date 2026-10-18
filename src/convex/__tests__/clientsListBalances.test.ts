@@ -21,12 +21,12 @@ function fixture(options?: {
       { _id: "client-foreign", tenantId: "tenant-b", code: "CL-003", name: "Foreign", address: "Elsewhere", status: "active", balanceDue: 7_777 },
     ],
     bills: options?.bills ?? [
-      { _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", status: "open", total: 1_000 },
-      { _id: "bill-b", tenantId: "tenant-a", clientId: "client-b", status: "open", total: 300 },
-      { _id: "bill-foreign", tenantId: "tenant-b", clientId: "client-foreign", status: "open", total: 500 },
+      { _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", status: "open", currency: "USD", total: 1_000 },
+      { _id: "bill-b", tenantId: "tenant-a", clientId: "client-b", status: "open", currency: "USD", total: 300 },
+      { _id: "bill-foreign", tenantId: "tenant-b", clientId: "client-foreign", status: "open", currency: "USD", total: 500 },
     ],
     payments: options?.payments ?? [
-      { _id: "payment-a", tenantId: "tenant-a", clientId: "client-a", billId: "bill-a", status: "approved", amount: 250 },
+      { _id: "payment-a", tenantId: "tenant-a", clientId: "client-a", billId: "bill-a", status: "approved", currency: "USD", amount: 250 },
     ],
     tvCables: [],
     cabinets: [],
@@ -68,18 +68,47 @@ async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown>) 
 }
 
 describe("client directory balance integrity", () => {
-  it("returns current balances from bills and approved payments, not cached fields", async () => {
+  it("returns current balances by bill currency, not cached fields", async () => {
     const { ctx } = fixture();
     await expect(invoke(balancesForPage, ctx, { clientIds: ["client-a", "client-b"] })).resolves.toEqual([
-      { clientId: "client-a", amount: 750 },
-      { clientId: "client-b", amount: 300 },
+      { clientId: "client-a", byCurrency: [{ currency: "USD", amount: 750 }] },
+      { clientId: "client-b", byCurrency: [{ currency: "USD", amount: 300 }] },
     ]);
   });
 
   it("returns no amount for a foreign-tenant client", async () => {
     const { ctx } = fixture();
     await expect(invoke(balancesForPage, ctx, { clientIds: ["client-foreign"] })).resolves.toEqual([
-      { clientId: "client-foreign", amount: null },
+      { clientId: "client-foreign", byCurrency: null },
+    ]);
+  });
+
+  it("does not combine USD and LBP balances in one scalar", async () => {
+    const { ctx } = fixture({
+      bills: [
+        { _id: "bill-usd", tenantId: "tenant-a", clientId: "client-a", status: "open", currency: "USD", total: 1_000 },
+        { _id: "bill-lbp", tenantId: "tenant-a", clientId: "client-a", status: "open", currency: "LBP", total: 2_500 },
+      ],
+      payments: [],
+    });
+    await expect(invoke(balancesForPage, ctx, { clientIds: ["client-a"] })).resolves.toEqual([
+      { clientId: "client-a", byCurrency: [{ currency: "USD", amount: 1_000 }, { currency: "LBP", amount: 2_500 }] },
+    ]);
+  });
+
+  it("fails a client balance closed when an approved payment currency differs from its bill", async () => {
+    const { ctx } = fixture({
+      bills: [{
+        _id: "bill-a", tenantId: "tenant-a", clientId: "client-a",
+        status: "open", currency: "USD", total: 1_000,
+      }],
+      payments: [{
+        _id: "payment-a", tenantId: "tenant-a", clientId: "client-a",
+        billId: "bill-a", status: "approved", currency: "LBP", amount: 250,
+      }],
+    });
+    await expect(invoke(balancesForPage, ctx, { clientIds: ["client-a"] })).resolves.toEqual([
+      { clientId: "client-a", byCurrency: null },
     ]);
   });
 
@@ -91,15 +120,15 @@ describe("client directory balance integrity", () => {
       ],
       bills: [
         ...Array.from({ length: 7_999 }, (_, index) => ({
-          _id: `bill-a-${index}`, tenantId: "tenant-a", clientId: "client-a", status: "open", total: 1,
+          _id: `bill-a-${index}`, tenantId: "tenant-a", clientId: "client-a", status: "open", currency: "USD", total: 1,
         })),
-        { _id: "bill-b", tenantId: "tenant-a", clientId: "client-b", status: "open", total: 10 },
+        { _id: "bill-b", tenantId: "tenant-a", clientId: "client-b", status: "open", currency: "USD", total: 10 },
       ],
       payments: [],
     });
     await expect(invoke(balancesForPage, ctx, { clientIds: ["client-a", "client-b"] })).resolves.toEqual([
-      { clientId: "client-a", amount: 7_999 },
-      { clientId: "client-b", amount: null },
+      { clientId: "client-a", byCurrency: [{ currency: "USD", amount: 7_999 }] },
+      { clientId: "client-b", byCurrency: null },
     ]);
     expect(historyReads.count).toBeLessThanOrEqual(8_000);
   });

@@ -7,7 +7,7 @@
 - Task assignment pickers (mobile edit sheet, web Tasks page, StatusTaskPrompt, template default assignee) now offer only field operators, collectors, and office operators. `tasks.staffDirectory` returns just those roles and the shared `requireAssignableAssignee` guard (create/template/update) enforces the same set server-side via the new `isAssignableTaskRole` helper, so a crafted client cannot assign work to an admin, platform admin, or customer. Deployed to dev; `staffDirectory` verified live to exclude the tenant admin. Regression tests cover create/template/update assignment to a tenant admin being rejected.
 - The mobile Approvals inbox now lists only rows recorded by an actual Collector role (`collectorRole === "collector"`): collections entered by admins remain visible in the web Collections screen but no longer appear in, nor are they counted by, the mobile approval inbox, its chips, or "Approve all". Verified on-device: after the change the inbox showed only the Demo Collector row ("1 pending · $2.50") while three admin-entered pending collections remained pending server-side; confirming "Approve all" approved exactly that one row.
 - On-device collector walkthrough completed with the rebuilt dev APK: the Collect worklist renders fully ("25 of 331 open", "Your zones: Zone A — North", Nov 2026 bills for Zone A — North clients with due/pending-approval amounts and Record cash payment actions), tabs are Tasks/Collect/Search (no Approvals for this role), and a `volta://approvals` deep-link attempt stayed on the collector's allowed screen.
-- During verification a second collector row was recorded on dev ("filter-demo collector row", $2.50 on bill #11934) and three admin-entered smoke rows ($21/$12/$6) remain pending in dev data. No production deployment or data changed; both APKs rebuilt.
+- During verification a second collector row was recorded on dev ("filter-demo collector row", $2.50 on bill #11934). The three admin-entered pending rows ($21/$12/$6) created by testing were subsequently removed from dev through the product's own admin mutation (`payments.removeMany`, audited, "3 removed"), leaving the approvals inbox empty; the approved collector row and earlier approved history were untouched. No production deployment or data changed; both APKs rebuilt.
 
 ## 2026-10-17 — Prod backend push and on-device smoke test
 
@@ -335,3 +335,14 @@ Historical provenance for entries before this dated change is unknown. Git histo
 
 - The tenant-scoped, bounded client quick-search history read now also derives outstanding amounts by each bill's historical currency. Mobile Search uses that breakdown instead of labeling a currencyless scalar as USD. Mismatched-currency approved payment history fails the chip closed as unavailable; the search result, client identity, and bill workflow remain available.
 - Preserved the existing scalar `balanceDue` response for compatibility and did not change persisted client balances or billing calculations. Added mixed-currency and malformed-history handler tests.
+
+## 2026-10-17 — Financial arithmetic exactness guards
+
+- Reading-chain inputs now reject unsafe integer meter values; cent parsing, conversion, addition, multiplication, and bill/collection aggregations reject malformed or overflowing results rather than silently losing precision.
+- Added regression coverage for consumption kWh-to-cent conversion and approved/pending collection total overflow. Existing tariff selection, VAT rounding, stored units, and bill lifecycle remain unchanged.
+- Verification: `rtk npx vitest run --maxWorkers=1` passed (94 files/799 tests); typecheck and production build passed; full lint completed with 0 errors/153 warnings; targeted lint on changed paths had 0 errors and 3 hook warnings in `NotifyClientsDialog.tsx`; `rtk git diff --check` passed. An initial parallel full-suite attempt hit Vitest worker-start timeouts, then the single-worker run passed. No E2E or live Convex-runtime test was run.
+
+## 2026-10-18 — Collection approval and settlement aggregate guards
+
+- Bulk payment approval now checks the cross-bill aggregate result total before writes; office settlement validates its bill/payment links and derives approved totals through the shared safe aggregator.
+- Added deterministic handler tests for pre-write overflow denial and malformed collection history. Focused suite passed (6 files/55 tests); Convex OCC/rollback behavior remains unverified in a live disposable runtime.

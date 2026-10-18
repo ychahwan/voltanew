@@ -16,9 +16,10 @@ import {
   assertValidTemplateBody,
   planBulkSend,
   placeholdersIn,
+  reminderBalanceFields,
 } from "../lib/messages";
 import type { Doc, Id } from "./_generated/dataModel";
-import { getAuthoritativeClientBalance } from "./clientBalance";
+import { getAuthoritativeClientBalanceBreakdown } from "./clientBalance";
 
 // ── Templates CRUD ──────────────────────────────────────────────────────────
 
@@ -250,21 +251,24 @@ export const getLogForDispatch = internalQuery({
       throw new Error("Cannot send a reminder for a client outside its tenant");
     }
     const tokens = placeholdersIn(m.templateBody);
-    const balance = tokens.includes("balance")
-      ? await getAuthoritativeClientBalance(ctx, m.tenantId, client._id)
-      : "—";
+    const byCurrency = tokens.includes("balance")
+      ? await getAuthoritativeClientBalanceBreakdown(ctx, m.tenantId, client._id)
+      : null;
     const settings = tokens.includes("currency")
       ? await ctx.db
           .query("settings")
           .withIndex("by_tenant", (q) => q.eq("tenantId", m.tenantId))
           .unique()
       : null;
+    const fallbackCurrency = settings?.currency ?? "USD";
+    const reminderFields = byCurrency
+      ? reminderBalanceFields(byCurrency, fallbackCurrency)
+      : { balance: "—", currency: fallbackCurrency };
     const body = renderTemplate(m.templateBody, {
       name: client.name,
       family: client.family,
       code: client.code,
-      balance,
-      currency: settings?.currency ?? "USD",
+      ...reminderFields,
     });
     return { to: m.to, body, tenantId: m.tenantId };
   },

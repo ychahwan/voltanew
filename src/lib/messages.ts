@@ -58,6 +58,52 @@ export function reminderPreviewBalance(
   return "Balance unavailable";
 }
 
+export type ReminderBalanceFields = { balance: number | string; currency: string };
+
+/** Template-safe balance values; mixed currencies carry their own labels. */
+export function reminderBalanceFields(
+  rows: readonly { currency: string; amount: number }[],
+  fallbackCurrency: string,
+): ReminderBalanceFields {
+  if (rows.length === 0) return { balance: 0, currency: fallbackCurrency };
+  const normalized = new Map<string, number>();
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.amount) || row.amount < 0) {
+      throw new Error("Cannot render an invalid reminder balance");
+    }
+    const next = (normalized.get(row.currency) ?? 0) + row.amount;
+    if (!Number.isSafeInteger(next)) throw new Error("Reminder balance exceeds safe integer cents");
+    normalized.set(row.currency, next);
+  }
+  const entries = [...normalized.entries()].filter(([, amount]) => amount > 0);
+  if (entries.length === 0) return { balance: 0, currency: fallbackCurrency };
+  if (entries.length === 1) {
+    const [currency, amount] = entries[0]!;
+    return { balance: amount, currency };
+  }
+  return {
+    balance: entries.map(([currency, amount]) => `${fmtBalance(amount)} ${currency}`).join(" · "),
+    currency: "",
+  };
+}
+
+/** Loading/error-aware reminder preview with per-currency totals when available. */
+export function reminderPreviewFields(
+  result:
+    | { status: "available"; amount: number; byCurrency?: { currency: string; amount: number }[] }
+    | { status: "unavailable" }
+    | null
+    | undefined,
+  fallbackCurrency: string,
+): ReminderBalanceFields {
+  if (result === undefined) return { balance: "…", currency: fallbackCurrency };
+  if (result?.status !== "available") {
+    return { balance: "Balance unavailable", currency: fallbackCurrency };
+  }
+  if (result.byCurrency) return reminderBalanceFields(result.byCurrency, fallbackCurrency);
+  return { balance: result.amount, currency: fallbackCurrency };
+}
+
 export function renderTemplate(body: string, ctx: RenderContext): string {
   const monthNames = [
     "January", "February", "March", "April", "May", "June",

@@ -178,7 +178,7 @@ export const record = mutation({
     const sw = await ctx.db.get(args.switchId);
     if (!sw || sw.tenantId !== tenantId) throw new Error("Switch not found in your tenant");
     if (sw.status !== "active") throw new Error("Switch is not active");
-    if (!Number.isInteger(args.currValue) || args.currValue < 0) {
+    if (!Number.isSafeInteger(args.currValue) || args.currValue < 0) {
       throw new Error("Reading must be a non-negative whole number");
     }
     return (await writeReadingWithChain(ctx, {
@@ -233,7 +233,7 @@ export const update = mutation({
     const reading = await ctx.db.get(args.id);
     if (!reading) throw new Error("Reading not found");
     await requireStaff(ctx, reading.tenantId);
-    if (!Number.isInteger(args.currValue) || args.currValue < 0) {
+    if (!Number.isSafeInteger(args.currValue) || args.currValue < 0) {
       throw new Error("Reading must be a non-negative whole number");
     }
     await writeReadingWithChain(ctx, {
@@ -354,7 +354,7 @@ export const setReading = mutation({
     canRecordReadings(user);
     const { tenantId } = await requireTenantId(ctx);
     if (!tenantId) throw new Error("No tenant assigned");
-    if (!Number.isInteger(args.currValue) || args.currValue < 0) {
+    if (!Number.isSafeInteger(args.currValue) || args.currValue < 0) {
       throw new Error("Reading must be a non-negative whole number");
     }
     if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
@@ -445,7 +445,7 @@ export const importReadings = mutation({
         results.push({ switchCode: code, ok: false, error: "Switch not active" });
         continue;
       }
-      if (!Number.isInteger(row.currValue) || row.currValue < 0) {
+      if (!Number.isSafeInteger(row.currValue) || row.currValue < 0) {
         results.push({ switchCode: code, ok: false, error: "Value must be a non-negative whole number" });
         continue;
       }

@@ -5,7 +5,7 @@ type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
 };
 
-function fixture({ crossTenant = false, tooManyBills = false } = {}) {
+function fixture({ crossTenant = false, tooManyBills = false, mixedCurrency = false } = {}) {
   const log = {
     _id: "log-1",
     tenantId: "tenant-a",
@@ -30,15 +30,20 @@ function fixture({ crossTenant = false, tooManyBills = false } = {}) {
           clientId: "client-a",
           tenantId: "tenant-a",
           status: "open",
+          currency: "USD",
           total: 100,
         }))
-      : [{ _id: "bill-1", clientId: "client-a", tenantId: "tenant-a", status: "open", total: 1_250 }],
+      : [
+          { _id: "bill-1", clientId: "client-a", tenantId: "tenant-a", status: "open", currency: "USD", total: 1_250 },
+          ...(mixedCurrency ? [{ _id: "bill-2", clientId: "client-a", tenantId: "tenant-a", status: "open", currency: "LBP", total: 2_000 }] : []),
+        ],
     payments: [{
       _id: "payment-1",
       clientId: "client-a",
       tenantId: "tenant-a",
       billId: "bill-1",
       status: "approved",
+      currency: "USD",
       amount: 250,
     }],
   };
@@ -88,5 +93,12 @@ describe("WhatsApp balance reminders", () => {
 
   it("fails closed when authoritative history exceeds the safe read limit", async () => {
     await expect(invoke(fixture({ tooManyBills: true }).ctx)).rejects.toThrow(/safe reconciliation limit/);
+  });
+
+  it("renders mixed historical currencies with explicit per-amount labels", async () => {
+    const { ctx } = fixture({ mixedCurrency: true });
+    await expect(invoke(ctx)).resolves.toMatchObject({
+      body: "Hello Ada — balance: 10 USD · 20 LBP ",
+    });
   });
 });

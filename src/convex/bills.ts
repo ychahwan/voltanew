@@ -45,13 +45,13 @@ function requireBillingPeriod(year: number, month: number): void {
 }
 
 function assertBillPaymentLinks(bill: Doc<"bills">, payments: readonly Doc<"payments">[]): void {
-  if (payments.some((payment) =>
+  if (!Number.isSafeInteger(bill.total) || bill.total < 0 || payments.some((payment) =>
     payment.tenantId !== bill.tenantId ||
     payment.clientId !== bill.clientId ||
     payment.currency !== bill.currency ||
     !Number.isSafeInteger(payment.amount) || payment.amount <= 0
   )) {
-    throw new Error("Bill/payment relationship is inconsistent");
+    throw new Error("Bill/payment relationship or financial amount is inconsistent");
   }
 }
 
@@ -79,12 +79,8 @@ export const list = query({
             .withIndex("by_bill", (q) => q.eq("billId", b._id))
             .collect();
           assertBillPaymentLinks(b, payments);
-          const paidAmount = payments
-            .filter((p) => p.status === "approved")
-            .reduce((s, p) => s + p.amount, 0);
-          const pendingAmount = payments
-            .filter((p) => p.status === "pending")
-            .reduce((s, p) => s + p.amount, 0);
+          const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(b._id)
+            ?? { paidAmount: 0, pendingAmount: 0 };
           return { ...b, paidAmount, pendingAmount, dueAmount: Math.max(0, b.total - paidAmount) };
         }),
       );
@@ -346,12 +342,8 @@ export const listCollect = query({
           .withIndex("by_bill", (q) => q.eq("billId", bill._id))
           .collect();
         assertBillPaymentLinks(bill, payments);
-        const paidAmount = payments
-          .filter((p) => p.status === "approved")
-          .reduce((s, p) => s + p.amount, 0);
-        const pendingAmount = payments
-          .filter((p) => p.status === "pending")
-          .reduce((s, p) => s + p.amount, 0);
+        const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(bill._id)
+          ?? { paidAmount: 0, pendingAmount: 0 };
         return {
           _id: bill._id,
           _creationTime: bill._creationTime,
@@ -485,12 +477,8 @@ export const detail = query({
       .withIndex("by_bill", (q) => q.eq("billId", bill._id))
       .collect();
     assertBillPaymentLinks(bill, payments);
-    const paidAmount = payments
-      .filter((p) => p.status === "approved")
-      .reduce((s, p) => s + p.amount, 0);
-    const pendingAmount = payments
-      .filter((p) => p.status === "pending")
-      .reduce((s, p) => s + p.amount, 0);
+    const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(bill._id)
+      ?? { paidAmount: 0, pendingAmount: 0 };
 
     const settings = await ctx.db
       .query("settings")
@@ -552,12 +540,8 @@ export const listForClientWithState = query({
           .withIndex("by_bill", (q) => q.eq("billId", b._id))
           .collect();
         assertBillPaymentLinks(b, payments);
-        const paidAmount = payments
-          .filter((p) => p.status === "approved")
-          .reduce((s, p) => s + p.amount, 0);
-        const pendingAmount = payments
-          .filter((p) => p.status === "pending")
-          .reduce((s, p) => s + p.amount, 0);
+        const { paidAmount, pendingAmount } = aggregatePaymentsByBill(payments).get(b._id)
+          ?? { paidAmount: 0, pendingAmount: 0 };
         return {
           _id: b._id,
           year: b.year,
@@ -1097,9 +1081,7 @@ export const listForPrint = query({
         .withIndex("by_bill", (q) => q.eq("billId", bill._id))
         .collect();
       assertBillPaymentLinks(bill, payments);
-      const paidAmount = payments
-        .filter((p) => p.status === "approved")
-        .reduce((s, p) => s + p.amount, 0);
+      const paidAmount = aggregatePaymentsByBill(payments).get(bill._id)?.paidAmount ?? 0;
       out.push({
         _id: bill._id,
         year: bill.year,
@@ -1169,16 +1151,11 @@ export const settlePrevious = mutation({
         .query("payments")
         .withIndex("by_bill", (q) => q.eq("billId", b._id))
         .collect();
+      assertBillPaymentLinks(b, payments);
       if (payments.some((p) => p.status === "pending")) {
         throw new Error("Resolve pending collections before settling this bill period");
       }
-      const paid = payments.filter((p) => p.status === "approved").reduce((s, p) => s + p.amount, 0);
-      if (payments.some((p) =>
-        p.status === "approved" &&
-        (p.tenantId !== b.tenantId || p.clientId !== b.clientId || p.currency !== b.currency)
-      )) {
-        throw new Error("Payment, bill, and client relationship is inconsistent");
-      }
+      const paid = aggregatePaymentsByBill(payments).get(b._id)?.paidAmount ?? 0;
       if (paid >= b.total) continue; // already settled
       targets.push({ bill: b, paid, due: b.total - paid });
     }

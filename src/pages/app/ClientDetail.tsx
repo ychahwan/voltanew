@@ -53,7 +53,7 @@ import { MapItemDialog } from "@/components/MapItemDialog";
 import { HistoryTimeline } from "@/components/HistoryTimeline";
 import { SwitchDetailsDialog } from "@/components/SwitchDetailsDialog";
 import { BillPopup } from "@/components/BillPopup";
-import { amountsByCurrency, fmtMoney, parseMoneyToCents, MONTH_NAMES, formatDueDate } from "@/lib/format";
+import { formatAmountsByCurrency, fmtMoney, parseMoneyToCents, MONTH_NAMES, formatDueDate } from "@/lib/format";
 import { LIMITS } from "@/lib/limits";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
@@ -240,9 +240,10 @@ export default function ClientDetail() {
   const unpaid = bills.filter((b) => b.dueAmount > 0);
   const unpaidDisplay = billsWithState === undefined
     ? "…"
-    : amountsByCurrency(unpaid.map((b) => ({ amount: b.dueAmount, currency: b.currency })))
-      .map(({ amount, currency: billCurrency }) => fmtMoney(amount, billCurrency))
-      .join(" · ") || fmtMoney(0, currency);
+    : formatAmountsByCurrency(
+      unpaid.map((b) => ({ amount: b.dueAmount, currency: b.currency })),
+      currency,
+    );
   const lastUnpaid = unpaid.length ? unpaid[unpaid.length - 1] : null;
 
   const handleSettlePrevious = async () => {

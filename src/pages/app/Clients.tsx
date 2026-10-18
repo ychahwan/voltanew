@@ -22,7 +22,7 @@ import {
 import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { NotifyClientsDialog } from "@/components/NotifyClientsDialog";
-import { fmtMoney } from "@/lib/format";
+import { formatAmountsByCurrency, fmtMoney } from "@/lib/format";
 import { selectVisibleRows } from "@/lib/client-table";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
@@ -183,7 +183,7 @@ export default function Clients() {
     pageBalanceClientIds.length > 0 ? { clientIds: pageBalanceClientIds } : "skip",
   );
   const balanceByClientId = useMemo(
-    () => new Map((pageBalances ?? []).map(({ clientId, amount }) => [clientId, amount])),
+    () => new Map((pageBalances ?? []).map(({ clientId, byCurrency }) => [clientId, byCurrency])),
     [pageBalances],
   );
   const zoneOptions = (settings?.zones ?? []).map((z) => ({ value: z, label: z }));
@@ -317,13 +317,15 @@ export default function Clients() {
         if (!pageBalanceClientIds.includes(c._id) || pageBalances === undefined) {
           return <span className="text-muted-foreground">{t("Loading…")}</span>;
         }
-        const amount = balanceByClientId.get(c._id);
-        if (amount == null) {
+        const balances = balanceByClientId.get(c._id);
+        if (balances == null) {
           return <span className="text-muted-foreground">{t("Balance unavailable")}</span>;
         }
+        if (balances.length === 0) return <span className="text-muted-foreground">{fmtMoney(0)}</span>;
+        const totalLabel = formatAmountsByCurrency(balances);
         return (
-          <span className={amount > 0 ? "font-semibold text-rose-600 dark:text-rose-300" : "text-muted-foreground"}>
-            {fmtMoney(amount)}
+          <span className="font-semibold text-rose-600 dark:text-rose-300">
+            {totalLabel}
           </span>
         );
       },

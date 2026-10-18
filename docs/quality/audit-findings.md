@@ -345,3 +345,19 @@
 ## Coverage note
 
 This is a partial evidence-based audit, not a declaration that all routes, Convex functions, or business workflows are secure or complete. The targeted finance/AI matrix is in `authorization-matrix.md`; other handlers remain to be reviewed.
+
+## P1 — Billing primitives accepted unsafe integer magnitudes (fixed in code)
+
+- Evidence: meter write paths accepted integer values above `Number.MAX_SAFE_INTEGER`; `calculateReadingChain` accepted those values, and money conversion, multiplication, addition, and payment aggregations did not consistently reject results outside the exact integer-cent range.
+- Risk: a large meter delta or legacy/extreme amount could be rounded by JavaScript, causing bills, balances, or collection summaries to be inaccurate while still appearing valid.
+- Fix: reading-chain and public reading-write validation now require safe integer meter values. Money helpers and bill/payment aggregators fail closed on unsafe inputs/results. Existing units, tariffs, VAT rounding, and statuses are unchanged.
+- Tests: regressions cover unsafe meter values, cents parsing/arithmetic/consumption multiplication, and malformed/overflowing bill and collection aggregates.
+- Remaining: no production dataset was scanned for pre-existing unsafe values; these paths now fail rather than repair such rows. Fractional meter policy, rollover/replacement, VAT policy, mixed-currency account credits, and mutation concurrency still require the documented business/runtime decisions.
+
+## P1 — Bulk collection and office-settlement totals needed fail-closed validation (fixed in code)
+
+- Evidence: bulk approval returned one scalar sum over approved collections across bills without checking safe-integer overflow; office settlement separately summed approved payment rows without the shared bill/payment currency, tenant, client, and amount invariant.
+- Risk: very large but individually valid collections could produce an inexact response total, while malformed stored rows could influence settlement/reconciliation.
+- Fix: bulk approval now preflights the aggregate result before writes; office settlement validates every bill/payment relationship and uses the same checked aggregator as bill views.
+- Tests: handler regressions verify overflow denial before any payment write and malformed historical collection denial before settlement writes.
+- Remaining: in-memory handler doubles do not establish Convex OCC or transaction rollback under concurrent execution; verify in a disposable Convex runtime before production reliance.

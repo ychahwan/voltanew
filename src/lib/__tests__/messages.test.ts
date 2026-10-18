@@ -6,7 +6,9 @@ import {
   fmtBalance,
   placeholdersIn,
   planBulkSend,
+  reminderBalanceFields,
   reminderPreviewBalance,
+  reminderPreviewFields,
   renderTemplate,
   type RenderContext,
 } from "../messages";
@@ -41,6 +43,32 @@ describe("reminderPreviewBalance", () => {
   it("fails closed when the authoritative balance is unavailable", () => {
     expect(reminderPreviewBalance({ status: "unavailable" })).toBe("Balance unavailable");
     expect(reminderPreviewBalance(null)).toBe("Balance unavailable");
+  });
+});
+
+describe("reminderBalanceFields", () => {
+  it("keeps a single currency compatible with existing templates", () => {
+    expect(reminderBalanceFields([{ currency: "LBP", amount: 1250 }], "USD"))
+      .toEqual({ balance: 1250, currency: "LBP" });
+  });
+
+  it("labels every amount when a client has mixed-currency bills", () => {
+    expect(reminderBalanceFields([
+      { currency: "USD", amount: 1250 },
+      { currency: "LBP", amount: 3000 },
+    ], "USD")).toEqual({ balance: "12.50 USD · 30 LBP", currency: "" });
+    expect(reminderPreviewFields({
+      status: "available",
+      amount: 4250,
+      byCurrency: [
+        { currency: "USD", amount: 1250 },
+        { currency: "LBP", amount: 3000 },
+      ],
+    }, "USD")).toEqual({ balance: "12.50 USD · 30 LBP", currency: "" });
+  });
+
+  it("uses an explicit fallback currency for a zero balance", () => {
+    expect(reminderBalanceFields([], "LBP")).toEqual({ balance: 0, currency: "LBP" });
   });
 });
 

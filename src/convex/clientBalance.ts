@@ -143,6 +143,27 @@ export async function getAuthoritativeClientBalanceBreakdown(
   budget?: BalanceHistoryReadBudget,
 ): Promise<{ currency: string; amount: number }[]> {
   const { bills, payments } = await loadAuthorizedBalanceHistory(ctx, tenantId, clientId, budget);
+  return calculateClientBalanceBreakdown(tenantId, bills, payments);
+}
+
+/** Scalar compatibility value and safe per-currency display breakdown. */
+export async function getAuthoritativeClientBalanceSummary(
+  ctx: Pick<QueryCtx, "db">,
+  tenantId: Id<"tenants">,
+  clientId: Id<"clients">,
+): Promise<{ amount: number; byCurrency: { currency: string; amount: number }[] }> {
+  const { bills, payments } = await loadAuthorizedBalanceHistory(ctx, tenantId, clientId);
+  return {
+    amount: calculateClientBalance(tenantId, bills, payments),
+    byCurrency: calculateClientBalanceBreakdown(tenantId, bills, payments),
+  };
+}
+
+function calculateClientBalanceBreakdown(
+  tenantId: string,
+  bills: Awaited<ReturnType<typeof loadBalanceHistory>>["bills"],
+  payments: Awaited<ReturnType<typeof loadBalanceHistory>>["payments"],
+): { currency: string; amount: number }[] {
   const dueByBill = new Map<string, { currency: string; due: number }>();
   for (const bill of bills) {
     if (bill.tenantId !== tenantId || bill.status === "void") continue;

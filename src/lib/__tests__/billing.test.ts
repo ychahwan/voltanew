@@ -26,6 +26,14 @@ describe("money helpers", () => {
     expect(moneyToCents("1.10")).toBe(110);
     expect(moneyToCents("19.99")).toBe(1999);
   });
+
+  it("rejects unsafe cents and non-finite money quantities rather than rounding", () => {
+    expect(() => moneyToCents("90071992547409.92")).toThrow(/safe integer/);
+    expect(() => centsToMoney(Number.MAX_SAFE_INTEGER + 1)).toThrow(/safe integer/);
+    expect(() => addMoney(Number.MAX_SAFE_INTEGER, 1)).toThrow(/safe integer/);
+    expect(() => mulMoney(100, Number.POSITIVE_INFINITY)).toThrow(/finite/);
+    expect(() => mulMoney(Number.MAX_SAFE_INTEGER, 2)).toThrow(/safe integer/);
+  });
 });
 
 describe("computeBillLines", () => {
@@ -52,6 +60,15 @@ describe("computeBillLines", () => {
     });
     expect(lines.kwh).toBe(120);
     expect(lines.total).toEqual(C(6000)); // 120 * 0.50
+  });
+
+  it("rejects consumption conversion that exceeds safe integer cents", () => {
+    expect(() => computeBillLines({
+      lines: [],
+      kwh: Number.MAX_SAFE_INTEGER,
+      kwhRate: C(2),
+      fixedKwhFee: null,
+    })).toThrow(/safe integer/);
   });
 
   it("uses fixed kwh fee when no reading is available", () => {

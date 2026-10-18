@@ -3,7 +3,7 @@ import { api } from "@/convex/_generated/api";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import { usePeriod } from "@/hooks/use-period";
-import { fmtMoney, periodLabel } from "@/lib/format";
+import { formatAmountsByCurrency, fmtMoney, periodLabel } from "@/lib/format";
 import { ROLES } from "@/convex/schema";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -776,7 +776,7 @@ function CustomerOverview() {
             : canonicalBalance === null
               ? "—"
               : canonicalBalance.status === "available"
-                ? fmtMoney(canonicalBalance.amount, currency)
+                ? formatAmountsByCurrency(canonicalBalance.byCurrency, currency)
                 : tr("Balance unavailable")}
         />
         <MetricCard icon={Cable} label={tr("TV cables")} value={String(myCables?.length ?? 0)} />

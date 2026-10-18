@@ -29,6 +29,17 @@ export function amountsByCurrency(
     .sort((a, b) => a.currency === "USD" ? -1 : b.currency === "USD" ? 1 : a.currency.localeCompare(b.currency));
 }
 
+/** Format independent currency totals as one label without adding currencies. */
+export function formatAmountsByCurrency(
+  rows: readonly { amount: number; currency: string }[],
+  fallbackCurrency = "USD",
+): string {
+  const parts = amountsByCurrency(rows)
+    .filter(({ amount }) => amount > 0)
+    .map(({ amount, currency }) => fmtMoney(amount, currency));
+  return parts.length > 0 ? parts.join(" · ") : fmtMoney(0, fallbackCurrency);
+}
+
 /** parse user input "12.5" -> 1250 cents */
 export function parseMoneyToCents(input: string): number {
   const s = input.trim();

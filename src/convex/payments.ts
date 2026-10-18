@@ -547,6 +547,25 @@ async function doApproveMany(
       }
     }
 
+    // Preflight the returned batch total before the first write. Individual
+    // bills can each be within range while the aggregate result across many
+    // bills is not exactly representable as integer cents.
+    const plannedApprovedPerBill = new Map(approvedPerBill);
+    let plannedApprovedTotal = 0;
+    for (const payment of pending) {
+      const bill = await getBill(payment.billId);
+      if (!bill || bill.status === "void") continue;
+      await assertPaymentMatchesBill(ctx, payment, bill);
+      const alreadyApproved = plannedApprovedPerBill.get(payment.billId) ?? 0;
+      if (alreadyApproved + payment.amount <= bill.total) {
+        plannedApprovedTotal += payment.amount;
+        if (!Number.isSafeInteger(plannedApprovedTotal)) {
+          throw new Error("Bulk approved collection total exceeds safe integer cents");
+        }
+        plannedApprovedPerBill.set(payment.billId, alreadyApproved + payment.amount);
+      }
+    }
+
     let approvedCount = 0;
     let approvedTotal = 0;
     let rejectedCount = 0;

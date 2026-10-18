@@ -157,9 +157,19 @@ export function aggregatePaymentsByBill(
   const byBill = new Map<string, BillPaymentTotals>();
   for (const p of payments) {
     if (p.status !== "approved" && p.status !== "pending") continue; // rejected etc.
+    if (!Number.isSafeInteger(p.amount) || p.amount <= 0) {
+      throw new Error("Payment amount must be positive safe integer cents");
+    }
     const agg = byBill.get(p.billId) ?? { paidAmount: 0, pendingAmount: 0 };
-    if (p.status === "approved") agg.paidAmount += p.amount;
-    else agg.pendingAmount += p.amount;
+    const next = (p.status === "approved" ? agg.paidAmount : agg.pendingAmount) + p.amount;
+    if (!Number.isSafeInteger(next)) {
+      throw new Error("Payment total exceeds safe integer cents");
+    }
+    if (p.status === "approved") agg.paidAmount = next;
+    else agg.pendingAmount = next;
+    if (!Number.isSafeInteger(agg.paidAmount + agg.pendingAmount)) {
+      throw new Error("Combined payment total exceeds safe integer cents");
+    }
     byBill.set(p.billId, agg);
   }
   return byBill;
