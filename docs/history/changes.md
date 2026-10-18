@@ -1,5 +1,10 @@
 # Engineering changes
 
+## 2026-10-18 — Scope overdue summaries to indexed bills and payments
+
+- Overdue bill scans now use the tenant/status/due-date index, and payment reads use the bill/status index only for overdue candidates. This avoids unrelated tenant history consuming the summary's read budget while retaining fail-closed caps for large actual overdue/payment sets and validating each bill/payment relationship. No amount, due-date, status, or currency rule changed.
+- Added a regression proving 1,501 unrelated approved payments no longer hide a small overdue summary; updated the true linked-payment overflow case to exercise the shared 3,000-row bound. Focused billing/analytics tests passed (20); web typecheck and changed-path lint passed. Live Convex runtime/load verification remains outstanding.
+
 ## 2026-10-18 — Bound Overview tenant summary reads
 
 - `overview.summary` no longer collects unbounded client and cabinet tables. It reads at most 1,000 of each and returns an explicit unavailable state if either table exceeds its cap; the Overview cards no longer confuse a partial count with an exact count.

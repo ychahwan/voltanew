@@ -19,7 +19,7 @@
 
 ## Bounded overdue ageing — 2026-10-18
 
-- `billsIntegrity.test.ts` verifies remaining overdue due by original currency and no partial output above the bill/payment read limits. The Overview now relies on generated Convex return types and renders each currency's ageing buckets independently. Final full suite passed (**835 tests across 99 files**); web/mobile TypeScript, full lint (0 errors/148 warnings), production build, and `git diff --check` passed. No E2E or live Convex runtime/OCC test was run.
+- `billsIntegrity.test.ts` verifies remaining overdue due by original currency, no partial output above overdue-bill/linked-payment bounds, and that unrelated tenant-wide payment volume does not hide a small overdue summary. Summary reads use tenant/status/due and bill/status indexes. The Overview uses generated Convex return types and renders each currency independently. This batch: 20 focused billing/analytics tests passed; web typecheck and changed-path lint passed; no E2E or live Convex runtime/OCC load test was run.
 
 ## Bounded bill-period directory — 2026-10-18
 

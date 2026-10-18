@@ -32,7 +32,10 @@ function fixture(role = "tenant_admin", userTenant = "tenant-a") {
         let selected = [...(tables[table] ?? [])];
         const cursor = {
           withIndex: (_name: string, select: (q: unknown) => unknown) => {
-            const q = { eq: (field: string, value: unknown) => { selected = selected.filter((row) => row[field] === value); return q; } };
+            const q = {
+              eq: (field: string, value: unknown) => { selected = selected.filter((row) => row[field] === value); return q; },
+              lt: (field: string, value: number) => { selected = selected.filter((row) => typeof row[field] === "number" && (row[field] as number) < value); return q; },
+            };
             select(q);
             return cursor;
           },
@@ -207,7 +210,7 @@ describe("bill financial and tenant integrity", () => {
   it("returns no partial ageing result when linked payment history exceeds its bound", async () => {
     const { ctx, tables } = fixture();
     tables.bills[0].status = "open";
-    tables.payments = Array.from({ length: 1_501 }, (_, index) => ({
+    tables.payments = Array.from({ length: 3_001 }, (_, index) => ({
       _id: `payment-${index}`,
       tenantId: "tenant-a",
       billId: "bill-a",
@@ -221,6 +224,27 @@ describe("bill financial and tenant integrity", () => {
       available: false,
       count: 0,
       currencies: [],
+    });
+  });
+
+  it("does not let unrelated tenant payment history hide a small overdue summary", async () => {
+    const { ctx, tables } = fixture();
+    tables.bills[0].status = "open";
+    tables.payments = Array.from({ length: 1_501 }, (_, index) => ({
+      _id: `unrelated-payment-${index}`,
+      tenantId: "tenant-a",
+      billId: "another-bill",
+      clientId: "client-a",
+      amount: 1,
+      currency: "USD",
+      status: "approved",
+      createdAt: Date.now(),
+    }));
+
+    await expect(invoke(overdueAgeingSummary, ctx, {})).resolves.toMatchObject({
+      available: true,
+      count: 1,
+      currencies: [{ currency: "USD", amount: 1_000 }],
     });
   });
 });

@@ -315,6 +315,7 @@ const schema = defineSchema(
       .index("by_tenant_period_status", ["tenantId", "year", "month", "status"])
       .index("by_client_status", ["clientId", "status"])
       .index("by_tenant_status", ["tenantId", "status"])
+      .index("by_tenant_status_due", ["tenantId", "status", "dueDate"])
       .index("by_tenant_number", ["tenantId", "number"])
       .index("by_tenant_due", ["tenantId", "dueDate"]),
 

@@ -1712,10 +1712,14 @@ async function summarizeTenantOverdueAgeing(
 ): Promise<OverdueAgeingResult> {
   const [open, partial] = await Promise.all([
     ctx.db.query("bills")
-      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "open"))
+      .withIndex("by_tenant_status_due", (q) =>
+        q.eq("tenantId", tenantId).eq("status", "open").lt("dueDate", now),
+      )
       .take(MAX_OVERDUE_BILLS_PER_STATUS + 1),
     ctx.db.query("bills")
-      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "partial"))
+      .withIndex("by_tenant_status_due", (q) =>
+        q.eq("tenantId", tenantId).eq("status", "partial").lt("dueDate", now),
+      )
       .take(MAX_OVERDUE_BILLS_PER_STATUS + 1),
   ]);
   if (
@@ -1725,35 +1729,27 @@ async function summarizeTenantOverdueAgeing(
     return { available: false, count: 0, currencies: [] };
   }
 
-  const candidates = [...open, ...partial].filter(
-    (bill) => bill.tenantId === tenantId && bill.dueDate !== undefined && bill.dueDate < now,
-  );
+  const candidates = [...open, ...partial].filter((bill) => bill.tenantId === tenantId);
   if (candidates.length === 0) return { available: true, count: 0, currencies: [] };
 
-  const MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS = MAX_OVERDUE_PAYMENT_ROWS / 2;
-  const [approved, pending] = await Promise.all([
-    ctx.db.query("payments")
-      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "approved"))
-      .take(MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS + 1),
-    ctx.db.query("payments")
-      .withIndex("by_tenant_status", (q) => q.eq("tenantId", tenantId).eq("status", "pending"))
-      .take(MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS + 1),
-  ]);
-  if (
-    approved.length > MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS ||
-    pending.length > MAX_OVERDUE_PAYMENT_ROWS_PER_STATUS ||
-    approved.length + pending.length > MAX_OVERDUE_PAYMENT_ROWS
-  ) {
-    return { available: false, count: 0, currencies: [] };
+  // Read only payments related to the overdue candidates. Tenant-wide payment
+  // history is unrelated to this report and previously caused false
+  // unavailability for otherwise small overdue sets.
+  const relatedPayments: Doc<"payments">[] = [];
+  for (const bill of candidates) {
+    for (const status of ["approved", "pending"] as const) {
+      const remainingRows = MAX_OVERDUE_PAYMENT_ROWS - relatedPayments.length;
+      const payments = await ctx.db
+        .query("payments")
+        .withIndex("by_bill_status", (q) => q.eq("billId", bill._id).eq("status", status))
+        .take(remainingRows + 1);
+      if (payments.length > remainingRows) {
+        return { available: false, count: 0, currencies: [] };
+      }
+      assertBillPaymentLinks(bill, payments);
+      relatedPayments.push(...payments);
+    }
   }
-
-  const candidateById = new Map(candidates.map((bill) => [bill._id, bill]));
-  const relatedPayments = [...approved, ...pending].filter((payment) => {
-    const bill = candidateById.get(payment.billId);
-    if (!bill) return false;
-    assertBillPaymentLinks(bill, [payment]);
-    return true;
-  });
   const byBill = aggregatePaymentsByBill(relatedPayments);
   const currencies = (["USD", "LBP"] as const).flatMap((currency) => {
     const ageingInput = candidates.filter((bill) => bill.currency === currency).map((bill) => {
