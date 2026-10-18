@@ -45,6 +45,8 @@
 
 21. Client Detail bill history now reads at most 1,000 linked bills and shares an 8,000-payment read cap across payment enrichment. It returns an explicit unavailable state on overflow or cross-tenant linked-bill corruption, never partial balances; the page disables settlement and distinguishes this from an empty history. The public bill-detail payment enrichment also caps at 8,000 rows and fails closed. Handler tests cover exact totals, both client-history caps, tenant-link corruption, and detail overflow. This remains a hard operational ceiling; add a cursor-based history/aggregate design if tenants can exceed it.
 
+22. `bills.listCollect` / `collectScope` now align with `canCollect` (collector or tenant/platform admin only); office and field operators are denied at the backend. Collector scans are bounded (100 assignments, 2,000 rows per topology table, 1,000 bills per status, and 3,500 payment rows per page) with no partial results on overflow or cross-tenant bill/client links. Continue with a cursor/streaming design for high-volume periods and bound legacy `payments.list`/`listWithBill` reads still used by mobile/customer paths.
+
 The whole-repository Deep Security Scan did not complete because the scan provider stopped after three discovery-worker failures from an account usage limit. No successful findings manifest was produced. Resume a full scan when provider capacity is available.
 
 Production migration/deployment/payment actions remain out of scope absent explicit approval.

@@ -184,6 +184,7 @@ describe("bills.listCollect — collector worklist", () => {
     const result = await invoke(listCollect, ctx) as Result;
     expect(result.available).toBe(false);
     expect(result.page).toEqual([]);
+    await expect(invoke(collectScope, ctx)).resolves.toEqual({ available: false, zones: [] });
   });
 
   it("fails closed if the zone topology required for authorization is too large", async () => {
@@ -195,6 +196,7 @@ describe("bills.listCollect — collector worklist", () => {
     const result = await invoke(listCollect, ctx) as Result;
     expect(result.available).toBe(false);
     expect(result.page).toEqual([]);
+    await expect(invoke(collectScope, ctx)).resolves.toEqual({ available: false, zones: [] });
   });
 
   it("fails closed instead of returning a partial page when its payment-read budget is exceeded", async () => {
@@ -203,6 +205,15 @@ describe("bills.listCollect — collector worklist", () => {
       _id: `pay-${index}`, tenantId: "tenant-a", billId: "bill-a1", clientId: "client-a",
       amount: 1, currency: "USD", status: "approved",
     })));
+
+    const result = await invoke(listCollect, ctx) as Result;
+    expect(result.available).toBe(false);
+    expect(result.page).toEqual([]);
+  });
+
+  it("fails closed when a visible bill is linked to a client from another tenant", async () => {
+    const { ctx, rows } = fixture("tenant_admin", "user-a");
+    rows.clients[0].tenantId = "tenant-b";
 
     const result = await invoke(listCollect, ctx) as Result;
     expect(result.available).toBe(false);

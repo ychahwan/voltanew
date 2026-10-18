@@ -26,6 +26,7 @@ import {
   isStaffRole,
   canManageSettings,
   canApprovePayments,
+  canCollect,
 } from "./roles";
 import { ROLES } from "./schema";
 import {
@@ -379,6 +380,9 @@ export const listCollect = query({
     let remainingPaymentRows = MAX_COLLECTOR_PAGE_PAYMENT_ROWS;
     for (const { bill, zone } of page) {
         const client = await ctx.db.get(bill.clientId);
+        if (!client || client.tenantId !== tenantId) {
+          return { ...empty, available: false as const, zones: zoneScope.myZones };
+        }
         const payments = await ctx.db
           .query("payments")
           .withIndex("by_bill", (q) => q.eq("billId", bill._id))
@@ -404,15 +408,13 @@ export const listCollect = query({
           paidAmount,
           pendingAmount,
           dueAmount: Math.max(0, bill.total - paidAmount - pendingAmount),
-          client: client && client.tenantId === tenantId
-            ? {
-                _id: client._id,
-                code: client.code,
-                name: client.name,
-                family: client.family,
-                phone: client.phone,
-              }
-            : null,
+          client: {
+            _id: client._id,
+            code: client.code,
+            name: client.name,
+            family: client.family,
+            phone: client.phone,
+          },
           zone,
         });
     }

@@ -422,6 +422,11 @@ Historical provenance for entries before this dated change is unknown. Git histo
 - The page displays a translated unavailable state and disables accumulated-balance settlement when source history cannot be verified. Added handler regressions for exact paid/pending/due amounts, bill and payment limits, and corrupt tenant links.
 - Verification: focused suite passed (5 tests); full Vitest suite passed (102 files/853 tests); typecheck passed; production build passed; full lint completed with 0 errors/148 warnings before the final detail-query cap, and changed-path lint afterward reported only 3 existing `react-refresh/only-export-components` warnings in i18n; `git diff --check` passed. No E2E or live Convex transaction test was run.
 
+## 2026-10-18 — Collector worklist permission and read bounds
+
+- `bills.listCollect` and `collectScope` now require `canCollect`, denying office and field operators who previously passed the generic non-customer role gate. Assignment, zone-topology, period-bill, and page-payment scans now have explicit ceilings; above a ceiling both list and count return unavailable without partial financial rows. The mobile list surfaces an explanatory safe-limit state.
+- Regression tests cover the role denial, preserved zone/tenant access, and bill/topology/payment overflow behavior. Verification: `billsCollectScoping.test.ts` passed (11 tests before the final scope assertions; rerun pending), web and mobile typechecks passed. Full-suite/build/lint rerun pending after this batch; no Convex runtime or device UI run.
+
 ## 2026-10-18 — Exact billing conversion and consumption metadata
 
 - Replaced floating-point VAT multiplication with exact decimal-rational integer-cent rounding, preserving half-up rounding and enforcing the existing 0–100% configuration range at the billing boundary. Invalid bill quantities now fail closed.
