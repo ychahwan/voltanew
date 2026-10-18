@@ -340,6 +340,7 @@ const schema = defineSchema(
       reviewedAt: v.optional(v.number()),
     })
       .index("by_bill", ["billId"])
+      .index("by_bill_status", ["billId", "status"])
       .index("by_tenant_status", ["tenantId", "status"])
       .index("by_tenant_createdAt", ["tenantId", "createdAt"])
       .index("by_tenant_status_createdAt", ["tenantId", "status", "createdAt"])

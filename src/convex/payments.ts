@@ -52,6 +52,41 @@ export const list = query({
   },
 });
 
+/** Pending collections for the admin's selected client-search bill only. */
+export const pendingForBill = query({
+  args: { billId: v.id("bills") },
+  handler: async (ctx, args) => {
+    const { user, tenantId } = await requireTenantId(ctx);
+    canApprovePayments(user);
+    if (!tenantId) return { available: true as const, payments: [] };
+
+    const bill = await ctx.db.get(args.billId);
+    if (!bill || bill.tenantId !== tenantId) return { available: true as const, payments: [] };
+    const client = await ctx.db.get(bill.clientId);
+    if (!client || client.tenantId !== tenantId) return { available: false as const, payments: [] };
+
+    const MAX_PENDING_ROWS_FOR_BILL = 100;
+    const pending = await ctx.db
+      .query("payments")
+      .withIndex("by_bill_status", (q) => q.eq("billId", bill._id).eq("status", "pending"))
+      .take(MAX_PENDING_ROWS_FOR_BILL + 1);
+    if (pending.length > MAX_PENDING_ROWS_FOR_BILL) {
+      return { available: false as const, payments: [] };
+    }
+    if (pending.some((payment) =>
+      payment.tenantId !== tenantId ||
+      payment.clientId !== bill.clientId ||
+      payment.currency !== bill.currency ||
+      !Number.isSafeInteger(payment.amount) || payment.amount <= 0
+    )) return { available: false as const, payments: [] };
+
+    return {
+      available: true as const,
+      payments: pending.map(({ _id, amount, currency }) => ({ _id, amount, currency })),
+    };
+  },
+});
+
 /**
  * Payments enriched with the bill period and collector name — powers the
  * Collections review screen (list of collected bills, client, totals, approve).

@@ -47,7 +47,7 @@ export default function ClientSearch() {
   const [selectedClient, setSelectedClient] = useState<SearchClient | null>(null);
   const selectedId = selectedClient?._id ?? null;
   const [payModal, setPayModal] = useState<{
-    billId: string;
+    billId: Id<"bills">;
     label: string;
     due: number;
     currency: string;
@@ -94,7 +94,7 @@ export default function ClientSearch() {
     setError(null);
     try {
       await recordPayment({
-        billId: payModal.billId as Id<"bills">,
+        billId: payModal.billId,
         amount: cents,
         method: "cash",
       });
@@ -105,7 +105,7 @@ export default function ClientSearch() {
       if (printAfterCollect) {
         try {
           const rows = await convex.query(api.bills.listForPrint, {
-            ids: [payModal.billId as Id<"bills">],
+            ids: [payModal.billId],
           });
           const data = rows?.[0];
           if (data) {
@@ -138,12 +138,12 @@ export default function ClientSearch() {
    * "Print bill" (identical HTML/CSS — see lib/receipt.ts). Opens the
    * Android print dialog: physical printer or Save as PDF.
    */
-  const printBill = async (billId: string) => {
+  const printBill = async (billId: Id<"bills">) => {
     setPrintingId(billId);
     setError(null);
     try {
       const rows = await convex.query(api.bills.listForPrint, {
-        ids: [billId as Id<"bills">],
+        ids: [billId],
       });
       const data = rows?.[0];
       if (!data) {
@@ -158,11 +158,11 @@ export default function ClientSearch() {
     }
   };
 
-  const approveNow = async (paymentId: string) => {
+  const approveNow = async (paymentId: Id<"payments">) => {
     setBusy(true);
     setError(null);
     try {
-      await approvePayment({ id: paymentId as Id<"payments"> });
+      await approvePayment({ id: paymentId });
     } catch (err) {
       setError(friendlyError(err));
     } finally {
@@ -426,13 +426,19 @@ function AdminApproveRow({
   onApprove,
   busy,
 }: {
-  billId: string;
-  onApprove: (id: string) => void;
+  billId: Id<"bills">;
+  onApprove: (id: Id<"payments">) => void;
   busy: boolean;
 }) {
-  const pending = useQuery(api.payments.list, { status: "pending" });
+  const pending = useQuery(api.payments.pendingForBill, { billId });
   const { t } = useTheme();
-  const rows = (pending ?? []).filter((p) => p.billId === billId);
+  if (pending === undefined) {
+    return <ActivityIndicator color={t.auroraA} />;
+  }
+  if (!pending.available) {
+    return <Text style={[s.approveText, { color: t.textMuted }]}>Pending collections are unavailable for this bill.</Text>;
+  }
+  const rows = pending.payments;
   if (rows.length === 0) return null;
   return (
     <View style={{ gap: 6 }}>
@@ -445,7 +451,7 @@ function AdminApproveRow({
             title="Approve"
             small
             icon="checkmark"
-            onPress={() => onApprove(p._id as Id<"payments">)}
+            onPress={() => onApprove(p._id)}
             disabled={busy}
           />
         </View>

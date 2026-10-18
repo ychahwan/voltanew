@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { list, listWithBill, reject, totalsByCurrency } from "../payments";
+import { list, listWithBill, pendingForBill, reject, totalsByCurrency } from "../payments";
 
 type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
@@ -7,6 +7,7 @@ type Handler = {
 
 function fixture(role = "tenant_admin") {
   const indexedPaymentFilters: Array<Array<[string, unknown]>> = [];
+  const indexedBillStatusFilters: Array<Array<[string, unknown]>> = [];
   const rows: Record<string, Record<string, unknown>[]> = {
     users: [
       { _id: "user-a", role, tenantId: "tenant-a" },
@@ -19,7 +20,7 @@ function fixture(role = "tenant_admin") {
       { _id: "client-b", tenantId: "tenant-b", userId: "other-user" },
     ],
     bills: [
-      { _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, number: 15 },
+      { _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, number: 15, currency: "USD", total: 1_000 },
       { _id: "bill-b", tenantId: "tenant-b", clientId: "client-b", year: 2026, month: 6, number: 1 },
     ],
     payments: [
@@ -46,6 +47,7 @@ function fixture(role = "tenant_admin") {
           withIndex: (index: string, select: (q: unknown) => unknown) => {
             const filters: Array<[string, unknown]> = [];
             if (table === "payments" && index === "by_tenant_status") indexedPaymentFilters.push(filters);
+            if (table === "payments" && index === "by_bill_status") indexedBillStatusFilters.push(filters);
             const q = {
               eq: (field: string, value: unknown) => {
                 filters.push([field, value]);
@@ -73,7 +75,7 @@ function fixture(role = "tenant_admin") {
       }),
     },
   };
-  return { ctx, rows, get, indexedPaymentFilters };
+  return { ctx, rows, get, indexedPaymentFilters, indexedBillStatusFilters };
 }
 
 async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown> = {}) {
@@ -108,6 +110,57 @@ describe("payment query authorization and tenant isolation", () => {
       { currency: "USD", approved: 100, pending: 50, total: 150 },
       { currency: "LBP", approved: 75, pending: 0, total: 75 },
     ] });
+  });
+
+  it("returns only the selected bill's pending rows to an approving admin through the composite index", async () => {
+    const { ctx, indexedBillStatusFilters } = fixture("tenant_admin");
+    await expect(invoke(pendingForBill, ctx, { billId: "bill-a" })).resolves.toEqual({
+      available: true,
+      payments: [{ _id: "payment-pending", amount: 50, currency: "USD" }],
+    });
+    expect(indexedBillStatusFilters).toEqual([[ ["billId", "bill-a"], ["status", "pending"] ]]);
+  });
+
+  it("returns no pending rows for a bill owned by another tenant", async () => {
+    const { ctx, indexedBillStatusFilters } = fixture("tenant_admin");
+    await expect(invoke(pendingForBill, ctx, { billId: "bill-b" })).resolves.toEqual({
+      available: true,
+      payments: [],
+    });
+    expect(indexedBillStatusFilters).toEqual([]);
+  });
+
+  it.each(["collector", "office_operator", "field_operator"])(
+    "denies %s from reading admin-only pending approvals for a bill",
+    async (role) => {
+      const { ctx, get, indexedBillStatusFilters } = fixture(role);
+      await expect(invoke(pendingForBill, ctx, { billId: "bill-a" })).rejects.toThrow(/Forbidden/);
+      expect(get).not.toHaveBeenCalledWith("bill-a");
+      expect(indexedBillStatusFilters).toEqual([]);
+    },
+  );
+
+  it("fails closed on malformed or oversized pending bill history", async () => {
+    const { ctx, rows } = fixture("tenant_admin");
+    for (let index = 0; index < 101; index++) {
+      rows.payments.push({
+        _id: `pending-${index}`, tenantId: "tenant-a", billId: "bill-a", clientId: "client-a",
+        amount: 1, currency: "USD", status: "pending", collectedBy: "collector-a", createdAt: index,
+      });
+    }
+    await expect(invoke(pendingForBill, ctx, { billId: "bill-a" })).resolves.toEqual({
+      available: false,
+      payments: [],
+    });
+
+    rows.payments.splice(3);
+    const pending = rows.payments.find((payment) => payment._id === "payment-pending");
+    if (!pending) throw new Error("Missing test payment");
+    pending.clientId = "client-other";
+    await expect(invoke(pendingForBill, ctx, { billId: "bill-a" })).resolves.toEqual({
+      available: false,
+      payments: [],
+    });
   });
 
   it("limits customer payment reads to their linked client and hides rejected payments", async () => {

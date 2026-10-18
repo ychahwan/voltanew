@@ -425,7 +425,7 @@ Historical provenance for entries before this dated change is unknown. Git histo
 ## 2026-10-18 — Collector worklist permission and read bounds
 
 - `bills.listCollect` and `collectScope` now require `canCollect`, denying office and field operators who previously passed the generic non-customer role gate. Assignment, zone-topology, period-bill, and page-payment scans now have explicit ceilings; above a ceiling or on a corrupt tenant link, list and count fail closed without partial financial rows. The mobile list surfaces an explanatory safe-limit state.
-- Regression tests cover role denial, preserved zone/tenant access, bill/topology/payment overflow, scope-query overflow, and cross-tenant client-link rejection. Focused verification: 12 tests passed; web/mobile typechecks passed; changed-path ESLint reported no issues. Full suite/build/lint rerun pending; no Convex runtime or device UI run.
+- Regression tests cover role denial, preserved zone/tenant access, bill/topology/payment overflow, scope-query overflow, and cross-tenant client-link rejection. Verification: focused suite passed (12 tests); full suite passed (102 files/859 tests); web and mobile typechecks passed; production build passed; full lint completed with 0 errors/151 warnings (up from 148 at the preceding run; changed-path ESLint reported no issues); `git diff --check` passed. No Convex runtime or device UI run.
 
 ## 2026-10-18 — Exact billing conversion and consumption metadata
 
