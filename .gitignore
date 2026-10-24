@@ -13,3 +13,8 @@ public/assets/*.apk
 artifacts/
 .agents/
 .playwright-cli/
+data/
+docs/
+.pnpm-store/
+e2e/
+tasks/
