@@ -628,7 +628,7 @@ const schema = defineSchema(
       .index("by_cabinet_created_at", ["cabinetId", "createdAt"])
       .index("by_storage", ["storageId"]),
 
-    // Short-lived ownership records for browser → Convex storage uploads.
+    // Short-lived ownership records for client → Convex storage uploads.
     // The bearer upload URL itself is not tied to an authenticated identity;
     // this row binds the subsequent attachment to its authenticated creator,
     // tenant, intended use, expiry, and one-time storage ID claim.
