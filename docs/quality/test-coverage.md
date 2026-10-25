@@ -1,6 +1,11 @@
 # Verification and test coverage
 
 
+## Large client-balance reconciliation (2026-10-25)
+
+- `clientBalanceRollupRecovery.test.ts` exercises an 8,001-bill client through actual registered backfills and per-bill payment validation, then verifies Settings preview and reviewed apply use the validated per-client/currency rollup beyond the 8,000-document history fallback. Focused reconciliation/rollup suites passed (2 files / 10 tests); full Vitest passed (197 files / 1,475 tests), root typecheck and production build passed, changed-file ESLint passed, and `git diff --check` passed. Hosted migration, OCC, and production reconciliation remain unverified.
+
+
 ## Mobile task completion photo gate (2026-10-25)
 
 - The mobile completion sheet keeps status unchanged when camera/library selection is cancelled and only exposes the completion action after photo selection. Removing a photo revokes its pending upload intent. Mobile `tsc --noEmit` and focused ESLint passed. No React Native UI test harness is configured for this flow; emulator behavior and native upload failure/retry remain unverified. The web status workflow and backend optional-photo policy were not changed.

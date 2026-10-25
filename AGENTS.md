@@ -13,7 +13,7 @@ Before changing a feature, inspect its source and the linked architecture/workfl
 ## Navigation
 
 - System and dependencies: `docs/architecture/overview.md`, `dependency-map.md`
-- UI and backend: `docs/architecture/frontend.md`, `convex-backend.md`
+- UI and backend: `docs/architecture/frontend.md`, `convex-backend.md`, `convex-backfills.md`
 - Domain, tenancy, conventions: `docs/architecture/domain-model.md`, `security-and-tenancy.md`, `conventions.md`
 - Routes/features/functions/integrations: `docs/inventory/`
 - End-to-end workflows: `docs/workflows/`

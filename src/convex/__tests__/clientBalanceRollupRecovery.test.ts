@@ -163,3 +163,64 @@ it("withholds balances when approved-payment rollup fails partway and resumes af
     byCurrency: [{ currency: "USD", amount: 90_900 }],
   });
 }, 90_000);
+
+it("reconciles a client history above the fallback cap after rollups are validated", async () => {
+  const t = convexTest(schema, modules);
+  aggregate.register(t, "clientCounts");
+  aggregate.register(t, "cabinetCounts");
+  aggregate.register(t, "paymentTotals");
+  migrations.register(t);
+
+  const { adminId, clientId } = await t.run(async (ctx) => {
+    const tenantId = await ctx.db.insert("tenants", { name: "Large reconciliation tenant", createdAt: 1 });
+    const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
+    const clientId = await ctx.db.insert("clients", {
+      tenantId, name: "Large history client", address: "Test", code: "CL-LARGE-RECONCILIATION",
+      status: "active", balanceDue: 0, createdAt: 1,
+    });
+    for (let index = 0; index < 8_001; index += 1) {
+      await ctx.db.insert("bills", {
+        tenantId, clientId, year: 2026, month: 10, currency: "USD", lines: [],
+        total: 100, status: "open", createdAt: index + 1, updatedAt: index + 1,
+      });
+    }
+    return { adminId, clientId };
+  });
+
+  const runAndDrain = async (name: string) => {
+    await t.mutation(makeFunctionReference<"mutation">(name), {});
+    vi.useFakeTimers();
+    try {
+      await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  await runAndDrain("overviewRollups:backfillPeriodBills");
+  await runAndDrain("overviewRollups:backfillPeriodPayments");
+  await runAndDrain("overviewRollups:validatePeriodPaymentTotals");
+  await runAndDrain("overviewRollups:backfillClientBalanceBills");
+  await runAndDrain("overviewRollups:backfillClientBalancePayments");
+  await runAndDrain("overviewRollups:validateClientBalanceTotals");
+
+  const admin = t.withIdentity({ subject: adminId });
+  const preview = await admin.query(api.clientBalance.previewReconciliation, {});
+  expect(preview.rows).toEqual([expect.objectContaining({
+    clientId,
+    storedBalanceDue: 0,
+    authoritativeBalanceDue: 800_100,
+    difference: 800_100,
+  })]);
+
+  await expect(admin.mutation(api.clientBalance.applyReconciliation, {
+    confirm: "RECONCILE_REVIEWED_BALANCES",
+    items: [{
+      clientId,
+      expectedStoredBalanceDue: 0,
+      expectedAuthoritativeBalanceDue: 800_100,
+    }],
+  })).resolves.toEqual({ updated: 1, unchanged: 0 });
+  await t.run(async (ctx) => {
+    expect((await ctx.db.get(clientId))?.balanceDue).toBe(800_100);
+  });
+}, 120_000);

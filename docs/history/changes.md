@@ -1,6 +1,18 @@
 # Engineering changes
 
 
+## 2026-10-25 — Document Convex rollup backfills for operators
+
+- Added `docs/architecture/convex-backfills.md` to explain why aggregate backfills exist, which metrics each one serves, their dependency order, how to run/resume them with the installed Convex Migrations runner, how to inspect status, and when readiness gates allow exact totals. It distinguishes the separate bounded bill-numbering action and prohibits unapproved production runs.
+- Linked the guide from `AGENTS.md`, the Convex backend architecture note, and the financial data-flow workflow. Documentation only; no migration or deployment was run.
+
+
+## 2026-10-25 — Reconcile large client balances through validated rollups
+
+- Settings balance preview and apply now use the per-client/currency aggregate only after all bill/payment backfills and per-bill validations are ready. Before readiness, the bounded exact-history path remains unchanged. This removes the 8,000-record reconciliation ceiling for validated histories while preserving the existing scalar compatibility calculation and one-client, preview-rechecked, audited write.
+- Added a registered Convex-runtime regression over 8,001 bills that completes the rollups, previews the exact balance, and applies a reviewed correction. Focused verification passed (2 files / 10 tests); full Vitest passed (197 files / 1,475 tests), root typecheck and production build passed, changed-file ESLint passed, and `git diff --check` passed. No production rows were reconciled.
+
+
 ## 2026-10-25 — Require a photo before mobile task completion
 
 - The mobile task completion prompt no longer offers a photo-free completion path. Cancelling the prompt or the system camera/library picker leaves the task unchanged; the completion action is available after a photo is selected. Removing a photo that has already been uploaded also revokes its pending upload intent. Web task-status behavior is unchanged.

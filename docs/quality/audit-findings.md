@@ -1,5 +1,12 @@
 # Audit findings
 
+## P2 — Balance reconciliation stopped at the bounded history cap despite validated rollups (fixed in source, 2026-10-25)
+
+- Evidence: `clientBalance.previewReconciliation` and `applyReconciliation` always loaded up to 8,000 bills/payments from a client's full history, even when the per-client/currency aggregates had completed all backfills and per-bill payment validation.
+- Risk: administrators could not reconcile stale cached balances for large clients, despite the application having an exact authoritative rollup ready.
+- Fix: preview and apply now use the existing validated per-client/currency rollup after the same readiness gate used by other balance readers. Before readiness, the existing bounded calculation and fail-closed behavior remain. The resulting scalar preserves the existing compatibility calculation; mixed-currency meaning remains an open product/data-model question.
+- Tests: added a registered Convex-runtime test that backfills 8,001 bills, previews the exact balance through the rollup, and applies the one-client reviewed correction. Focused rollup/reconciliation tests passed.
+
 ## P2 — Storage upload MIME labels could not be verified against object bytes in mutations (fixed in source, 2026-10-25)
 
 - Evidence: `storageUploads.consumeUploadIntent` validates Convex storage metadata (`contentType` and `size`) inside a mutation. The installed Convex `StorageWriter` API exposes metadata and URL methods but not object bytes; byte reads are available in action context.

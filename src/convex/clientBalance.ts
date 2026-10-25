@@ -320,6 +320,21 @@ function requireSafeBalance(balance: number): number {
   return balance;
 }
 
+/** Use validated per-currency aggregates for large histories; otherwise retain
+ * the exact bounded bill/payment calculation used by existing readers. */
+async function calculateReconciliationBalance(
+  ctx: QueryCtx | MutationCtx,
+  tenantId: Id<"tenants">,
+  clientId: Id<"clients">,
+): Promise<number> {
+  if (await clientBalanceRollupReady(ctx)) {
+    const byCurrency = await queryClientBalanceRollup(ctx, tenantId, clientId);
+    return requireSafeBalance(byCurrency.reduce((sum, row) => sum + row.amount, 0));
+  }
+  const { bills, payments } = await loadBalanceHistory(ctx.db, clientId);
+  return requireSafeBalance(calculateClientBalance(tenantId, bills, payments));
+}
+
 /**
  * Preview legacy cached client balances without writing customer records.
  * Each page is deliberately small because authoritative balances are derived
@@ -356,9 +371,10 @@ export const previewReconciliation = query({
       });
 
     const rows = await Promise.all(page.page.map(async (client) => {
-      const { bills, payments } = await loadBalanceHistory(ctx.db, client._id);
-      const authoritativeBalanceDue = requireSafeBalance(
-        calculateClientBalance(tenantId, bills, payments),
+      const authoritativeBalanceDue = await calculateReconciliationBalance(
+        ctx,
+        tenantId,
+        client._id,
       );
       return {
         clientId: client._id,
@@ -412,9 +428,10 @@ export const applyReconciliation = mutation({
         throw new Error(`Client ${client.code} changed after preview; review the latest preview`);
       }
 
-      const { bills, payments } = await loadBalanceHistory(ctx.db, client._id);
-      const balanceDue = requireSafeBalance(
-        calculateClientBalance(tenantId, bills, payments),
+      const balanceDue = await calculateReconciliationBalance(
+        ctx,
+        tenantId,
+        client._id,
       );
       if (balanceDue !== item.expectedAuthoritativeBalanceDue) {
         throw new Error(`Client ${client.code} bill/payment history changed after preview; review the latest preview`);
