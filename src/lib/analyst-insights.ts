@@ -271,7 +271,6 @@ function collectorInsights(data: Dataset, out: Insight[]): void {
 
 function operatorInsights(data: Dataset, now: number, out: Insight[]): void {
   const period = { year: new Date(now).getFullYear(), month: new Date(now).getMonth() + 1 };
-  const active = data.clients.filter((c) => str(c, "status") === "active");
   const consumptionSwitches = data.switches.filter(
     (s) => str(s, "billingMode") === "consumption" && str(s, "status") === "active",
   );

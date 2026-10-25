@@ -1,8 +1,15 @@
-import { useQuery, useMutation, useAction } from "convex/react";
+import {
+  useQuery,
+  useMutation,
+  useAction,
+  usePaginatedQuery,
+} from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useState, useMemo } from "react";
+import { ROLES } from "@/convex/schema";
+import { useAuth } from "@/hooks/use-auth";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { friendlyError } from "@/lib/auth-error";
@@ -24,6 +31,8 @@ import { SearchCombobox } from "@/components/SearchCombobox";
 import { NotifyClientsDialog } from "@/components/NotifyClientsDialog";
 import { formatAmountsByCurrency, fmtMoney } from "@/lib/format";
 import { selectVisibleRows } from "@/lib/client-table";
+import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
+import { isExactClientIdentifierSearch } from "@/lib/directory-search";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 import {
@@ -38,23 +47,121 @@ import {
   UserPlus,
 } from "lucide-react";
 
-type Client = NonNullable<FunctionReturnType<typeof api.clients.list>>[number] & {
-  /** Added by the staff-only network metadata join in clients.list. */
-  cabinetIds?: Id<"cabinets">[];
-  cabinetCodes?: string[];
-  zone?: string;
-};
+type Client = FunctionReturnType<
+  typeof api.clients.directoryPage
+>["page"][number];
 
 const STATUS_STYLE: Record<string, string> = {
-  active: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
-  suspended: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  active:
+    "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+  suspended:
+    "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
   archived: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
 };
+const CLIENT_STATUSES = ["active", "suspended", "archived"] as const;
 
 export default function Clients() {
   const { t } = useLanguage();
-  const clients = useQuery(api.clients.list, {});
-  const cabinets = useQuery(api.cabinets.list, {});
+  const { user } = useAuth();
+  const canArchiveClients =
+    user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+  const [directorySearch, setDirectorySearch] = useState("");
+  const [debouncedDirectorySearch, setDebouncedDirectorySearch] = useState("");
+  const [zoneFilter, setZoneFilter] = useState("");
+  const [cabinetFilter, setCabinetFilter] = useState<Id<"cabinets"> | "">("");
+  const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setDebouncedDirectorySearch(directorySearch.trim()),
+      250,
+    );
+    return () => window.clearTimeout(timer);
+  }, [directorySearch]);
+  const handleTableFilters = useCallback((filters: Record<string, string>) => {
+    setTableFilters((current) =>
+      current.status === filters.status ? current : filters,
+    );
+  }, []);
+  const clientStatusFilter = CLIENT_STATUSES.find(
+    (status) => status === tableFilters.status,
+  );
+  const exactNetworkSearchEnabled =
+    Boolean(zoneFilter || cabinetFilter) &&
+    isExactClientIdentifierSearch(debouncedDirectorySearch);
+  const familySearchEnabled =
+    !exactNetworkSearchEnabled &&
+    debouncedDirectorySearch.length >= 2 &&
+    !isExactClientIdentifierSearch(debouncedDirectorySearch);
+  const clientPages = usePaginatedQuery(
+    api.clients.directoryPage,
+    exactNetworkSearchEnabled
+      ? "skip"
+      : {
+          ...(debouncedDirectorySearch ? { search: debouncedDirectorySearch } : {}),
+          ...(clientStatusFilter ? { status: clientStatusFilter } : {}),
+        },
+    { initialNumItems: 25 },
+  );
+  const familyClientPages = usePaginatedQuery(
+    api.clients.directoryPage,
+    familySearchEnabled
+      ? {
+          search: debouncedDirectorySearch,
+          searchField: "family" as const,
+          ...(clientStatusFilter ? { status: clientStatusFilter } : {}),
+        }
+      : "skip",
+    { initialNumItems: 25 },
+  );
+  const exactNetworkMatch = useQuery(
+    api.clients.findDirectoryMatch,
+    exactNetworkSearchEnabled
+      ? {
+          search: debouncedDirectorySearch,
+          ...(clientStatusFilter ? { status: clientStatusFilter } : {}),
+          ...(zoneFilter ? { zone: zoneFilter } : {}),
+          ...(cabinetFilter ? { cabinetId: cabinetFilter } : {}),
+        }
+      : "skip",
+  );
+  const overviewCounts = useQuery(api.overview.summary, {});
+  const clients = useMemo(() => {
+    if (exactNetworkSearchEnabled) {
+      return exactNetworkMatch ? [exactNetworkMatch] : [];
+    }
+    if (!familySearchEnabled) return clientPages.results;
+    const uniqueClients = new Map(
+      [...clientPages.results, ...familyClientPages.results].map((client) => [
+        client._id,
+        client,
+      ]),
+    );
+    return [...uniqueClients.values()];
+  }, [
+    clientPages.results,
+    familyClientPages.results,
+    familySearchEnabled,
+    exactNetworkSearchEnabled,
+    exactNetworkMatch,
+  ]);
+  const directoryIsLoading =
+    (exactNetworkSearchEnabled
+      ? exactNetworkMatch === undefined
+      : clientPages.status === "LoadingFirstPage") ||
+    (familySearchEnabled && familyClientPages.status === "LoadingFirstPage");
+  const directoryIsLoadingMore =
+    (!exactNetworkSearchEnabled && clientPages.status === "LoadingMore") ||
+    (familySearchEnabled && familyClientPages.status === "LoadingMore");
+  const directoryHasMore =
+    (!exactNetworkSearchEnabled && clientPages.status === "CanLoadMore") ||
+    (familySearchEnabled && familyClientPages.status === "CanLoadMore");
+  const loadMoreClients = (pageSize: number) => {
+    if (exactNetworkSearchEnabled) return;
+    if (clientPages.status === "CanLoadMore") clientPages.loadMore(pageSize);
+    if (familySearchEnabled && familyClientPages.status === "CanLoadMore") {
+      familyClientPages.loadMore(pageSize);
+    }
+  };
   const settings = useQuery(api.settings.get, {});
   const createClient = useMutation(api.clients.create);
   const updateClient = useMutation(api.clients.update);
@@ -106,6 +213,7 @@ export default function Clients() {
   };
 
   const submit = async () => {
+    let clientCreated = false;
     try {
       if (edit) {
         await updateClient({
@@ -119,6 +227,17 @@ export default function Clients() {
         });
         toast.success(t("Client updated"));
       } else {
+        // Validate portal-only fields before inserting the durable client row.
+        if (form.createPortal && !form.phone) {
+          throw new Error(
+            t("Phone number is required to create the portal account"),
+          );
+        }
+        if (form.createPortal && form.portalPassword.length < 8) {
+          throw new Error(
+            t("Temporary password must be at least 8 characters"),
+          );
+        }
         const clientId = await createClient({
           name: form.name,
           family: form.family || undefined,
@@ -127,19 +246,29 @@ export default function Clients() {
           street: form.street || undefined,
           phone: form.phone || undefined,
         });
+        clientCreated = true;
         // Optionally provision the customer portal account in one flow
         if (form.createPortal) {
-          if (!form.phone) throw new Error(t("Phone number is required to create the portal account"));
-          if (form.portalPassword.length < 8)
-            throw new Error(t("Temporary password must be at least 8 characters"));
-          await createUser({
+          const portal = await createUser({
             name: `${form.name} ${form.family}`.trim(),
             phone: form.phone,
             role: "customer",
             tempPassword: form.portalPassword,
           });
           await linkUser({ id: clientId, phone: form.phone });
-          toast.success(t("Client created — portal account ready, share the password now (it must be changed at first sign-in)"));
+          if (portal.auditRecorded) {
+            toast.success(
+              t(
+                "Client created — portal account ready, share the password now (it must be changed at first sign-in)",
+              ),
+            );
+          } else {
+            toast.warning(
+              t(
+                "Portal account was created, but its audit event could not be saved. Do not retry account creation; contact an administrator.",
+              ),
+            );
+          }
         } else {
           toast.success(t("Client created"));
         }
@@ -148,7 +277,21 @@ export default function Clients() {
       setEdit(null);
       setForm(EMPTY_FORM);
     } catch (e) {
-      toast.error(friendlyError(e, t("Failed to save client")));
+      if (clientCreated) {
+        // Auth actions span separate Convex transactions. A lost response can
+        // leave a portal user created but unlinked; close/reset the form so a
+        // retry cannot create a duplicate client or account.
+        toast.warning(
+          t(
+            "Client was saved, but portal setup may have partially completed. Check Users and the client link before retrying.",
+          ),
+        );
+        setOpen(false);
+        setEdit(null);
+        setForm(EMPTY_FORM);
+      } else {
+        toast.error(friendlyError(e, t("Failed to save client")));
+      }
     }
   };
 
@@ -162,11 +305,17 @@ export default function Clients() {
   };
 
   const setWaived = async (c: Client, waived: boolean) => {
+    if (c.status === "archived") {
+      toast.error(t("Billing waivers are unavailable for archived clients"));
+      return;
+    }
     try {
       await updateClient({ id: c._id, waived });
       toast.success(
         waived
-          ? t("{name} is now waived — no bills will be generated for them", { name: c.name })
+          ? t("{name} is now waived — no bills will be generated for them", {
+              name: c.name,
+            })
           : t("{name} is back on normal billing", { name: c.name }),
       );
     } catch (e) {
@@ -174,32 +323,48 @@ export default function Clients() {
     }
   };
 
-  const [zoneFilter, setZoneFilter] = useState("");
-  const [cabinetFilter, setCabinetFilter] = useState("");
-  const [visibleTableClientIds, setVisibleTableClientIds] = useState<string[] | null>(null);
-  const [pageBalanceClientIds, setPageBalanceClientIds] = useState<Id<"clients">[]>([]);
+  const [cabinetSearch, setCabinetSearch] = useState("");
+  const cabinetSearchResults = useQuery(api.cabinets.searchOptions, {
+    q: cabinetSearch,
+    selectedId: cabinetFilter || undefined,
+  });
+  const [visibleTableClientIds, setVisibleTableClientIds] = useState<
+    string[] | null
+  >(null);
+  const [pageBalanceClientIds, setPageBalanceClientIds] = useState<
+    Id<"clients">[]
+  >([]);
   const pageBalances = useQuery(
     api.clients.balancesForPage,
-    pageBalanceClientIds.length > 0 ? { clientIds: pageBalanceClientIds } : "skip",
+    pageBalanceClientIds.length > 0
+      ? { clientIds: pageBalanceClientIds }
+      : "skip",
   );
   const balanceByClientId = useMemo(
-    () => new Map((pageBalances ?? []).map(({ clientId, byCurrency }) => [clientId, byCurrency])),
+    () =>
+      new Map(
+        (pageBalances ?? []).map(({ clientId, byCurrency }) => [
+          clientId,
+          byCurrency,
+        ]),
+      ),
     [pageBalances],
   );
-  const zoneOptions = (settings?.zones ?? []).map((z) => ({ value: z, label: z }));
-  const cabinetOptions = (cabinets ?? []).map((cb) => ({
+  const zoneOptions = (settings?.zones ?? []).map((z) => ({
+    value: z,
+    label: z,
+  }));
+  const cabinetOptions = (cabinetSearchResults ?? []).map((cb) => ({
     value: cb._id,
     label: `${cb.code} — ${cb.name}`,
   }));
 
   const visibleClients = useMemo(() => {
-    let rows = clients ?? [];
-    if (zoneFilter) rows = rows.filter((c) => "zone" in c && c.zone === zoneFilter);
+    let rows = clients;
+    if (zoneFilter) rows = rows.filter((c) => c.zone === zoneFilter);
     if (cabinetFilter)
       rows = rows.filter((c) =>
-        "cabinetIds" in c &&
-        Array.isArray(c.cabinetIds) &&
-        c.cabinetIds.includes(cabinetFilter),
+        c.cabinetIds.some((cabinetId) => cabinetId === cabinetFilter),
       );
     return rows;
   }, [clients, zoneFilter, cabinetFilter]);
@@ -229,7 +394,9 @@ export default function Clients() {
       render: (c) => (
         <span className="font-medium">
           {c.name}
-          {c.family && <span className="text-muted-foreground"> {c.family}</span>}
+          {c.family && (
+            <span className="text-muted-foreground"> {c.family}</span>
+          )}
         </span>
       ),
     },
@@ -254,7 +421,11 @@ export default function Clients() {
       header: t("Cabinets"),
       value: (c) => (c.cabinetCodes ?? []).join(", "),
       render: (c) =>
-        (c.cabinetCodes ?? []).length > 0 ? (
+        !c.networkMetadataAvailable ? (
+          <span className="text-muted-foreground">
+            {t("Network metadata unavailable")}
+          </span>
+        ) : (c.cabinetCodes ?? []).length > 0 ? (
           <span className="flex flex-wrap gap-1">
             {c.cabinetCodes!.slice(0, 2).map((code) => (
               <Badge
@@ -285,7 +456,11 @@ export default function Clients() {
       header: t("Zone"),
       value: (c) => c.zone ?? "",
       render: (c) =>
-        c.zone ? (
+        !c.networkMetadataAvailable ? (
+          <span className="text-muted-foreground">
+            {t("Network metadata unavailable")}
+          </span>
+        ) : c.zone ? (
           <Badge variant="secondary" className="rounded-full">
             {c.zone}
           </Badge>
@@ -299,7 +474,9 @@ export default function Clients() {
       value: (c) => c.status,
       render: (c) => (
         <span className="inline-flex items-center gap-1.5">
-          <Badge className={`border-0 ${STATUS_STYLE[c.status]}`}>{t(c.status)}</Badge>
+          <Badge className={`border-0 ${STATUS_STYLE[c.status]}`}>
+            {t(c.status)}
+          </Badge>
           {c.waived && (
             <Badge className="border-0 bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300">
               <BadgePercent className="size-3" /> {t("waived")}
@@ -314,14 +491,22 @@ export default function Clients() {
       align: "right",
       sortable: false,
       render: (c) => {
-        if (!pageBalanceClientIds.includes(c._id) || pageBalances === undefined) {
+        if (
+          !pageBalanceClientIds.includes(c._id) ||
+          pageBalances === undefined
+        ) {
           return <span className="text-muted-foreground">{t("Loading…")}</span>;
         }
         const balances = balanceByClientId.get(c._id);
         if (balances == null) {
-          return <span className="text-muted-foreground">{t("Balance unavailable")}</span>;
+          return (
+            <span className="text-muted-foreground">
+              {t("Balance unavailable")}
+            </span>
+          );
         }
-        if (balances.length === 0) return <span className="text-muted-foreground">{fmtMoney(0)}</span>;
+        if (balances.length === 0)
+          return <span className="text-muted-foreground">{fmtMoney(0)}</span>;
         const totalLabel = formatAmountsByCurrency(balances);
         return (
           <span className="font-semibold text-rose-600 dark:text-rose-300">
@@ -377,14 +562,27 @@ export default function Clients() {
           <Button
             variant="ghost"
             size="icon"
-            className={c.waived ? "size-8 text-violet-600 dark:text-violet-300" : "size-8 text-muted-foreground hover:text-foreground"}
+            className={
+              c.waived
+                ? "size-8 text-violet-600 dark:text-violet-300"
+                : "size-8 text-muted-foreground hover:text-foreground"
+            }
+            disabled={c.status === "archived"}
             onClick={() => setWaived(c, !c.waived)}
-            title={c.waived ? t("Remove payment waiver (resume billing)") : t("Waive from payment (no bills generated)")}
-            aria-label={t("Toggle payment waiver")}
+            title={
+              c.status === "archived"
+                ? t("Billing waivers are unavailable for archived clients")
+                : c.waived
+                ? t("Remove payment waiver (resume billing)")
+                : t("Waive from payment (no bills generated)")
+            }
+            aria-label={c.status === "archived"
+              ? t("Billing waivers are unavailable for archived clients")
+              : t("Toggle payment waiver")}
           >
             <BadgePercent className="size-3.5" />
           </Button>
-          {c.status !== "archived" ? (
+          {canArchiveClients && c.status !== "archived" ? (
             <Button
               variant="ghost"
               size="icon"
@@ -395,7 +593,7 @@ export default function Clients() {
             >
               <Archive className="size-3.5" />
             </Button>
-          ) : (
+          ) : canArchiveClients ? (
             <Button
               variant="ghost"
               size="icon"
@@ -406,7 +604,7 @@ export default function Clients() {
             >
               <ShieldCheck className="size-3.5" />
             </Button>
-          )}
+          ) : null}
         </div>
       ),
     },
@@ -420,7 +618,15 @@ export default function Clients() {
             <UserRound className="size-6 text-primary" /> {t("Clients")}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {t("Manage customer accounts — name, family, address, building, street. Click a code for the full detail view.")}
+            {t(
+              "Manage customer accounts — name, family, address, building, street. Click a code for the full detail view.",
+            )}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t(
+              "Loaded {count} clients. Use Next to load more while searching.",
+              { count: clients.length },
+            )}
           </p>
         </div>
         <div className="flex gap-2">
@@ -434,101 +640,168 @@ export default function Clients() {
           >
             <MessageSquareText className="size-4" /> {t("Notify clients")}
           </Button>
-          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setEdit(null); }}>
-          <DialogTrigger asChild>
-            <Button>
-              <Plus className="size-4" /> {t("New client")}
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>{edit ? t("Edit client") : t("New client")}</DialogTitle>
-              <DialogDescription>
-                {edit ? t("Update the client's account details.") : t("The account code is generated automatically.")}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="client-name">{t("First name")}</Label>
-                  <Input id="client-name" maxLength={LIMITS.name} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="client-family">{t("Family")}</Label>
-                  <Input id="client-family" maxLength={LIMITS.family} value={form.family} onChange={(e) => setForm({ ...form, family: e.target.value })} />
-                </div>
-              </div>
-              <div className="space-y-1.5">                  <Label htmlFor="client-address">{t("Address")}</Label>
-                <Input
-                  id="client-address"
-                  maxLength={LIMITS.address}
-                  value={form.address}
-                  onChange={(e) => setForm({ ...form, address: e.target.value })}
-                  placeholder="Bldg 12, 3rd floor"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="client-building">{t("Building")}</Label>
-                  <Input id="client-building" maxLength={LIMITS.address} value={form.building} onChange={(e) => setForm({ ...form, building: e.target.value })} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="client-street">{t("Street")}</Label>
-                  <Input id="client-street" maxLength={LIMITS.address} value={form.street} onChange={(e) => setForm({ ...form, street: e.target.value })} />
-                </div>
-              </div>
-              <div className="space-y-1.5">                  <Label htmlFor="client-phone">{t("Phone")}</Label>
-                <Input id="client-phone" maxLength={LIMITS.phone} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+961 3 123 456" />
-              </div>
-              {!edit && (
-                <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
-                  <label className="flex items-start gap-2.5">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 size-4 accent-primary"
-                      checked={form.createPortal}
-                      onChange={(e) => setForm({ ...form, createPortal: e.target.checked })}
-                    />
-                    <span className="text-sm">
-                      <span className="font-medium">{t("Create customer portal account")}</span>
-                      <span className="block text-xs text-muted-foreground">
-                        {t("The client signs in with this phone number to view their bills.")}
-                      </span>
-                    </span>
-                  </label>
-                  {form.createPortal && (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="client-portal-pw">{t("Temporary password")}</Label>
-                      <Input
-                        id="client-portal-pw"
-                        type="text"
-                        maxLength={LIMITS.password}
-                        value={form.portalPassword}
-                        onChange={(e) => setForm({ ...form, portalPassword: e.target.value })}
-                        placeholder={t("min. 8 characters — share with the client")}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {t("They will be asked to change it at first sign-in.")}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            <DialogFooter>
-              <Button
-                onClick={submit}
-                disabled={
-                  !form.name ||
-                  !form.address ||
-                  (form.createPortal && (!form.phone || form.portalPassword.length < 8))
-                }
-              >
-                {edit ? t("Save changes") : t("Create client")}
+          <Dialog
+            open={open}
+            onOpenChange={(o) => {
+              setOpen(o);
+              if (!o) setEdit(null);
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button>
+                <Plus className="size-4" /> {t("New client")}
               </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>
+                  {edit ? t("Edit client") : t("New client")}
+                </DialogTitle>
+                <DialogDescription>
+                  {edit
+                    ? t("Update the client's account details.")
+                    : t("The account code is generated automatically.")}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="client-name">{t("First name")}</Label>
+                    <Input
+                      id="client-name"
+                      maxLength={LIMITS.name}
+                      value={form.name}
+                      onChange={(e) =>
+                        setForm({ ...form, name: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="client-family">{t("Family")}</Label>
+                    <Input
+                      id="client-family"
+                      maxLength={LIMITS.family}
+                      value={form.family}
+                      onChange={(e) =>
+                        setForm({ ...form, family: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  {" "}
+                  <Label htmlFor="client-address">{t("Address")}</Label>
+                  <Input
+                    id="client-address"
+                    maxLength={LIMITS.address}
+                    value={form.address}
+                    onChange={(e) =>
+                      setForm({ ...form, address: e.target.value })
+                    }
+                    placeholder="Bldg 12, 3rd floor"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="client-building">{t("Building")}</Label>
+                    <Input
+                      id="client-building"
+                      maxLength={LIMITS.address}
+                      value={form.building}
+                      onChange={(e) =>
+                        setForm({ ...form, building: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="client-street">{t("Street")}</Label>
+                    <Input
+                      id="client-street"
+                      maxLength={LIMITS.address}
+                      value={form.street}
+                      onChange={(e) =>
+                        setForm({ ...form, street: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  {" "}
+                  <Label htmlFor="client-phone">{t("Phone")}</Label>
+                  <Input
+                    id="client-phone"
+                    maxLength={LIMITS.phone}
+                    value={form.phone}
+                    onChange={(e) =>
+                      setForm({ ...form, phone: e.target.value })
+                    }
+                    placeholder="+961 3 123 456"
+                  />
+                </div>
+                {!edit && (
+                  <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+                    <label className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 size-4 accent-primary"
+                        checked={form.createPortal}
+                        onChange={(e) =>
+                          setForm({ ...form, createPortal: e.target.checked })
+                        }
+                      />
+                      <span className="text-sm">
+                        <span className="font-medium">
+                          {t("Create customer portal account")}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          {t(
+                            "The client signs in with this phone number to view their bills.",
+                          )}
+                        </span>
+                      </span>
+                    </label>
+                    {form.createPortal && (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="client-portal-pw">
+                          {t("Temporary password")}
+                        </Label>
+                        <Input
+                          id="client-portal-pw"
+                          type="text"
+                          maxLength={LIMITS.password}
+                          value={form.portalPassword}
+                          onChange={(e) =>
+                            setForm({ ...form, portalPassword: e.target.value })
+                          }
+                          placeholder={t(
+                            "min. 8 characters — share with the client",
+                          )}
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          {t(
+                            "They will be asked to change it at first sign-in.",
+                          )}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <DialogFooter>
+                <Button
+                  onClick={submit}
+                  disabled={
+                    !form.name ||
+                    !form.address ||
+                    (form.createPortal &&
+                      (!form.phone || form.portalPassword.length < 8))
+                  }
+                >
+                  {edit ? t("Save changes") : t("Create client")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
       </div>
 
@@ -545,10 +818,13 @@ export default function Clients() {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <UserPlus className="size-4 text-primary" /> {t("Link portal user")}
+              <UserPlus className="size-4 text-primary" />{" "}
+              {t("Link portal user")}
             </DialogTitle>
             <DialogDescription>
-              {t("Enter the phone number of a user created on the Users page. They will see this client's bills in their portal.")}
+              {t(
+                "Enter the phone number of a user created on the Users page. They will see this client's bills in their portal.",
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
@@ -583,83 +859,107 @@ export default function Clients() {
         </DialogContent>
       </Dialog>
 
-      {!clients ? (
-        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
-      ) : (
-        <div className="rounded-2xl border bg-card p-4 shadow-sm">
-          <DataTable
-            columns={columns}
-            rows={visibleClients}
-            rowKey={(c) => c._id}
-            onVisibleRowsChange={setVisibleTableClientIds}
-            onPageRowsChange={(rows) => setPageBalanceClientIds(rows.map((row) => row._id))}
-            pageSize={10}
-            searchPlaceholder={t("Search name, code, phone or address…")}
-            filters={[
-              {
-                key: "status",
-                label: t("Status"),
-                options: ["active", "suspended", "archived"].map((s) => ({ value: s, label: t(s) })),
-                match: (c, v) => c.status === v,
-              },
-            ]}
-            /* Zone, cabinet (writable combobox) and the reset live in the
+      <div className="rounded-2xl border bg-card p-4 shadow-sm">
+        <DataTable
+          columns={columns}
+          rows={visibleClients}
+          rowKey={(c) => c._id}
+          onVisibleRowsChange={setVisibleTableClientIds}
+          onPageRowsChange={(rows) =>
+            setPageBalanceClientIds(rows.map((row) => row._id))
+          }
+          pageSize={25}
+          maxPageSize={25}
+          totalRecordCount={exactTotalForUnfilteredQuery(
+            overviewCounts?.clientCount,
+            overviewCounts?.available,
+            Boolean(
+              directorySearch.trim() ||
+                clientStatusFilter ||
+                zoneFilter ||
+                cabinetFilter
+            ),
+          )}
+          hasMoreRows={directoryHasMore}
+          isLoadingMore={directoryIsLoadingMore}
+          isLoading={directoryIsLoading}
+          onLoadMore={loadMoreClients}
+          serverSearch={debouncedDirectorySearch.length >= 2}
+          onSearchChange={setDirectorySearch}
+          onFilteredChange={handleTableFilters}
+          searchPlaceholder={t("Search client name, code or phone…")}
+          filters={[
+            {
+              key: "status",
+              label: t("Status"),
+              options: CLIENT_STATUSES.map((s) => ({ value: s, label: t(s) })),
+              match: (c, v) => c.status === v,
+            },
+          ]}
+          /* Zone, cabinet (writable combobox) and the reset live in the
                same toolbar row as the built-in filters via toolbarExtra. */
-            toolbarExtra={
-              <>
-                <select
-                  aria-label={t("Filter by zone")}
-                  value={zoneFilter}
-                  onChange={(e) => {
-                    setZoneFilter(e.target.value);
-                  }}
-                  data-testid="client-zone-filter"
-                  className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                >
-                  <option value="">{t("Zone: all")}</option>
-                  {zoneOptions.map((z) => (
-                    <option key={z.value} value={z.value}>
-                      {z.label}
-                    </option>
-                  ))}
-                </select>
-                {/* Writable (type-to-filter) cabinet filter — a plain select
+          toolbarExtra={
+            <>
+              <select
+                aria-label={t("Filter by zone")}
+                value={zoneFilter}
+                onChange={(e) => {
+                  setZoneFilter(e.target.value);
+                }}
+                data-testid="client-zone-filter"
+                className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">{t("Zone: all")}</option>
+                {zoneOptions.map((z) => (
+                  <option key={z.value} value={z.value}>
+                    {z.label}
+                  </option>
+                ))}
+              </select>
+              {/* Writable (type-to-filter) cabinet filter — a plain select
                     does not scale to the tenant's cabinet list. */}
-                <SearchCombobox
-                  className="w-56"
-                  value={cabinetFilter}
-                  onValueChange={setCabinetFilter}
-                  options={cabinetOptions}
-                  placeholder={t("Cabinet: all")}
-                  searchPlaceholder={t("Search cabinet…")}
-                  triggerButtonProps={{
-                    "data-testid": "client-cabinet-filter",
-                    "aria-label": t("Filter by cabinet"),
+              <SearchCombobox
+                className="w-56"
+                value={cabinetFilter}
+                onValueChange={(value) =>
+                  setCabinetFilter(
+                    cabinetSearchResults?.find(
+                      (cabinet) => cabinet._id === value,
+                    )?._id ?? "",
+                  )
+                }
+                options={cabinetOptions}
+                placeholder={t("Cabinet: all")}
+                searchPlaceholder={t("Search cabinet…")}
+                searchValue={cabinetSearch}
+                onSearchValueChange={setCabinetSearch}
+                triggerButtonProps={{
+                  "data-testid": "client-cabinet-filter",
+                  "aria-label": t("Filter by cabinet"),
+                }}
+              />
+              {(zoneFilter || cabinetFilter) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setZoneFilter("");
+                    setCabinetFilter("");
                   }}
-                />
-                {(zoneFilter || cabinetFilter) && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setZoneFilter("");
-                      setCabinetFilter("");
-                    }}
-                  >
-                    {t("Clear network filters")}
-                  </Button>
-                )}
-              </>
-            }
-            emptyState={
-              <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
-                <UserCircle className="size-6" />
-                {t("No clients yet. Create your first client account.")}
-              </span>
-            }
-          />
-        </div>
-      )}
+                >
+                  {t("Clear network filters")}
+                </Button>
+              )}
+            </>
+          }
+          emptyState={
+            <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+              <UserCircle className="size-6" />
+              {t("No clients yet. Create your first client account.")}
+            </span>
+          }
+        />
+      </div>
 
       {/* WhatsApp bill reminders (bulk + individual). filteredClients is
           what the table shows after its filters, so "Filtered clients" in
@@ -667,7 +967,7 @@ export default function Clients() {
       <NotifyClientsDialog
         open={notifyOpen}
         onOpenChange={setNotifyOpen}
-        clients={clients ?? []}
+        clients={clients}
         filteredClients={filteredVisibleClients}
         initialClientId={notifyTarget?._id ?? null}
       />

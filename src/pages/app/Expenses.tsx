@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from "convex/react";
+import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { LIMITS } from "@/lib/limits";
+import { isStorageIdResponse } from "@/lib/storage-upload";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -111,7 +112,7 @@ const CATEGORY_CHIP: Record<ExpenseCategoryColor, string> = {
   slate: "bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-300",
 };
 
-type ExpenseRow = FunctionReturnType<typeof api.expenses.list>[number];
+type ExpenseRow = FunctionReturnType<typeof api.expenses.listPage>["page"][number];
 type CategoryRow = FunctionReturnType<typeof api.expenses.listCategories>[number];
 type Currency = "USD" | "LBP";
 type CategoryEditForm = { name: string; icon: ExpenseCategoryIcon; color: ExpenseCategoryColor };
@@ -175,8 +176,43 @@ export default function Expenses() {
     user?.role === ROLES.OFFICE_OPERATOR;
   const canManageCategories =
     user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+  const [expenseSearchInput, setExpenseSearchInput] = useState("");
+  const [expenseSearch, setExpenseSearch] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setExpenseSearch(expenseSearchInput.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [expenseSearchInput]);
 
-  const expenses = useQuery(api.expenses.list, {});
+  const [year, setYear] = useState<string>(String(new Date().getFullYear()));
+  const [month, setMonth] = useState<string>("all");
+  const [currencyFilter, setCurrencyFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const pageCurrency = currencyFilter === "USD"
+    ? "USD"
+    : currencyFilter === "LBP"
+      ? "LBP"
+      : undefined;
+  const expensePageArgs = useMemo((): {
+    search?: string;
+    year?: number;
+    month?: number;
+    currency?: "USD" | "LBP";
+  } => ({
+    ...(expenseSearch ? { search: expenseSearch } : {}),
+    ...(year !== "all" && Number.isInteger(Number(year)) ? { year: Number(year) } : {}),
+    ...(year !== "all" && month !== "all" && Number.isInteger(Number(month))
+      ? { month: Number(month) }
+      : {}),
+    ...(pageCurrency
+      ? { currency: pageCurrency }
+      : {}),
+  }), [expenseSearch, month, pageCurrency, year]);
+  const expensePages = usePaginatedQuery(
+    api.expenses.listPage,
+    expensePageArgs,
+    { initialNumItems: 50 },
+  );
+  const expenses = expensePages.results;
   const categories = useQuery(api.expenses.listCategories, {});
   const settings = useQuery(api.settings.get, {});
   const today = localDateValue();
@@ -214,7 +250,7 @@ export default function Expenses() {
   // invocation from racing the backend seed (duplicate categories).
   const ensureInFlight = useRef(false);
   useEffect(() => {
-    if (!user || !expenses || ensureInFlight.current) return;
+    if (!user || expensePages.status === "LoadingFirstPage" || ensureInFlight.current) return;
     ensureInFlight.current = true;
     ensureTemplate({})
       .then((r) => {
@@ -225,7 +261,7 @@ export default function Expenses() {
         ensureInFlight.current = false;
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?._id, expenses === undefined]);
+  }, [user?._id, expensePages.status === "LoadingFirstPage"]);
 
   const activeCategories = useMemo(
     () => (categories ?? []).filter((c) => c.status === "active"),
@@ -240,10 +276,29 @@ export default function Expenses() {
     return [...set].sort((a, b) => b - a);
   }, [expenses]);
 
-  const [year, setYear] = useState<string>(String(new Date().getFullYear()));
-  const [month, setMonth] = useState<string>("all");
-  const [currencyFilter, setCurrencyFilter] = useState<string>("all");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const expenseCountArgs = useMemo((): {
+    year?: number;
+    month?: number;
+    currency?: "USD" | "LBP";
+    status?: "pending" | "paid";
+  } => {
+    const parsedYear = Number(year);
+    const parsedMonth = Number(month);
+    return {
+      ...(year !== "all" && Number.isInteger(parsedYear) ? { year: parsedYear } : {}),
+      ...(month !== "all" && Number.isInteger(parsedMonth) ? { month: parsedMonth } : {}),
+      ...(currencyFilter === "USD" || currencyFilter === "LBP"
+        ? { currency: currencyFilter }
+        : {}),
+      ...(statusFilter === "pending" || statusFilter === "paid"
+        ? { status: statusFilter }
+        : {}),
+    };
+  }, [currencyFilter, month, statusFilter, year]);
+  const expenseDirectoryCount = useQuery(
+    api.expenses.directoryCount,
+    expenseCountArgs,
+  );
 
   const filtered = useMemo(() => {
     let rows = expenses ?? [];
@@ -287,6 +342,7 @@ export default function Expenses() {
   const [attachment, setAttachment] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const generateUploadUrl = useMutation(api.expenses.generateUploadUrl);
+  const abandonUpload = useMutation(api.storageUploads.abandon);
   const handleAttachmentChange = (file: File | null) => {
     if (!file) {
       setAttachment(null);
@@ -359,6 +415,7 @@ export default function Expenses() {
       return;
     }
     setSaving(true);
+    let orphanedUpload: { intentId: Id<"uploadIntents">; storageId: string } | undefined;
     try {
       // Upload attachment first (if a new file was chosen)
       let attachmentId: string | undefined;
@@ -372,18 +429,12 @@ export default function Expenses() {
         });
         if (!res.ok) throw new Error(t("Attachment upload failed"));
         const body: unknown = await res.json();
-        if (
-          !body ||
-          typeof body !== "object" ||
-          !("storageId" in body) ||
-          typeof body.storageId !== "string"
-        ) {
+        if (!isStorageIdResponse(body)) {
           throw new Error(t("Attachment upload failed"));
         }
-        // The upload URL is generated by Convex and its response supplies the
-        // opaque storage ID; runtime-check the JSON envelope before branding it.
         attachmentId = body.storageId;
         attachmentIntentId = upload.intentId;
+        orphanedUpload = { intentId: upload.intentId, storageId: body.storageId };
       }
       const payload = {
         categoryId: form.categoryId,
@@ -406,6 +457,13 @@ export default function Expenses() {
       }
       setDialogOpen(false);
     } catch (e) {
+      if (orphanedUpload) {
+        try {
+          await abandonUpload(orphanedUpload);
+        } catch {
+          // Keep the original save error visible; the intent expires if cleanup fails.
+        }
+      }
       toast.error(friendlyError(e, t("Failed to save expense")));
     } finally {
       setSaving(false);
@@ -686,6 +744,14 @@ export default function Expenses() {
           >
             <Paperclip className="size-4" />
           </a>
+        ) : x.attachmentPresent ? (
+          <span
+            className="inline-flex text-muted-foreground/60"
+            title={t("Attachment unavailable")}
+            aria-label={t("Attachment unavailable")}
+          >
+            <Paperclip className="size-4" />
+          </span>
         ) : null,
     },
     {
@@ -777,10 +843,12 @@ export default function Expenses() {
         )}
       </div>
 
-      {!expenses ? (
-        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
-      ) : (
-        <>
+      <>
+          {expensePages.status !== "Exhausted" && (
+            <p className="text-xs text-muted-foreground" role="status">
+              {t("Loaded {count} expenses. Year and currency filters apply before pagination; status and all-years month filters cover loaded rows. Totals, selection, and CSV export cover loaded rows; use Next to load more.", { count: expenses.length })}
+            </p>
+          )}
           {/* KPI cards */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {totals.length > 0 ? (
@@ -792,7 +860,7 @@ export default function Expenses() {
                     </div>
                     <div>
                       <p className="text-xs font-medium text-muted-foreground">
-                        {t("Total expenses")} · {tt.currency}
+                        {t(expensePages.status === "Exhausted" ? "Total expenses" : "Loaded expenses")} · {tt.currency}
                       </p>
                       <p className="text-xl font-semibold tracking-tight">
                         {fmtMoney(tt.total, tt.currency)}
@@ -905,8 +973,21 @@ export default function Expenses() {
               columns={columns}
               rows={filtered}
               rowKey={(x) => x._id}
-              pageSize={10}
-              searchPlaceholder={t("Search description, category…")}
+              pageSize={50}
+              maxPageSize={50}
+              totalRecordCount={
+                expenseDirectoryCount?.available && !expenseSearch &&
+                  statusFilter === "all" && !(year === "all" && month !== "all")
+                  ? expenseDirectoryCount.totalRecordCount
+                  : undefined
+              }
+              hasMoreRows={expensePages.status === "CanLoadMore"}
+              isLoadingMore={expensePages.status === "LoadingMore"}
+              isLoading={expensePages.status === "LoadingFirstPage"}
+              onLoadMore={(pageSize) => expensePages.loadMore(pageSize)}
+              serverSearch={expenseSearch.length >= 2}
+              onSearchChange={setExpenseSearchInput}
+              searchPlaceholder={t("Search expense descriptions…")}
               selectable={canManage}
               onSelectionChange={setSelectedIds}
               selectionResetKey={selectionResetKey}
@@ -918,8 +999,7 @@ export default function Expenses() {
               }
             />
           </div>
-        </>
-      )}
+      </>
 
       <AlertDialog open={!!expenseDeleteTarget} onOpenChange={(open) => !open && !deletingExpense && setExpenseDeleteTarget(null)}>
         <AlertDialogContent>
@@ -1121,6 +1201,9 @@ export default function Expenses() {
                 >
                   <Paperclip className="size-3.5" /> {t("View current attachment")}
                 </a>
+              )}
+              {editing?.attachmentPresent && !editing.attachmentUrl && !attachment && (
+                <p className="text-xs text-muted-foreground">{t("Attachment unavailable")}</p>
               )}
             </div>
           </div>
@@ -1377,6 +1460,12 @@ export default function Expenses() {
                   >
                     <Paperclip className="size-3.5" /> {t("Open attached file")}
                   </a>
+                </div>
+              )}
+              {viewing.attachmentPresent && !viewing.attachmentUrl && (
+                <div>
+                  <p className="mb-1 text-xs text-muted-foreground">{t("Attachment")}</p>
+                  <p className="text-sm text-muted-foreground">{t("Attachment unavailable")}</p>
                 </div>
               )}
             </div>

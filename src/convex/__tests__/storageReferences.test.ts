@@ -11,11 +11,13 @@ function fixture(referencedBy: string[] = []) {
     tasks: { field: "imageStorageId", rows: [] },
     taskCompletionPhotos: { field: "storageId", rows: [] },
     expenses: { field: "attachmentId", rows: [] },
+    uploadIntents: { field: "storageId", rows: [] },
   };
   for (const table of referencedBy) {
     refs[table].rows.push({ [refs[table].field]: target });
   }
   const deleted = vi.fn(async () => undefined);
+  const removedIntents: string[] = [];
   const ctx = {
     db: {
       query: (table: string) => ({
@@ -31,13 +33,18 @@ function fixture(referencedBy: string[] = []) {
           const value = select(q);
           return {
             first: async () => definition.rows.find((row) => row[definition.field] === value) ?? null,
+            take: async (count: number) => definition.rows.filter((row) => row[definition.field] === value).slice(0, count),
           };
         },
+      }),
+      delete: vi.fn(async (id: string) => {
+        removedIntents.push(id);
+        refs.uploadIntents.rows = refs.uploadIntents.rows.filter((row) => row._id !== id);
       }),
     },
     storage: { delete: deleted },
   };
-  return { ctx, deleted };
+  return { ctx, deleted, refs, removedIntents };
 }
 
 describe("shared storage cleanup", () => {
@@ -54,5 +61,13 @@ describe("shared storage cleanup", () => {
     const { ctx, deleted } = fixture();
     await expect(deleteStorageIfUnreferenced(ctx as never, target)).resolves.toBe(true);
     expect(deleted).toHaveBeenCalledWith(target);
+  });
+
+  it("removes durable upload ownership metadata only after the blob is unreferenced and deleted", async () => {
+    const { ctx, refs, deleted, removedIntents } = fixture();
+    refs.uploadIntents.rows.push({ _id: "intent-a", storageId: target });
+    await expect(deleteStorageIfUnreferenced(ctx as never, target)).resolves.toBe(true);
+    expect(deleted).toHaveBeenCalledWith(target);
+    expect(removedIntents).toEqual(["intent-a"]);
   });
 });

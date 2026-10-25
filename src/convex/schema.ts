@@ -24,24 +24,27 @@ export type Role = Infer<typeof roleValidator>;
 
 // ── Currencies ───────────────────────────────────────────────────────────────
 export const CURRENCIES = { USD: "USD", LBP: "LBP" } as const;
-export const currencyValidator = v.union(
-  v.literal("USD"),
-  v.literal("LBP"),
-);
+export const currencyValidator = v.union(v.literal("USD"), v.literal("LBP"));
 
 // ── Switch / electricity types ───────────────────────────────────────────────
 // Switch types are a per-tenant, admin-managed catalog (settings.switchTypes):
 // each type = { capacity: number (amperes), kind: "mono" | "triphase",
 // fixedCost?: cents }. switches.type stores the canonical label derived from
 // those attributes ("10A", "30A-3Φ") — see src/lib/switch-types.ts.
-export const switchKindValidator = v.union(v.literal("mono"), v.literal("triphase"));
+export const switchKindValidator = v.union(
+  v.literal("mono"),
+  v.literal("triphase"),
+);
 export const switchTypeDefValidator = v.object({
   capacity: v.number(), // amperes, positive integer
   kind: switchKindValidator,
   fixedCost: v.optional(v.number()), // cents/month for fixed-mode billing
 });
 
-export const SWITCH_BILLING_MODES = { FIXED: "fixed", CONSUMPTION: "consumption" } as const;
+export const SWITCH_BILLING_MODES = {
+  FIXED: "fixed",
+  CONSUMPTION: "consumption",
+} as const;
 export const switchBillingModeValidator = v.union(
   v.literal("fixed"),
   v.literal("consumption"),
@@ -88,7 +91,20 @@ const schema = defineSchema(
       // Staff/directory lookups and per-tenant user listings filter by tenant
       // first — without this Convex would full-scan the users table.
       .index("by_tenant", ["tenantId"])
-      .index("by_tenant_role", ["tenantId", "role"]),
+      .index("by_tenant_role", ["tenantId", "role"])
+      // Bootstrap checks only whether any account already has a role; a role
+      // index avoids scanning the full user directory at first deployment.
+      .index("by_role", ["role"])
+      .index("by_tenant_phone", ["tenantId", "phone"])
+      .index("by_tenant_role_phone", ["tenantId", "role", "phone"])
+      .index("by_role_phone", ["role", "phone"])
+      .index("by_tenant_email", ["tenantId", "email"])
+      .index("by_tenant_role_email", ["tenantId", "role", "email"])
+      .index("by_role_email", ["role", "email"])
+      .searchIndex("search_name", {
+        searchField: "name",
+        filterFields: ["tenantId", "role"],
+      }),
 
     // ── Tenancy ──────────────────────────────────────────────────────────────
     tenants: defineTable({
@@ -99,6 +115,9 @@ const schema = defineSchema(
       // access so they can inspect or restore the workspace.
       archived: v.optional(v.boolean()),
       archivedAt: v.optional(v.number()),
+      // Set before chunked permanent deletion so tenant members and platform
+      // workspace contexts cannot write new rows while cleanup is in flight.
+      deletionStartedAt: v.optional(v.number()),
     }).index("by_name", ["name"]),
 
     // ── Settings (one row per tenant) ────────────────────────────────────────
@@ -112,7 +131,11 @@ const schema = defineSchema(
       switchFixedCost: v.optional(v.number()), // cents/month per switch
       // Exchange rate used to display LBP equivalents of USD amounts.
       usdToLbpRate: v.optional(v.number()), // LBP per 1 USD
-      stationStatus: v.union(v.literal("operational"), v.literal("maintenance"), v.literal("offline")),
+      stationStatus: v.union(
+        v.literal("operational"),
+        v.literal("maintenance"),
+        v.literal("offline"),
+      ),
       billDueDays: v.optional(v.number()), // days after period start when a bill becomes overdue
       // ── TVA / VAT (optional) ─────────────────────────────────────────────
       // Off by default: tenants that don't charge VAT never see it on bills.
@@ -176,12 +199,28 @@ const schema = defineSchema(
       parentCabinetId: v.optional(v.id("cabinets")), // upstream cabinet this one is fed from
       gpsLat: v.optional(v.number()),
       gpsLng: v.optional(v.number()),
-      status: v.union(v.literal("operational"), v.literal("maintenance"), v.literal("offline")),
+      status: v.union(
+        v.literal("operational"),
+        v.literal("maintenance"),
+        v.literal("offline"),
+      ),
       // Optional photo (meter/cabinet image, e.g. from the AI reading flow)
       photoStorageId: v.optional(v.id("_storage")),
     })
       .index("by_tenant", ["tenantId"])
       .index("by_tenant_code", ["tenantId", "code"])
+      .index("by_tenant_kind_code", ["tenantId", "kind", "code"])
+      .index("by_tenant_status_code", ["tenantId", "status", "code"])
+      .index("by_tenant_kind_status_code", [
+        "tenantId",
+        "kind",
+        "status",
+        "code",
+      ])
+      .searchIndex("search_name", {
+        searchField: "name",
+        filterFields: ["tenantId", "kind", "status"],
+      })
       .index("by_parent", ["parentCabinetId"])
       .index("by_storage", ["photoStorageId"]),
 
@@ -197,6 +236,7 @@ const schema = defineSchema(
       createdAt: v.number(),
     })
       .index("by_tenant_zone", ["tenantId", "zone"])
+      .index("by_tenant_zone_user", ["tenantId", "zone", "userId"])
       .index("by_user", ["userId"])
       .index("by_tenant", ["tenantId"]),
 
@@ -209,7 +249,11 @@ const schema = defineSchema(
       street: v.optional(v.string()),
       code: v.string(), // client account code, e.g. CL-000123
       phone: v.optional(v.string()), // contact phone (E.164 when provided)
-      status: v.union(v.literal("active"), v.literal("suspended"), v.literal("archived")),
+      status: v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
       userId: v.optional(v.id("users")), // linked portal user (customer role)
       waived: v.optional(v.boolean()), // true = exempt from bill generation entirely
       // denormalized realtime balances, kept in sync with bills/payments
@@ -217,8 +261,38 @@ const schema = defineSchema(
       createdAt: v.number(),
     })
       .index("by_tenant", ["tenantId"])
+      .index("by_tenant_status", ["tenantId", "status"])
       .index("by_tenant_code", ["tenantId", "code"])
-      .index("by_user", ["userId"]),
+      .index("by_tenant_status_code", ["tenantId", "status", "code"])
+      .index("by_tenant_phone", ["tenantId", "phone"])
+      .index("by_tenant_status_phone", ["tenantId", "status", "phone"])
+      .index("by_tenant_user", ["tenantId", "userId"])
+      .index("by_user", ["userId"])
+      .searchIndex("search_name", {
+        searchField: "name",
+        filterFields: ["tenantId", "status"],
+      })
+      .searchIndex("search_family", {
+        searchField: "family",
+        filterFields: ["tenantId", "status"],
+      }),
+
+    // Private operational notes. Notes are separate, appendable records so
+    // they cannot enlarge client/cabinet documents or overwrite domain data.
+    // They are intentionally unavailable to customer portal queries.
+    internalNotes: defineTable({
+      tenantId: v.id("tenants"),
+      clientId: v.optional(v.id("clients")),
+      cabinetId: v.optional(v.id("cabinets")),
+      body: v.string(),
+      createdAt: v.number(),
+      createdBy: v.id("users"),
+      updatedAt: v.optional(v.number()),
+      updatedBy: v.optional(v.id("users")),
+    })
+      .index("by_tenant_client_created", ["tenantId", "clientId", "createdAt"])
+      .index("by_tenant_cabinet_created", ["tenantId", "cabinetId", "createdAt"])
+      .index("by_tenant", ["tenantId"]),
 
     // TV distribution cables assigned to a client
     tvCables: defineTable({
@@ -227,15 +301,28 @@ const schema = defineSchema(
       clientId: v.id("clients"),
       code: v.string(),
       price: v.optional(v.number()), // cents; falls back to settings.defaultCablePrice
-      priceMode: v.optional(v.union(v.literal("official"), v.literal("fixed"), v.literal("percent"))),
+      priceMode: v.optional(
+        v.union(
+          v.literal("official"),
+          v.literal("fixed"),
+          v.literal("percent"),
+        ),
+      ),
       percentOf: v.optional(v.number()), // when priceMode=percent: % of official price
       waived: v.optional(v.boolean()), // true = excluded from billing
-      status: v.union(v.literal("active"), v.literal("suspended"), v.literal("archived")),
+      status: v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
     })
       .index("by_tenant", ["tenantId"])
       .index("by_cabinet", ["cabinetId"])
+      .index("by_cabinet_code", ["cabinetId", "code"])
       .index("by_client", ["clientId"])
-      .index("by_tenant_code", ["tenantId", "code"]),
+      .index("by_client_status", ["clientId", "status"])
+      .index("by_tenant_code", ["tenantId", "code"])
+      .index("by_tenant_status_code", ["tenantId", "status", "code"]),
 
     // Electricity switches assigned to a client, attached to an electricity cabinet
     switches: defineTable({
@@ -247,15 +334,55 @@ const schema = defineSchema(
       type: v.string(), // canonical label from settings.switchTypes, e.g. "10A" / "30A-3Φ"
       billingMode: switchBillingModeValidator, // fixed | consumption
       price: v.optional(v.number()), // override cents for fixed mode
-      priceMode: v.optional(v.union(v.literal("official"), v.literal("fixed"), v.literal("percent"))),
+      priceMode: v.optional(
+        v.union(
+          v.literal("official"),
+          v.literal("fixed"),
+          v.literal("percent"),
+        ),
+      ),
       percentOf: v.optional(v.number()), // when priceMode=percent: % of official price
       waived: v.optional(v.boolean()), // true = excluded from billing
-      status: v.union(v.literal("active"), v.literal("suspended"), v.literal("archived")),
+      status: v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
     })
       .index("by_tenant", ["tenantId"])
+      .index("by_tenant_billing_mode_code", ["tenantId", "billingMode", "code"])
       .index("by_cabinet", ["cabinetId"])
+      .index("by_cabinet_code", ["cabinetId", "code"])
       .index("by_client", ["clientId"])
-      .index("by_tenant_code", ["tenantId", "code"]),
+      .index("by_client_status", ["clientId", "status"])
+      .index("by_tenant_code", ["tenantId", "code"])
+      .index("by_tenant_billing_status_code", [
+        "tenantId",
+        "billingMode",
+        "status",
+        "code",
+      ])
+      .index("by_tenant_status_code", ["tenantId", "status", "code"])
+      .index("by_tenant_type_code", ["tenantId", "type", "code"])
+      .index("by_tenant_type_status_code", [
+        "tenantId",
+        "type",
+        "status",
+        "code",
+      ])
+      .index("by_tenant_billing_type_code", [
+        "tenantId",
+        "billingMode",
+        "type",
+        "code",
+      ])
+      .index("by_tenant_billing_type_status_code", [
+        "tenantId",
+        "billingMode",
+        "type",
+        "status",
+        "code",
+      ]),
 
     // Monthly kWh readings taken by field operators
     readings: defineTable({
@@ -275,7 +402,9 @@ const schema = defineSchema(
     })
       .index("by_switch_period", ["switchId", "year", "month"])
       .index("by_tenant_period", ["tenantId", "year", "month"])
-      .index("by_client", ["clientId"]),
+      .index("by_upload", ["uploadId"])
+      .index("by_client", ["clientId"])
+      .index("by_client_period", ["clientId", "year", "month"]),
 
     // ── Billing ──────────────────────────────────────────────────────────────
     bills: defineTable({
@@ -312,6 +441,7 @@ const schema = defineSchema(
     })
       .index("by_tenant", ["tenantId"])
       .index("by_client_period", ["clientId", "year", "month"])
+      .index("by_client_period_status", ["clientId", "year", "month", "status"])
       .index("by_tenant_period_status", ["tenantId", "year", "month", "status"])
       .index("by_client_status", ["clientId", "status"])
       .index("by_tenant_status", ["tenantId", "status"])
@@ -319,7 +449,42 @@ const schema = defineSchema(
       .index("by_tenant_number", ["tenantId", "number"])
       .index("by_tenant_due", ["tenantId", "dueDate"]),
 
-    // Atomic per-tenant counters (bill number sequence, …)
+    // Durable cursor/checkpoint for large period bill generation. Each worker
+    // transaction processes one bounded page and atomically advances cursor
+    // with the created bills, so retries cannot skip clients or duplicate bills.
+    billGenerationJobs: defineTable({
+      tenantId: v.id("tenants"),
+      startedBy: v.id("users"),
+      year: v.number(),
+      month: v.number(),
+      status: v.union(
+        v.literal("queued"),
+        v.literal("processing"),
+        v.literal("completed"),
+        v.literal("failed"),
+      ),
+      cursor: v.optional(v.union(v.string(), v.null())),
+      processedClients: v.number(),
+      createdBills: v.number(),
+      skippedBills: v.number(),
+      createdAt: v.number(),
+      updatedAt: v.number(),
+      error: v.optional(v.string()),
+    })
+      .index("by_tenant_period_created", [
+        "tenantId",
+        "year",
+        "month",
+        "createdAt",
+      ])
+      .index("by_tenant_period_status", [
+        "tenantId",
+        "year",
+        "month",
+        "status",
+      ]),
+
+    // Atomic per-tenant counters (bill number, client code sequence, …)
     counters: defineTable({
       key: v.string(), // `${tenantId}:bill_number`
       value: v.number(), // last allocated value
@@ -345,8 +510,42 @@ const schema = defineSchema(
       .index("by_tenant_status", ["tenantId", "status"])
       .index("by_tenant_createdAt", ["tenantId", "createdAt"])
       .index("by_tenant_status_createdAt", ["tenantId", "status", "createdAt"])
+      .index("by_tenant_collector_createdAt", [
+        "tenantId",
+        "collectedBy",
+        "createdAt",
+      ])
+      .index("by_tenant_collector_status_createdAt", [
+        "tenantId",
+        "collectedBy",
+        "status",
+        "createdAt",
+      ])
       .index("by_client_createdAt", ["clientId", "createdAt"])
-      .index("by_client_tenant_createdAt", ["clientId", "tenantId", "createdAt"])
+      .index("by_client_tenant_createdAt", [
+        "clientId",
+        "tenantId",
+        "createdAt",
+      ])
+      .index("by_client_tenant_status_createdAt", [
+        "clientId",
+        "tenantId",
+        "status",
+        "createdAt",
+      ])
+      .index("by_client_tenant_collector_createdAt", [
+        "clientId",
+        "tenantId",
+        "collectedBy",
+        "createdAt",
+      ])
+      .index("by_client_tenant_collector_status_createdAt", [
+        "clientId",
+        "tenantId",
+        "collectedBy",
+        "status",
+        "createdAt",
+      ])
       .index("by_collector", ["collectedBy", "status"])
       .index("by_client", ["clientId"]),
 
@@ -366,8 +565,13 @@ const schema = defineSchema(
       // heavy bill.created traffic can't crowd them out of a recent-N scan.
       .index("by_tenant_type", ["tenantId", "type"])
       // Client Detail timeline reads assigned cable/switch events without an
-      // asset-by-asset fan-out. The entity predicate follows clientId in this index.
+      // asset-by-asset fan-out. Keep tenant first to prevent corrupt cross-tenant
+      // clientId associations from crowding out the owning tenant's events.
+      .index("by_tenant_client_entity", ["tenantId", "clientId", "entity"])
       .index("by_client_entity", ["clientId", "entity"])
+      // Entity timelines must constrain tenant scope in the database range,
+      // not read a guessed cross-tenant ID and filter it only in memory.
+      .index("by_tenant_entity_entityId", ["tenantId", "entity", "entityId"])
       .index("by_entity", ["entity", "entityId"]),
 
     // ── AI meter-reading uploads ────────────────────────────────────────────
@@ -397,22 +601,31 @@ const schema = defineSchema(
       readingsCreated: v.optional(v.number()),
       // AI extraction is a proposal only. An authorized operator approves or
       // rejects each row before it can become a billable reading.
-      proposals: v.optional(v.array(v.object({
-        switchId: v.id("switches"),
-        switchCode: v.string(),
-        meterValue: v.number(),
-        confidence: v.optional(v.number()),
-        status: v.union(v.literal("pending"), v.literal("approved"), v.literal("rejected")),
-        reviewedBy: v.optional(v.id("users")),
-        reviewedAt: v.optional(v.number()),
-        readingId: v.optional(v.id("readings")),
-      }))),
+      proposals: v.optional(
+        v.array(
+          v.object({
+            switchId: v.id("switches"),
+            switchCode: v.string(),
+            meterValue: v.number(),
+            confidence: v.optional(v.number()),
+            status: v.union(
+              v.literal("pending"),
+              v.literal("approved"),
+              v.literal("rejected"),
+            ),
+            reviewedBy: v.optional(v.id("users")),
+            reviewedAt: v.optional(v.number()),
+            readingId: v.optional(v.id("readings")),
+          }),
+        ),
+      ),
       createdAt: v.number(),
     })
       .index("by_tenant", ["tenantId"])
       .index("by_status", ["status"]) // cron picks up `pending`
       .index("by_tenant_status", ["tenantId", "status"])
       .index("by_cabinet", ["cabinetId"])
+      .index("by_cabinet_created_at", ["cabinetId", "createdAt"])
       .index("by_storage", ["storageId"]),
 
     // Short-lived ownership records for browser → Convex storage uploads.
@@ -432,9 +645,13 @@ const schema = defineSchema(
       expiresAt: v.number(),
       storageId: v.optional(v.id("_storage")),
       consumedAt: v.optional(v.number()),
+      // Keep consumed ownership metadata while its storage object is in use;
+      // only pending intents expire on the short-lived cleanup path.
+      state: v.optional(v.union(v.literal("pending"), v.literal("consumed"))),
     })
       .index("by_tenant", ["tenantId"])
       .index("by_expires_at", ["expiresAt"])
+      .index("by_state_expires_at", ["state", "expiresAt"])
       .index("by_storage", ["storageId"]),
 
     // ── Tenant expenses ─────────────────────────────────────────────────────
@@ -469,7 +686,12 @@ const schema = defineSchema(
       .index("by_tenant", ["tenantId"])
       .index("by_category", ["categoryId"])
       .index("by_tenant_date", ["tenantId", "date"])
-      .index("by_storage", ["attachmentId"]),
+      .index("by_tenant_currency_date", ["tenantId", "currency", "date"])
+      .index("by_storage", ["attachmentId"])
+      .searchIndex("search_description", {
+        searchField: "description",
+        filterFields: ["tenantId", "currency"],
+      }),
 
     // ── Tasks (Jira-lite) ─────────────────────────────────────────────────
     // Created by tenant admin / office operator, assigned to staff.
@@ -499,13 +721,84 @@ const schema = defineSchema(
       imageStorageId: v.optional(v.id("_storage")),
     })
       .index("by_tenant", ["tenantId"])
+      .index("by_tenant_createdAt", ["tenantId", "createdAt"])
+      .index("by_tenant_assignee_createdAt", [
+        "tenantId",
+        "assigneeId",
+        "createdAt",
+      ])
+      .index("by_tenant_creator_createdAt", [
+        "tenantId",
+        "creatorId",
+        "createdAt",
+      ])
+      .index("by_tenant_assignee_status", ["tenantId", "assigneeId", "status"])
+      .index("by_tenant_creator_status", ["tenantId", "creatorId", "status"])
+      .index("by_tenant_status_createdAt", ["tenantId", "status", "createdAt"])
+      .index("by_tenant_assignee_status_createdAt", [
+        "tenantId",
+        "assigneeId",
+        "status",
+        "createdAt",
+      ])
+      .index("by_tenant_creator_status_createdAt", [
+        "tenantId",
+        "creatorId",
+        "status",
+        "createdAt",
+      ])
+      .index("by_tenant_priority_createdAt", [
+        "tenantId",
+        "priority",
+        "createdAt",
+      ])
+      .index("by_tenant_due_createdAt", [
+        "tenantId",
+        "dueDate",
+        "createdAt",
+      ])
+      .index("by_tenant_assignee_priority_createdAt", [
+        "tenantId",
+        "assigneeId",
+        "priority",
+        "createdAt",
+      ])
+      .index("by_tenant_creator_priority_createdAt", [
+        "tenantId",
+        "creatorId",
+        "priority",
+        "createdAt",
+      ])
+      .index("by_tenant_assignee_due_createdAt", [
+        "tenantId",
+        "assigneeId",
+        "dueDate",
+        "createdAt",
+      ])
+      .index("by_tenant_creator_due_createdAt", [
+        "tenantId",
+        "creatorId",
+        "dueDate",
+        "createdAt",
+      ])
       .index("by_assignee", ["assigneeId"])
       .index("by_creator", ["creatorId"])
       .index("by_tenant_status", ["tenantId", "status"])
       // Due-date ordering/overdue scans within a tenant (status not included:
       // the queries filter tenant + a dueDate range and sort by dueDate).
       .index("by_tenant_due", ["tenantId", "dueDate"])
-      .index("by_storage", ["imageStorageId"]),
+      .index("by_storage", ["imageStorageId"])
+      .searchIndex("search_title", {
+        searchField: "title",
+        filterFields: [
+          "tenantId",
+          "assigneeId",
+          "creatorId",
+          "status",
+          "priority",
+          "dueDate",
+        ],
+      }),
 
     // Photos captured when an assigned staff member completes a task.
     // Kept separate from the task's editable site/reference image.
@@ -517,6 +810,7 @@ const schema = defineSchema(
       createdAt: v.number(),
     })
       .index("by_task", ["taskId"])
+      .index("by_tenant", ["tenantId"])
       .index("by_storage", ["storageId"]),
 
     // ── Task templates ───────────────────────────────────────────────────
@@ -557,7 +851,8 @@ const schema = defineSchema(
       createdAt: v.number(),
       updatedAt: v.optional(v.number()),
     })
-      .index("by_tenant", ["tenantId"]),
+      .index("by_tenant", ["tenantId"])
+      .index("by_tenant_name", ["tenantId", "name"]),
 
     // One row per send (individual or one recipient of a bulk send) for
     // auditing and rate awareness. provider: "whatsapp" | "simulated" | "none".
@@ -578,6 +873,9 @@ const schema = defineSchema(
         v.literal("skipped"),
       ),
       provider: v.string(),
+      /** Short-lived worker ownership prevents overlapping retry dispatches. */
+      dispatchLeaseUntil: v.optional(v.number()),
+      dispatchClaimToken: v.optional(v.string()),
       error: v.optional(v.string()),
       sentBy: v.id("users"),
       createdAt: v.number(),
@@ -597,7 +895,9 @@ const schema = defineSchema(
       readAt: v.optional(v.number()),
       createdAt: v.number(),
     })
-      .index("by_user", ["userId"]),
+      .index("by_user", ["userId"])
+      .index("by_user_read_at", ["userId", "readAt"])
+      .index("by_tenant", ["tenantId"]),
 
     // ── AI analyst (financial & technical analysis) ─────────────────────────
     // One row per analysis request: question, the agent's answer, and the
@@ -607,7 +907,11 @@ const schema = defineSchema(
       tenantId: v.id("tenants"),
       question: v.string(),
       // "answering" | "done" | "error"
-      status: v.union(v.literal("answering"), v.literal("done"), v.literal("error")),
+      status: v.union(
+        v.literal("answering"),
+        v.literal("done"),
+        v.literal("error"),
+      ),
       answer: v.optional(v.string()), // markdown answer
       error: v.optional(v.string()),
       model: v.optional(v.string()),
@@ -629,8 +933,7 @@ const schema = defineSchema(
       // Heartbeat, touched by the ask action between agent rounds so the
       // stale-run reaper can distinguish "still working" from "crashed".
       updatedAt: v.optional(v.number()),
-    })
-      .index("by_tenant_recent", ["tenantId"]),
+    }).index("by_tenant_recent", ["tenantId"]),
 
     // ── Background-job telemetry (cron observability) ────────────────────────
     // Background workers (AI meter reading, …) append one row per run so

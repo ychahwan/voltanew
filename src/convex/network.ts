@@ -1,5 +1,12 @@
 import { v } from "convex/values";
-import { query, mutation, internalMutation, type QueryCtx } from "./_generated/server";
+import { paginationOptsValidator } from "convex/server";
+import { query, type QueryCtx } from "./_generated/server";
+import { mutation, internalMutation } from "./overviewAggregates";
+import {
+  countTenantSwitchStatuses,
+  countTenantTvCableStatuses,
+} from "./overviewAggregates";
+import { networkDirectoryCountsReady } from "./rollupStatus";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   requireTenantId,
@@ -12,8 +19,13 @@ import { ROLES, switchBillingModeValidator } from "./schema";
 import { audit } from "./events";
 import { switchTypeLabel } from "../lib/switch-types";
 import type { SwitchTypeDef } from "../lib/switch-types";
-import { assertStatusTransition, assertValidPricing } from "../lib/network-validation";
+import {
+  assertStatusTransition,
+  assertValidPricing,
+} from "../lib/network-validation";
 
+const MAX_SWITCH_HISTORY_EVENTS_TO_CLEAR = 5_000;
+const MAX_LEGACY_NETWORK_ASSETS = 1_000;
 /**
  * The tenant's switch-type catalog (settings.switchTypes). No default: a
  * tenant without a catalog simply has no selectable switch types until the
@@ -31,7 +43,10 @@ async function getSwitchTypeCatalog(
 }
 
 /** True when the stored label matches one of the tenant's catalog entries. */
-function isValidSwitchType(type: string, catalog: readonly SwitchTypeDef[]): boolean {
+function isValidSwitchType(
+  type: string,
+  catalog: readonly SwitchTypeDef[],
+): boolean {
   return catalog.some((d) => switchTypeLabel(d) === type);
 }
 
@@ -48,11 +63,18 @@ export const listTvCables = query({
     if (user.role === ROLES.CUSTOMER) {
       if (!args.clientId) return [];
       const client = await ctx.db.get(args.clientId);
-      if (!client || client.userId !== user._id || client.tenantId !== tenantId) return [];
-      return (await ctx.db
+      if (!client || client.userId !== user._id || client.tenantId !== tenantId)
+        return [];
+      const cables = await ctx.db
         .query("tvCables")
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
-        .collect()).filter((cable) => cable.tenantId === tenantId);
+        .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+      if (cables.length > MAX_LEGACY_NETWORK_ASSETS) {
+        throw new Error(
+          "This legacy client cable list exceeds its safe 1,000-row limit; use a paginated endpoint",
+        );
+      }
+      return cables.filter((cable) => cable.tenantId === tenantId);
     }
 
     canViewNetwork(user);
@@ -63,23 +85,371 @@ export const listTvCables = query({
       // tenant-private).
       const client = await ctx.db.get(args.clientId);
       if (!client || client.tenantId !== tenantId) return [];
-      return (await ctx.db
+      const cables = await ctx.db
         .query("tvCables")
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
-        .collect()).filter((cable) => cable.tenantId === tenantId);
+        .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+      if (cables.length > MAX_LEGACY_NETWORK_ASSETS) {
+        throw new Error(
+          "This legacy client cable list exceeds its safe 1,000-row limit; use a paginated endpoint",
+        );
+      }
+      return cables.filter((cable) => cable.tenantId === tenantId);
     }
     if (args.cabinetId) {
       const cabinet = await ctx.db.get(args.cabinetId);
       if (!cabinet || cabinet.tenantId !== tenantId) return [];
-      return (await ctx.db
+      const cables = await ctx.db
         .query("tvCables")
         .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.cabinetId!))
-        .collect()).filter((cable) => cable.tenantId === tenantId);
+        .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+      if (cables.length > MAX_LEGACY_NETWORK_ASSETS) {
+        throw new Error(
+          "This legacy cabinet cable list exceeds its safe 1,000-row limit; use a paginated endpoint",
+        );
+      }
+      return cables.filter((cable) => cable.tenantId === tenantId);
     }
-    return await ctx.db
+    const cables = await ctx.db
       .query("tvCables")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+    if (cables.length > MAX_LEGACY_NETWORK_ASSETS) {
+      throw new Error(
+        "This legacy tenant cable list exceeds its safe 1,000-row limit; use tvCablePage",
+      );
+    }
+    return cables;
+  },
+});
+
+/** Bounded TV-cable rows with tenant-verified display labels for Network. */
+export const tvCablePage = query({
+  args: {
+    paginationOpts: paginationOptsValidator,
+    search: v.optional(v.string()),
+    status: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+  },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    canViewNetwork(user);
+    const search = args.search?.trim().toUpperCase();
+    if (search && !/^[A-Z0-9-]+$/.test(search)) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    const pageOptions = {
+      ...args.paginationOpts,
+      numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
+    };
+    const status = args.status;
+    const result = await (status
+      ? ctx.db.query("tvCables").withIndex("by_tenant_status_code", (q) => {
+          const range = q.eq("tenantId", tenantId).eq("status", status);
+          return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+        }).order("asc")
+      : ctx.db.query("tvCables").withIndex("by_tenant_code", (q) => {
+          const range = q.eq("tenantId", tenantId);
+          return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+        }).order("asc")
+    ).paginate(pageOptions);
+    const page = await Promise.all(
+      result.page.map(async (cable) => {
+        const [client, cabinet] = await Promise.all([
+          ctx.db.get(cable.clientId),
+          ctx.db.get(cable.cabinetId),
+        ]);
+        return {
+          ...cable,
+          clientName:
+            client?.tenantId === tenantId
+              ? `${client.name} ${client.family ?? ""}`.trim()
+              : cable.clientId,
+          clientStatus: client?.tenantId === tenantId ? client.status : null,
+          cabinetCode:
+            cabinet?.tenantId === tenantId ? cabinet.code : cable.cabinetId,
+          cabinetZone:
+            cabinet?.tenantId === tenantId ? cabinet.zone : undefined,
+        };
+      }),
+    );
+    return { ...result, page };
+  },
+});
+
+/** Bounded switch rows with tenant-verified display labels for Network. */
+export const switchPage = query({
+  args: {
+    paginationOpts: paginationOptsValidator,
+    search: v.optional(v.string()),
+    type: v.optional(v.string()),
+    billingMode: v.optional(switchBillingModeValidator),
+    status: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+  },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    canViewNetwork(user);
+    const search = args.search?.trim().toUpperCase();
+    if (search && !/^[A-Z0-9-]+$/.test(search)) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    const pageOptions = {
+      ...args.paginationOpts,
+      numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
+    };
+    const switches = ctx.db.query("switches");
+    const { type, billingMode, status } = args;
+    let indexedQuery = switches.withIndex("by_tenant_code", (q) => {
+      const range = q.eq("tenantId", tenantId);
+      return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+    });
+    if (type && billingMode && status) {
+      indexedQuery = switches.withIndex("by_tenant_billing_type_status_code", (q) => {
+        const range = q.eq("tenantId", tenantId).eq("billingMode", billingMode).eq("type", type).eq("status", status);
+        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+      });
+    } else if (type && billingMode) {
+      indexedQuery = switches.withIndex("by_tenant_billing_type_code", (q) => {
+        const range = q.eq("tenantId", tenantId).eq("billingMode", billingMode).eq("type", type);
+        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+      });
+    } else if (type && status) {
+      indexedQuery = switches.withIndex("by_tenant_type_status_code", (q) => {
+        const range = q.eq("tenantId", tenantId).eq("type", type).eq("status", status);
+        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+      });
+    } else if (type) {
+      indexedQuery = switches.withIndex("by_tenant_type_code", (q) => {
+        const range = q.eq("tenantId", tenantId).eq("type", type);
+        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+      });
+    } else if (billingMode && status) {
+      indexedQuery = switches.withIndex("by_tenant_billing_status_code", (q) => {
+        const range = q.eq("tenantId", tenantId).eq("billingMode", billingMode).eq("status", status);
+        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+      });
+    } else if (billingMode) {
+      indexedQuery = switches.withIndex("by_tenant_billing_mode_code", (q) => {
+        const range = q.eq("tenantId", tenantId).eq("billingMode", billingMode);
+        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+      });
+    } else if (status) {
+      indexedQuery = switches.withIndex("by_tenant_status_code", (q) => {
+        const range = q.eq("tenantId", tenantId).eq("status", status);
+        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+      });
+    }
+    const result = await indexedQuery.order("asc").paginate(pageOptions);
+    const page = await Promise.all(
+      result.page.map(async (networkSwitch) => {
+        const [client, cabinet] = await Promise.all([
+          ctx.db.get(networkSwitch.clientId),
+          ctx.db.get(networkSwitch.cabinetId),
+        ]);
+        return {
+          ...networkSwitch,
+          clientName:
+            client?.tenantId === tenantId
+              ? `${client.name} ${client.family ?? ""}`.trim()
+              : networkSwitch.clientId,
+          clientStatus: client?.tenantId === tenantId ? client.status : null,
+          cabinetCode:
+            cabinet?.tenantId === tenantId
+              ? cabinet.code
+              : networkSwitch.cabinetId,
+          cabinetZone:
+            cabinet?.tenantId === tenantId ? cabinet.zone : undefined,
+        };
+      }),
+    );
+    return { ...result, page };
+  },
+});
+
+/** Exact tenant-scoped directory totals, backed by resumable status rollups. */
+export const directoryCounts = query({
+  args: {},
+  handler: async (ctx) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || user.role === ROLES.CUSTOMER) return null;
+    canViewNetwork(user);
+
+    if (await networkDirectoryCountsReady(ctx)) {
+      const [cables, switches] = await Promise.all([
+        countTenantTvCableStatuses(ctx, tenantId),
+        countTenantSwitchStatuses(ctx, tenantId),
+      ]);
+      return {
+        tvCables: cables.reduce((total, count) => total + count, 0),
+        switches: switches.reduce((total, count) => total + count, 0),
+      };
+    }
+
+    const [cables, switches] = await Promise.all([
+      ctx.db
+        .query("tvCables")
+        .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+        .take(5_001),
+      ctx.db
+        .query("switches")
+        .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+        .take(5_001),
+    ]);
+    return {
+      tvCables: cables.length <= 5_000 ? cables.length : null,
+      switches: switches.length <= 5_000 ? switches.length : null,
+    };
+  },
+});
+
+/** Minimal bounded source for cabinet-tree suspended-switch alert badges. */
+export const suspendedSwitchPage = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    canViewNetwork(user);
+    const result = await ctx.db
+      .query("switches")
+      .withIndex("by_tenant_status_code", (q) =>
+        q.eq("tenantId", tenantId).eq("status", "suspended"),
+      )
+      .order("asc")
+      .paginate({
+        ...args.paginationOpts,
+        numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 50),
+      });
+    return {
+      ...result,
+      page: result.page.map(({ _id, cabinetId }) => ({ _id, cabinetId })),
+    };
+  },
+});
+
+/** Searchable client options for Network forms; never materializes the directory. */
+export const searchClientOptions = query({
+  args: {
+    q: v.string(),
+    selectedIds: v.array(v.id("clients")),
+  },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || user.role === ROLES.CUSTOMER) return [];
+    canManageNetwork(user);
+    if (args.selectedIds.length > 5)
+      throw new Error("Too many selected clients");
+    const selected = await Promise.all(
+      args.selectedIds.map((id) => ctx.db.get(id)),
+    );
+    const selectedRows = selected.filter(
+      (client): client is NonNullable<typeof client> =>
+        Boolean(client && client.tenantId === tenantId),
+    );
+    const search = args.q.trim();
+    if (search.length < 2 || search.length > 100) {
+      return selectedRows.map((client) => ({
+        _id: client._id,
+        name: client.name,
+        family: client.family,
+        code: client.code,
+      }));
+    }
+    const [nameMatches, codeMatches] = await Promise.all([
+      ctx.db
+        .query("clients")
+        .withSearchIndex("search_name", (q) =>
+          q.search("name", search).eq("tenantId", tenantId),
+        )
+        .take(15),
+      ctx.db
+        .query("clients")
+        .withIndex("by_tenant_code", (q) =>
+          q
+            .eq("tenantId", tenantId)
+            .gte("code", search.toUpperCase())
+            .lt(
+              "code",
+              `${search.toUpperCase()}${String.fromCharCode(0xffff)}`,
+            ),
+        )
+        .take(15),
+    ]);
+    const byId = new Map(
+      [...selectedRows, ...nameMatches, ...codeMatches]
+        .filter(
+          (client): client is Doc<"clients"> => client.tenantId === tenantId,
+        )
+        .map((client) => [client._id, client] as const),
+    );
+    return [...byId.values()].slice(0, 20).map((client) => ({
+      _id: client._id,
+      name: client.name,
+      family: client.family,
+      code: client.code,
+    }));
+  },
+});
+
+/** Searchable, tenant-scoped cabinet options for Network creation forms. */
+export const searchCabinetOptions = query({
+  args: {
+    q: v.string(),
+    kind: v.union(v.literal("tv"), v.literal("electricity")),
+    selectedIds: v.array(v.id("cabinets")),
+  },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || user.role === ROLES.CUSTOMER) return [];
+    canManageNetwork(user);
+    if (args.selectedIds.length > 5)
+      throw new Error("Too many selected cabinets");
+
+    const selected = await Promise.all(
+      args.selectedIds.map((id) => ctx.db.get(id)),
+    );
+    const selectedRows = selected.filter(
+      (cabinet): cabinet is NonNullable<typeof cabinet> =>
+        Boolean(
+          cabinet &&
+          cabinet.tenantId === tenantId &&
+          cabinet.kind === args.kind,
+        ),
+    );
+    const search = args.q.trim().toUpperCase();
+    if (search.length < 2 || search.length > 100) {
+      return selectedRows.map(({ _id, code, name, zone }) => ({
+        _id,
+        code,
+        name,
+        zone,
+      }));
+    }
+
+    const matches = await ctx.db
+      .query("cabinets")
+      .withIndex("by_tenant_kind_code", (q) =>
+        q
+          .eq("tenantId", tenantId)
+          .eq("kind", args.kind)
+          .gte("code", search)
+          .lt("code", `${search}${String.fromCharCode(0xffff)}`),
+      )
+      .take(20);
+    const byId = new Map(
+      [...selectedRows, ...matches]
+        .filter((cabinet) => cabinet.tenantId === tenantId)
+        .map((cabinet) => [cabinet._id, cabinet] as const),
+    );
+    return [...byId.values()]
+      .slice(0, 20)
+      .map(({ _id, code, name, zone }) => ({ _id, code, name, zone }));
   },
 });
 
@@ -106,19 +476,28 @@ export const createTvCable = mutation({
     if (!tenantId) throw new Error("No tenant assigned to this account");
 
     const client = await ctx.db.get(args.clientId);
-    if (!client || client.tenantId !== tenantId) throw new Error("Client not found in your tenant");
+    if (!client || client.tenantId !== tenantId)
+      throw new Error("Client not found in your tenant");
     const cabinet = await ctx.db.get(args.cabinetId);
-    if (!cabinet || cabinet.tenantId !== tenantId) throw new Error("Cabinet not found in your tenant");
-    if (cabinet.kind !== "tv") throw new Error("Cable must attach to a TV cabinet");
+    if (!cabinet || cabinet.tenantId !== tenantId)
+      throw new Error("Cabinet not found in your tenant");
+    if (cabinet.kind !== "tv")
+      throw new Error("Cable must attach to a TV cabinet");
 
     const code = args.code.trim().toUpperCase();
     const dup = await ctx.db
       .query("tvCables")
-      .withIndex("by_tenant_code", (q) => q.eq("tenantId", tenantId).eq("code", code))
+      .withIndex("by_tenant_code", (q) =>
+        q.eq("tenantId", tenantId).eq("code", code),
+      )
       .unique();
     if (dup) throw new Error(`TV cable code ${code} already exists`);
 
-    assertValidPricing(args.priceMode ?? "official", args.price, args.percentOf);
+    assertValidPricing(
+      args.priceMode ?? "official",
+      args.price,
+      args.percentOf,
+    );
 
     const id = await ctx.db.insert("tvCables", {
       tenantId,
@@ -161,7 +540,13 @@ export const updateTvCable = mutation({
     priceMode: v.optional(priceModeValidator),
     percentOf: v.optional(v.number()),
     waived: v.optional(v.boolean()),
-    status: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+    status: v.optional(
+      v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
+    ),
     clientId: v.optional(v.id("clients")), // re-map to another client
     cabinetId: v.optional(v.id("cabinets")), // re-map to another (TV) cabinet
     expectedCabinetId: v.optional(v.id("cabinets")), // compare-and-set for transfers
@@ -174,11 +559,28 @@ export const updateTvCable = mutation({
     const cable = await ctx.db.get(cableId);
     if (!cable) throw new Error("TV cable not found");
     await requireStaff(ctx, cable.tenantId);
-    if (args.expectedCabinetId !== undefined && cable.cabinetId !== args.expectedCabinetId) {
-      throw new Error("This cable was moved by another operator. Refresh and try again.");
+    if (args.waived !== undefined) {
+      const waiverClient = await ctx.db.get(args.clientId ?? cable.clientId);
+      if (!waiverClient || waiverClient.tenantId !== cable.tenantId) {
+        throw new Error("Cable client is no longer valid in this tenant");
+      }
+      if (waiverClient.status === "archived") {
+        throw new Error("Billing waivers are unavailable for archived clients");
+      }
+    }
+    if (
+      args.expectedCabinetId !== undefined &&
+      cable.cabinetId !== args.expectedCabinetId
+    ) {
+      throw new Error(
+        "This cable was moved by another operator. Refresh and try again.",
+      );
     }
     const patch: Partial<typeof cable> = {};
-    const pricingChanged = args.price !== undefined || args.priceMode !== undefined || args.percentOf !== undefined;
+    const pricingChanged =
+      args.price !== undefined ||
+      args.priceMode !== undefined ||
+      args.percentOf !== undefined;
     if (pricingChanged) {
       const nextPriceMode = args.priceMode ?? cable.priceMode ?? "official";
       const nextPrice = args.price ?? cable.price;
@@ -186,10 +588,12 @@ export const updateTvCable = mutation({
       assertValidPricing(nextPriceMode, nextPrice, nextPercent);
       if (args.priceMode !== undefined) patch.priceMode = args.priceMode;
       if (nextPriceMode === "fixed") {
-        if (args.price !== undefined || args.priceMode !== undefined) patch.price = nextPrice;
+        if (args.price !== undefined || args.priceMode !== undefined)
+          patch.price = nextPrice;
         patch.percentOf = undefined;
       } else if (nextPriceMode === "percent") {
-        if (args.percentOf !== undefined || args.priceMode !== undefined) patch.percentOf = nextPercent;
+        if (args.percentOf !== undefined || args.priceMode !== undefined)
+          patch.percentOf = nextPercent;
         patch.price = undefined;
       } else if (args.priceMode !== undefined) {
         patch.price = undefined;
@@ -213,7 +617,8 @@ export const updateTvCable = mutation({
       if (!cabinet || cabinet.tenantId !== cable.tenantId) {
         throw new Error("Cabinet not found in your tenant");
       }
-      if (cabinet.kind !== "tv") throw new Error("Cable must attach to a TV cabinet");
+      if (cabinet.kind !== "tv")
+        throw new Error("Cable must attach to a TV cabinet");
       const client = await ctx.db.get(args.clientId ?? cable.clientId);
       if (!client || client.tenantId !== cable.tenantId) {
         throw new Error("Cable client is no longer valid in this tenant");
@@ -233,7 +638,10 @@ export const updateTvCable = mutation({
       changes.push("moved to another cabinet");
     if (args.price !== undefined && args.price !== cable.price)
       changes.push("price changed");
-    if (args.priceMode !== undefined && args.priceMode !== (cable.priceMode ?? "official"))
+    if (
+      args.priceMode !== undefined &&
+      args.priceMode !== (cable.priceMode ?? "official")
+    )
       changes.push(`pricing mode → ${args.priceMode}`);
     if (changes.length > 0) {
       await audit(ctx, {
@@ -371,7 +779,7 @@ export const createSwitchInternal = internalMutation({
 
 // ── Electricity switches ─────────────────────────────────────────────────────
 
-/** Full switch doc for the details popup. */
+/** Tenant-scoped switch details used by the switch detail screen. */
 export const getSwitch = query({
   args: { id: v.string() },
   handler: async (ctx, args) => {
@@ -383,21 +791,43 @@ export const getSwitch = query({
     if (!switchId) return null;
     const sw = await ctx.db.get(switchId);
     if (!sw || sw.tenantId !== tenantId) return null;
-    return sw;
+    const [cabinet, client] = await Promise.all([
+      ctx.db.get(sw.cabinetId),
+      ctx.db.get(sw.clientId),
+    ]);
+    return {
+      ...sw,
+      cabinetCode: cabinet?.tenantId === tenantId ? cabinet.code : null,
+      clientName: client?.tenantId === tenantId
+        ? `${client.name} ${client.family ?? ""}`.trim()
+        : null,
+    };
   },
 });
 
-/** Single TV cable lookup for the details popup. */
+/** Single tenant-scoped TV cable lookup for its detail screen. */
 export const getTvCable = query({
-  args: { id: v.id("tvCables") },
+  args: { id: v.string() },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return null;
     canViewNetwork(user);
     if (!tenantId) return null;
-    const cable = await ctx.db.get(args.id);
+    const cableId = ctx.db.normalizeId("tvCables", args.id);
+    if (!cableId) return null;
+    const cable = await ctx.db.get(cableId);
     if (!cable || cable.tenantId !== tenantId) return null;
-    return cable;
+    const [cabinet, client] = await Promise.all([
+      ctx.db.get(cable.cabinetId),
+      ctx.db.get(cable.clientId),
+    ]);
+    return {
+      ...cable,
+      cabinetCode: cabinet?.tenantId === tenantId ? cabinet.code : null,
+      clientName: client?.tenantId === tenantId
+        ? `${client.name} ${client.family ?? ""}`.trim()
+        : null,
+    };
   },
 });
 
@@ -412,11 +842,18 @@ export const listSwitches = query({
     if (user.role === ROLES.CUSTOMER) {
       if (!args.clientId) return [];
       const client = await ctx.db.get(args.clientId);
-      if (!client || client.userId !== user._id || client.tenantId !== tenantId) return [];
-      return (await ctx.db
+      if (!client || client.userId !== user._id || client.tenantId !== tenantId)
+        return [];
+      const switches = await ctx.db
         .query("switches")
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
-        .collect()).filter((sw) => sw.tenantId === tenantId);
+        .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+      if (switches.length > MAX_LEGACY_NETWORK_ASSETS) {
+        throw new Error(
+          "This legacy client switch list exceeds its safe 1,000-row limit; use a paginated endpoint",
+        );
+      }
+      return switches.filter((sw) => sw.tenantId === tenantId);
     }
 
     canViewNetwork(user);
@@ -428,23 +865,41 @@ export const listSwitches = query({
       // codes, prices, waived flags) by passing foreign client ids.
       const client = await ctx.db.get(args.clientId);
       if (!client || client.tenantId !== tenantId) return [];
-      return (await ctx.db
+      const switches = await ctx.db
         .query("switches")
         .withIndex("by_client", (q) => q.eq("clientId", args.clientId!))
-        .collect()).filter((sw) => sw.tenantId === tenantId);
+        .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+      if (switches.length > MAX_LEGACY_NETWORK_ASSETS) {
+        throw new Error(
+          "This legacy client switch list exceeds its safe 1,000-row limit; use a paginated endpoint",
+        );
+      }
+      return switches.filter((sw) => sw.tenantId === tenantId);
     }
     if (args.cabinetId) {
       const cabinet = await ctx.db.get(args.cabinetId);
       if (!cabinet || cabinet.tenantId !== tenantId) return [];
-      return (await ctx.db
+      const switches = await ctx.db
         .query("switches")
         .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.cabinetId!))
-        .collect()).filter((sw) => sw.tenantId === tenantId);
+        .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+      if (switches.length > MAX_LEGACY_NETWORK_ASSETS) {
+        throw new Error(
+          "This legacy cabinet switch list exceeds its safe 1,000-row limit; use a paginated endpoint",
+        );
+      }
+      return switches.filter((sw) => sw.tenantId === tenantId);
     }
-    return await ctx.db
+    const switches = await ctx.db
       .query("switches")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+    if (switches.length > MAX_LEGACY_NETWORK_ASSETS) {
+      throw new Error(
+        "This legacy tenant switch list exceeds its safe 1,000-row limit; use switchPage",
+      );
+    }
+    return switches;
   },
 });
 
@@ -461,7 +916,11 @@ export const mappingCandidates = query({
     canManageNetwork(user);
     const destination = await ctx.db.get(args.cabinetId);
     const expectedKind = args.kind === "cable" ? "tv" : "electricity";
-    if (!destination || destination.tenantId !== tenantId || destination.kind !== expectedKind) {
+    if (
+      !destination ||
+      destination.tenantId !== tenantId ||
+      destination.kind !== expectedKind
+    ) {
       return [];
     }
     const search = args.search?.trim().toUpperCase();
@@ -470,23 +929,31 @@ export const mappingCandidates = query({
       ? await ctx.db
           .query(source)
           .withIndex("by_tenant_code", (q) =>
-            q.eq("tenantId", tenantId).gte("code", search).lt("code", `${search}\uffff`),
+            q
+              .eq("tenantId", tenantId)
+              .gte("code", search)
+              .lt("code", `${search}\uffff`),
           )
           .take(100)
       : await ctx.db
           .query(source)
           .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
           .take(100);
-    const candidates = rows.filter((row) => row.cabinetId !== args.cabinetId).slice(0, 30);
+    const candidates = rows
+      .filter((row) => row.cabinetId !== args.cabinetId)
+      .slice(0, 30);
     return await Promise.all(
       candidates.map(async (row) => {
         const [client, cabinet] = await Promise.all([
           ctx.db.get(row.clientId),
           ctx.db.get(row.cabinetId),
         ]);
-        const clientName = client?.tenantId === tenantId
-          ? `${client.name} ${client.family ?? ""}`.replace(/\s+/g, " ").trim()
-          : "—";
+        const clientName =
+          client?.tenantId === tenantId
+            ? `${client.name} ${client.family ?? ""}`
+                .replace(/\s+/g, " ")
+                .trim()
+            : "—";
         return {
           kind: args.kind,
           id: row._id,
@@ -494,7 +961,70 @@ export const mappingCandidates = query({
           meta: "type" in row ? row.type : "TV cable",
           clientName,
           currentCabinetId: row.cabinetId,
-          currentCabinetCode: cabinet?.tenantId === tenantId ? cabinet.code : "—",
+          currentCabinetCode:
+            cabinet?.tenantId === tenantId ? cabinet.code : "—",
+        };
+      }),
+    );
+  },
+});
+
+/** Bounded tenant-scoped candidate search for mapping an asset to a client. */
+export const clientMappingCandidates = query({
+  args: {
+    kind: v.union(v.literal("cable"), v.literal("switch")),
+    clientId: v.id("clients"),
+    search: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || user.role === ROLES.CUSTOMER) return [];
+    canManageNetwork(user);
+    const targetClient = await ctx.db.get(args.clientId);
+    if (!targetClient || targetClient.tenantId !== tenantId) return [];
+
+    const search = args.search?.trim().toUpperCase();
+    // Avoid loading a tenant-wide candidate page while the operator is still
+    // entering a search term. Codes are canonical uppercase prefixes.
+    if (search && search.length < 2) return [];
+    const source = args.kind === "cable" ? "tvCables" : "switches";
+    const rows = search
+      ? await ctx.db
+          .query(source)
+          .withIndex("by_tenant_code", (q) =>
+            q
+              .eq("tenantId", tenantId)
+              .gte("code", search)
+              .lt("code", `${search}\uffff`),
+          )
+          .take(100)
+      : await ctx.db
+          .query(source)
+          .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+          .take(100);
+    const candidates = rows
+      .filter((row) => row.clientId !== targetClient._id)
+      .slice(0, 30);
+    return Promise.all(
+      candidates.map(async (row) => {
+        const [owner, cabinet] = await Promise.all([
+          ctx.db.get(row.clientId),
+          ctx.db.get(row.cabinetId),
+        ]);
+        return {
+          kind: args.kind,
+          id: row._id,
+          code: row.code,
+          meta: "type" in row ? row.type : "TV cable",
+          status: row.status,
+          clientName:
+            owner?.tenantId === tenantId
+              ? `${owner.name} ${owner.family ?? ""}`
+                  .replace(/\s+/g, " ")
+                  .trim()
+              : "—",
+          currentCabinetCode:
+            cabinet?.tenantId === tenantId ? cabinet.code : "—",
         };
       }),
     );
@@ -512,7 +1042,12 @@ export const suspendedSwitchCounts = query({
     const switches = await ctx.db
       .query("switches")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_LEGACY_NETWORK_ASSETS + 1);
+    if (switches.length > MAX_LEGACY_NETWORK_ASSETS) {
+      throw new Error(
+        "Legacy suspended-switch counts exceed the 1,000-row limit; use suspendedSwitchPage",
+      );
+    }
     for (const sw of switches) {
       if (sw.status === "suspended") {
         counts[sw.cabinetId] = (counts[sw.cabinetId] ?? 0) + 1;
@@ -542,22 +1077,33 @@ export const createSwitch = mutation({
     if (!tenantId) throw new Error("No tenant assigned to this account");
 
     const client = await ctx.db.get(args.clientId);
-    if (!client || client.tenantId !== tenantId) throw new Error("Client not found in your tenant");
+    if (!client || client.tenantId !== tenantId)
+      throw new Error("Client not found in your tenant");
     const cabinet = await ctx.db.get(args.cabinetId);
-    if (!cabinet || cabinet.tenantId !== tenantId) throw new Error("Cabinet not found in your tenant");
-    if (cabinet.kind !== "electricity") throw new Error("Switch must attach to an electricity cabinet");
+    if (!cabinet || cabinet.tenantId !== tenantId)
+      throw new Error("Cabinet not found in your tenant");
+    if (cabinet.kind !== "electricity")
+      throw new Error("Switch must attach to an electricity cabinet");
     const catalog = await getSwitchTypeCatalog(ctx, tenantId);
     if (!isValidSwitchType(args.type, catalog)) {
-      throw new Error("Invalid switch type — add it in Settings → Electricity first");
+      throw new Error(
+        "Invalid switch type — add it in Settings → Electricity first",
+      );
     }
 
     const code = args.code.trim().toUpperCase();
     const dup = await ctx.db
       .query("switches")
-      .withIndex("by_tenant_code", (q) => q.eq("tenantId", tenantId).eq("code", code))
+      .withIndex("by_tenant_code", (q) =>
+        q.eq("tenantId", tenantId).eq("code", code),
+      )
       .unique();
     if (dup) throw new Error(`Switch code ${code} already exists`);
-    assertValidPricing(args.priceMode ?? "official", args.price, args.percentOf);
+    assertValidPricing(
+      args.priceMode ?? "official",
+      args.price,
+      args.percentOf,
+    );
 
     const id = await ctx.db.insert("switches", {
       tenantId,
@@ -606,7 +1152,13 @@ export const updateSwitch = mutation({
     priceMode: v.optional(priceModeValidator),
     percentOf: v.optional(v.number()),
     waived: v.optional(v.boolean()),
-    status: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+    status: v.optional(
+      v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
+    ),
     clientId: v.optional(v.id("clients")), // re-map to another client
     cabinetId: v.optional(v.id("cabinets")), // re-map to another (electricity) cabinet
     expectedCabinetId: v.optional(v.id("cabinets")), // compare-and-set for transfers
@@ -619,8 +1171,22 @@ export const updateSwitch = mutation({
     const sw = await ctx.db.get(switchId);
     if (!sw) throw new Error("Switch not found");
     await requireStaff(ctx, sw.tenantId);
-    if (args.expectedCabinetId !== undefined && sw.cabinetId !== args.expectedCabinetId) {
-      throw new Error("This switch was moved by another operator. Refresh and try again.");
+    if (args.waived !== undefined) {
+      const waiverClient = await ctx.db.get(args.clientId ?? sw.clientId);
+      if (!waiverClient || waiverClient.tenantId !== sw.tenantId) {
+        throw new Error("Switch client is no longer valid in this tenant");
+      }
+      if (waiverClient.status === "archived") {
+        throw new Error("Billing waivers are unavailable for archived clients");
+      }
+    }
+    if (
+      args.expectedCabinetId !== undefined &&
+      sw.cabinetId !== args.expectedCabinetId
+    ) {
+      throw new Error(
+        "This switch was moved by another operator. Refresh and try again.",
+      );
     }
     // Only validate when the type actually changes: editing other fields of
     // a switch whose stored label predates the tenant's catalog must not be
@@ -629,14 +1195,20 @@ export const updateSwitch = mutation({
     if (args.type !== undefined && args.type !== sw.type) {
       const catalog = await getSwitchTypeCatalog(ctx, sw.tenantId);
       if (!isValidSwitchType(args.type, catalog)) {
-        throw new Error("Invalid switch type — add it in Settings → Electricity first");
+        throw new Error(
+          "Invalid switch type — add it in Settings → Electricity first",
+        );
       }
     }
     const patch: Partial<typeof sw> = {};
-    if (args.cableCode !== undefined) patch.cableCode = args.cableCode.trim().toUpperCase();
+    if (args.cableCode !== undefined)
+      patch.cableCode = args.cableCode.trim().toUpperCase();
     if (args.type !== undefined) patch.type = args.type;
     if (args.billingMode !== undefined) patch.billingMode = args.billingMode;
-    const pricingChanged = args.price !== undefined || args.priceMode !== undefined || args.percentOf !== undefined;
+    const pricingChanged =
+      args.price !== undefined ||
+      args.priceMode !== undefined ||
+      args.percentOf !== undefined;
     if (pricingChanged) {
       const nextPriceMode = args.priceMode ?? sw.priceMode ?? "official";
       const nextPrice = args.price ?? sw.price;
@@ -644,10 +1216,12 @@ export const updateSwitch = mutation({
       assertValidPricing(nextPriceMode, nextPrice, nextPercent);
       if (args.priceMode !== undefined) patch.priceMode = args.priceMode;
       if (nextPriceMode === "fixed") {
-        if (args.price !== undefined || args.priceMode !== undefined) patch.price = nextPrice;
+        if (args.price !== undefined || args.priceMode !== undefined)
+          patch.price = nextPrice;
         patch.percentOf = undefined;
       } else if (nextPriceMode === "percent") {
-        if (args.percentOf !== undefined || args.priceMode !== undefined) patch.percentOf = nextPercent;
+        if (args.percentOf !== undefined || args.priceMode !== undefined)
+          patch.percentOf = nextPercent;
         patch.price = undefined;
       } else if (args.priceMode !== undefined) {
         patch.price = undefined;
@@ -671,7 +1245,8 @@ export const updateSwitch = mutation({
       if (!cabinet || cabinet.tenantId !== sw.tenantId) {
         throw new Error("Cabinet not found in your tenant");
       }
-      if (cabinet.kind !== "electricity") throw new Error("Switch must attach to an electricity cabinet");
+      if (cabinet.kind !== "electricity")
+        throw new Error("Switch must attach to an electricity cabinet");
       const client = await ctx.db.get(args.clientId ?? sw.clientId);
       if (!client || client.tenantId !== sw.tenantId) {
         throw new Error("Switch client is no longer valid in this tenant");
@@ -689,14 +1264,21 @@ export const updateSwitch = mutation({
       changes.push("moved to another client");
     if (args.cabinetId !== undefined && args.cabinetId !== sw.cabinetId)
       changes.push("moved to another cabinet");
-    if (args.cableCode !== undefined && args.cableCode.trim().toUpperCase() !== sw.cableCode)
+    if (
+      args.cableCode !== undefined &&
+      args.cableCode.trim().toUpperCase() !== sw.cableCode
+    )
       changes.push(`cable code → ${args.cableCode.trim().toUpperCase()}`);
     if (args.type !== undefined && args.type !== sw.type)
       changes.push(`type ${sw.type} → ${args.type}`);
     if (args.billingMode !== undefined && args.billingMode !== sw.billingMode)
       changes.push(`billing mode → ${args.billingMode}`);
-    if (args.price !== undefined && args.price !== sw.price) changes.push("price changed");
-    if (args.priceMode !== undefined && args.priceMode !== (sw.priceMode ?? "official"))
+    if (args.price !== undefined && args.price !== sw.price)
+      changes.push("price changed");
+    if (
+      args.priceMode !== undefined &&
+      args.priceMode !== (sw.priceMode ?? "official")
+    )
       changes.push(`pricing mode → ${args.priceMode}`);
     if (changes.length > 0) {
       await audit(ctx, {
@@ -820,7 +1402,10 @@ export const clearSwitchHistory = mutation({
   args: { id: v.string() },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) {
+    if (
+      user.role !== ROLES.TENANT_ADMIN &&
+      user.role !== ROLES.PLATFORM_ADMIN
+    ) {
       throw new Error("Forbidden: only admins can delete history");
     }
     const switchId = ctx.db.normalizeId("switches", args.id);
@@ -830,8 +1415,15 @@ export const clearSwitchHistory = mutation({
     await requireStaff(ctx, sw.tenantId);
     const events = await ctx.db
       .query("events")
-      .withIndex("by_entity", (q) => q.eq("entity", "switches").eq("entityId", switchId))
-      .collect();
+      .withIndex("by_tenant_entity_entityId", (q) =>
+        q.eq("tenantId", sw.tenantId).eq("entity", "switches").eq("entityId", switchId),
+      )
+      .take(MAX_SWITCH_HISTORY_EVENTS_TO_CLEAR + 1);
+    if (events.length > MAX_SWITCH_HISTORY_EVENTS_TO_CLEAR) {
+      throw new Error(
+        "Switch history exceeds the safe one-operation clear limit",
+      );
+    }
     for (const e of events) {
       await ctx.db.delete(e._id);
     }

@@ -95,10 +95,24 @@ export const jobStatus = query({
         _id: l._id,
         job: l.job,
         level: l.level,
-        message: l.message,
-        detail: l.detail,
+        // Tenant admins can see the global heartbeat for liveness, but must
+        // not receive data that may have been attached to a global failure
+        // (for example an upload ID when its tenant record is missing).
+        message:
+          user.role !== ROLES.PLATFORM_ADMIN && l.tenantId === undefined
+            ? "Background worker heartbeat"
+            : l.message,
+        detail:
+          user.role !== ROLES.PLATFORM_ADMIN && l.tenantId === undefined
+            ? undefined
+            : l.detail,
         durationMs: l.durationMs,
-        uploadId: l.uploadId,
+        uploadId:
+          user.role !== ROLES.PLATFORM_ADMIN && l.tenantId === undefined
+            ? undefined
+            : l.uploadId,
+        canDelete:
+          user.role === ROLES.PLATFORM_ADMIN || l.tenantId === user.tenantId,
         createdAt: l.createdAt,
       })),
     };

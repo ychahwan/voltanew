@@ -1,15 +1,15 @@
-import { useQuery, useMutation } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import type { Id } from "@/convex/_generated/dataModel";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
+import {
+  CursorNextButton,
+  CursorPaginationSummary,
+} from "@/components/CursorNextButton";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -30,7 +30,6 @@ import {
   worksheetSheetName,
   worksheetFileName,
   worksheetPrintHtml,
-  WORKSHEET_PRINT_CSS,
   type WorksheetRow,
 } from "@/lib/readings-worksheet";
 import { useAuth } from "@/hooks/use-auth";
@@ -54,12 +53,21 @@ import { Link } from "react-router";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type WRow = any;
+type WRow = FunctionReturnType<typeof api.readings.worksheet>["page"][number];
 
 const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 
 export default function ReadingsWorksheet() {
@@ -74,10 +82,12 @@ export default function ReadingsWorksheet() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
 
-  const raw = useQuery(
+  const worksheetPages = usePaginatedQuery(
     api.readings.worksheet,
     canEnter ? { year, month } : "skip",
-  ) as WRow[] | undefined;
+    { initialNumItems: 25 },
+  );
+  const raw = worksheetPages.results;
   const setReading = useMutation(api.readings.setReading);
   const importReadings = useMutation(api.readings.importReadings);
   const settings = useQuery(api.settings.get, {}) as
@@ -95,25 +105,19 @@ export default function ReadingsWorksheet() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cellRefs = useRef<Map<number, HTMLInputElement>>(new Map());
 
-  // Clear local edits when the period changes.
-  useEffect(() => {
-    setEdits(new Map());
-    setActiveIdx(0);
-  }, [year, month]);
-
-  const rows: WorksheetRow[] = useMemo(
+  const rows: WorksheetRow<Id<"switches">>[] = useMemo(
     () =>
-      (raw ?? []).map((r: WRow) => ({
-        switchId: String(r.switchId),
+      raw.map((r: WRow) => ({
+        switchId: r.switchId,
         switchCode: r.switchCode,
         switchType: r.switchType,
         status: r.status,
-        clientId: String(r.clientId),
+        clientId: r.clientId,
         clientName: r.clientName,
         clientCode: r.clientCode,
         zone: r.zone ?? "",
         collectors: r.collectors ?? [],
-        cabinetId: String(r.cabinetId),
+        cabinetId: r.cabinetId,
         prevValue: r.prevValue ?? 0,
         hasPrior: !!r.hasPrior,
         currValue: r.currValue ?? null,
@@ -129,9 +133,7 @@ export default function ReadingsWorksheet() {
   );
   const collectors = useMemo(
     () =>
-      [
-        ...new Set(rows.flatMap((r) => r.collectors).filter(Boolean)),
-      ].sort(),
+      [...new Set(rows.flatMap((r) => r.collectors).filter(Boolean))].sort(),
     [rows],
   );
 
@@ -169,15 +171,24 @@ export default function ReadingsWorksheet() {
   const cellState = (r: WorksheetRow) => {
     const rawStr = edits.get(r.switchId);
     if (rawStr === undefined) {
-      return { parsed: r.currValue, issue: null as ReturnType<typeof validateCell> };
+      return {
+        parsed: r.currValue,
+        issue: null as ReturnType<typeof validateCell>,
+      };
     }
     if (rawStr === "") return { parsed: null, issue: null };
     const parsed = parseMeterValue(rawStr);
-    return { parsed, issue: parsed === null ? { level: "error" as const, message: t("Not a whole number") } : validateCell(r, parsed) };
+    return {
+      parsed,
+      issue:
+        parsed === null
+          ? { level: "error" as const, message: t("Not a whole number") }
+          : validateCell(r, parsed),
+    };
   };
 
   const saveCell = useCallback(
-    async (r: WorksheetRow, rawStr: string) => {
+    async (r: WorksheetRow<Id<"switches">>, rawStr: string) => {
       const parsed = parseMeterValue(rawStr);
       if (rawStr === "") {
         // Cleared the cell: forget the local edit (nothing to save).
@@ -194,7 +205,7 @@ export default function ReadingsWorksheet() {
       setSavingCell(r.switchId);
       try {
         await setReading({
-          switchId: r.switchId as any,
+          switchId: r.switchId,
           year,
           month,
           currValue: parsed,
@@ -205,19 +216,24 @@ export default function ReadingsWorksheet() {
           return next;
         });
       } catch (e) {
-        toast.error(friendlyError(e, t("Failed to save {code}", { code: r.switchCode })));
+        toast.error(
+          friendlyError(e, t("Failed to save {code}", { code: r.switchCode })),
+        );
       } finally {
         setSavingCell(null);
       }
     },
-    [setReading, year, month],
+    [setReading, t, year, month],
   );
 
   /** Excel-style keyboard navigation from the active cell. */
   const move = useCallback(
     (delta: number) => {
       setActiveIdx((i) => {
-        const next = Math.min(Math.max(0, i + delta), Math.max(0, visible.length - 1));
+        const next = Math.min(
+          Math.max(0, i + delta),
+          Math.max(0, visible.length - 1),
+        );
         cellRefs.current.get(next)?.focus();
         cellRefs.current.get(next)?.select();
         return next;
@@ -229,7 +245,7 @@ export default function ReadingsWorksheet() {
   const onCellKeyDown = (
     e: React.KeyboardEvent<HTMLInputElement>,
     idx: number,
-    r: WorksheetRow,
+    r: WorksheetRow<Id<"switches">>,
   ) => {
     if (e.key === "Enter" || e.key === "ArrowDown") {
       e.preventDefault();
@@ -247,7 +263,7 @@ export default function ReadingsWorksheet() {
 
   /** Save every pending edit (button + Ctrl+S). */
   const saveAll = useCallback(async () => {
-    const pending = [...edits.entries()].filter(([id, v]) => v !== "");
+    const pending = [...edits.entries()].filter(([, value]) => value !== "");
     if (pending.length === 0) {
       toast.info(t("No pending edits"));
       return;
@@ -257,17 +273,25 @@ export default function ReadingsWorksheet() {
       const r = rows.find((x) => x.switchId === id);
       if (!r) continue;
       const parsed = parseMeterValue(v);
-      if (parsed === null || validateCell(r, parsed)?.level === "error") continue;
+      if (parsed === null || validateCell(r, parsed)?.level === "error")
+        continue;
       try {
-        await setReading({ switchId: id as any, year, month, currValue: parsed });
+        await setReading({
+          switchId: r.switchId,
+          year,
+          month,
+          currValue: parsed,
+        });
         ok++;
       } catch (e) {
-        toast.error(friendlyError(e, t("Failed to save {code}", { code: r.switchCode })));
+        toast.error(
+          friendlyError(e, t("Failed to save {code}", { code: r.switchCode })),
+        );
       }
     }
     setEdits(new Map());
     toast.success(t("Saved {count} reading(s)", { count: ok }));
-  }, [edits, rows, setReading, year, month]);
+  }, [edits, rows, setReading, t, year, month]);
 
   // Ctrl+S saves all pending edits.
   useEffect(() => {
@@ -286,7 +310,17 @@ export default function ReadingsWorksheet() {
     const aoa = buildWorksheetAoa(visible);
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [{ wch: 12 }, { wch: 24 }, { wch: 10 }, { wch: 16 }, { wch: 18 }, { wch: 9 }, { wch: 12 }, { wch: 12 }, { wch: 10 }];
+    ws["!cols"] = [
+      { wch: 12 },
+      { wch: 24 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 18 },
+      { wch: 9 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 10 },
+    ];
     XLSX.utils.book_append_sheet(wb, ws, worksheetSheetName(year, month));
     XLSX.writeFile(wb, worksheetFileName(year, month));
   };
@@ -303,14 +337,17 @@ export default function ReadingsWorksheet() {
       });
       const { rows: importRows, skipped } = parseWorksheetAoa(aoa);
       if (importRows.length === 0) {
-        toast.error(t("No usable rows found — expected columns Switch + Current"));
+        toast.error(
+          t("No usable rows found — expected columns Switch + Current"),
+        );
         return;
       }
       const results: { switchCode: string; ok: boolean; error?: string }[] =
         await importReadings({ year, month, rows: importRows });
       const okCount = results.filter((r) => r.ok).length;
       const failed = results.filter((r) => !r.ok);
-      if (okCount) toast.success(t("Imported {count} reading(s)", { count: okCount }));
+      if (okCount)
+        toast.success(t("Imported {count} reading(s)", { count: okCount }));
       if (failed.length) {
         toast.error(
           t("{count} row(s) rejected: {details}", {
@@ -324,7 +361,11 @@ export default function ReadingsWorksheet() {
         );
       }
       if (skipped) {
-        toast.info(t("{count} skipped row(s) (empty or unparseable)", { count: skipped }));
+        toast.info(
+          t("{count} skipped row(s) (empty or unparseable)", {
+            count: skipped,
+          }),
+        );
       }
     } catch (e) {
       toast.error(friendlyError(e, t("Import failed")));
@@ -349,13 +390,19 @@ export default function ReadingsWorksheet() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-            <Gauge className="size-6 text-primary" /> {t("Meter reading worksheet")}
+            <Gauge className="size-6 text-primary" />{" "}
+            {t("Meter reading worksheet")}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {t("Consumption switches only · type a value and press")}{" "}
-            <kbd className="rounded border bg-muted px-1 text-[10px]">{t("Enter")}</kbd> /{" "}
-            <kbd className="rounded border bg-muted px-1 text-[10px]">↑↓</kbd>{" "}
-            {t("to move ·")} <kbd className="rounded border bg-muted px-1 text-[10px]">Ctrl+S</kbd>{" "}
+            <kbd className="rounded border bg-muted px-1 text-[10px]">
+              {t("Enter")}
+            </kbd>{" "}
+            / <kbd className="rounded border bg-muted px-1 text-[10px]">↑↓</kbd>{" "}
+            {t("to move ·")}{" "}
+            <kbd className="rounded border bg-muted px-1 text-[10px]">
+              Ctrl+S
+            </kbd>{" "}
             {t("saves all")}
           </p>
         </div>
@@ -365,11 +412,22 @@ export default function ReadingsWorksheet() {
               <X className="size-4" /> {t("Exit Excel mode")}
             </Link>
           </Button>
-          <Select value={String(month)} onValueChange={(v) => setMonth(Number(v))}>
-            <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+          <Select
+            value={String(month)}
+            onValueChange={(v) => {
+              setEdits(new Map());
+              setActiveIdx(0);
+              setMonth(Number(v));
+            }}
+          >
+            <SelectTrigger className="w-36">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               {MONTHS.map((m, i) => (
-                <SelectItem key={m} value={String(i + 1)}>{m}</SelectItem>
+                <SelectItem key={m} value={String(i + 1)}>
+                  {m}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -378,7 +436,11 @@ export default function ReadingsWorksheet() {
             className="w-24"
             maxLength={4}
             value={year}
-            onChange={(e) => setYear(Number(e.target.value))}
+            onChange={(e) => {
+              setEdits(new Map());
+              setActiveIdx(0);
+              setYear(Number(e.target.value));
+            }}
           />
         </div>
       </div>
@@ -387,27 +449,39 @@ export default function ReadingsWorksheet() {
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3">
         <div className="flex flex-col gap-0.5">
           <Select value={zoneFilter} onValueChange={setZoneFilter}>
-            <SelectTrigger className="h-9 w-40"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-9 w-40">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("All zones")}</SelectItem>
               {zones.map((z) => (
-                <SelectItem key={z} value={z}>{z}</SelectItem>
+                <SelectItem key={z} value={z}>
+                  {z}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          <span className="text-[10px] leading-none text-muted-foreground">{t("Zone filter")}</span>
+          <span className="text-[10px] leading-none text-muted-foreground">
+            {t("Zone filter")}
+          </span>
         </div>
         <div className="flex flex-col gap-0.5">
           <Select value={collectorFilter} onValueChange={setCollectorFilter}>
-            <SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-9 w-44">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("All collectors")}</SelectItem>
               {collectors.map((c) => (
-                <SelectItem key={c} value={c}>{c}</SelectItem>
+                <SelectItem key={c} value={c}>
+                  {c}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          <span className="text-[10px] leading-none text-muted-foreground">{t("Collector filter")}</span>
+          <span className="text-[10px] leading-none text-muted-foreground">
+            {t("Collector filter")}
+          </span>
         </div>
         <div className="flex flex-col gap-0.5">
           <Input
@@ -417,7 +491,9 @@ export default function ReadingsWorksheet() {
             placeholder={t("Switch or client…")}
             className="h-9 w-48"
           />
-          <span className="text-[10px] leading-none text-muted-foreground">{t("Search")}</span>
+          <span className="text-[10px] leading-none text-muted-foreground">
+            {t("Search")}
+          </span>
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -434,7 +510,7 @@ export default function ReadingsWorksheet() {
               {progress.done}/{progress.total} {t("done")}
             </span>
           </div>
-          <ToolBtn label={t("Export to Excel")}>
+          <ToolBtn label={t("Export loaded rows to Excel")}>
             <Button variant="outline" size="sm" onClick={exportXlsx}>
               <Download className="size-4" /> Excel
             </Button>
@@ -446,7 +522,8 @@ export default function ReadingsWorksheet() {
               disabled={importing}
               onClick={() => fileRef.current?.click()}
             >
-              <Upload className="size-4" /> {importing ? t("Importing…") : t("Import")}
+              <Upload className="size-4" />{" "}
+              {importing ? t("Importing…") : t("Import")}
             </Button>
           </ToolBtn>
           <input
@@ -459,18 +536,30 @@ export default function ReadingsWorksheet() {
               if (f) void importXlsx(f);
             }}
           />
-          <ToolBtn label={t("Blank sheet for the field")}>
-            <Button variant="outline" size="sm" onClick={() => printSheet(true)}>
+          <ToolBtn label={t("Print blank sheet for loaded switches")}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => printSheet(true)}
+            >
               <Printer className="size-4" /> {t("Print blank")}
             </Button>
           </ToolBtn>
-          <ToolBtn label={t("Filled sheet with kWh")}>
-            <Button variant="outline" size="sm" onClick={() => printSheet(false)}>
+          <ToolBtn label={t("Print loaded rows with kWh")}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => printSheet(false)}
+            >
               <Printer className="size-4" /> {t("Print filled")}
             </Button>
           </ToolBtn>
           <ToolBtn label={t("Save every pending cell (Ctrl+S)")}>
-            <Button size="sm" onClick={() => void saveAll()} disabled={edits.size === 0}>
+            <Button
+              size="sm"
+              onClick={() => void saveAll()}
+              disabled={edits.size === 0}
+            >
               <Save className="size-4" /> {t("Save all")} ({edits.size})
             </Button>
           </ToolBtn>
@@ -483,23 +572,39 @@ export default function ReadingsWorksheet() {
           <thead className="sticky top-0 z-10">
             <tr className="bg-muted/70 text-left text-xs uppercase tracking-wide text-muted-foreground">
               <th className="w-10 border-b px-2 py-2 text-center">#</th>
-              {[t("Switch"), t("Client"), t("Zone"), t("Collector"), t("Type"), t("Prev"), t("Current"), "kWh", ""].map(
-                (h) => (
-                  <th key={h} className="border-b px-2 py-2 font-medium">{h}</th>
-                ),
-              )}
+              {[
+                t("Switch"),
+                t("Client"),
+                t("Zone"),
+                t("Collector"),
+                t("Type"),
+                t("Prev"),
+                t("Current"),
+                "kWh",
+                "",
+              ].map((h) => (
+                <th key={h} className="border-b px-2 py-2 font-medium">
+                  {h}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {!raw ? (
+            {worksheetPages.status === "LoadingFirstPage" ? (
               <tr>
-                <td colSpan={10} className="px-3 py-10 text-center text-muted-foreground">
+                <td
+                  colSpan={10}
+                  className="px-3 py-10 text-center text-muted-foreground"
+                >
                   {t("Loading worksheet…")}
                 </td>
               </tr>
             ) : visible.length === 0 ? (
               <tr>
-                <td colSpan={10} className="px-3 py-10 text-center text-muted-foreground">
+                <td
+                  colSpan={10}
+                  className="px-3 py-10 text-center text-muted-foreground"
+                >
                   {t("No switches match the current filters.")}
                 </td>
               </tr>
@@ -528,12 +633,17 @@ export default function ReadingsWorksheet() {
                         {r.switchCode}
                       </Link>
                       {!enterable && (
-                        <Badge variant="secondary" className="ml-1 border-0 text-[9px]">
+                        <Badge
+                          variant="secondary"
+                          className="ml-1 border-0 text-[9px]"
+                        >
                           {t(r.status)}
                         </Badge>
                       )}
                     </td>
-                    <td className="max-w-44 truncate px-2 py-1">{r.clientName}</td>
+                    <td className="max-w-44 truncate px-2 py-1">
+                      {r.clientName}
+                    </td>
                     <td className="px-2 py-1 text-xs text-muted-foreground">
                       {r.zone || "—"}
                     </td>
@@ -587,7 +697,9 @@ export default function ReadingsWorksheet() {
                         </div>
                       ) : (
                         <span className="block px-2 py-1.5 tabular-nums">
-                          {r.currValue === null ? "—" : r.currValue.toLocaleString()}
+                          {r.currValue === null
+                            ? "—"
+                            : r.currValue.toLocaleString()}
                         </span>
                       )}
                       {issue && (
@@ -611,7 +723,9 @@ export default function ReadingsWorksheet() {
                           : "—"}
                     </td>
                     <td className="w-6 px-1">
-                      {parsed !== null && issue === null && edits.has(r.switchId) ? (
+                      {parsed !== null &&
+                      issue === null &&
+                      edits.has(r.switchId) ? (
                         <Check className="size-3.5 text-emerald-500" />
                       ) : filled ? (
                         <Check className="size-3.5 text-emerald-500/60" />
@@ -625,19 +739,53 @@ export default function ReadingsWorksheet() {
         </table>
       </div>
 
+      {(worksheetPages.status === "CanLoadMore" ||
+        worksheetPages.status === "LoadingMore") && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+          <CursorPaginationSummary
+            recordCount={raw.length}
+            pageSize={25}
+            hasMore
+            label={t("Switches")}
+          />
+          <CursorNextButton
+            onClick={() => worksheetPages.loadMore(25)}
+            loading={worksheetPages.status === "LoadingMore"}
+          />
+        </div>
+      )}
+      {worksheetPages.status === "Exhausted" && raw.length > 0 && (
+        <div className="flex justify-center text-sm text-muted-foreground">
+          <CursorPaginationSummary
+            recordCount={raw.length}
+            pageSize={25}
+            hasMore={false}
+            label={t("Switches")}
+          />
+        </div>
+      )}
+
       <p className="flex items-center gap-3 text-xs text-muted-foreground">
         <FileSpreadsheet className="size-3.5" />
-        Excel tip: export, fill the <b>{t("Current")}</b> column in Excel, then import
-        the same file — {t("values are matched by switch code")}. {t("The kWh column is recalculated automatically.")}
+        Excel tip: export, fill the <b>{t("Current")}</b> column in Excel, then
+        import the same file — {t("values are matched by switch code")}.{" "}
+        {t("The kWh column is recalculated automatically.")}
         <span className="ml-auto flex items-center gap-1">
-          Jump with <ArrowUp className="size-3" /> <ArrowDown className="size-3" />
+          Jump with <ArrowUp className="size-3" />{" "}
+          <ArrowDown className="size-3" />
         </span>
       </p>
     </div>
   );
 }
 
-function ToolBtn({ label, children }: { label: string; children: React.ReactNode }) {
+function ToolBtn({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="flex flex-col items-center gap-0.5">
       {children}

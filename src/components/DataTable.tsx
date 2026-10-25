@@ -20,6 +20,15 @@ import {
   Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  getSelectionForResetKey,
+  getNextTablePageAction,
+  getRecordPageCount,
+  getTableLoadingRowCount,
+  updateSelectionForResetKey,
+  type ResettableSelection,
+} from "@/lib/data-table-pagination";
+import { normalizeServerSearchTerm } from "@/lib/server-search";
 
 export interface Column<T> {
   key: string;
@@ -42,6 +51,25 @@ interface DataTableProps<T> {
   searchPlaceholder?: string;
   /** initial page size; defaults to 10 — the user can change it per table */
   pageSize?: number;
+  /** Exact server-side total for this query scope, when available. */
+  totalRecordCount?: number;
+  /** Maximum local page size, useful when rows come from a bounded server page. */
+  maxPageSize?: number;
+  /** When true, Next fetches another server page after the loaded rows are shown. */
+  hasMoreRows?: boolean;
+  isLoadingMore?: boolean;
+  /** Keep the grid mounted while a query is refreshing its first cursor page. */
+  isLoading?: boolean;
+  onLoadMore?: (pageSize: number) => void;
+  /** Direct cursor navigation for bounded server pages; never accumulates visited rows. */
+  cursorNavigation?: {
+    pageNumber: number;
+    canPrevious: boolean;
+    canNext: boolean;
+    onPrevious: () => void;
+    onNext: () => void;
+    onPageSizeChange: (pageSize: number) => void;
+  };
   /** per-column select-style filter: (row) => filter key */
   filters?: {
     key: string;
@@ -53,6 +81,10 @@ interface DataTableProps<T> {
   onFilteredChange?: (filterValues: Record<string, string>) => void;
   /** Called whenever the global search text changes ("" when cleared). */
   onSearchChange?: (query: string) => void;
+  /** Rows are already searched by the backend; do not filter just the loaded cursor rows again. */
+  serverSearch?: boolean;
+  /** Minimum character count before reporting a remote search term. Defaults to 2. */
+  serverSearchMinLength?: number;
   /**
    * Called with the row keys of the full visible (filtered + sorted) row set
    * across pages. Consumers mirror summary cards / bulk scopes to exactly
@@ -76,6 +108,13 @@ interface DataTableProps<T> {
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
+function rowValue<T>(row: T, key: string): unknown {
+  if (row === null || (typeof row !== "object" && typeof row !== "function")) {
+    return undefined;
+  }
+  return Reflect.get(row, key);
+}
+
 export function DataTable<T>({
   columns,
   rows,
@@ -83,9 +122,18 @@ export function DataTable<T>({
   searchable = true,
   searchPlaceholder = "Search…",
   pageSize = 10,
+  totalRecordCount,
+  maxPageSize = 100,
+  hasMoreRows = false,
+  isLoadingMore = false,
+  isLoading = false,
+  onLoadMore,
+  cursorNavigation,
   filters = [],
   onFilteredChange,
   onSearchChange,
+  serverSearch = false,
+  serverSearchMinLength = 2,
   onVisibleRowsChange,
   onPageRowsChange,
   toolbarExtra,
@@ -101,17 +149,45 @@ export function DataTable<T>({
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc");
   const [page, setPage] = React.useState(0);
   const [pageSizeState, setPageSizeState] = React.useState(pageSize);
-  const [filterValues, setFilterValues] = React.useState<Record<string, string>>({});
-  const [selected, setSelected] = React.useState<Set<string>>(new Set());
+  const [filterValues, setFilterValues] = React.useState<
+    Record<string, string>
+  >({});
+  const [selectionState, setSelectionState] =
+    React.useState<ResettableSelection>(() => ({
+      resetKey: selectionResetKey,
+      selected: new Set<string>(),
+    }));
+  const selected = getSelectionForResetKey(selectionState, selectionResetKey);
+  const currentPageSize = Math.min(pageSizeState, maxPageSize);
+  const pageSizeOptions = React.useMemo(
+    () =>
+      [
+        ...new Set([
+          ...PAGE_SIZE_OPTIONS.filter((size) => size <= maxPageSize),
+          currentPageSize,
+        ]),
+      ].sort((left, right) => left - right),
+    [currentPageSize, maxPageSize],
+  );
+  const hasRemoteSearch = onSearchChange !== undefined;
 
   const filtered = React.useMemo(() => {
     let out = rows;
-    const q = query.trim().toLowerCase();
+    // Remote directories must not locally filter a partial server result once
+    // a full remote term has been entered. For shorter terms, keep local
+    // filtering useful on the currently loaded page instead of making the
+    // search box appear inert while asking the user to type more characters.
+    const remoteTerm = hasRemoteSearch
+      ? normalizeServerSearchTerm(query, serverSearchMinLength)
+      : "";
+    const q = serverSearch || remoteTerm ? "" : query.trim().toLowerCase();
     if (q) {
       out = out.filter((row) =>
         columns.some((col) => {
-          const v = col.value ? col.value(row) : (row as any)[col.key];
-          return String(v ?? "").toLowerCase().includes(q);
+          const v = col.value ? col.value(row) : rowValue(row, col.key);
+          return String(v ?? "")
+            .toLowerCase()
+            .includes(q);
         }),
       );
     }
@@ -120,14 +196,23 @@ export function DataTable<T>({
       if (fv) out = out.filter((row) => f.match(row, fv));
     }
     return out;
-  }, [rows, columns, query, filters, filterValues]);
+  }, [
+    rows,
+    columns,
+    query,
+    filters,
+    filterValues,
+    serverSearch,
+    hasRemoteSearch,
+    serverSearchMinLength,
+  ]);
 
   const sorted = React.useMemo(() => {
     if (!sortKey) return filtered;
     const col = columns.find((c) => c.key === sortKey);
     if (!col) return filtered;
     const get = (row: T) =>
-      col.value ? col.value(row) : (row as any)[col.key];
+      col.value ? col.value(row) : rowValue(row, col.key);
     const out = [...filtered].sort((a, b) => {
       const va = get(a);
       const vb = get(b);
@@ -147,12 +232,6 @@ export function DataTable<T>({
   React.useEffect(() => {
     onFilteredChange?.(filterValues);
   }, [filterValues, onFilteredChange]);
-
-  // Report search text upward (e.g. so summary cards mirror the same visible
-  // row set as the table).
-  React.useEffect(() => {
-    onSearchChange?.(query);
-  }, [query, onSearchChange]);
 
   // Report the visible (filtered + sorted) row keys across pages so parents
   // can mirror "what the user sees" without duplicating filter/search logic.
@@ -175,14 +254,41 @@ export function DataTable<T>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, selectable]);
 
-  // Clear the selection when the parent asks (e.g. after a bulk delete).
-  React.useEffect(() => {
-    setSelected(new Set());
-  }, [selectionResetKey]);
-
-  const pageCount = Math.max(1, Math.ceil(sorted.length / pageSizeState));
+  const pageCount = Math.max(1, Math.ceil(sorted.length / currentPageSize));
+  const loadedPageCount = getRecordPageCount(rows.length, currentPageSize);
+  const hasLocalFiltering =
+    query.trim().length > 0 || Object.values(filterValues).some(Boolean);
+  const exactRecordCount =
+    !hasLocalFiltering &&
+    totalRecordCount !== undefined &&
+    Number.isSafeInteger(totalRecordCount) &&
+    totalRecordCount >= 0
+      ? totalRecordCount
+      : undefined;
+  const reportedPageCount =
+    exactRecordCount !== undefined
+      ? getRecordPageCount(exactRecordCount, currentPageSize)
+      : loadedPageCount;
   const safePage = Math.min(page, pageCount - 1);
-  const pageRows = sorted.slice(safePage * pageSizeState, (safePage + 1) * pageSizeState);
+  const pageRows = sorted.slice(
+    safePage * currentPageSize,
+    (safePage + 1) * currentPageSize,
+  );
+  const [stableLoadingLayout, setStableLoadingLayout] = React.useState({
+    pageSize: currentPageSize,
+    rowCount: currentPageSize,
+  });
+  if (stableLoadingLayout.pageSize !== currentPageSize) {
+    setStableLoadingLayout({ pageSize: currentPageSize, rowCount: currentPageSize });
+  } else if (
+    !isLoading &&
+    pageRows.length > 0 &&
+    stableLoadingLayout.rowCount !== pageRows.length
+  ) {
+    setStableLoadingLayout({ pageSize: currentPageSize, rowCount: pageRows.length });
+  }
+  const canLoadMore = hasMoreRows && onLoadMore !== undefined;
+  const atLoadedEnd = safePage >= pageCount - 1;
   const pageRowsSig = pageRows.map(rowKey).join("\n");
   const onPageRowsRef = React.useRef(onPageRowsChange);
   React.useEffect(() => {
@@ -200,28 +306,33 @@ export function DataTable<T>({
     () => filtered.map(rowKey),
     [filtered, rowKey],
   );
-  const allSelected = filteredKeys.length > 0 && filteredKeys.every((k) => selected.has(k));
+  const allSelected =
+    filteredKeys.length > 0 && filteredKeys.every((k) => selected.has(k));
   const someSelected = filteredKeys.some((k) => selected.has(k));
 
   const toggleAll = () => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (allSelected) {
-        for (const k of filteredKeys) next.delete(k);
-      } else {
-        for (const k of filteredKeys) next.add(k);
-      }
-      return next;
-    });
+    setSelectionState((prev) =>
+      updateSelectionForResetKey(prev, selectionResetKey, (current) => {
+        const next = new Set(current);
+        if (allSelected) {
+          for (const k of filteredKeys) next.delete(k);
+        } else {
+          for (const k of filteredKeys) next.add(k);
+        }
+        return next;
+      }),
+    );
   };
 
   const toggleOne = (key: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setSelectionState((prev) =>
+      updateSelectionForResetKey(prev, selectionResetKey, (current) => {
+        const next = new Set(current);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      }),
+    );
   };
 
   const toggleSort = (key: string) => {
@@ -234,9 +345,14 @@ export function DataTable<T>({
   };
 
   const span = columns.length + (selectable ? 1 : 0);
+  const loadingRowCount = getTableLoadingRowCount({
+    isLoading,
+    visibleRows: isLoading ? stableLoadingLayout.rowCount : pageRows.length,
+    pageSize: currentPageSize,
+  });
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" aria-busy={isLoading}>
       {(searchable || filters.length > 0) && (
         <div className="flex flex-wrap items-center gap-2">
           {searchable && (
@@ -244,13 +360,28 @@ export function DataTable<T>({
               <Search className="absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
+                aria-label={searchPlaceholder}
                 onChange={(e) => {
-                  setQuery(e.target.value);
+                  const nextQuery = e.target.value;
+                  setQuery(nextQuery);
                   setPage(0);
+                  onSearchChange?.(
+                    normalizeServerSearchTerm(nextQuery, serverSearchMinLength),
+                  );
                 }}
                 placeholder={searchPlaceholder}
                 className="w-56 ps-8"
               />
+              {onSearchChange &&
+                query.trim().length > 0 &&
+                !normalizeServerSearchTerm(query, serverSearchMinLength) && (
+                  <span className="pointer-events-none absolute start-0 top-full z-10 mt-1 whitespace-nowrap rounded bg-background px-1 py-0.5 text-xs text-muted-foreground shadow-sm">
+                    {t(
+                      "Type at least {count} characters to search the full directory.",
+                      { count: serverSearchMinLength },
+                    )}
+                  </span>
+                )}
             </div>
           )}
           {filters.map((f) => (
@@ -264,7 +395,9 @@ export function DataTable<T>({
               }}
               className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
-              <option value="">{t(f.label)}: {t("all")}</option>
+              <option value="">
+                {t(f.label)}: {t("all")}
+              </option>
               {f.options.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -276,6 +409,11 @@ export function DataTable<T>({
         </div>
       )}
 
+      {loadingRowCount > 0 && (
+        <span className="sr-only" role="status">
+          {t("Loading…")}
+        </span>
+      )}
       <div className="overflow-hidden rounded-xl border">
         <Table>
           <TableHeader>
@@ -284,7 +422,13 @@ export function DataTable<T>({
                 <TableHead className="w-10 text-center">
                   <Checkbox
                     aria-label={t("Select all rows")}
-                    checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                    checked={
+                      allSelected
+                        ? true
+                        : someSelected
+                          ? "indeterminate"
+                          : false
+                    }
                     onCheckedChange={toggleAll}
                   />
                 </TableHead>
@@ -319,7 +463,9 @@ export function DataTable<T>({
                         )}
                       >
                         {col.header}
-                        {Icon && <Icon className="size-3.5 text-muted-foreground" />}
+                        {Icon && (
+                          <Icon className="size-3.5 text-muted-foreground" />
+                        )}
                       </button>
                     )}
                   </TableHead>
@@ -328,14 +474,36 @@ export function DataTable<T>({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {pageRows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={span} className="h-32 text-center">
-                  {emptyState ?? (
-                    <span className="text-sm text-muted-foreground">{t("No results")}</span>
-                  )}
-                </TableCell>
-              </TableRow>
+            {loadingRowCount > 0 ? (
+              <>
+                {Array.from({ length: loadingRowCount }, (_, rowIndex) => (
+                  <TableRow key={`loading-${rowIndex}`} aria-hidden="true">
+                    {selectable && (
+                      <TableCell className="text-center">
+                        <span className="mx-auto block size-4 animate-pulse rounded-sm bg-muted" />
+                      </TableCell>
+                    )}
+                    {columns.map((column) => (
+                      <TableCell
+                        key={column.key}
+                        className={column.className}
+                      >
+                        <span className="block h-4 w-3/4 animate-pulse rounded bg-muted" />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </>
+            ) : pageRows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={span} className="h-32 text-center">
+                    {emptyState ?? (
+                      <span className="text-sm text-muted-foreground">
+                        {t("No results")}
+                      </span>
+                    )}
+                  </TableCell>
+                </TableRow>
             ) : (
               pageRows.map((row) => {
                 const key = rowKey(row);
@@ -368,8 +536,8 @@ export function DataTable<T>({
                           ? col.render(row)
                           : String(
                               col.value
-                                ? col.value(row) ?? "—"
-                                : (row as any)[col.key] ?? "—",
+                                ? (col.value(row) ?? "—")
+                                : (rowValue(row, col.key) ?? "—"),
                             )}
                       </TableCell>
                     ))}
@@ -384,9 +552,37 @@ export function DataTable<T>({
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3">
           <span>
-            {sorted.length} {t("records")}
-            {sorted.length > 0 && ` · ${t("page")} ${safePage + 1} / ${pageCount}`}
+            {cursorNavigation && exactRecordCount === undefined
+              ? t("Page {page} · {count} records on this page", {
+                  page: cursorNavigation.pageNumber,
+                  count: sorted.length,
+                })
+              : exactRecordCount !== undefined
+              ? t("Total {count} records · {pages} pages", {
+                  count: exactRecordCount,
+                  pages: reportedPageCount,
+                })
+              : canLoadMore
+                ? t("Loaded {count} records · at least {pages} pages", {
+                    count: rows.length,
+                    pages: loadedPageCount,
+                  })
+                : t("Total {count} records · {pages} pages", {
+                    count: rows.length,
+                    pages: loadedPageCount,
+                  })}
+            {cursorNavigation && exactRecordCount !== undefined
+              ? ` · ${t("page")} ${cursorNavigation.pageNumber} / ${reportedPageCount}`
+              : !cursorNavigation && sorted.length > 0 &&
+              ` · ${t("page")} ${safePage + 1} / ${reportedPageCount}`}
           </span>
+          {sorted.length !== rows.length && (
+            <span>
+              {t("Showing {count} matching loaded records", {
+                count: sorted.length,
+              })}
+            </span>
+          )}
           {selectable && selected.size > 0 && (
             <span className="font-medium text-foreground">
               {selected.size} {t("selected")}
@@ -396,15 +592,19 @@ export function DataTable<T>({
             {t("Rows per page")}
             <select
               aria-label={t("Rows per page")}
-              value={pageSizeState}
+              value={currentPageSize}
               onChange={(e) => {
-                setPageSizeState(Number(e.target.value));
+                const nextPageSize = Math.min(Number(e.target.value), maxPageSize);
+                setPageSizeState(nextPageSize);
                 setPage(0);
+                cursorNavigation?.onPageSizeChange(nextPageSize);
               }}
               className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
-              {PAGE_SIZE_OPTIONS.map((n) => (
-                <option key={n} value={n}>{n}</option>
+              {pageSizeOptions.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
               ))}
             </select>
           </span>
@@ -413,18 +613,39 @@ export function DataTable<T>({
           <Button
             variant="outline"
             size="sm"
-            disabled={safePage === 0}
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
+            disabled={cursorNavigation ? !cursorNavigation.canPrevious || isLoading : safePage === 0}
+            onClick={() => cursorNavigation
+              ? cursorNavigation.onPrevious()
+              : setPage((p) => Math.max(0, p - 1))}
           >
             <ChevronLeft className="size-4 rtl:rotate-180" /> {t("Prev")}
           </Button>
           <Button
             variant="outline"
             size="sm"
-            disabled={safePage >= pageCount - 1}
-            onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
+            disabled={cursorNavigation
+              ? !cursorNavigation.canNext || isLoading
+              : atLoadedEnd && (!canLoadMore || isLoadingMore)}
+            onClick={() => {
+              if (cursorNavigation) {
+                cursorNavigation.onNext();
+                return;
+              }
+              const action = getNextTablePageAction({
+                page,
+                safePage,
+                pageCount,
+                pageRowsCount: pageRows.length,
+                pageSize: currentPageSize,
+                hasMoreRows: canLoadMore,
+              });
+              if (atLoadedEnd && (!canLoadMore || isLoadingMore)) return;
+              if (action.page !== page) setPage(action.page);
+              if (action.loadMore) onLoadMore?.(currentPageSize);
+            }}
           >
-            {t("Next")} <ChevronRight className="size-4 rtl:rotate-180" />
+            {isLoadingMore && atLoadedEnd ? t("Loading…") : t("Next")}
+            <ChevronRight className="size-4 rtl:rotate-180" />
           </Button>
         </div>
       </div>

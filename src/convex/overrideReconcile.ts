@@ -47,13 +47,18 @@ export function reconcileOverridePayments(opts: {
 }): ReconcilePlan {
   const { target, realApproved, adjustments, pendings } = opts;
 
-  let approved = realApproved.reduce((s, p) => s + p.amount, 0);
+  if (!Number.isSafeInteger(target) || target < 0) {
+    throw new Error("Reconciliation target must be non-negative safe integer cents");
+  }
+
+  let approved = sumPaymentRefs(realApproved, "Approved payment history");
   const approveIds: string[] = [];
   const rejectIds: string[] = [];
 
   // Phase 1 — settle pendings against the target.
   for (const p of pendings) {
-    if (approved + p.amount <= target) {
+    assertPaymentRef(p, "Pending payment history");
+    if (approved <= target && p.amount <= target - approved) {
       approveIds.push(p.id);
       approved += p.amount;
     } else {
@@ -63,7 +68,7 @@ export function reconcileOverridePayments(opts: {
 
   // Phase 2 — reconcile the adjustment inventory so approved == target.
   const needed = Math.max(0, target - approved);
-  const adjSum = adjustments.reduce((s, a) => s + a.amount, 0);
+  const adjSum = sumPaymentRefs(adjustments, "Office adjustment history");
   const insertAdjustment = Math.max(0, needed - adjSum);
   const trim: { id: string; newAmount: number }[] = [];
 
@@ -80,6 +85,24 @@ export function reconcileOverridePayments(opts: {
   }
 
   return { approveIds, rejectIds, trim, insertAdjustment };
+}
+
+function sumPaymentRefs(refs: readonly PaymentRef[], label: string): number {
+  let total = 0;
+  for (const payment of refs) {
+    assertPaymentRef(payment, label);
+    total += payment.amount;
+    if (!Number.isSafeInteger(total)) {
+      throw new Error(`${label} exceeds safe integer cents`);
+    }
+  }
+  return total;
+}
+
+function assertPaymentRef(payment: PaymentRef, label: string): void {
+  if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
+    throw new Error(`${label} contains an invalid amount`);
+  }
 }
 
 /**

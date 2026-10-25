@@ -1,10 +1,23 @@
-import { internalAction } from "./_generated/server";
+import { internalAction, type ActionCtx } from "./_generated/server";
 import { v } from "convex/values";
-import { anyApi } from "convex/server";
+import { anyApi, type FunctionReference } from "convex/server";
 import { modifyAccountCredentials } from "@convex-dev/auth/server";
+import type { Doc, Id } from "./_generated/dataModel";
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
 const api = anyApi;
+const usersApi = {
+  byPhone: api.users.byPhone,
+  markMustChangePassword: api.users.markMustChangePassword,
+} as unknown as {
+  byPhone: FunctionReference<"query", "internal", { phone: string }, Doc<"users"> | null>;
+  markMustChangePassword: FunctionReference<
+    "mutation",
+    "internal",
+    { userId: Id<"users">; value: boolean },
+    null
+  >;
+};
 
 /**
  * Maintenance/CLI only: set a user's password to a temporary value and flag
@@ -18,24 +31,26 @@ export const set = internalAction({
     phone: v.string(),
     tempPassword: v.string(),
   },
-  handler: async (ctx: any, args): Promise<{ userId: string; phone: string; status: string }> => {
+  handler: async (ctx: ActionCtx, args): Promise<{ userId: string; phone: string; status: string }> => {
     if (args.tempPassword.length < 8) {
       throw new Error("Temporary password must be at least 8 characters");
     }
-    const existing = await ctx.runQuery(api.users.byPhone, { phone: args.phone });
+    const existing = await ctx.runQuery(usersApi.byPhone, { phone: args.phone });
     if (!existing) {
       throw new Error(`No user found for phone ${args.phone}`);
     }
+    await ctx.runMutation(usersApi.markMustChangePassword, {
+      userId: existing._id,
+      value: true,
+    });
+    // Set the rotation gate first: even if the provider call fails or times
+    // out after applying the credential, neither password can bypass rotation.
     await modifyAccountCredentials(ctx, {
       provider: "phonepassword",
       account: { id: args.phone, secret: args.tempPassword },
     });
-    await ctx.runMutation(api.users.markMustChangePassword, {
-      userId: existing._id as string,
-      value: true,
-    });
     return {
-      userId: existing._id as string,
+      userId: existing._id,
       phone: args.phone,
       status: "temp-password-set",
     };

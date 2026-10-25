@@ -4,7 +4,6 @@ import {
   collectScope,
   MAX_COLLECTOR_BILLS_PER_STATUS,
   MAX_COLLECTOR_PAGE_PAYMENT_ROWS,
-  MAX_COLLECTOR_TOPOLOGY_ROWS,
 } from "../bills";
 
 type Handler = {
@@ -74,10 +73,42 @@ function fixture(role = "collector", userId = "user-a") {
             select(q);
             return cursor;
           },
-          // listCollect sorts its scans in memory; keep collect() simple.
+          withSearchIndex: (_index: string, select: (q: unknown) => unknown) => {
+            const q = {
+              search: (field: string, value: string) => {
+                selected = selected.filter((row) =>
+                  String(row[field] ?? "").toLowerCase().includes(value.toLowerCase()),
+                );
+                return q;
+              },
+              eq: (field: string, value: unknown) => {
+                selected = selected.filter((row) => row[field] === value);
+                return q;
+              },
+            };
+            select(q);
+            return cursor;
+          },
+          order: () => {
+            selected.sort((left, right) =>
+              String(left.status).localeCompare(String(right.status)) ||
+              Number(left.createdAt ?? 0) - Number(right.createdAt ?? 0),
+            );
+            return cursor;
+          },
           collect: async () => selected,
           take: async (count: number) => selected.slice(0, count),
           first: async () => selected[0] ?? null,
+          paginate: async (options: { numItems: number; cursor: string | null }) => {
+            const start = Math.max(0, Number.parseInt(options.cursor ?? "0", 10) || 0);
+            const page = selected.slice(start, start + options.numItems);
+            const end = start + page.length;
+            return {
+              page,
+              isDone: end >= selected.length,
+              continueCursor: String(end),
+            };
+          },
         };
         return cursor;
       },
@@ -100,7 +131,7 @@ type Result = {
   page: Array<{ _id: string; dueAmount: number; client: { name: string } | null; zone?: string }>;
   isDone: boolean;
   continueCursor: string;
-  total: number;
+  total: number | null;
   zones: string[];
 };
 
@@ -110,7 +141,7 @@ describe("bills.listCollect — collector worklist", () => {
     const result = await invoke(listCollect, ctx) as Result;
     expect(result.zones).toEqual(["North"]);
     expect(result.page.map((row) => row._id)).toEqual(["bill-a1", "bill-a2"]);
-    expect(result.total).toBe(2);
+    expect(result.total).toBeNull();
     expect(result.isDone).toBe(true);
     expect(result.page[0].zone).toBe("North");
     expect(result.page[0].client?.name).toBe("Ahmad");
@@ -120,7 +151,7 @@ describe("bills.listCollect — collector worklist", () => {
     const { ctx } = fixture("tenant_admin", "user-a");
     const result = await invoke(listCollect, ctx) as Result;
     expect(result.zones).toEqual([]);
-    expect(result.page.map((row) => row._id)).toEqual(["bill-a1", "bill-a2", "bill-b1"]);
+    expect(result.page.map((row) => row._id)).toEqual(["bill-a1", "bill-b1", "bill-a2"]);
   });
 
   it("rejects customers", async () => {
@@ -136,8 +167,14 @@ describe("bills.listCollect — collector worklist", () => {
 
   it("filters by client name, family, and phone parts", async () => {
     const { ctx } = fixture("collector", "collector-north");
-    expect(((await invoke(listCollect, ctx, { q: "ahmad" })) as Result).page.map((r) => r._id))
+    const named = await invoke(listCollect, ctx, { q: "ahmad" }) as Result;
+    expect(named.page.map((r) => r._id))
       .toEqual(["bill-a1", "bill-a2"]);
+    await expect(invoke(collectScope, ctx, { q: "ahmad" })).resolves.toEqual({
+      available: true,
+      zones: ["North"],
+      total: 2,
+    });
     expect(((await invoke(listCollect, ctx, { q: "salem" })) as Result).page.map((r) => r._id))
       .toEqual(["bill-a1", "bill-a2"]);
     expect(((await invoke(listCollect, ctx, { q: "03123456" })) as Result).page.map((r) => r._id))
@@ -146,21 +183,27 @@ describe("bills.listCollect — collector worklist", () => {
     expect(((await invoke(listCollect, ctx, { q: "sara" })) as Result).page).toEqual([]);
   });
 
-  it("paginates deterministically by bill number", async () => {
+  it("paginates the indexed period range and filters settled bill states", async () => {
     const { ctx } = fixture("tenant_admin", "user-a");
     const first = await invoke(listCollect, ctx, {
       paginationOpts: { numItems: 2, cursor: "0" },
     }) as Result;
-    expect(first.page.map((r) => r._id)).toEqual(["bill-a1", "bill-a2"]);
+    expect(first.page.map((r) => r._id)).toEqual(["bill-a1", "bill-b1"]);
     expect(first.isDone).toBe(false);
-    expect(first.total).toBe(3);
+    expect(first.total).toBeNull();
 
     const second = await invoke(listCollect, ctx, {
       paginationOpts: { numItems: 2, cursor: first.continueCursor },
     }) as Result;
-    expect(second.page.map((r) => r._id)).toEqual(["bill-b1"]);
-    expect(second.isDone).toBe(true);
-    expect(second.total).toBe(3);
+    expect(second.page.map((r) => r._id)).toEqual(["bill-a2"]);
+    expect(second.isDone).toBe(false);
+    expect(second.total).toBeNull();
+
+    const third = await invoke(listCollect, ctx, {
+      paginationOpts: { numItems: 2, cursor: second.continueCursor },
+    }) as Result;
+    expect(third.page).toEqual([]);
+    expect(third.isDone).toBe(true);
   });
 
   it("carries live payment state into dueAmount for page rows", async () => {
@@ -174,7 +217,7 @@ describe("bills.listCollect — collector worklist", () => {
     expect(a1?.dueAmount).toBe(500); // 1000 − 400 approved − 100 pending
   });
 
-  it("fails closed when either status scan exceeds its safe bill limit", async () => {
+  it("continues through periods exceeding the old per-status candidate cap", async () => {
     const { ctx, rows } = fixture("tenant_admin", "user-a");
     rows.bills.push(...Array.from({ length: MAX_COLLECTOR_BILLS_PER_STATUS + 1 }, (_, index) => ({
       _id: `open-${index}`, tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5,
@@ -182,21 +225,42 @@ describe("bills.listCollect — collector worklist", () => {
     })));
 
     const result = await invoke(listCollect, ctx) as Result;
-    expect(result.available).toBe(false);
-    expect(result.page).toEqual([]);
+    expect(result.available).toBe(true);
+    expect(result.page).toHaveLength(10);
+    expect(result.isDone).toBe(false);
     await expect(invoke(collectScope, ctx)).resolves.toEqual({ available: false, zones: [] });
   });
 
-  it("fails closed if the zone topology required for authorization is too large", async () => {
+  it("fails closed when a client's indexed service topology exceeds the authorization bound", async () => {
     const { ctx, rows } = fixture("collector", "collector-north");
-    rows.tvCables.push(...Array.from({ length: MAX_COLLECTOR_TOPOLOGY_ROWS + 1 }, (_, index) => ({
+    rows.tvCables.push(...Array.from({ length: 101 }, (_, index) => ({
       _id: `cable-${index}`, tenantId: "tenant-a", clientId: "client-a", cabinetId: "cab-north",
     })));
 
-    const result = await invoke(listCollect, ctx) as Result;
+    await expect(invoke(listCollect, ctx)).rejects.toThrow(/service topology exceeds the safe collector authorization limit/);
+    await expect(invoke(collectScope, ctx)).resolves.toEqual({
+      available: true,
+      zones: ["North"],
+      total: null,
+    });
+  });
+
+  it("fails closed for ambiguous collector search when candidate topology is over the per-client limit", async () => {
+    const { ctx, rows } = fixture("collector", "collector-north");
+    rows.tvCables.push(...Array.from({ length: 100 }, (_, index) => ({
+      _id: `extra-cable-${index}`,
+      tenantId: "tenant-a",
+      clientId: "client-a",
+      cabinetId: "cab-north",
+    })));
+
+    await expect(invoke(collectScope, ctx, { q: "s" })).resolves.toEqual({
+      available: false,
+      zones: ["North"],
+    });
+    const result = await invoke(listCollect, ctx, { q: "s" }) as Result;
     expect(result.available).toBe(false);
     expect(result.page).toEqual([]);
-    await expect(invoke(collectScope, ctx)).resolves.toEqual({ available: false, zones: [] });
   });
 
   it("fails closed instead of returning a partial page when its payment-read budget is exceeded", async () => {

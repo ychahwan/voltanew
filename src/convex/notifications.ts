@@ -1,8 +1,9 @@
 import { v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 import { query, mutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { requireTenantId, requireUser } from "./roles";
+import { isStaffRole, requireTenantId } from "./roles";
 import { taskNotificationDrafts } from "../lib/taskNotifications";
 
 /**
@@ -13,51 +14,75 @@ import { taskNotificationDrafts } from "../lib/taskNotifications";
 export const list = query({
   args: {},
   handler: async (ctx) => {
-    const user = await requireUser(ctx);
-    return await ctx.db
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || !isStaffRole(user.role)) return [];
+    const rows = await ctx.db
       .query("notifications")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
       .order("desc")
       .take(30);
+    return rows.filter((notification) => notification.tenantId === tenantId);
   },
 });
 
 export const unreadCount = query({
   args: {},
   handler: async (ctx) => {
-    const user = await requireUser(ctx);
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || !isStaffRole(user.role)) return 0;
     const rows = await ctx.db
       .query("notifications")
-      .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .order("desc")
+      .withIndex("by_user_read_at", (q) =>
+        q.eq("userId", user._id).eq("readAt", undefined),
+      )
       .take(100);
-    return rows.filter((n) => n.readAt === undefined).length;
+    // The UI only displays exact values through nine, then a "9+" badge.
+    // Returning a capped count keeps the subscription bounded while finding
+    // old unread rows even when the latest notifications have been read.
+    return rows.filter((notification) => notification.tenantId === tenantId).length;
   },
 });
 
 export const markRead = mutation({
   args: { id: v.id("notifications") },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || !isStaffRole(user.role)) {
+      throw new Error("Notification not found");
+    }
     const n = await ctx.db.get(args.id);
-    if (!n || n.userId !== user._id) throw new Error("Notification not found");
+    if (
+      !n ||
+      n.userId !== user._id ||
+      n.tenantId !== tenantId
+    ) throw new Error("Notification not found");
     if (n.readAt === undefined) await ctx.db.patch(args.id, { readAt: Date.now() });
   },
 });
 
 export const markAllRead = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const user = await requireUser(ctx);
-    const rows = await ctx.db
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || !isStaffRole(user.role)) {
+      return { isDone: true, continueCursor: "", marked: 0 };
+    }
+    const page = await ctx.db
       .query("notifications")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
       .order("desc")
-      .take(100);
+      .paginate({
+        ...args.paginationOpts,
+        numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 100)),
+      });
     const now = Date.now();
-    for (const n of rows) {
+    let marked = 0;
+    for (const n of page.page) {
+      if (n.tenantId !== tenantId) continue;
       if (n.readAt === undefined) await ctx.db.patch(n._id, { readAt: now });
+      if (n.readAt === undefined) marked++;
     }
+    return { isDone: page.isDone, continueCursor: page.continueCursor, marked };
   },
 });
 
@@ -91,9 +116,17 @@ export async function notifyTaskEvent(
   });
   const now = Date.now();
   for (const d of drafts) {
+    const userId = ctx.db.normalizeId("users", d.userId);
+    if (!userId) continue;
+    const recipient = await ctx.db.get(userId);
+    // Task references can outlive a user's membership or contain corrupt
+    // legacy IDs. Never disclose task details across tenant or role boundaries.
+    if (!recipient || recipient.tenantId !== task.tenantId || !isStaffRole(recipient.role)) {
+      continue;
+    }
     await ctx.db.insert("notifications", {
       tenantId: task.tenantId,
-      userId: d.userId as Id<"users">,
+      userId,
       type: d.type,
       title: d.title,
       body: d.body,

@@ -1,10 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
-import { reminderPreviewFields, renderTemplate } from "@/lib/messages";
+import {
+  claimReminderSend,
+  releaseReminderSend,
+  reminderPreviewBody,
+  reminderPreviewFields,
+  renderTemplate,
+  REMINDER_BULK_CAP,
+} from "@/lib/messages";
 import { useLanguage } from "@/lib/i18n";
 import {
   Dialog,
@@ -51,33 +58,66 @@ const DEFAULT_BODY =
  * send is logged in messageLog; delivery goes through the Meta WhatsApp
  * Cloud API when configured, otherwise it is simulated.
  */
-export function NotifyClientsDialog({
-  open,
-  onOpenChange,
-  clients,
-  initialClientId,
-  /** Clients currently visible in the host table after its filters — the
-   *  "Filtered clients" audience sends to exactly these. */
-  filteredClients,
-}: {
+type NotifyClientsDialogProps = {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   clients: Client[];
   /** When set, the dialog opens in individual mode for this client. */
   initialClientId?: string | null;
+  /** Clients currently visible in the host table after its filters — the
+   *  "Filtered clients" audience sends to exactly these. */
   filteredClients?: Client[];
+};
+
+export function NotifyClientsDialog(props: NotifyClientsDialogProps) {
+  const { open, onOpenChange, initialClientId } = props;
+  const sendInFlightRef = useRef(false);
+  const [sending, setSending] = useState(false);
+
+  const beginSend = () => {
+    if (!claimReminderSend(sendInFlightRef)) return false;
+    setSending(true);
+    return true;
+  };
+
+  const finishSend = () => {
+    releaseReminderSend(sendInFlightRef);
+    setSending(false);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open && (
+        <NotifyClientsDialogContent
+          key={initialClientId ?? "bulk"}
+          {...props}
+          sending={sending}
+          beginSend={beginSend}
+          finishSend={finishSend}
+        />
+      )}
+    </Dialog>
+  );
+}
+
+function NotifyClientsDialogContent({
+  clients,
+  onOpenChange,
+  initialClientId,
+  filteredClients,
+  sending,
+  beginSend,
+  finishSend,
+}: NotifyClientsDialogProps & {
+  sending: boolean;
+  beginSend: () => boolean;
+  finishSend: () => void;
 }) {
   const { t } = useLanguage();
-  const templates = useQuery(
-    api.whatsapp.listTemplates,
-    open ? {} : "skip",
-  ) as Template[] | undefined;
+  const templates = useQuery(api.whatsapp.listTemplates, {});
   // Preview in the tenant's billing currency (same source the backend uses);
   // also drives the simulated-mode hint.
-  const settings = useQuery(
-    api.settings.get,
-    open ? {} : "skip",
-  ) as { currency?: string; hasWhatsappCredentials?: boolean } | null | undefined;
+  const settings = useQuery(api.settings.get, {});
 
   const createTemplate = useMutation(api.whatsapp.createTemplate);
   const updateTemplate = useMutation(api.whatsapp.updateTemplate);
@@ -85,42 +125,20 @@ export function NotifyClientsDialog({
   const sendAction = useAction(api.whatsapp.sendRemindersAction);
 
   const [mode, setMode] = useState<"send" | "templates">("send");
-  const [audience, setAudience] = useState<Audience>("all");
+  const [audience, setAudience] = useState<Audience>(() =>
+    initialClientId
+      ? "individual"
+      : filteredClients && filteredClients.length < clients.length
+        ? "filtered"
+        : "all",
+  );
   const [statusFilter, setStatusFilter] = useState("");
-  const [individualId, setIndividualId] = useState("");
+  const [individualId, setIndividualId] = useState(initialClientId ?? "");
   const [templateId, setTemplateId] = useState("");
-  const [sending, setSending] = useState(false);
 
   // Template editor state.
   const [editingId, setEditingId] = useState<Template["_id"] | null>(null);
   const [tplForm, setTplForm] = useState({ name: "", body: DEFAULT_BODY });
-
-  // Reset per open; honor a preselected individual client.
-  useEffect(() => {
-    if (!open) return;
-    setMode("send");
-    if (initialClientId) {
-      setAudience("individual");
-      setIndividualId(initialClientId);
-    } else {
-      // Default to the table's current filter selection when the host page
-      // provides one (e.g. Status: suspended) — the dialog previews and
-      // sends to exactly the clients the user filtered to.
-      setAudience(filteredClients && filteredClients.length < clients.length ? "filtered" : "all");
-      setIndividualId("");
-    }
-    setSending(false);
-    setEditingId(null);
-    setTplForm({ name: "", body: DEFAULT_BODY });
-  }, [open, initialClientId]);
-
-  // Preselect the first template once loaded.
-  useEffect(() => {
-    if (templates && templates.length > 0 && !templateId) {
-      setTemplateId(templates[0]._id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [templates]);
 
   const active = clients.filter((c) => c.status === "active");
   // "Filtered clients" mirrors the host table's visible rows when the page
@@ -142,16 +160,20 @@ export function NotifyClientsDialog({
   }, [audience, individual, filteredTargets, active]);
 
   const withPhone = targets.filter((c) => c.phone && c.phone.trim().length >= 6);
-  const template = templates?.find((t) => t._id === templateId);
+  const selectedTemplateId = templates?.some((item) => item._id === templateId)
+    ? templateId
+    : (templates?.[0]?._id ?? "");
+  const template = templates?.find((t) => t._id === selectedTemplateId);
   const first = withPhone[0] ?? targets[0];
   const authoritativeBalance = useQuery(
     api.clients.balance,
-    open && mode === "templates" && first ? { clientId: first._id } : "skip",
+    mode === "templates" && first ? { clientId: first._id } : "skip",
   );
 
   const reminderFields = reminderPreviewFields(authoritativeBalance, settings?.currency ?? "USD");
-  const preview = first
-    ? renderTemplate(tplForm.body, {
+  const previewBody = reminderPreviewBody(mode, tplForm.body, template?.body);
+  const preview = first && previewBody
+    ? renderTemplate(previewBody, {
       name: first.name,
       family: first.family,
       code: first.code,
@@ -202,19 +224,14 @@ export function NotifyClientsDialog({
   };
 
   const send = async () => {
-    if (!templateId) {
+    if (!template) {
       toast.error(t("Pick a template first"));
       return;
     }
-    setSending(true);
+    if (!beginSend()) return;
     try {
-      const selectedTemplate = templates?.find((item) => item._id === templateId);
-      if (!selectedTemplate) {
-        toast.error(t("Pick a template first"));
-        return;
-      }
       const res = await sendAction({
-        templateId: selectedTemplate._id,
+        templateId: template._id,
         audience,
         clientIds:
           audience === "individual"
@@ -239,12 +256,12 @@ export function NotifyClientsDialog({
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to send reminders")));
     } finally {
-      setSending(false);
+      finishSend();
     }
   };
 
   const canSend =
-    !!templateId &&
+    !!template &&
     (audience === "all"
       ? withPhone.length > 0
       : audience === "filtered"
@@ -252,7 +269,6 @@ export function NotifyClientsDialog({
         : !!individual && !!(individual.phone && individual.phone.trim().length >= 6));
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg" data-testid="notify-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -356,6 +372,9 @@ export function NotifyClientsDialog({
           </div>
         ) : (
           <div className="space-y-4">
+            <p className="text-xs text-muted-foreground">
+              {t("For safety, each reminder run is limited to {count} clients. Use the filtered audience to send smaller groups.", { count: REMINDER_BULK_CAP })}
+            </p>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>{t("Audience")}</Label>
@@ -433,7 +452,7 @@ export function NotifyClientsDialog({
               <Label>{t("Template")}</Label>
               <div className="flex gap-2">
                 <Select
-                  value={templateId}
+                  value={selectedTemplateId}
                   onValueChange={(v) => {
                     setTemplateId(v);
                     const t = templates?.find((x) => x._id === v);
@@ -507,6 +526,5 @@ export function NotifyClientsDialog({
           </DialogFooter>
         )}
       </DialogContent>
-    </Dialog>
   );
 }

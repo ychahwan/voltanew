@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from "convex/react";
+import { usePaginatedQuery, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { useMemo, useState } from "react";
@@ -22,9 +22,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DataTable, type Column } from "@/components/DataTable";
 import { useLanguage } from "@/lib/i18n";
 
-type PriceChange = NonNullable<
-  FunctionReturnType<typeof api.events.settingsChanges>
->[number];
+type PriceChange = FunctionReturnType<typeof api.events.settingsChangesPage>["page"][number];
 
 /** Filter kinds derived from the audit summary prefixes written by settings.update. */
 const KIND_OPTIONS = [
@@ -75,7 +73,13 @@ function timeAgo(ts: number): string {
 
 export default function HistoryPage() {
   const { t } = useLanguage();
-  const events = useQuery(api.events.settingsChanges, {});
+  const eventPages = usePaginatedQuery(
+    api.events.settingsChangesPage,
+    {},
+    { initialNumItems: 50 },
+  );
+  const eventCount = useQuery(api.events.settingsChangesCount, {});
+  const events = eventPages.results;
   const removeMany = useMutation(api.events.removeMany);
   const removeAll = useMutation(api.events.removeAll);
 
@@ -282,27 +286,41 @@ export default function HistoryPage() {
             </div>
           </div>
 
-          {events === undefined ? (
+      {eventPages.status === "LoadingFirstPage" ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {t("Loading history…")}
             </p>
           ) : (
-            <DataTable
-              columns={columns}
-              rows={filtered}
-              rowKey={(e) => e._id}
-              pageSize={15}
-              searchPlaceholder={t("Search changes…")}
-              selectable
-              onSelectionChange={setSelected}
-              selectionResetKey={resetKey}
-              emptyState={
-                <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
-                  <History className="size-6" />
-                  {t("No price changes recorded yet — saving a new billing price or switch catalog will show up here.")}
-                </span>
-              }
-            />
+            <>
+              <DataTable
+                columns={columns}
+                rows={filtered}
+                rowKey={(e) => e._id}
+                pageSize={50}
+                maxPageSize={50}
+                totalRecordCount={kind ? undefined : eventCount?.totalRecordCount}
+                hasMoreRows={eventPages.status === "CanLoadMore"}
+                isLoadingMore={eventPages.status === "LoadingMore"}
+                onLoadMore={(pageSize) => eventPages.loadMore(pageSize)}
+                searchPlaceholder={t("Search changes…")}
+                selectable
+                onSelectionChange={setSelected}
+                selectionResetKey={resetKey}
+                emptyState={
+                  <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+                    <History className="size-6" />
+                    {t("No price changes recorded yet — saving a new billing price or switch catalog will show up here.")}
+                  </span>
+                }
+              />
+              {events.length > 0 && (
+                <p className="mt-3 text-center text-xs text-muted-foreground">
+                  {eventCount?.totalRecordCount !== undefined
+                    ? t("Showing {loaded} of {total} price-change history entries", { loaded: events.length, total: eventCount.totalRecordCount })
+                    : t("Showing {count} loaded price-change history entries; exact total exceeds the safe count limit.", { count: events.length })}
+                </p>
+              )}
+            </>
           )}
         </CardContent>
       </Card>

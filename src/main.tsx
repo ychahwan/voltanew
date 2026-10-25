@@ -53,6 +53,8 @@ const ClientDetailPage = lazy(() => import("./pages/app/ClientDetail.tsx"));
 const Uploads = lazy(() => import("./pages/app/Uploads.tsx"));
 const Users = lazy(() => import("./pages/app/Users.tsx"));
 const Network = lazy(() => import("./pages/app/Network.tsx"));
+const SwitchDetailPage = lazy(() => import("./pages/app/SwitchDetail.tsx"));
+const TvCableDetailPage = lazy(() => import("./pages/app/TvCableDetail.tsx"));
 const NetworkMapPage = lazy(() => import("./pages/app/NetworkMap.tsx"));
 const Readings = lazy(() => import("./pages/app/Readings.tsx"));
 const ReadingsWorksheet = lazy(() => import("./pages/app/ReadingsWorksheet.tsx"));
@@ -226,6 +228,22 @@ function AppRoutes() {
             <AppShell>
               <Network />
             </AppShell>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/network/switches/:id"
+        element={
+          <RequireAuth roles={["tenant_admin", "office_operator", "field_operator"]}>
+            <AppShell><SwitchDetailPage /></AppShell>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/network/cables/:id"
+        element={
+          <RequireAuth roles={["tenant_admin", "office_operator", "field_operator"]}>
+            <AppShell><TvCableDetailPage /></AppShell>
           </RequireAuth>
         }
       />

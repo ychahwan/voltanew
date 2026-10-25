@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoApp, pickRadix, signIn, uniquePhone } from "./utils";
+import { gotoApp, signIn, uniquePhone } from "./utils";
 
 const PLATFORM = {
   phone: "+96176683661",

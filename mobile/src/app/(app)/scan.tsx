@@ -19,6 +19,7 @@ import * as ImagePicker from "expo-image-picker";
 import { Button, Card, Chip, Empty, ErrorText, Loading, ScreenHeader, SectionTitle, statusTone } from "@/components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/api";
+import type { Id } from "@/lib/api";
 import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
 import { monthLabel, timeAgo } from "@/lib/money";
@@ -40,7 +41,7 @@ export default function Scan() {
   const [perm, requestPerm] = useCameraPermissions();
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
-  const [cabinetId, setCabinetId] = useState<string | null>(null);
+  const [cabinetId, setCabinetId] = useState<Id<"cabinets"> | null>(null);
   const [month, setMonth] = useState<number>(new Date().getMonth() + 1);
   const [year] = useState<number>(new Date().getFullYear());
   const [busy, setBusy] = useState(false);
@@ -48,7 +49,11 @@ export default function Scan() {
   const [cabQuery, setCabQuery] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const cabinets = useQuery(api.cabinets.list, { kind: "electricity" });
+  const cabinets = useQuery(api.cabinets.searchOptions, {
+    kind: "electricity",
+    q: cabQuery,
+    selectedId: cabinetId ?? undefined,
+  });
   const uploads = useQuery(api.aiReading.listUploads, {});
 
   const recent = useMemo(() => (uploads ?? []).slice(0, 8), [uploads]);
@@ -57,18 +62,7 @@ export default function Scan() {
     [cabinets, cabinetId],
   );
   // Smart picker: search-as-you-type over code/name/zone/location, capped page.
-  const cabMatches = useMemo(() => {
-    const q = cabQuery.trim().toLowerCase();
-    const all = cabinets ?? [];
-    if (!q) return all.slice(0, 12);
-    const parts = q.split(/\s+/);
-    return all
-      .filter((c) => {
-        const hay = `${c.code} ${c.name} ${c.zone ?? ""} ${c.location ?? ""}`.toLowerCase();
-        return parts.every((p) => hay.includes(p));
-      })
-      .slice(0, 12);
-  }, [cabinets, cabQuery]);
+  const cabMatches = cabinets ?? [];
 
   if (perm === undefined || perm === null || cabinets === undefined) {
     return <Loading label="Preparing scanner…" />;
@@ -171,7 +165,7 @@ export default function Scan() {
           >
             {selectedCabinet
               ? `${selectedCabinet.code} · ${selectedCabinet.name}`
-              : `Search ${(cabinets ?? []).length} cabinets…`}
+              : "Search cabinets by code…"}
           </Text>
           <Ionicons name="chevron-forward" size={16} color={t.textMuted} />
         </Pressable>
@@ -262,7 +256,7 @@ export default function Scan() {
               <TextInput
                 value={cabQuery}
                 onChangeText={setCabQuery}
-                placeholder="Code, name, zone or street…"
+                placeholder="Search cabinet code…"
                 placeholderTextColor={t.textMuted}
                 style={[s.pickerInput, { color: t.text }]}
                 autoFocus

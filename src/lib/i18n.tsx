@@ -39,12 +39,24 @@ export const AR: Record<string, string> = {
   Tasks: "المهام",
   "AI Analyst": "المحلل الذكي",
   "Mobile app": "تطبيق الهاتف",
-  "Android development build connected to the Volta development environment.": "نسخة تطوير أندرويد متصلة ببيئة تطوير فولتا.",
+  "Android development build connected to the Volta development environment.":
+    "نسخة تطوير أندرويد متصلة ببيئة تطوير فولتا.",
   "Download Android app (dev)": "تنزيل تطبيق أندرويد (تطوير)",
-  "Leave empty for the official OpenAI API. Custom gateways are disabled for security.": "اتركه فارغًا لاستخدام واجهة OpenAI الرسمية. البوابات المخصصة معطلة لأسباب أمنية.",
+  "Leave empty for the official OpenAI API. Custom gateways are disabled for security.":
+    "اتركه فارغًا لاستخدام واجهة OpenAI الرسمية. البوابات المخصصة معطلة لأسباب أمنية.",
   Settings: "الإعدادات",
   History: "السجل",
   "Utility Manager": "مدير المرافق",
+  Workspace: "مساحة العمل",
+  Infrastructure: "البنية التحتية",
+  Operations: "العمليات",
+  Insights: "التحليلات",
+  Administration: "الإدارة",
+  "Main menu": "القائمة الرئيسية",
+  "Collapse menu": "طي القائمة",
+  "Expand menu": "توسيع القائمة",
+  "Volta home": "الصفحة الرئيسية لفولتا",
+  "Signed in": "تم تسجيل الدخول",
   "Sign out": "تسجيل الخروج",
   Language: "اللغة",
   Notifications: "الإشعارات",
@@ -63,6 +75,31 @@ export const AR: Record<string, string> = {
   Cancel: "إلغاء",
   Delete: "حذف",
   Edit: "تعديل",
+  Notes: "ملاحظات",
+  "Internal notes": "ملاحظات داخلية",
+  "Add a note": "إضافة ملاحظة",
+  "Add note": "إضافة ملاحظة",
+  "Save note": "حفظ الملاحظة",
+  "Edit note": "تعديل الملاحظة",
+  "Delete note": "حذف الملاحظة",
+  "Delete this note?": "هل تريد حذف هذه الملاحظة؟",
+  "This note will be permanently removed. Its deletion will be recorded in history.": "ستُحذف هذه الملاحظة نهائيًا، وسيُسجّل حذفها في السجل.",
+  "Could not delete note": "تعذر حذف الملاحظة",
+  "{count} kept (client archived)": "تم الاحتفاظ بـ {count} (العميل مؤرشف)",
+  "Bills for archived clients cannot be changed": "لا يمكن تعديل فواتير العملاء المؤرشفين",
+  "Billing waivers are unavailable for archived clients": "لا يمكن تغيير الإعفاءات للعملاء المؤرشفين",
+  "Note deleted": "تم حذف الملاحظة",
+  "Write an internal note…": "اكتب ملاحظة داخلية…",
+  "Visible only to authorized staff. Up to 4,000 characters.": "مرئية للموظفين المصرح لهم فقط. حتى ٤٬٠٠٠ حرف.",
+  "No notes yet": "لا توجد ملاحظات بعد",
+  "Loading notes…": "جارٍ تحميل الملاحظات…",
+  "Load more notes": "تحميل المزيد من الملاحظات",
+  "Note added": "تمت إضافة الملاحظة",
+  "Note updated": "تم تحديث الملاحظة",
+  "Could not save note": "تعذر حفظ الملاحظة",
+  "Added by {name} · {date}": "أضيفت بواسطة {name} · {date}",
+  "Edited by {name}": "عُدلت بواسطة {name}",
+  "Former user": "مستخدم سابق",
   View: "عرض",
   Close: "إغلاق",
   Search: "بحث",
@@ -74,6 +111,12 @@ export const AR: Record<string, string> = {
   Prev: "السابق",
   Next: "التالي",
   "Rows per page": "صفوف في الصفحة",
+  "Page {page} · {count} records on this page":
+    "الصفحة {page} · {count} سجلات في هذه الصفحة",
+  "Enter at least 2 characters to search the full directory.":
+    "أدخل حرفين على الأقل للبحث في الدليل بالكامل.",
+  "Password status filtering applies to the current page only.":
+    "ينطبق ترشيح حالة كلمة المرور على الصفحة الحالية فقط.",
   all: "الكل",
   records: "سجل",
   page: "صفحة",
@@ -88,6 +131,26 @@ export const AR: Record<string, string> = {
   "Delete reading": "حذف القراءة",
   "Edit reading": "تعديل القراءة",
   "Reset password": "إعادة تعيين كلمة المرور",
+  "Delete user": "حذف المستخدم",
+  "Delete user {name}": "حذف المستخدم {name}",
+  "Delete user account?": "هل تريد حذف حساب المستخدم؟",
+  "This permanently removes {name}'s sign-in account. Bills, payments, readings, tasks, and audit history are retained.":
+    "سيؤدي ذلك إلى إزالة حساب تسجيل دخول {name} نهائيًا. ستبقى الفواتير والدفعات والقراءات والمهام وسجل التدقيق محفوظة.",
+  "Also archive the linked customer record, if one exists. Existing bills and payment history remain available to staff.":
+    "أرشف سجل العميل المرتبط أيضًا إن وُجد. ستبقى الفواتير وسجل الدفعات متاحين للموظفين.",
+  "User deleted and linked customer archived; financial history was kept.":
+    "تم حذف المستخدم وأرشفة العميل المرتبط؛ تم الاحتفاظ بالسجل المالي.",
+  "User deleted; related records were kept.":
+    "تم حذف المستخدم؛ تم الاحتفاظ بالسجلات المرتبطة.",
+  "User was created, but its audit event could not be saved. Do not retry account creation; contact an administrator.":
+    "تم إنشاء المستخدم، لكن تعذر حفظ حدث التدقيق. لا تحاول إنشاء الحساب مرة أخرى؛ تواصل مع مسؤول.",
+  "Password reset succeeded, but its audit event could not be saved. Do not retry; contact an administrator.":
+    "نجحت إعادة تعيين كلمة المرور، لكن تعذر حفظ حدث التدقيق. لا تحاول مجددًا؛ تواصل مع مسؤول.",
+  "Portal account was created, but its audit event could not be saved. Do not retry account creation; contact an administrator.":
+    "تم إنشاء حساب البوابة، لكن تعذر حفظ حدث التدقيق. لا تحاول إنشاء الحساب مرة أخرى؛ تواصل مع مسؤول.",
+  "Client was saved, but portal setup may have partially completed. Check Users and the client link before retrying.":
+    "تم حفظ العميل، لكن قد يكون إعداد حساب البوابة قد اكتمل جزئيًا. تحقق من المستخدمين وربط العميل قبل إعادة المحاولة.",
+  "Failed to delete user": "فشل حذف المستخدم",
   "Reject this pending collection": "رفض هذا التحصيل المعلق",
   Approve: "موافقة",
   Reject: "رفض",
@@ -109,25 +172,49 @@ export const AR: Record<string, string> = {
   "View cable details": "عرض تفاصيل الكابل",
   "Open cabinet details": "فتح تفاصيل الخزنة",
   "Record a payment — full or partial": "تسجيل دفعة — كاملة أو جزئية",
-  "Payment options (full, partial, or reopen)": "خيارات الدفع (كامل، جزئي، أو إعادة فتح)",
+  "Payment options (full, partial, or reopen)":
+    "خيارات الدفع (كامل، جزئي، أو إعادة فتح)",
   "Preview & print this receipt": "معاينة وطباعة الإيصال",
 
   // ── Page titles & subtitles ──────────────────────────────────────────────
   "Run your entire utility": "أدر منشأتك بالكامل",
-  "Create, assign and track work across your team.": "أنشئ المهام ووزعها وتابعها مع فريقك.",
+  "Create, assign and track work across your team.":
+    "أنشئ المهام ووزعها وتابعها مع فريقك.",
   "Filter tasks by assignee": "تصفية المهام حسب المكلّف",
+  "Filter tasks by due date": "تصفية المهام حسب تاريخ الاستحقاق",
   "Assignee: everyone": "المكلّف: الجميع",
-  "Your assigned tasks — move them as you work.": "مهامك المسندة إليك — حرّكها أثناء العمل.",
+  "Your assigned tasks — move them as you work.":
+    "مهامك المسندة إليك — حرّكها أثناء العمل.",
   Board: "اللوحة",
   List: "القائمة",
   Templates: "القوالب",
   "New task": "مهمة جديدة",
   "Delete all tasks": "حذف جميع المهام",
   "Delete ALL tasks?": "حذف جميع المهام؟",
-  "This permanently removes every task ({count}) — including assigned ones. It cannot be undone.": "سيؤدي هذا إلى حذف جميع المهام ({count}) نهائيًا — بما فيها المهام المسندة. لا يمكن التراجع.",
+  "This permanently removes every task in this workspace — including assigned ones. It cannot be undone.":
+    "سيؤدي هذا إلى حذف جميع المهام في مساحة العمل نهائيًا — بما فيها المهام المسندة. لا يمكن التراجع.",
+  "Showing {count} loaded tasks. Load more to include older tasks and update the counts.":
+    "يتم عرض {count} مهمة محمّلة. حمّل المزيد لتضمين المهام الأقدم وتحديث الأعداد.",
+  "Load more tasks": "تحميل المزيد من المهام",
+  "Loaded {count} clients. Use Next to load more while searching.":
+    "تم تحميل {count} عميلًا. استخدم «التالي» لتحميل المزيد أثناء البحث.",
+  "Load more clients": "تحميل المزيد من العملاء",
+  "Loaded {count} users. Search and filters cover loaded rows; use Next to include additional accounts.":
+    "تم تحميل {count} مستخدم. يشمل البحث والتصفية الحسابات المحمّلة؛ استخدم «التالي» لتضمين حسابات إضافية.",
+  "Loaded {count} users. Searches of 2+ characters and role filters cover the directory; shorter searches and password filtering cover loaded users. Use Next to include more accounts.":
+    "تم تحميل {count} مستخدم. يشمل البحث من حرفين فأكثر والتصفية حسب الدور الدليل كاملًا؛ يشمل البحث الأقصر والتصفية حسب كلمة المرور المستخدمين المحمّلين. استخدم «التالي» لتضمين المزيد.",
+  "Loaded {count} expenses. Year and currency filters apply before pagination; status and all-years month filters cover loaded rows. Totals, selection, and CSV export cover loaded rows; use Next to load more.":
+    "تم تحميل {count} مصروف. تُطبّق عوامل التصفية حسب السنة والعملة قبل تقسيم الصفحات؛ بينما تشمل عوامل الحالة والشهر عبر كل السنوات الصفوف المحمّلة فقط. تشمل الإجماليات والتحديد وتصدير CSV الصفوف المحمّلة؛ استخدم «التالي» لتحميل المزيد.",
+  "Load more users": "تحميل المزيد من المستخدمين",
+  "Load more tenants": "تحميل المزيد من المؤسسات",
+  "500+": "أكثر من 500",
+  "Network metadata unavailable": "بيانات الشبكة غير متاحة",
+  "Zone unavailable": "المنطقة غير متاحة",
   "Deleted {count} task(s)": "تم حذف {count} من المهام",
-  "Deleted {count} task(s). More remain; run again to continue.": "تم حذف {count} من المهام. لا تزال هناك مهام أخرى؛ أعد العملية للمتابعة.",
-  "Deleted {count} task(s) before deletion stopped. Run again to continue.": "تم حذف {count} من المهام قبل توقف الحذف. أعد العملية للمتابعة.",
+  "Deleted {count} task(s). More remain; run again to continue.":
+    "تم حذف {count} من المهام. لا تزال هناك مهام أخرى؛ أعد العملية للمتابعة.",
+  "Deleted {count} task(s) before deletion stopped. Run again to continue.":
+    "تم حذف {count} من المهام قبل توقف الحذف. أعد العملية للمتابعة.",
   "Edit task": "تعديل المهمة",
   "View task details": "عرض تفاصيل المهمة",
   "Mark done": "تعليم كمكتمل",
@@ -166,31 +253,69 @@ export const AR: Record<string, string> = {
   Balance: "الرصيد",
   "Balance due": "الرصيد المستحق",
   "Balance unavailable": "الرصيد غير متاح",
-  "Unavailable": "غير متاح",
-  "Summary unavailable beyond the safe record limit.": "الملخص غير متاح لتجاوز الحد الآمن للسجلات.",
-  "Financial chart unavailable for mixed currencies.": "المخطط المالي غير متاح لاختلاف العملات.",
-  "Financial chart unavailable because the source history exceeds the safe limit.": "المخطط المالي غير متاح لتجاوز سجل المصدر الحد الآمن.",
-  "Financial chart unavailable because the source contains invalid financial data.": "المخطط المالي غير متاح لوجود بيانات مالية غير صالحة في المصدر.",
-  "Expense chart unavailable because expense history exceeds the safe limit.": "مخطط المصروفات غير متاح لتجاوز سجل المصروفات الحد الآمن.",
-  "Expense chart unavailable because source data is inconsistent.": "مخطط المصروفات غير متاح بسبب عدم اتساق بيانات المصدر.",
+  Unavailable: "غير متاح",
+  "Summary unavailable beyond the safe record limit.":
+    "الملخص غير متاح لتجاوز الحد الآمن للسجلات.",
+  "Financial chart unavailable for mixed currencies.":
+    "المخطط المالي غير متاح لاختلاف العملات.",
+  "Financial chart unavailable because the source history exceeds the safe limit.":
+    "المخطط المالي غير متاح لتجاوز سجل المصدر الحد الآمن.",
+  "Bill and payment aggregate backfills are required for exact charts at this scale.":
+    "يلزم استكمال ترحيل مجاميع الفواتير والدفعات لعرض مخططات دقيقة بهذا الحجم.",
+  "Financial chart unavailable because the source contains invalid financial data.":
+    "المخطط المالي غير متاح لوجود بيانات مالية غير صالحة في المصدر.",
+  "Expense chart unavailable because expense history exceeds the safe limit.":
+    "مخطط المصروفات غير متاح لتجاوز سجل المصروفات الحد الآمن.",
+  "Expense aggregate backfill is required for this chart at larger scale.":
+    "يلزم استكمال ترحيل مجاميع المصروفات لهذا المخطط عند زيادة حجم البيانات.",
+  "Client and cabinet aggregate backfills are required for exact counts at this scale.":
+    "يلزم استكمال ترحيل مجاميع العملاء والخزائن لعرض أعداد دقيقة بهذا الحجم.",
+  "Complete client and cabinet summary rollups to show exact counts for the full workspace.":
+    "أكمل ملخصات العملاء والخزائن لعرض الأعداد الدقيقة لكامل مساحة العمل.",
+  "Exact workspace counts and financial charts remain unavailable until their historical aggregate backfills finish. If this message remains after reloading once the backfills report complete, ask your deployment administrator to verify this app and its Convex functions use the same deployment.":
+    "تظل أعداد مساحة العمل الدقيقة والمخططات المالية غير متاحة حتى اكتمال عمليات ترحيل المجاميع التاريخية. إذا استمرت هذه الرسالة بعد إعادة تحميل الصفحة وبعد ظهور اكتمال عمليات الترحيل، فاطلب من مسؤول النشر التأكد من أن التطبيق ووظائف Convex يستخدمان النشر نفسه.",
+  "Complete the overdue summary rollup to show exact totals for the full workspace.":
+    "أكمل ملخص المتأخرات لعرض الإجماليات الدقيقة لكامل مساحة العمل.",
+  "Loaded {count} records": "تم تحميل {count} سجلًا",
+  "Total {count} records": "إجمالي السجلات: {count}",
+  "Loaded {count} records · at least {pages} pages":
+    "تم تحميل {count} سجلًا · ما لا يقل عن {pages} صفحات",
+  "Total {count} records · {pages} pages":
+    "إجمالي السجلات: {count} · عدد الصفحات {pages}",
+  "Showing {count} matching loaded records":
+    "عرض {count} سجلًا مطابقًا من السجلات المحملة",
+  "{label}: {count} loaded · at least {pages} pages":
+    "{label}: تم تحميل {count} · ما لا يقل عن {pages} صفحات",
+  "{label}: {count} total · {pages} pages":
+    "{label}: الإجمالي {count} · عدد الصفحات {pages}",
+  Records: "السجلات",
+  "More pages available": "تتوفر صفحات إضافية",
+  "Expense chart unavailable because category count exceeds the safe limit.":
+    "مخطط المصروفات غير متاح لتجاوز عدد الفئات الحد الآمن.",
+  "Expense chart unavailable because source data is inconsistent.":
+    "مخطط المصروفات غير متاح بسبب عدم اتساق بيانات المصدر.",
   Cabinet: "الخزنة",
   Location: "الموقع",
-  "GPS": "إحداثيات",
+  GPS: "إحداثيات",
   Switch: "المفتاح",
   Type: "النوع",
   Billing: "الفوترة",
   "Legacy balance review": "مراجعة الأرصدة القديمة",
-  "Compare cached client balances with non-void bills less approved payments. This does not change bills or payments; corrections require an administrator to review each client and are recorded in history.": "قارن أرصدة العملاء المخزنة بالفواتير غير الملغاة بعد طرح الدفعات المعتمدة. لا يؤدي ذلك إلى تغيير الفواتير أو الدفعات؛ يجب أن يراجع المدير كل عميل وتُسجّل التصحيحات في السجل.",
+  "Compare cached client balances with non-void bills less approved payments. This does not change bills or payments; corrections require an administrator to review each client and are recorded in history.":
+    "قارن أرصدة العملاء المخزنة بالفواتير غير الملغاة بعد طرح الدفعات المعتمدة. لا يؤدي ذلك إلى تغيير الفواتير أو الدفعات؛ يجب أن يراجع المدير كل عميل وتُسجّل التصحيحات في السجل.",
   "Preview balances": "معاينة الأرصدة",
   "Hide review": "إخفاء المراجعة",
   "No clients are available for review.": "لا يوجد عملاء للمراجعة.",
-  "Cached: {cached} · From bills/payments: {calculated}": "المخزن: {cached} · حسب الفواتير/الدفعات: {calculated}",
+  "Cached: {cached} · From bills/payments: {calculated}":
+    "المخزن: {cached} · حسب الفواتير/الدفعات: {calculated}",
   Matches: "متطابق",
   "Review correction": "مراجعة التصحيح",
-  "One client per page. Re-preview if bills, payments, or the cached value changes before approval.": "عميل واحد في كل صفحة. أعد المعاينة إذا تغيّرت الفواتير أو الدفعات أو الرصيد المخزن قبل الموافقة.",
+  "One client per page. Re-preview if bills, payments, or the cached value changes before approval.":
+    "عميل واحد في كل صفحة. أعد المعاينة إذا تغيّرت الفواتير أو الدفعات أو الرصيد المخزن قبل الموافقة.",
   "Next client": "العميل التالي",
   "Confirm client balance correction": "تأكيد تصحيح رصيد العميل",
-  "Set {name} ({code}) from {cached} to {calculated}? The server will verify the preview is still current and record this change in tenant history.": "هل تريد تغيير رصيد {name} ({code}) من {cached} إلى {calculated}؟ سيتحقق الخادم من أن المعاينة ما زالت حديثة ويسجل التغيير في سجل المؤسسة.",
+  "Set {name} ({code}) from {cached} to {calculated}? The server will verify the preview is still current and record this change in tenant history.":
+    "هل تريد تغيير رصيد {name} ({code}) من {cached} إلى {calculated}؟ سيتحقق الخادم من أن المعاينة ما زالت حديثة ويسجل التغيير في سجل المؤسسة.",
   "No client selected.": "لم يتم اختيار عميل.",
   "Apply reviewed correction": "تطبيق التصحيح بعد المراجعة",
   "Balance correction recorded in history": "تم تسجيل تصحيح الرصيد في السجل",
@@ -237,6 +362,80 @@ export const AR: Record<string, string> = {
   "Record reading": "تسجيل قراءة",
   "Save reading": "حفظ القراءة",
   "Switch (consumption mode)": "المفتاح (وضع الاستهلاك)",
+  "Search switch code…": "ابحث برمز المفتاح…",
+  "Search client name or code…": "ابحث باسم العميل أو رمزه…",
+  "Search client name, code or phone…":
+    "ابحث باسم العميل أو رمزه أو رقم هاتفه…",
+  "Search exact client code or phone…": "ابحث برمز العميل الكامل أو رقم هاتفه…",
+  "Search name, phone or email…":
+    "ابحث بالاسم أو رقم الهاتف أو البريد الإلكتروني…",
+  "Search includes all cabinets; other filters apply to loaded results.":
+    "يشمل البحث جميع الخزائن؛ أما عوامل التصفية الأخرى فتُطبّق على النتائج المحمّلة.",
+  "Search, kind, and status filters apply across all cabinets before pagination.":
+    "يُطبّق البحث ومرشّحا النوع والحالة على جميع الخزائن قبل تقسيم النتائج إلى صفحات.",
+  "Search cabinet code or name…": "ابحث برمز الخزانة أو اسمها…",
+  "Search expense descriptions…": "ابحث في أوصاف المصروفات…",
+  "Search cable code…": "ابحث برمز الكابل…",
+  "Search and status filters apply across all TV cables before pagination.":
+    "يُطبّق البحث ومرشّح الحالة على جميع كابلات التلفاز قبل تقسيم النتائج إلى صفحات.",
+  "Search, type, billing, and status filters apply across all switches before pagination.":
+    "يُطبّق البحث ومرشّحات النوع والفوترة والحالة على جميع المفاتيح قبل تقسيم النتائج إلى صفحات.",
+  "{loaded} of {total} TV cables loaded; code search covers this tenant.":
+    "تم تحميل {loaded} من أصل {total} كابل تلفزيون؛ ويشمل البحث بالرمز مساحة العمل هذه.",
+  "{loaded} of {total} switches loaded; code search covers this tenant.":
+    "تم تحميل {loaded} من أصل {total} مفتاحًا؛ ويشمل البحث بالرمز مساحة العمل هذه.",
+  "Search task titles…": "ابحث في عناوين المهام…",
+  "Type at least 2 characters to search.": "أدخل حرفين على الأقل للبحث.",
+  "Type at least 2 characters to search the full directory.":
+    "أدخل حرفين على الأقل للبحث في الدليل بالكامل.",
+  "Type at least {count} characters to search the full directory.":
+    "أدخل {count} أحرف على الأقل للبحث في الدليل بالكامل.",
+  "No cabinets found.": "لم يتم العثور على خزائن.",
+  "No clients found.": "لم يتم العثور على عملاء.",
+  "Select a client and cabinet first.": "اختر عميلًا وخزانة أولًا.",
+  "Select a client first.": "اختر عميلًا أولًا.",
+  "No active consumption switches found.":
+    "لم يتم العثور على مفاتيح استهلاك نشطة.",
+  "Load more readings": "تحميل المزيد من القراءات",
+  "Load more history": "تحميل المزيد من السجل",
+  "Showing {count} history entries": "عرض {count} من عناصر السجل",
+  "Showing {loaded} of {total} price-change history entries":
+    "عرض {loaded} من أصل {total} من سجلات تغييرات الأسعار",
+  "Showing {count} loaded price-change history entries; exact total exceeds the safe count limit.":
+    "يتم عرض {count} من سجلات تغييرات الأسعار المحمّلة؛ يتجاوز العدد الدقيق حد العد الآمن.",
+  "Load more payments": "تحميل المزيد من الدفعات",
+  "Showing {count} readings": "عرض {count} قراءة",
+  "Showing {loaded} of {total} readings": "عرض {loaded} من أصل {total} قراءة",
+  "Showing {count} loaded readings; exact total is temporarily unavailable.":
+    "يتم عرض {count} قراءة محمّلة؛ العدد الدقيق غير متاح مؤقتًا.",
+  "Consumption history is too large to summarize safely.":
+    "سجل الاستهلاك كبير جدًا بحيث لا يمكن تلخيصه بأمان.",
+  "Load more cables": "تحميل المزيد من الكابلات",
+  "Showing {count} loaded network assets; search and filters apply to loaded rows.":
+    "عرض {count} من أصول الشبكة المحمّلة؛ يقتصر البحث والتصفية على الصفوف المحمّلة.",
+  "{loaded} of {total} TV cables loaded; search and filters apply to loaded rows.":
+    "تم تحميل {loaded} من أصل {total} من كابلات التلفاز؛ يقتصر البحث والتصفية على الصفوف المحمّلة.",
+  "Showing {count} loaded TV cables; exact total is unavailable until the count backfill completes.":
+    "يتم عرض {count} كابل تلفاز محمّل؛ لا يتوفر العدد الدقيق حتى اكتمال تعبئة بيانات العد.",
+  "{loaded} of {total} switches loaded; search and filters apply to loaded rows.":
+    "تم تحميل {loaded} من أصل {total} من المفاتيح؛ يقتصر البحث والتصفية على الصفوف المحمّلة.",
+  "Showing {count} loaded switches; exact total is unavailable until the count backfill completes.":
+    "يتم عرض {count} مفتاحًا محمّلًا؛ لا يتوفر العدد الدقيق حتى اكتمال تعبئة بيانات العد.",
+  "Load more cabinets": "تحميل المزيد من الخزائن",
+  "Load more switches": "تحميل المزيد من المفاتيح",
+  "Load more uploads": "تحميل المزيد من الرفع",
+  "Cables loaded": "الكابلات المحمّلة",
+  "Switches loaded": "المفاتيح المحمّلة",
+  "Clients loaded": "العملاء المحمّلون",
+  "Showing {count} loaded rows; load more to see additional attached assets.":
+    "يتم عرض {count} صفًا محمّلًا؛ حمّل المزيد لرؤية الأصول المرفقة الأخرى.",
+  "Loading switches…": "جارٍ تحميل المفاتيح…",
+  "Loading cables…": "جارٍ تحميل الكابلات…",
+  "{count} cabinets loaded": "تم تحميل {count} خزنة",
+  "{count} switches loaded": "تم تحميل {count} مفتاحًا",
+  "{count} TV cables loaded": "تم تحميل {count} كابل تلفاز",
+  "Map and tree data are limited to the loaded pages until more are loaded.":
+    "تقتصر بيانات الخريطة والشجرة على الصفحات المحمّلة إلى حين تحميل المزيد.",
   "Current meter value": "قراءة العداد الحالية",
   Current: "الحالية",
   kWh: "ك.و.س",
@@ -246,12 +445,17 @@ export const AR: Record<string, string> = {
   "Meter reading worksheet": "ورقة قراءات العدادات",
   "All zones": "كل المناطق",
   "All collectors": "كل المحصلين",
+  "Showing {count} loaded switches; filters and exports use loaded rows.":
+    "يتم عرض {count} مفتاحًا محمّلًا؛ تستخدم عوامل التصفية والتصدير الصفوف المحمّلة فقط.",
+  "Export loaded rows to Excel": "تصدير الصفوف المحمّلة إلى Excel",
+  "Print blank sheet for loaded switches": "طباعة ورقة فارغة للمفاتيح المحمّلة",
+  "Print loaded rows with kWh": "طباعة الصفوف المحمّلة مع الك.و.س",
   "Zone filter": "تصفية المنطقة",
   "Collector filter": "تصفية المحصل",
   "Export to Excel": "تصدير إلى Excel",
   "Import edits from Excel": "استيراد التعديلات من Excel",
   done: "منجز",
-  "Print": "طباعة",
+  Print: "طباعة",
   "Save all": "حفظ الكل",
 
   // ── Collections / Bills ──────────────────────────────────────────────────
@@ -259,6 +463,8 @@ export const AR: Record<string, string> = {
     "راجع التحصيلات ووافق عليها. تتحول الفواتير إلى مدفوعة تلقائيًا.",
   "Your submitted collections and their review status.":
     "تحصيلاتك المرسلة وحالتها.",
+  "Your totals cover loaded records. Use Next to include older collections.":
+    "الإجماليات تشمل السجلات المحمّلة. استخدم التالي لعرض التحصيلات الأقدم.",
   "Collected by": "حصّله",
   Recorded: "تاريخ التسجيل",
   "Last 24 hours": "آخر 24 ساعة",
@@ -278,21 +484,30 @@ export const AR: Record<string, string> = {
   Date: "التاريخ",
   "Total spent": "إجمالي المصروف",
   "Total expenses": "إجمالي المصروفات",
-  "Only JPEG, PNG, WebP, and PDF attachments are allowed": "يُسمح فقط بمرفقات JPEG وPNG وWebP وPDF",
-  "Attachment must be smaller than 10 MB": "يجب أن يكون حجم المرفق أقل من 10 ميغابايت",
+  "Loaded expenses": "المصروفات المحمّلة",
+  "Only JPEG, PNG, WebP, and PDF attachments are allowed":
+    "يُسمح فقط بمرفقات JPEG وPNG وWebP وPDF",
+  "Attachment must be smaller than 10 MB":
+    "يجب أن يكون حجم المرفق أقل من 10 ميغابايت",
   "Delete this expense?": "هل تريد حذف هذا المصروف؟",
   "Archive this category?": "هل تريد أرشفة هذه الفئة؟",
   "Delete this category?": "هل تريد حذف هذه الفئة؟",
   "Failed to archive category": "فشلت أرشفة الفئة",
-  "This permanently removes the selected expense. It cannot be undone.": "سيؤدي ذلك إلى حذف المصروف المحدد نهائيًا. لا يمكن التراجع عن ذلك.",
+  "This permanently removes the selected expense. It cannot be undone.":
+    "سيؤدي ذلك إلى حذف المصروف المحدد نهائيًا. لا يمكن التراجع عن ذلك.",
   "Loading categories…": "جارٍ تحميل الفئات…",
   "No expense categories configured yet.": "لم يتم إعداد فئات للمصروفات بعد.",
-  "Archived categories keep their history and cannot be selected for new expenses.": "تحتفظ الفئات المؤرشفة بسجلها ولا يمكن اختيارها للمصروفات الجديدة.",
-  "Only categories with no recorded expenses can be deleted. This cannot be undone.": "يمكن حذف الفئات التي لا تحتوي على مصروفات مسجلة فقط. لا يمكن التراجع عن ذلك.",
-  "Restore default expense categories?": "هل تريد استعادة فئات المصروفات الافتراضية؟",
-  "Missing defaults will be added and archived defaults will be restored. Existing expenses remain linked to their categories.": "ستُضاف الفئات الافتراضية المفقودة وستُستعاد الفئات المؤرشفة. ستبقى المصروفات الحالية مرتبطة بفئاتها.",
+  "Archived categories keep their history and cannot be selected for new expenses.":
+    "تحتفظ الفئات المؤرشفة بسجلها ولا يمكن اختيارها للمصروفات الجديدة.",
+  "Only categories with no recorded expenses can be deleted. This cannot be undone.":
+    "يمكن حذف الفئات التي لا تحتوي على مصروفات مسجلة فقط. لا يمكن التراجع عن ذلك.",
+  "Restore default expense categories?":
+    "هل تريد استعادة فئات المصروفات الافتراضية؟",
+  "Missing defaults will be added and archived defaults will be restored. Existing expenses remain linked to their categories.":
+    "ستُضاف الفئات الافتراضية المفقودة وستُستعاد الفئات المؤرشفة. ستبقى المصروفات الحالية مرتبطة بفئاتها.",
   "Restore defaults": "استعادة الافتراضي",
-  "Add categories or archive unused ones. Names of categories with recorded expenses are locked to preserve history.": "أضف فئات أو أرشف غير المستخدمة. تُقفل أسماء الفئات التي تحتوي على مصروفات مسجلة للحفاظ على السجل.",
+  "Add categories or archive unused ones. Names of categories with recorded expenses are locked to preserve history.":
+    "أضف فئات أو أرشف غير المستخدمة. تُقفل أسماء الفئات التي تحتوي على مصروفات مسجلة للحفاظ على السجل.",
 
   // ── Settings ─────────────────────────────────────────────────────────────
   Currency: "العملة",
@@ -311,7 +526,7 @@ export const AR: Record<string, string> = {
   "Add zone": "إضافة منطقة",
   "Zone staff": "موظفو المنطقة",
   "Add staff": "إضافة موظف",
-  "Model": "النموذج",
+  Model: "النموذج",
   "Gemini API key (optional)": "مفتاح Gemini (اختياري)",
   "Custom instructions (optional)": "تعليمات مخصصة (اختياري)",
   "Phone number ID": "معرّف رقم الهاتف",
@@ -346,7 +561,7 @@ export const AR: Record<string, string> = {
   "Switch updated": "تم تحديث المفتاح",
   "User created": "تم إنشاء المستخدم",
   "Nothing to approve": "لا شيء للموافقة عليه",
-  "Failed": "فشل",
+  Failed: "فشل",
   "Update failed": "فشل التحديث",
   "Delete failed": "فشل الحذف",
   "Move failed": "فشل النقل",
@@ -354,7 +569,8 @@ export const AR: Record<string, string> = {
 
   // ── Overview ──────────────────────────────────────────────────────────────
   "My account": "حسابي",
-  "Your bills, payments, and services at a glance.": "فواتيرك ومدفوعاتك وخدماتك في لمحة.",
+  "Your bills, payments, and services at a glance.":
+    "فواتيرك ومدفوعاتك وخدماتك في لمحة.",
   "live utility metrics": "مؤشرات المرافق المباشرة",
   Station: "المحطة",
   "Billed ({period})": "المفوتر ({period})",
@@ -369,7 +585,8 @@ export const AR: Record<string, string> = {
   "Payments this month": "مدفوعات هذا الشهر",
   Cash: "نقدي",
   Transfer: "حوالة",
-  "No approved payments yet this month.": "لا توجد مدفوعات معتمدة هذا الشهر بعد.",
+  "No approved payments yet this month.":
+    "لا توجد مدفوعات معتمدة هذا الشهر بعد.",
   "Collection health ({period})": "صحة التحصيل ({period})",
   "No bills for this period yet.": "لا فواتير لهذه الفترة بعد.",
   "Fully paid": "مدفوعة بالكامل",
@@ -419,13 +636,25 @@ export const AR: Record<string, string> = {
   optional: "اختياري",
   "None — fed directly from the grid": "لا شيء — يُغذّى مباشرة من الشبكة",
   "Search cabinet…": "ابحث عن خزنة…",
+  "Search cabinet code…": "ابحث برمز الخزنة…",
   "Leave empty for a grid-fed root cabinet. Pick the cabinet that feeds this one to build the distribution tree.":
     "اتركه فارغًا لخزنة جذرية تُغذّى من الشبكة. اختر الخزنة التي تُغذّي هذه لبناء شجرة التوزيع.",
-  "No zones configured — define them in Settings → Zones.": "لا مناطق مضبوطة — عرّفها من الإعدادات ← المناطق.",
+  "No zones configured — define them in Settings → Zones.":
+    "لا مناطق مضبوطة — عرّفها من الإعدادات ← المناطق.",
   "TV and electricity distribution cabinets — click a code for the full detail view.":
     "خزائن توزيع التلفاز والكهرباء — انقر على الرمز لعرض التفاصيل الكاملة.",
   "All cabinets": "كل الخزائن",
   Connections: "الاتصالات",
+  "Device count unavailable": "عدد الأجهزة غير متاح",
+  "Search and filters apply to loaded cabinets only.":
+    "ينطبق البحث والتصفية على الخزائن المحمّلة فقط.",
+  "Loaded: {count}": "المحمّل: {count}",
+  "Distribution tree — which cabinet feeds which. {count} visible root cabinet(s) fed directly from the grid.":
+    "شجرة التوزيع — أي خزنة تغذي غيرها. {count} خزنة جذرية ظاهرة تتغذى مباشرة من الشبكة.",
+  "This tree shows loaded cabinets only; upstream and downstream links may be incomplete until all pages are loaded.":
+    "تعرض هذه الشجرة الخزائن المحمّلة فقط؛ قد لا تكتمل الروابط حتى تحميل جميع الصفحات.",
+  "Upstream cabinet is outside the loaded pages":
+    "الخزنة المغذّية غير موجودة في الصفحات المحمّلة",
   "Search code, name, location…": "ابحث برمز أو اسم أو موقع…",
   "No cabinets yet. Create your first TV or electricity cabinet.":
     "لا خزائن بعد. أنشئ أول خزنة تلفاز أو كهرباء.",
@@ -441,16 +670,20 @@ export const AR: Record<string, string> = {
   // ── Clients / ClientDetail ────────────────────────────────────────────────
   "Client created — portal account ready, share the password now (it must be changed at first sign-in)":
     "تم إنشاء العميل — حساب البوابة جاهز، شارك كلمة المرور الآن (يجب تغييرها عند أول دخول)",
-  "Phone number is required to create the portal account": "رقم الهاتف مطلوب لإنشاء حساب البوابة",
-  "Temporary password must be at least 8 characters": "كلمة المرور المؤقتة يجب ألا تقل عن 8 أحرف",
+  "Phone number is required to create the portal account":
+    "رقم الهاتف مطلوب لإنشاء حساب البوابة",
+  "Temporary password must be at least 8 characters":
+    "كلمة المرور المؤقتة يجب ألا تقل عن 8 أحرف",
   "Failed to save client": "فشل حفظ العميل",
   "Client {status}": "العميل {status}",
-  "{name} is now waived — no bills will be generated for them": "{name} الآن معفى — لن تُنشأ له فواتير",
+  "{name} is now waived — no bills will be generated for them":
+    "{name} الآن معفى — لن تُنشأ له فواتير",
   "{name} is back on normal billing": "{name} عاد إلى الفوترة العادية",
   "Send WhatsApp reminder": "إرسال تذكير واتساب",
   "Link portal user": "ربط مستخدم البوابة",
   "Toggle payment waiver": "تبديل الإعفاء من الدفع",
-  "Remove payment waiver (resume billing)": "إلغاء الإعفاء من الدفع (استئناف الفوترة)",
+  "Remove payment waiver (resume billing)":
+    "إلغاء الإعفاء من الدفع (استئناف الفوترة)",
   "Waive from payment (no bills generated)": "إعفاء من الدفع (لا تُنشأ فواتير)",
   "Archive client (keeps billing history)": "أرشفة العميل (يحتفظ بسجل الفوترة)",
   "Archive client": "أرشفة العميل",
@@ -466,10 +699,13 @@ export const AR: Record<string, string> = {
   Building: "البناء",
   Street: "الشارع",
   "Create customer portal account": "إنشاء حساب بوابة للعميل",
-  "The client signs in with this phone number to view their bills.": "يدخل العميل برقم الهاتف هذا لعرض فواتيره.",
+  "The client signs in with this phone number to view their bills.":
+    "يدخل العميل برقم الهاتف هذا لعرض فواتيره.",
   "Temporary password": "كلمة مرور مؤقتة",
-  "min. 8 characters — share with the client": "8 أحرف على الأقل — شاركها مع العميل",
-  "They will be asked to change it at first sign-in.": "سيُطلب منه تغييرها عند أول دخول.",
+  "min. 8 characters — share with the client":
+    "8 أحرف على الأقل — شاركها مع العميل",
+  "They will be asked to change it at first sign-in.":
+    "سيُطلب منه تغييرها عند أول دخول.",
   "Create client": "إنشاء العميل",
   "Enter the phone number of a user created on the Users page. They will see this client's bills in their portal.":
     "أدخل رقم هاتف مستخدم أنشئ في صفحة المستخدمين. سيرى فواتير هذا العميل في بوابته.",
@@ -483,7 +719,8 @@ export const AR: Record<string, string> = {
   "Cabinet: all": "الخزنة: الكل",
   "Clear network filters": "مسح فلاتر الشبكة",
   "Search name, code or address…": "ابحث بالاسم أو الرمز أو العنوان…",
-  "No clients yet. Create your first client account.": "لا عملاء بعد. أنشئ أول حساب عميل.",
+  "No clients yet. Create your first client account.":
+    "لا عملاء بعد. أنشئ أول حساب عميل.",
   Paid: "مدفوعة",
   Unpaid: "غير مدفوعة",
   Total: "الإجمالي",
@@ -491,12 +728,15 @@ export const AR: Record<string, string> = {
   Pay: "دفع",
   Receipt: "إيصال",
   overdue: "متأخرة",
-  "Enter a valid collected amount (e.g. 8.50)": "أدخل مبلغًا محصّلًا صحيحًا (مثل 8.50)",
-  "Collected amount must be zero or more": "المبلغ المحصّل يجب أن يكون صفرًا أو أكثر",
-  "Collected must be less than the bill total ({total}) — use \"paid in full\" instead":
+  "Enter a valid collected amount (e.g. 8.50)":
+    "أدخل مبلغًا محصّلًا صحيحًا (مثل 8.50)",
+  "Collected amount must be zero or more":
+    "المبلغ المحصّل يجب أن يكون صفرًا أو أكثر",
+  'Collected must be less than the bill total ({total}) — use "paid in full" instead':
     "يجب أن يكون المحصّل أقل من إجمالي الفاتورة ({total}) — استخدم «دفع كامل» بدلًا من ذلك",
   "Bill {num} marked paid": "الفاتورة {num} عُلّمت مدفوعة",
-  "Bill marked partially paid ({amount})": "عُلّمت الفاتورة مدفوعة جزئيًا ({amount})",
+  "Bill marked partially paid ({amount})":
+    "عُلّمت الفاتورة مدفوعة جزئيًا ({amount})",
   "Bill reopened": "أُعيد فتح الفاتورة",
   "Failed to update bill": "فشل تحديث الفاتورة",
   "Loading client…": "جارٍ تحميل العميل…",
@@ -521,28 +761,40 @@ export const AR: Record<string, string> = {
   "Enable cable {code}": "تفعيل الكابل {code}",
   "Disable switch {code}": "تعطيل المفتاح {code}",
   "Enable switch {code}": "تفعيل المفتاح {code}",
-  "Cable": "الكابل",
+  Cable: "الكابل",
   "Per kWh": "لكل ك.و.س",
   Fixed: "ثابت",
   "payment waived": "الدفع معفى",
   "Waiver removed — billing resumes": "أُلغي الإعفاء — استئناف الفوترة",
-  "Client waived — no new bills will be generated": "العميل معفى — لن تُنشأ فواتير جديدة",
+  "Client waived — no new bills will be generated":
+    "العميل معفى — لن تُنشأ فواتير جديدة",
   "Remove waiver": "إلغاء الإعفاء",
   "Waive payments": "إعفاء الدفعات",
-  "Bldg": "بناء",
+  Bldg: "بناء",
   "{count} TV cable(s)": "{count} كابل تلفاز",
   "{count} switch(es)": "{count} مفتاح",
   "{count} reading(s)": "{count} قراءة",
   "{count} bill(s)": "{count} فاتورة",
+  "{count} reading(s) loaded": "تم تحميل {count} قراءة",
+  "{count} active bill(s)": "{count} فاتورة نشطة",
+  "{count} loaded": "{count} محمّلة",
   "Portal account": "حساب البوابة",
   Unnamed: "بدون اسم",
   "No portal account linked yet": "لا حساب بوابة مرتبط بعد",
   "Open charges": "مستحقات مفتوحة",
   Payments: "الدفعات",
-  "All bills settled — nothing outstanding": "كل الفواتير مسوّاة — لا شيء مستحق",
+  "All bills settled — nothing outstanding":
+    "كل الفواتير مسوّاة — لا شيء مستحق",
   "Bill history unavailable": "سجل الفواتير غير متاح",
   "Bill history unavailable because it exceeds the safe read limit.":
     "سجل الفواتير غير متاح لأنه يتجاوز حد القراءة الآمن.",
+  "Load all bill pages to calculate open charges.":
+    "حمّل صفحات الفواتير كلها لحساب المستحقات المفتوحة.",
+  "Bill payment summary unavailable; totals withheld.":
+    "ملخص دفعات الفواتير غير متاح؛ تم إخفاء الإجماليات.",
+  "Office settlement is limited to 1,000 bill records for one operation.":
+    "تسوية المكتب محدودة بـ ١٬٠٠٠ سجل فاتورة لكل عملية.",
+  "Loading bill history…": "جارٍ تحميل سجل الفواتير…",
   "{count} unpaid bill(s) accumulated": "{count} فاتورة غير مدفوعة متراكمة",
   "Settle previous & print{count}": "تسوية السابقة والطباعة{count}",
   "Map existing cable": "ربط كابل موجود",
@@ -568,7 +820,8 @@ export const AR: Record<string, string> = {
   "Apply & show receipt": "تطبيق وعرض الإيصال",
 
   // ── Users ─────────────────────────────────────────────────────────────────
-  "Only tenant admins can manage users.": "مديرو المؤسسات فقط يمكنهم إدارة المستخدمين.",
+  "Only tenant admins can manage users.":
+    "مديرو المؤسسات فقط يمكنهم إدارة المستخدمين.",
   Tenant: "المؤسسة",
   Role: "الدور",
   "Temp password": "كلمة مرور مؤقتة",
@@ -580,10 +833,12 @@ export const AR: Record<string, string> = {
   "New tenant + admin": "مؤسسة جديدة + مدير",
   // ── Tenants console (platform admin only) ─────────────────────────────
   Tenants: "المؤسسات",
-  "Only platform admins can manage tenants.": "مدير المنصة فقط يمكنه إدارة المؤسسات.",
+  "Only platform admins can manage tenants.":
+    "مدير المنصة فقط يمكنه إدارة المؤسسات.",
   "All workspaces on this platform. Deleting a tenant permanently removes every client, bill, payment, account and file — there is no undo.":
     "كل مساحات العمل على هذه المنصة. حذف المؤسسة يزيل نهائيًا كل عميل وفاتورة ودفعة وحساب وملف — لا تراجع عنه.",
-  "No tenants yet. Create one from the Users page.": "لا مؤسسات بعد. أنشئ واحدة من صفحة المستخدمين.",
+  "No tenants yet. Create one from the Users page.":
+    "لا مؤسسات بعد. أنشئ واحدة من صفحة المستخدمين.",
   Archive: "أرشفة",
   Restore: "استعادة",
   Data: "البيانات",
@@ -594,7 +849,17 @@ export const AR: Record<string, string> = {
     "يحذف نهائيًا كل العملاء والفواتير والمدفوعات والقراءات والمفاتيح والكابلات والخزائن والمهام والمصاريف والرفعات وحسابات الموظفين وجلسات دخولهم. البيانات المؤرشفة تُحذف أيضًا. لا يمكن التراجع.",
   "Type the tenant name to confirm:": "اكتب اسم المؤسسة للتأكيد:",
   "Delete forever": "حذف نهائي",
-  "Tenant {name} deleted ({count} rows removed)": "حُذفت مؤسسة {name} (تمت إزالة {count} صفًا)",
+  "Tenant {name} deleted ({count} rows removed)":
+    "حُذفت مؤسسة {name} (تمت إزالة {count} صفًا)",
+  "Deleting tenant data; {count} rows removed so far…":
+    "جارٍ حذف بيانات المؤسسة؛ تمت إزالة {count} صف حتى الآن…",
+  "Deletion is incomplete. {count} rows have been removed; confirm again to resume.":
+    "الحذف غير مكتمل. تمت إزالة {count} صفًا؛ أكّد مرة أخرى للمتابعة.",
+  "Tenant deletion did not finish. Some rows may already be removed; confirm again to resume. Removed data cannot be restored.":
+    "لم يكتمل حذف المؤسسة. قد تكون بعض الصفوف أُزيلت؛ أكّد مرة أخرى للمتابعة. لا يمكن استعادة البيانات المحذوفة.",
+  "Deletion in progress": "الحذف قيد التنفيذ",
+  "Deletion locked": "الحذف مقفل",
+  "Resume deletion": "استئناف الحذف",
   "Creates the workspace and its tenant admin account. The admin signs in with this phone + temp password.":
     "ينشئ مساحة العمل وحساب مدير المؤسسة. يدخل المدير بهذا الهاتف + كلمة المرور المؤقتة.",
   "Tenant name": "اسم المؤسسة",
@@ -603,6 +868,10 @@ export const AR: Record<string, string> = {
   "min 8 chars": "8 أحرف على الأقل",
   Generate: "توليد",
   "Tenant created": "تم إنشاء المؤسسة",
+  "Workspace {id} was created, but administrator creation was not confirmed. Check the user directory before retrying.":
+    "تم إنشاء مساحة العمل {id}، لكن لم يتأكد إنشاء حساب المدير. تحقق من دليل المستخدمين قبل إعادة المحاولة.",
+  "Workspace {id} and its administrator were created, but final setup did not finish. Check settings and active workspace before retrying.":
+    "تم إنشاء مساحة العمل {id} ومديرها، لكن لم يكتمل الإعداد النهائي. تحقق من الإعدادات ومساحة العمل النشطة قبل إعادة المحاولة.",
   "Create tenant": "إنشاء المؤسسة",
   "New user": "مستخدم جديد",
   "Create user": "إنشاء مستخدم",
@@ -610,7 +879,8 @@ export const AR: Record<string, string> = {
     "يدخلون برقم هاتفهم + كلمة المرور المؤقتة، ثم يضعون كلمة مرور جديدة.",
   "Phone number": "رقم الهاتف",
   "Choose a tenant…": "اختر مؤسسة…",
-  "User created — share {phone} / {password} securely": "تم إنشاء المستخدم — شارك {phone} / {password} بأمان",
+  "User created — share {phone} / {password} securely":
+    "تم إنشاء المستخدم — شارك {phone} / {password} بأمان",
   "Sets a new temporary password for {name}. They must change it at next login.":
     "يضع كلمة مرور مؤقتة جديدة لـ{name}. يجب أن يغيّرها عند الدخول القادم.",
   "New temporary password": "كلمة مرور مؤقتة جديدة",
@@ -626,7 +896,8 @@ export const AR: Record<string, string> = {
   "Waive cable from billing": "إعفاء الكابل من الفوترة",
   "Remove waiver from switch": "إلغاء إعفاء المفتاح",
   "Waive switch from billing": "إعفاء المفتاح من الفوترة",
-  "Delete switch (archives if it has readings)": "حذف المفتاح (يُؤرشف إن كانت له قراءات)",
+  "Delete switch (archives if it has readings)":
+    "حذف المفتاح (يُؤرشف إن كانت له قراءات)",
   "Edit TV cable": "تعديل كابل التلفاز",
   "New TV cable": "كابل تلفاز جديد",
   "TV cabinet": "خزنة تلفاز",
@@ -681,10 +952,12 @@ export const AR: Record<string, string> = {
     "لا صفوف صالحة — يُتوقع عمودا Switch + Current",
   "Imported {count} reading(s)": "تم استيراد {count} قراءة",
   "{count} row(s) rejected: {details}": "رُفض {count} صف: {details}",
-  "{count} skipped row(s) (empty or unparseable)": "تم تخطي {count} صف (فارغ أو غير قابل للتحليل)",
+  "{count} skipped row(s) (empty or unparseable)":
+    "تم تخطي {count} صف (فارغ أو غير قابل للتحليل)",
   "Import failed": "فشل الاستيراد",
   "Route sheet {month}/{year}": "ورقة المسار {month}/{year}",
-  "Consumption switches only · type a value and press": "مفاتيح الاستهلاك فقط · اكتب قيمة واضغط",
+  "Consumption switches only · type a value and press":
+    "مفاتيح الاستهلاك فقط · اكتب قيمة واضغط",
   Enter: "Enter",
   "to move ·": "للتنقل ·",
   "saves all": "يحفظ الكل",
@@ -699,7 +972,8 @@ export const AR: Record<string, string> = {
   "Loading worksheet…": "جارٍ تحميل ورقة العمل…",
   "No switches match the current filters.": "لا مفاتيح تطابق الفلاتر الحالية.",
   "values are matched by switch code": "تُطابق القيم برمز المفتاح",
-  "The kWh column is recalculated automatically.": "يُعاد حساب عمود الك.و.س تلقائيًا.",
+  "The kWh column is recalculated automatically.":
+    "يُعاد حساب عمود الك.و.س تلقائيًا.",
 
   // ── Bills ─────────────────────────────────────────────────────────────────
   "Cable bill": "فاتورة كابل",
@@ -726,7 +1000,8 @@ export const AR: Record<string, string> = {
     "يتطلب ترقيم الفواتير التاريخية مراجعة لأن لدى هذه المؤسسة أكثر من 500 فاتورة. تُرقَّم الفواتير الجديدة تلقائيًا.",
   "Bill number history or counter is invalid. An administrator must review it before numbering can continue.":
     "سجل أرقام الفواتير أو العداد غير صالح. يجب أن يراجعه المسؤول قبل متابعة الترقيم.",
-  "Assigned sequential numbers to {count} bill(s)": "تم إسناد أرقام متسلسلة إلى {count} فاتورة",
+  "Assigned sequential numbers to {count} bill(s)":
+    "تم إسناد أرقام متسلسلة إلى {count} فاتورة",
   "All bills already numbered": "كل الفواتير مرقّمة",
   "Failed to assign numbers": "فشل إسناد الأرقام",
   "Assigning…": "جارٍ الإسناد…",
@@ -735,16 +1010,29 @@ export const AR: Record<string, string> = {
     "لا فواتير في {period}. توجد فواتير لـ{count} فترة أخرى:",
   "Overdue only": "المتأخرة فقط",
   "No bills for {period}.": "لا فواتير لـ{period}.",
-  "Generate them from active clients' cables and switches.": "أنشئها من كابلات ومفاتيح العملاء النشطين.",
+  "No matching bills. Refine the client name or use their full code or phone number.":
+    "لا توجد فواتير مطابقة. حسّن البحث بالاسم أو استخدم رمز العميل الكامل أو رقم هاتفه.",
+  "Generate them from active clients' cables and switches.":
+    "أنشئها من كابلات ومفاتيح العملاء النشطين.",
   "Bill detail": "تفاصيل الفاتورة",
   "Generated {created} bill(s){skipped}": "أُنشئت {created} فاتورة{skipped}",
+  "Bill generation started": "بدأ إنشاء الفواتير",
+  "Bill generation is already running": "إنشاء الفواتير جارٍ بالفعل",
+  "Generating bills: {created} created; {skipped} existing skipped; {clients} clients checked.":
+    "جارٍ إنشاء الفواتير: أُنشئت {created} فاتورة، وتُخطِّيَت {skipped} فاتورة موجودة، وتمت مراجعة {clients} عميلًا.",
+  "Bill generation completed: {created} created; {skipped} existing skipped; {clients} clients checked.":
+    "اكتمل إنشاء الفواتير: أُنشئت {created} فاتورة، وتُخطِّيَت {skipped} فاتورة موجودة، وتمت مراجعة {clients} عميلًا.",
+  "Bill generation stopped safely. Review the tenant data, then retry.":
+    "توقف إنشاء الفواتير بأمان. راجع بيانات المؤسسة ثم أعد المحاولة.",
   ", skipped {count} existing": "، تخطّى {count} موجودة",
-  "Generation stopped after {batches} batch(es): {created} new, {skipped} skipped. Retry to continue. {error}": "توقف إنشاء الفواتير بعد {batches} دفعة: أُنشئت {created} وتُخطّي {skipped}. أعد المحاولة للمتابعة. {error}",
+  "Generation stopped after {batches} batch(es): {created} new, {skipped} skipped. Retry to continue. {error}":
+    "توقف إنشاء الفواتير بعد {batches} دفعة: أُنشئت {created} وتُخطّي {skipped}. أعد المحاولة للمتابعة. {error}",
   "{count} regenerated": "أُعيد إنشاء {count}",
   "{count} old voided": "أُلغيت {count} قديمة",
   "{count} kept (paid)": "أُبقيت {count} (مدفوعة)",
   "{count} kept (collections recorded)": "أُبقيت {count} (توجد تحصيلات مسجلة)",
-  "Void operation paused after {count} bills. Some may remain; check this period before retrying.": "توقف إلغاء الفواتير بعد إلغاء {count}. قد تبقى فواتير؛ راجع هذه الفترة قبل إعادة المحاولة.",
+  "Void operation paused after {count} bills. Some may remain; check this period before retrying.":
+    "توقف إلغاء الفواتير بعد إلغاء {count}. قد تبقى فواتير؛ راجع هذه الفترة قبل إعادة المحاولة.",
   "Billing year": "سنة الفوترة",
   "Enter a billing year from 1900 to 9999.": "أدخل سنة فوترة بين 1900 و9999.",
   "Regenerated {period}: {parts}": "أُعيد إنشاء {period}: {parts}",
@@ -757,11 +1045,14 @@ export const AR: Record<string, string> = {
   "Amount must be greater than zero": "المبلغ يجب أن يكون أكبر من صفر",
   "Only {collectable} can be collected now — {pending} is awaiting approval":
     "يمكن تحصيل {collectable} فقط الآن — {pending} بانتظار الاعتماد",
-  "Amount exceeds remaining due ({amount})": "المبلغ يتجاوز المستحق المتبقي ({amount})",
-  "Collection recorded — pending admin approval": "سُجّل التحصيل — بانتظار اعتماد الإدارة",
+  "Amount exceeds remaining due ({amount})":
+    "المبلغ يتجاوز المستحق المتبقي ({amount})",
+  "Collection recorded — pending admin approval":
+    "سُجّل التحصيل — بانتظار اعتماد الإدارة",
   "Collection acknowledgement": "إشعار استلام التحصيل",
   "Print collection acknowledgement": "طباعة إشعار استلام التحصيل",
-  "Bill changed or is no longer available. Reopen collection to continue.": "تغيرت الفاتورة أو لم تعد متاحة. أعد فتح التحصيل للمتابعة.",
+  "Bill changed or is no longer available. Reopen collection to continue.":
+    "تغيرت الفاتورة أو لم تعد متاحة. أعد فتح التحصيل للمتابعة.",
   "Payment receipt": "إيصال دفعة",
   "Failed to record collection": "فشل تسجيل التحصيل",
   Subtotal: "المجموع الفرعي",
@@ -803,15 +1094,18 @@ export const AR: Record<string, string> = {
   "Override failed": "فشلت التسوية",
   Apply: "تطبيق",
   // ── Collections ───────────────────────────────────────────────────────────
-  "Approved {approved} collection(s){rejected}": "تم اعتماد {approved} تحصيل{rejected}",
-  ", {count} rejected (exceeded remaining due)": "، رُفض {count} (تجاوزت المستحق المتبقي)",
+  "Approved {approved} collection(s){rejected}":
+    "تم اعتماد {approved} تحصيل{rejected}",
+  ", {count} rejected (exceeded remaining due)":
+    "، رُفض {count} (تجاوزت المستحق المتبقي)",
   "Bulk approval failed": "فشلت الموافقة الجماعية",
   "Delete {count} selected collection(s)?": "حذف {count} تحصيل محدد؟",
   "Only pending and rejected collections will be deleted. Approved collections remain in financial history. This cannot be undone.":
     "ستُحذف التحصيلات المعلّقة والمرفوضة فقط. تبقى التحصيلات المعتمدة في السجل المالي. لا يمكن التراجع عن هذا الإجراء.",
   "Approved collections cannot be deleted": "لا يمكن حذف التحصيلات المعتمدة",
   "Deleted {count} collection(s)": "تم حذف {count} تحصيل",
-  "Deleted {count} collection(s) before an error: {error}": "تم حذف {count} تحصيل قبل حدوث خطأ: {error}",
+  "Deleted {count} collection(s) before an error: {error}":
+    "تم حذف {count} تحصيل قبل حدوث خطأ: {error}",
   "Failed to delete collections": "فشل حذف التحصيلات",
   Bill: "الفاتورة",
   "View bill details": "عرض تفاصيل الفاتورة",
@@ -824,21 +1118,25 @@ export const AR: Record<string, string> = {
   "Approve loaded ({count})": "الموافقة على التحصيلات المحمّلة ({count})",
   "Approve selected ({count})": "الموافقة على المحددة ({count})",
   "Approve {count} selected collection(s)?": "الموافقة على {count} تحصيل محدد؟",
-  "Approve {count} loaded pending collection(s)?": "الموافقة على {count} تحصيل معلّق محمّل؟",
+  "Approve {count} loaded pending collection(s)?":
+    "الموافقة على {count} تحصيل معلّق محمّل؟",
   "Approve all pending collections?": "الموافقة على كل التحصيلات المعلقة؟",
   "{count} pending collection(s) will be approved and the covered bills marked paid. If any pending amount exceeds a bill's remaining due, those are rejected instead. This cannot be undone in one click.":
     "ستُعتمد {count} تحصيل معلق وتُعلّم الفواتير المغطاة مدفوعة. إن تجاوز أي مبلغ معلق المستحق المتبقي لفاتورة، تُرفض بدلاً من ذلك. لا يمكن التراجع بنقرة واحدة.",
   All: "الكل",
   "Collected total": "إجمالي المحصّل",
-  "Filtered": "مُصفّى",
+  Filtered: "مُصفّى",
+  Loaded: "المحمّل",
   "All-time": "الإجمالي منذ البداية",
-  "All-time collection totals exceed the safe history limit; filtered totals cover loaded records only.": "إجماليات التحصيل منذ البداية تتجاوز حد السجل الآمن؛ الإجماليات المصفّاة تشمل السجلات المحمّلة فقط.",
-  "All-time collection totals exceed the safe history limit and are unavailable.": "إجماليات التحصيل منذ البداية تتجاوز حد السجل الآمن وغير متاحة.",
+  "All-time collection totals exceed the safe history limit; filtered totals cover loaded records only.":
+    "إجماليات التحصيل منذ البداية تتجاوز حد السجل الآمن؛ الإجماليات المصفّاة تشمل السجلات المحمّلة فقط.",
+  "All-time collection totals exceed the safe history limit and are unavailable.":
+    "إجماليات التحصيل منذ البداية تتجاوز حد السجل الآمن وغير متاحة.",
   "Loading collections…": "جارٍ تحميل التحصيلات…",
   "Load more collections": "تحميل المزيد من التحصيلات",
   "Load more bills": "تحميل المزيد من الفواتير",
-  "Search and filters currently cover loaded bills only. Load more to include more bills.":
-    "يشمل البحث والتصفية الفواتير المحمّلة فقط؛ حمّل المزيد لتضمين فواتير إضافية.",
+  "Status, type, and overdue filters apply to loaded bills. Use Next to load more bills.":
+    "تُطبّق مرشحات الحالة والنوع والتأخير على الفواتير المحمّلة. استخدم «التالي» لتحميل المزيد.",
   "Payment summary unavailable": "ملخص الدفعات غير متاح",
   "Overdue totals unavailable because this workspace exceeds the safe history-read limit.":
     "إجماليات المتأخرات غير متاحة لأن مساحة العمل تتجاوز حد قراءة السجل الآمن.",
@@ -846,10 +1144,26 @@ export const AR: Record<string, string> = {
     "تتجاوز قائمة فترات الفوترة الكاملة حد قراءة السجل الآمن. اختر الشهر والسنة أعلاه لفتح الفترة مباشرة.",
   "Payment totals are hidden for affected bills because their history exceeds the safe query limit. Financial actions are disabled for those bills.":
     "أُخفيت إجماليات الدفعات للفواتير المتأثرة لأن سجلها يتجاوز حد الاستعلام الآمن. الإجراءات المالية معطّلة لهذه الفواتير.",
-  "Search, filters, totals, and bulk actions cover loaded records; load more to include older collections.":
-    "يشمل البحث والتصفية والإجماليات والإجراءات المجمعة السجلات المحمّلة؛ حمّل المزيد لتضمين التحصيلات الأقدم.",
-  "{count} loaded collection(s) awaiting your approval": "{count} تحصيل محمّل بانتظار موافقتك",
-  "{count} collection(s) awaiting your approval": "{count} تحصيل بانتظار موافقتك",
+  "No matching collections. Refine the client name or use their full code or phone number.":
+    "لا توجد تحصيلات مطابقة. حسّن البحث بالاسم أو استخدم رمز العميل الكامل أو رقم هاتفه.",
+  "Zone filtering, totals, and bulk actions cover loaded records. Use Next to include older collections.":
+    "تشمل تصفية المنطقة والإجماليات والإجراءات المجمعة السجلات المحمّلة. استخدم «التالي» لتضمين التحصيلات الأقدم.",
+  "Showing {count} loaded network assets; search and filters apply to loaded rows. Use Next to load more.":
+    "يتم عرض {count} من أصول الشبكة المحمّلة؛ ينطبق البحث والتصفية على الصفوف المحمّلة. استخدم «التالي» لتحميل المزيد.",
+  "Expenses by category (USD)": "المصروفات حسب الفئة (دولار أمريكي)",
+  "No USD expenses recorded yet.": "لم تُسجّل مصروفات بالدولار الأمريكي بعد.",
+  "Showing {count} loaded rows; use Next to see additional attached assets.":
+    "يتم عرض {count} صفًا محمّلًا؛ استخدم «التالي» لرؤية المزيد من الأصول المرفقة.",
+  "Showing {count} loaded tasks. Use Next to include older tasks and update the counts.":
+    "يتم عرض {count} مهمة محمّلة. استخدم «التالي» لتضمين المهام الأقدم وتحديث الأعداد.",
+  "Showing {loaded} of {total} tasks. Use Next to load older tasks.":
+    "يتم عرض {loaded} من أصل {total} مهمة. استخدم «التالي» لتحميل المهام الأقدم.",
+  "Showing {count} loaded tasks. Exact total is unavailable beyond the safe count limit.":
+    "يتم عرض {count} مهمة محمّلة. العدد الدقيق غير متاح عند تجاوز حد العد الآمن.",
+  "{count} loaded collection(s) awaiting your approval":
+    "{count} تحصيل محمّل بانتظار موافقتك",
+  "{count} collection(s) awaiting your approval":
+    "{count} تحصيل بانتظار موافقتك",
   "No collections yet. Collectors can record payments from the Bills page.":
     "لا تحصيلات بعد. يمكن للمحصلين تسجيل الدفعات من صفحة الفواتير.",
 
@@ -857,7 +1171,8 @@ export const AR: Record<string, string> = {
   "Restored {count} default categories": "تم استعادة {count} فئة افتراضية",
   "Default categories are already in place": "الفئات الافتراضية موجودة بالفعل",
   "Restore failed": "فشلت الاستعادة",
-  "Added {count} expense categories from the template": "تمت إضافة {count} فئة مصاريف من القالب",
+  "Added {count} expense categories from the template":
+    "تمت إضافة {count} فئة مصاريف من القالب",
   "Pick a category": "اختر فئة",
   "Attachment upload failed": "فشل رفع المرفق",
   "Expense updated": "تم تحديث المصروف",
@@ -865,26 +1180,31 @@ export const AR: Record<string, string> = {
   "Failed to save expense": "فشل حفظ المصروف",
   "Failed to delete": "فشل الحذف",
   "Deleted {ok} expense(s){skipped}": "تم حذف {ok} مصروف{skipped}",
-  " — {count} skipped (already removed or not permitted)": " — تم تخطي {count} (محذوف مسبقًا أو غير مسموح)",
-  "Category \"{name}\" updated": "تم تحديث الفئة «{name}»",
-  "Category \"{name}\" deleted": "تم حذف الفئة «{name}»",
-  "Category \"{name}\" added": "تمت إضافة الفئة «{name}»",
-  "Category \"{name}\" archived — history kept": "تمت أرشفة الفئة «{name}» — السجل محفوظ",
+  " — {count} skipped (already removed or not permitted)":
+    " — تم تخطي {count} (محذوف مسبقًا أو غير مسموح)",
+  'Category "{name}" updated': "تم تحديث الفئة «{name}»",
+  'Category "{name}" deleted': "تم حذف الفئة «{name}»",
+  'Category "{name}" added': "تمت إضافة الفئة «{name}»",
+  'Category "{name}" archived — history kept':
+    "تمت أرشفة الفئة «{name}» — السجل محفوظ",
   "Failed to update category": "فشل تحديث الفئة",
   "Failed to add category": "فشلت إضافة الفئة",
-  "Cannot delete — archive it instead?": "لا يمكن الحذف — أرشفتها بدلاً من ذلك؟",
+  "Cannot delete — archive it instead?":
+    "لا يمكن الحذف — أرشفتها بدلاً من ذلك؟",
   "Nothing to export in the current view": "لا شيء للتصدير في العرض الحالي",
   "Exported {count} expense(s)": "تم تصدير {count} مصروف",
   "View attachment": "عرض المرفق",
   "View details": "عرض التفاصيل",
   ID: "المعرّف",
   // ── AI provider settings (Gemini + OpenAI-compatible) ──────────────────
-  "AI agent (meter photo reading + analyst)": "وكيل الذكاء الاصطناعي (قراءة صور العدادات + المحلل)",
+  "AI agent (meter photo reading + analyst)":
+    "وكيل الذكاء الاصطناعي (قراءة صور العدادات + المحلل)",
   "Choose the AI provider and model that read your meter photos and power the analyst. Set your own API key below, or the platform key from the Keys panel is used.":
     "اختر مزوّد الذكاء الاصطناعي والنموذج الذي يقرأ صور عداداتك ويشغّل المحلل. ضع مفتاح API الخاص بك بالأسفل، وإلا يُستخدم مفتاح المنصة من لوحة المفاتيح.",
-  "Provider": "المزوّد",
+  Provider: "المزوّد",
   "Google Gemini": "جوجل Gemini",
-  "OpenAI-compatible (OpenAI, Azure, OpenRouter…)": "متوافق مع OpenAI (OpenAI وAzure وOpenRouter…)",
+  "OpenAI-compatible (OpenAI, Azure, OpenRouter…)":
+    "متوافق مع OpenAI (OpenAI وAzure وOpenRouter…)",
   "Gemini uses a Google API key; OpenAI-compatible uses a key in the sk-… format and optionally a custom base URL.":
     "يستخدم Gemini مفتاح API من جوجل؛ أما المتوافق مع OpenAI فيستخدم مفتاحًا بصيغة sk-… وعنوان URL أساسي اختياري.",
   "OpenAI API key (optional)": "مفتاح OpenAI API (اختياري)",
@@ -900,7 +1220,8 @@ export const AR: Record<string, string> = {
   "Operating costs of your distribution business — fuel, maintenance, replacements and more.":
     "التكاليف التشغيلية لعمل التوزيع — وقود، صيانة، بدائل وأكثر.",
   "Restore default categories": "استعادة الفئات الافتراضية",
-  "Re-add the default categories removed earlier": "إعادة إضافة الفئات الافتراضية التي حذفت سابقا",
+  "Re-add the default categories removed earlier":
+    "إعادة إضافة الفئات الافتراضية التي حذفت سابقا",
   "Put the default categories back": "إعادة الفئات الافتراضية",
   "Restoring…": "جارٍ الاستعادة…",
   "{count} entry(ies) in view": "{count} إدخال في العرض",
@@ -917,6 +1238,9 @@ export const AR: Record<string, string> = {
   "This permanently removes the selected expenses. It cannot be undone.":
     "هذا يزيل المصاريف المحددة نهائيًا. لا يمكن التراجع.",
   "Search description, category…": "ابحث بالوصف أو الفئة…",
+  "Loaded {count} expenses. Filters, totals, selection, and CSV export cover loaded rows; load more to include older records.":
+    "تم تحميل {count} مصروف. تشمل عوامل التصفية والإجماليات والتحديد وتصدير CSV الصفوف المحمّلة؛ حمّل المزيد لتضمين السجلات الأقدم.",
+  "Load more expenses": "تحميل المزيد من المصروفات",
   "No expenses match this view.": "لا مصاريف تطابق هذا العرض.",
   "Edit expense": "تعديل المصروف",
   "Record an operating cost. Amounts are stored per currency.":
@@ -927,6 +1251,7 @@ export const AR: Record<string, string> = {
   "Reference (receipt/invoice)": "المرجع (إيصال/فاتورة)",
   "Attachment (receipt/invoice file)": "المرفق (ملف إيصال/فاتورة)",
   "View current attachment": "عرض المرفق الحالي",
+  "Attachment unavailable": "المرفق غير متاح",
   "Saving…": "جارٍ الحفظ…",
   "Expense categories": "فئات المصاريف",
   "Add your own categories or archive ones you don't use. Archived categories keep their history.":
@@ -955,12 +1280,17 @@ export const AR: Record<string, string> = {
     "سيؤدي هذا إلى حذف السجل الظاهر لهذا العنصر نهائيًا، وسيتم تسجيل عملية الحذف.",
   "Delete history only (entity is kept)": "حذف السجل فقط (العنصر يبقى)",
   "Delete history only (switch is kept)": "حذف السجل فقط (المفتاح يبقى)",
-  "Only JPEG, PNG, and WebP images are allowed": "يُسمح فقط بصور JPEG وPNG وWebP",
-  "Enter a valid price with up to two decimal places": "أدخل سعرًا صالحًا مع خانتين عشريتين كحد أقصى",
+  "Only JPEG, PNG, and WebP images are allowed":
+    "يُسمح فقط بصور JPEG وPNG وWebP",
+  "Enter a valid price with up to two decimal places":
+    "أدخل سعرًا صالحًا مع خانتين عشريتين كحد أقصى",
   "A fixed price is required": "السعر الثابت مطلوب",
-  "Percent must be a whole number between 1 and 1000": "يجب أن تكون النسبة عددًا صحيحًا بين 1 و1000",
-  "Switch type settings are still loading": "لا تزال إعدادات أنواع المفاتيح قيد التحميل",
-  "Configure switch types in Settings → Electricity first": "اضبط أنواع المفاتيح أولًا من الإعدادات ← الكهرباء",
+  "Percent must be a whole number between 1 and 1000":
+    "يجب أن تكون النسبة عددًا صحيحًا بين 1 و1000",
+  "Switch type settings are still loading":
+    "لا تزال إعدادات أنواع المفاتيح قيد التحميل",
+  "Configure switch types in Settings → Electricity first":
+    "اضبط أنواع المفاتيح أولًا من الإعدادات ← الكهرباء",
   "Select switch type…": "اختر نوع المفتاح…",
   "Loading items…": "جارٍ تحميل العناصر…",
   "Remove switch {code}?": "إزالة المفتاح {code}؟",
@@ -972,21 +1302,30 @@ export const AR: Record<string, string> = {
     "سيؤدي هذا إلى حذف سجل المفتاح السابق نهائيًا، وسيتم تسجيل عملية الحذف.",
   "Type a question first": "اكتب سؤالًا أولًا",
   "Retry this analysis": "إعادة تحليل",
-  "Clear the ENTIRE analysis history for this workspace? This cannot be undone.": "مسح كامل سجل التحليلات لهذه المساحة؟ لا يمكن التراجع.",
-  "An analysis is already running — wait for it to finish before submitting another.": "هناك تحليل قيد التنفيذ — انتظر انتهاءه قبل إرسال آخر.",
-  "This analysis was interrupted and did not finish — press retry to run it again.": "توقّف هذا التحليل ولم يكتمل — اضغط إعادة المحاولة.",
+  "Clear the ENTIRE analysis history for this workspace? This cannot be undone.":
+    "مسح كامل سجل التحليلات لهذه المساحة؟ لا يمكن التراجع.",
+  "Some history remains. Clear again to continue.":
+    "لا يزال هناك جزء من السجل. أعد المسح للمتابعة.",
+  "History partially cleared. Clear again to continue.":
+    "تم مسح جزء من السجل. أعد المسح للمتابعة.",
+  "An analysis is already running — wait for it to finish before submitting another.":
+    "هناك تحليل قيد التنفيذ — انتظر انتهاءه قبل إرسال آخر.",
+  "This analysis was interrupted and did not finish — press retry to run it again.":
+    "توقّف هذا التحليل ولم يكتمل — اضغط إعادة المحاولة.",
   "Collecting data and generating the answer…": "جمع البيانات وتوليد الإجابة…",
   "Use suggested question: {label}": "استخدم السؤال المقترح: {label}",
   "Run analysis now": "تشغيل التحليل الآن",
   "Run now": "تشغيل الآن",
   "Clear all analysis history": "مسح كل سجل التحليلات",
-  "Types": "الأنواع",
+  Types: "الأنواع",
   "Delete ALL history entries for this entity? The entity itself is kept.":
     "حذف جميع سجلات هذا العنصر؟ العنصر نفسه يبقى.",
-  "Delete the history of {code}? The switch itself is kept.": "حذف سجل {code}؟ المفتاح نفسه يبقى.",
+  "Delete the history of {code}? The switch itself is kept.":
+    "حذف سجل {code}؟ المفتاح نفسه يبقى.",
   "Delete history of switch {code}": "حذف سجل المفتاح {code}",
   "Price must be a non-negative number": "يجب أن يكون السعر رقمًا غير سالب",
-  "Percent must be a number greater than 0": "يجب أن تكون النسبة رقمًا أكبر من 0",
+  "Percent must be a number greater than 0":
+    "يجب أن تكون النسبة رقمًا أكبر من 0",
   "Switch type is required": "نوع المفتاح مطلوب",
   "Delete {count} history entry(ies)?": "حذف {count} سجل؟",
   "This permanently removes the selected records from the history. It cannot be undone.":
@@ -1012,17 +1351,21 @@ export const AR: Record<string, string> = {
 
   // ── Settings ──────────────────────────────────────────────────────────────
   "Could not save zones": "تعذر حفظ المناطق",
-  "Zone \"{name}\" already exists": "المنطقة «{name}» موجودة بالفعل",
-  "Zone \"{name}\" saved": "تم حفظ المنطقة «{name}»",
-  "Zone \"{name}\" removed": "تم حذف المنطقة «{name}»",
-  "Fixed cost per switch must be zero or more": "التكلفة الثابتة لكل مفتاح يجب أن تكون صفرًا أو أكثر",
-  "USD → LBP rate must be a positive number": "سعر الدولار مقابل الليرة يجب أن يكون رقمًا موجبًا",
+  'Zone "{name}" already exists': "المنطقة «{name}» موجودة بالفعل",
+  'Zone "{name}" saved': "تم حفظ المنطقة «{name}»",
+  'Zone "{name}" removed': "تم حذف المنطقة «{name}»",
+  "Fixed cost per switch must be zero or more":
+    "التكلفة الثابتة لكل مفتاح يجب أن تكون صفرًا أو أكثر",
+  "USD → LBP rate must be a positive number":
+    "سعر الدولار مقابل الليرة يجب أن يكون رقمًا موجبًا",
   "TVA rate must be between 0 and 100": "نسبة الضريبة يجب أن تكون بين 0 و100",
   "No workspace selected. Use the Workspace switcher in the header (or create a tenant from Users & Tenants) to manage its settings.":
     "لم تُحدد مساحة عمل. استخدم مبدّل مساحات العمل في الترويسة (أو أنشئ مؤسسة من المستخدمين والمؤسسات) لإدارة إعداداتها.",
-  "Fees, currency and station status for your utility.": "الرسوم والعملة وحالة المحطة لمنشأتك.",
+  "Fees, currency and station status for your utility.":
+    "الرسوم والعملة وحالة المحطة لمنشأتك.",
   "Currency and default cable TV fee.": "العملة ورسوم كابل التلفاز الافتراضية.",
-  "Per cable per month; override per cable on the Network page.": "لكل كابل شهريًا؛ تجاوزها لكل كابل من صفحة الشبكة.",
+  "Per cable per month; override per cable on the Network page.":
+    "لكل كابل شهريًا؛ تجاوزها لكل كابل من صفحة الشبكة.",
   "e.g. 89000": "مثل 89000",
   "How many LBP one US dollar buys — used for currency reference. Leave empty if not used.":
     "كم تشتري الليرة من دولار واحد — للمرجعية فقط. اتركه فارغًا إن لم تستخدمه.",
@@ -1030,10 +1373,13 @@ export const AR: Record<string, string> = {
     "معطلة افتراضيًا. عند التفعيل يُضاف سطر ضريبة لكل فاتورة جديدة بالنسبة المعطاة. من لا يفرض الضريبة يتركها معطلة ولا تظهر أبدًا على فواتيره.",
   "Applies to bills generated after saving — existing bills keep their original amounts.":
     "تنطبق على الفواتير المنشأة بعد الحفظ — الفواتير الحالية تبقى بمبالغها الأصلية.",
-  "Whole or decimal percent between 0 and 100, e.g. 10 or 10.5.": "نسبة صحيحة أو عشرية بين 0 و100، مثل 10 أو 10.5.",
+  "Whole or decimal percent between 0 and 100, e.g. 10 or 10.5.":
+    "نسبة صحيحة أو عشرية بين 0 و100، مثل 10 أو 10.5.",
   "e.g. 10": "مثل 10",
-  "Consumption rate and the fixed cost charged per electricity switch.": "سعر الاستهلاك والتكلفة الثابتة المفروضة لكل مفتاح كهرباء.",
-  "Can vary each month — update before billing.": "قد تتغير شهريًا — حدّثها قبل الفوترة.",
+  "Consumption rate and the fixed cost charged per electricity switch.":
+    "سعر الاستهلاك والتكلفة الثابتة المفروضة لكل مفتاح كهرباء.",
+  "Can vary each month — update before billing.":
+    "قد تتغير شهريًا — حدّثها قبل الفوترة.",
   "Added to the bill once for every active switch — on top of the switch's own fee or consumption. 0 disables it.":
     "تُضاف للفاتورة مرة واحدة عن كل مفتاح نشط — فوق رسم المفتاح أو استهلاكه. 0 تعطلها.",
   "Days until an unpaid bill becomes overdue (drives the red Overdue badge).":
@@ -1044,7 +1390,8 @@ export const AR: Record<string, string> = {
   "Shown to customers in realtime.": "تُعرض للعملاء مباشرة.",
   "Predefined zones for cabinets — used by the cabinet form dropdown, the network map filters, and staff assignment.":
     "مناطق معرفة للخزائن — تستخدم في قائمة نموذج الخزنة وفلاتر خريطة الشبكة وإسناد الموظفين.",
-  "No zones defined yet. Add your first zone below.": "لا مناطق بعد. أضف أول منطقة بالأسفل.",
+  "No zones defined yet. Add your first zone below.":
+    "لا مناطق بعد. أضف أول منطقة بالأسفل.",
   "Remove {name}": "حذف {name}",
   "e.g. Zone A — North": "مثل المنطقة أ — الشمال",
   "Zones are saved automatically. Cabinets keep their zone even if it is later removed from this list.":
@@ -1057,29 +1404,36 @@ export const AR: Record<string, string> = {
   "Remove failed": "فشل الحذف",
   "Choose the Gemini model that reads your meter photos and add custom instructions for your cabinets. Set your own API key below, or the platform key from the Keys panel is used.":
     "اختر نموذج Gemini الذي يقرأ صور عداداتك وأضف تعليمات مخصصة لخزائنك. ضع مفتاحك الخاص بالأسفل، أو يُستخدم مفتاح المنصة.",
-  "•••••••• (saved) — paste a new key to replace": "•••••••• (محفوظ) — الصق مفتاحًا جديدًا للاستبدال",
+  "•••••••• (saved) — paste a new key to replace":
+    "•••••••• (محفوظ) — الصق مفتاحًا جديدًا للاستبدال",
   "Will remove on save — undo?": "سيُحذف عند الحفظ — تراجع؟",
   "Remove saved key": "حذف المفتاح المحفوظ",
   "A key is saved for your utility. It is used before the platform key and never shown again.":
     "مفتاح محفوظ لمنشأتك. يُستخدم قبل مفتاح المنصة ولن يُعرض مرة أخرى.",
   "No key saved — the platform GEMINI_API_KEY is used. Get a key at aistudio.google.com/apikey.":
     "لا مفتاح محفوظ — يُستخدم مفتاح المنصة. احصل على مفتاح من aistudio.google.com/apikey.",
-  "Stored per-tenant, write-only (never returned to the browser).": "يُخزن لكل مؤسسة، للكتابة فقط (لا يعود للمتصفح أبدًا).",
+  "Stored per-tenant, write-only (never returned to the browser).":
+    "يُخزن لكل مؤسسة، للكتابة فقط (لا يعود للمتصفح أبدًا).",
   "Any Gemini model name, e.g. gemini-flash-latest (recommended), gemini-flash-lite-latest or gemini-3.8-flash. Flash models are fastest and cheapest; Pro is most accurate for hard-to-read meters.":
     "أي اسم نموذج Gemini، مثل gemini-flash-latest (موصى به) أو gemini-flash-lite-latest أو gemini-3.8-flash. نماذج Flash أسرع وأرخص؛ Pro أدق للعدادات الصعبة.",
-  "e.g. Meters are labelled with stickers like \"A1\" below each dial. Ignore disconnected wires.":
+  'e.g. Meters are labelled with stickers like "A1" below each dial. Ignore disconnected wires.':
     "مثل: العدادات موسومة بملصقات مثل «A1» أسفل كل قرص. تجاهل الأسلاك غير الموصولة.",
   "{count}/1000 characters — appended to the vision prompt for your tenant only.":
     "{count}/1000 حرفًا — تُضاف إلى توجيه الرؤية لمؤسستك فقط.",
   "Send bill reminders over WhatsApp from your own Meta WhatsApp Business account. Saved credentials apply to every send by your staff; without them the platform keys are used, and without platform keys sends are simulated (logged, no real traffic).":
     "أرسل تذكيرات الفواتير عبر واتساب من حسابك في واتساب بزنس. تنطبق بيانات الاعتماد المحفوظة على كل إرسال من موظفيك؛ بدونها تُستخدم مفاتيح المنصة، وبدون مفاتيح المنصة يكون الإرسال محاكى (سجلي، بلا مرور حقيقي).",
-  "•••• (saved) — paste a new ID to replace": "•••• (محفوظ) — الصق معرفًا جديدًا للاستبدال",
-  "The numeric ID from your Meta business (WhatsApp → API Setup).": "المعرف الرقمي من حساب Meta الخاص بك (واتساب ← إعداد API).",
-  "•••••••• (saved) — paste a new token to replace": "•••••••• (محفوظ) — الصق رمزًا جديدًا للاستبدال",
+  "•••• (saved) — paste a new ID to replace":
+    "•••• (محفوظ) — الصق معرفًا جديدًا للاستبدال",
+  "The numeric ID from your Meta business (WhatsApp → API Setup).":
+    "المعرف الرقمي من حساب Meta الخاص بك (واتساب ← إعداد API).",
+  "•••••••• (saved) — paste a new token to replace":
+    "•••••••• (محفوظ) — الصق رمزًا جديدًا للاستبدال",
   "EAA… (permanent token)": "EAA… (رمز دائم)",
-  "A permanent token from your WhatsApp Business account (starts with EAA).": "رمز دائم من حساب واتساب بزنس (يبدأ بـ EAA).",
+  "A permanent token from your WhatsApp Business account (starts with EAA).":
+    "رمز دائم من حساب واتساب بزنس (يبدأ بـ EAA).",
   "+1 415 523 8886 (saved)": "+1 415 523 8886 (محفوظ)",
-  "Your WhatsApp business number in international format, e.g. +14155238886.": "رقم واتساب بزنس بصيغة دولية، مثل +14155238886.",
+  "Your WhatsApp business number in international format, e.g. +14155238886.":
+    "رقم واتساب بزنس بصيغة دولية، مثل +14155238886.",
   "Remove saved credentials": "حذف بيانات الاعتماد المحفوظة",
   "Saved credentials will be removed when you save — sends fall back to the platform keys.":
     "ستُحذف بيانات الاعتماد المحفوظة عند الحفظ — يعود الإرسال إلى مفاتيح المنصة.",
@@ -1092,15 +1446,19 @@ export const AR: Record<string, string> = {
   "No staff assigned": "لا موظفين مسندين",
   "{count} assigned": "{count} مسندين",
   "Choose staff member…": "اختر موظفًا…",
-  "No available staff with this role — add one in Users.": "لا موظفين متاحين بهذا الدور — أضف واحدًا من المستخدمين.",
-  "Everyone is already assigned to this zone.": "الجميع مسندون لهذه المنطقة بالفعل.",
+  "No available staff with this role — add one in Users.":
+    "لا موظفين متاحين بهذا الدور — أضف واحدًا من المستخدمين.",
+  "Everyone is already assigned to this zone.":
+    "الجميع مسندون لهذه المنطقة بالفعل.",
   "Filter staff by role": "تصفية الموظفين حسب الدور",
   "Role: all": "الدور: الكل",
   "Tenant admin": "مدير المؤسسة",
   "Office operator": "موظف مكتب",
   "Platform admin": "مدير المنصة",
-  "Records payments from clients in this zone": "يسجل دفعات العملاء في هذه المنطقة",
-  "Maintenance and meter readings in this zone": "الصيانة وقراءات العدادات في هذه المنطقة",
+  "Records payments from clients in this zone":
+    "يسجل دفعات العملاء في هذه المنطقة",
+  "Maintenance and meter readings in this zone":
+    "الصيانة وقراءات العدادات في هذه المنطقة",
   Assign: "إسناد",
   "Remove {name} from {zone}": "إزالة {name} من {zone}",
 
@@ -1117,7 +1475,8 @@ export const AR: Record<string, string> = {
   "Volta manages cable TV distribution and electricity networks: cabinets, clients, cables, switches, meter readings, bills, and collections — with realtime updates and full multi-tenant roles.":
     "يدير Volta توزيع كابل التلفاز وشبكات الكهرباء: الخزائن والعملاء والكابلات والمفاتيح وقراءات العدادات والفواتير والتحصيلات — بتحديثات مباشرة وأدوار متعددة المؤسسات.",
   "Start managing": "ابدأ الإدارة",
-  "Phone/password sign-in · No credit card · Free to start": "دخول برقم الهاتف وكلمة المرور · بلا بطاقة ائتمان · مجاني للبدء",
+  "Phone/password sign-in · No credit card · Free to start":
+    "دخول برقم الهاتف وكلمة المرور · بلا بطاقة ائتمان · مجاني للبدء",
   "users supported": "مستخدم مدعوم",
   "dual currency": "عملتان",
   "fine-grained access": "وصول دقيق",
@@ -1152,13 +1511,17 @@ export const AR: Record<string, string> = {
   "Approve collections & set fees": "اعتماد التحصيلات وضبط الرسوم",
   "From meter to money in four steps": "من العداد إلى المال في أربع خطوات",
   "Register the network": "سجّل الشبكة",
-  "Add cabinets with code, location and GPS; attach clients.": "أضف خزائن برمز وموقع وإحداثيات؛ اربط العملاء.",
+  "Add cabinets with code, location and GPS; attach clients.":
+    "أضف خزائن برمز وموقع وإحداثيات؛ اربط العملاء.",
   "Connect services": "اربط الخدمات",
-  "Assign TV cables and electricity switches per client.": "أسنّد كابلات التلفاز ومفاتيح الكهرباء لكل عميل.",
+  "Assign TV cables and electricity switches per client.":
+    "أسنّد كابلات التلفاز ومفاتيح الكهرباء لكل عميل.",
   "Read & generate": "اقرأ وأنشئ",
-  "Field operators record kWh; one click bills everyone.": "الموظفون الميدانيون يسجلون الك.و.س؛ نقرة واحدة تفوتر الجميع.",
+  "Field operators record kWh; one click bills everyone.":
+    "الموظفون الميدانيون يسجلون الك.و.س؛ نقرة واحدة تفوتر الجميع.",
   "Collect & approve": "احصّل واعتمد",
-  "Collectors gather payments; admins approve them live.": "المحصلون يجمعون الدفعات؛ المديرون يعتمدونها مباشرة.",
+  "Collectors gather payments; admins approve them live.":
+    "المحصلون يجمعون الدفعات؛ المديرون يعتمدونها مباشرة.",
   "Ready to electrify your operations?": "جاهز لكهربة عملياتك؟",
   "Set up your utility in minutes — clients, cables, switches, bills.":
     "جهّز منشأتك في دقائق — عملاء، كابلات، مفاتيح، فواتير.",
@@ -1186,22 +1549,28 @@ export const AR: Record<string, string> = {
 
   // ── Misc pages ────────────────────────────────────────────────────────────
   "Access denied": "تم رفض الوصول",
-  "Your role doesn't have permission to view this page.": "دورك لا يملك صلاحية عرض هذه الصفحة.",
+  "Your role doesn't have permission to view this page.":
+    "دورك لا يملك صلاحية عرض هذه الصفحة.",
   "Back to overview": "العودة إلى النظرة العامة",
   "Page Not Found": "الصفحة غير موجودة",
 
-  "Back": "رجوع",
+  Back: "رجوع",
   "Preparing receipts…": "جارٍ تجهيز الإيصالات…",
   "Preparing bill statements…": "جارٍ تجهيز كشوف الفواتير…",
-  "No bill statements to show — the bills may be unavailable.": "لا كشوف فواتير للعرض — قد تكون الفواتير غير متاحة.",
+  "No bill statements to show — the bills may be unavailable.":
+    "لا كشوف فواتير للعرض — قد تكون الفواتير غير متاحة.",
   "Bill statements": "كشوف الفواتير",
-  "Preview below, then print — you'll stay on this page.": "عاين أدناه ثم اطبع؛ ستبقى في هذه الصفحة.",
+  "Preview below, then print — you'll stay on this page.":
+    "عاين أدناه ثم اطبع؛ ستبقى في هذه الصفحة.",
   "Preparing statement…": "جارٍ تجهيز الكشف…",
-  "No statement to show — the bill may be unavailable.": "لا كشف للعرض — قد تكون الفاتورة غير متاحة.",
+  "No statement to show — the bill may be unavailable.":
+    "لا كشف للعرض — قد تكون الفاتورة غير متاحة.",
   "{count} statement(s) ready": "{count} كشف جاهز للطباعة",
-  "No receipts to show — the bills may have been voided or are unavailable.": "لا إيصالات للعرض — ربما أُلغيت الفواتير أو أنها غير متاحة.",
+  "No receipts to show — the bills may have been voided or are unavailable.":
+    "لا إيصالات للعرض — ربما أُلغيت الفواتير أو أنها غير متاحة.",
   "AI meter readings": "قراءات العدادات بالذكاء الاصطناعي",
-  "Photograph a cabinet, tag the month — the AI reads every switch's meter value and inserts the readings automatically (one photo per minute is processed).": "صوّر خزنة وحدّد الشهر — يقرأ الذكاء الاصطناعي قيمة عداد كل مفتاح ويدخل القراءات تلقائيًا (تُعالج صورة واحدة كل دقيقة).",
+  "Photograph a cabinet, tag the month — the AI reads every switch's meter value and inserts the readings automatically (one photo per minute is processed).":
+    "صوّر خزنة وحدّد الشهر — يقرأ الذكاء الاصطناعي قيمة عداد كل مفتاح ويدخل القراءات تلقائيًا (تُعالج صورة واحدة كل دقيقة).",
   "Process now": "معالجة الآن",
   "Upload meter photo": "رفع صورة العداد",
   "Upload cabinet photo": "رفع صورة الخزنة",
@@ -1210,95 +1579,120 @@ export const AR: Record<string, string> = {
   "Upload & tag": "رفع ووسم",
   "Loading uploads…": "جارٍ تحميل الرفع…",
   "Search cabinet, status…": "ابحث بخزنة أو حالة…",
-  "No meter photos yet — upload the first one above": "لا صور عدادات بعد — ارفع الأولى من الأعلى",
+  "No meter photos yet — upload the first one above":
+    "لا صور عدادات بعد — ارفع الأولى من الأعلى",
   "Pick a photo and a cabinet first": "اختر صورة وخزنة أولًا",
   "Image must be under 15 MB": "يجب أن تكون الصورة أقل من 15 ميغابايت",
   "Image upload failed": "فشل رفع الصورة",
-  "Photo uploaded — the AI will extract readings within a minute": "رُفعت الصورة — سيستخرج الذكاء الاصطناعي القراءات خلال دقيقة",
-  "Photo uploaded — AI suggestions will be ready for review shortly": "رُفعت الصورة — ستكون اقتراحات الذكاء الاصطناعي جاهزة للمراجعة قريبًا",
-  "Photograph a cabinet and tag the month. AI readings remain suggestions until an authorized operator reviews them.": "صوّر الخزانة وحدد الشهر. تبقى قراءات الذكاء الاصطناعي اقتراحات حتى يراجعها مشغّل مخوّل.",
-  "AI meter proposal approved; reading recorded": "تم اعتماد اقتراح قراءة العداد وتسجيل القراءة",
+  "Photo uploaded — the AI will extract readings within a minute":
+    "رُفعت الصورة — سيستخرج الذكاء الاصطناعي القراءات خلال دقيقة",
+  "Photo uploaded — AI suggestions will be ready for review shortly":
+    "رُفعت الصورة — ستكون اقتراحات الذكاء الاصطناعي جاهزة للمراجعة قريبًا",
+  "Photograph a cabinet and tag the month. AI readings remain suggestions until an authorized operator reviews them.":
+    "صوّر الخزانة وحدد الشهر. تبقى قراءات الذكاء الاصطناعي اقتراحات حتى يراجعها مشغّل مخوّل.",
+  "AI meter proposal approved; reading recorded":
+    "تم اعتماد اقتراح قراءة العداد وتسجيل القراءة",
   "AI meter proposal rejected": "تم رفض اقتراح قراءة العداد",
   "Could not review AI reading": "تعذرت مراجعة قراءة الذكاء الاصطناعي",
   "Upload response was invalid": "استجابة رفع الملف غير صالحة",
   "Readings approved": "القراءات المعتمدة",
   "AI proposals": "اقتراحات الذكاء الاصطناعي",
-  "Also delete the {count} approved reading(s) from this photo": "احذف أيضًا القراءات المعتمدة ({count}) من هذه الصورة",
-  "Also delete approved readings from these photos": "احذف أيضًا القراءات المعتمدة من هذه الصور",
+  "Also delete the {count} approved reading(s) from this photo":
+    "احذف أيضًا القراءات المعتمدة ({count}) من هذه الصورة",
+  "Also delete approved readings from these photos":
+    "احذف أيضًا القراءات المعتمدة من هذه الصور",
   "Cable code is required": "رمز الكابل مطلوب",
   "Select a switch type first": "اختر نوع المفتاح أولًا",
   "Switch {code} updated": "تم تحديث المفتاح {code}",
   "Failed to save switch": "فشل حفظ المفتاح",
-  "Change the billing configuration, wiring or status of this switch.": "غيّر إعداد الفوترة أو التوصيل أو حالة هذا المفتاح.",
+  "Change the billing configuration, wiring or status of this switch.":
+    "غيّر إعداد الفوترة أو التوصيل أو حالة هذا المفتاح.",
   "Delete photo": "حذف الصورة",
   "Delete this meter photo?": "حذف صورة العداد هذه؟",
-  "The stored photo and its record are permanently removed. It cannot be undone.": "سيُحذف ملف الصورة وسجلها نهائيًا. لا يمكن التراجع.",
-  "The stored photos and their records are permanently removed. It cannot be undone.": "ستُحذف ملفات الصور وسجلاتها نهائيًا. لا يمكن التراجع.",
-  "Also delete the {count} reading(s) the AI inserted from this photo": "احذف أيضًا القراءات التي ({count}) أدخلها الذكاء الاصطناعي من هذه الصورة",
-  "Also delete the AI-inserted readings from these photos": "احذف أيضًا القراءات التي أدخلها الذكاء الاصطناعي من هذه الصور",
+  "The stored photo and its record are permanently removed. It cannot be undone.":
+    "سيُحذف ملف الصورة وسجلها نهائيًا. لا يمكن التراجع.",
+  "The stored photos and their records are permanently removed. It cannot be undone.":
+    "ستُحذف ملفات الصور وسجلاتها نهائيًا. لا يمكن التراجع.",
+  "Also delete the {count} reading(s) the AI inserted from this photo":
+    "احذف أيضًا القراءات التي ({count}) أدخلها الذكاء الاصطناعي من هذه الصورة",
+  "Also delete the AI-inserted readings from these photos":
+    "احذف أيضًا القراءات التي أدخلها الذكاء الاصطناعي من هذه الصور",
   "Photo deleted": "حُذفت الصورة",
   " — {count} reading(s) removed": " — حُذفت {count} قراءة",
   "{count} deleted": "حُذف {count}",
-  "{count} skipped (processing or already removed)": "تم تخطي {count} (قيد المعالجة أو محذوف مسبقًا)",
+  "{count} skipped (processing or already removed)":
+    "تم تخطي {count} (قيد المعالجة أو محذوف مسبقًا)",
   "{count} reading(s) removed": "حُذفت {count} قراءة",
   "Upload failed": "فشل الرفع",
   "Processing triggered": "بدأت المعالجة",
   "Processing failed": "فشلت المعالجة",
   "Tagged period": "الفترة الموسومة",
-  "Photo": "الصورة",
+  Photo: "الصورة",
   "View reading photo": "عرض صورة القراءة",
-  "AI meter reading source photo": "الصورة المصدر لقراءة العداد بالذكاء الاصطناعي",
-  "This removes only the client timeline. Asset history, readings, bills, payments, and the client remain.": "يحذف هذا سجل العميل فقط. تبقى سجلات الأصول والقراءات والفواتير والمدفوعات والعميل كما هي.",
+  "AI meter reading source photo":
+    "الصورة المصدر لقراءة العداد بالذكاء الاصطناعي",
+  "This removes only the client timeline. Asset history, readings, bills, payments, and the client remain.":
+    "يحذف هذا سجل العميل فقط. تبقى سجلات الأصول والقراءات والفواتير والمدفوعات والعميل كما هي.",
   "Readings inserted": "القراءات المدخلة",
   "Readings created": "القراءات المنشأة",
   "AI status": "حالة الذكاء الاصطناعي",
-  "Note": "ملاحظة",
-  "Uploaded": "تاريخ الرفع",
-  "processing": "قيد المعالجة",
-  "failed": "فاشلة",
-  "active": "نشط",
+  Note: "ملاحظة",
+  Uploaded: "تاريخ الرفع",
+  processing: "قيد المعالجة",
+  failed: "فاشلة",
+  active: "نشط",
   "Analysis failed": "فشل التحليل",
-  "Financial and technical analysis across cabinets, usage, bills, collections and expenses — answered from your live data with a semantic layer and read-only queries.": "تحليل مالي وفني للخزائن والاستهلاك والفواتير والتحصيلات والمصاريف — يُجاب من بياناتك الحية بطبقة دلالية واستعلامات للقراءة فقط.",
+  "Financial and technical analysis across cabinets, usage, bills, collections and expenses — answered from your live data with a semantic layer and read-only queries.":
+    "تحليل مالي وفني للخزائن والاستهلاك والفواتير والتحصيلات والمصاريف — يُجاب من بياناتك الحية بطبقة دلالية واستعلامات للقراءة فقط.",
   "Ask the analyst": "اسأل المحلل",
-  "Every answer is grounded in queries against your tenant's data and stored in history below.": "كل إجابة مبنية على استعلامات من بيانات مؤسستك وتُحفظ في السجل بالأسفل.",
-  "e.g. Which zone collects worst and why? What is my net result this month vs last? Which 5 clients owe the most?": "مثل: أي منطقة تحصيلها الأسوأ ولماذا؟ ما صافي نتيجتي هذا الشهر مقارنة بالماضي؟ أي 5 عملاء عليهم الأكثر؟",
+  "Every answer is grounded in queries against your tenant's data and stored in history below.":
+    "كل إجابة مبنية على استعلامات من بيانات مؤسستك وتُحفظ في السجل بالأسفل.",
+  "e.g. Which zone collects worst and why? What is my net result this month vs last? Which 5 clients owe the most?":
+    "مثل: أي منطقة تحصيلها الأسوأ ولماذا؟ ما صافي نتيجتي هذا الشهر مقارنة بالماضي؟ أي 5 عملاء عليهم الأكثر؟",
   "Analysis level": "مستوى التحليل",
   "Level: auto (agent decides)": "المستوى: تلقائي (الوكيل يقرر)",
   "Whole utility": "المنشأة كاملة",
   "Billing period (month)": "فترة الفوترة (شهر)",
   "Collector performance": "أداء المحصلين",
   "Expenses & profitability": "المصاريف والربحية",
-  "Analyze": "حلّل",
+  Analyze: "حلّل",
   "Analyzing…": "جارٍ التحليل…",
   "analyzing…": "جارٍ التحليل…",
   "Ctrl+Enter to submit": "Ctrl+Enter للإرسال",
   "History cleared": "مُسح السجل",
   "Clear failed": "فشل المسح",
   "Clear history": "مسح السجل",
-  "No analyses yet — ask your first question above.": "لا تحليلات بعد — اطرح سؤالك الأول بالأعلى.",
+  "No analyses yet — ask your first question above.":
+    "لا تحليلات بعد — اطرح سؤالك الأول بالأعلى.",
   "{count} tool calls{model}": "{count} استدعاء أداة{model}",
   "Evidence — tool calls": "الأدلة — استدعاءات الأدوات",
   "Overview snapshot": "لقطة عامة",
   "Health report": "تقرير الحالة",
   "Data query": "استعلام بيانات",
-  "Calculation": "حساب",
+  Calculation: "حساب",
   // ── Analyst suggested prompts ──────────────────────────────────────────
   "Business health": "صحة الأعمال",
   "Payment issues": "مشاكل الدفع",
   "Operators & readings": "الموظفون والقراءات",
   "Cost analysis": "تحليل التكاليف",
-  "Network": "الشبكة",
+  Network: "الشبكة",
   // ── Analyst UI: suggestions, friendly errors ───────────────────────────
   "Suggested prompts": "اقتراحات جاهزة",
   "More suggestions": "مقترحات إضافية",
   "Fewer suggestions": "إخفاء المقترحات",
   "Technical details": "تفاصيل تقنية",
-  "The AI model is temporarily overloaded — please try again in a moment.": "نموذج الذكاء الاصطناعي محمّل فوق طاقته مؤقتًا — حاول مجددًا بعد قليل.",
-  "The AI model is rate-limited right now — please try again in a minute.": "تم تجاوز حد استخدام نموذج الذكاء الاصطناعي حاليًا — حاول مجددًا بعد دقيقة.",
-  "The AI service rejected the request — check the model and API key in Settings.": "رفضت خدمة الذكاء الاصطناعي الطلب — تحقق من النموذج ومفتاح API في الإعدادات.",
-  "The configured AI model was not found — pick another model in Settings.": "لم يُعثر على نموذج الذكاء الاصطناعي المضبوط — اختر نموذجًا آخر من الإعدادات.",
-  "The AI request timed out — please try again.": "انتهت مهلة طلب الذكاء الاصطناعي — حاول مجددًا.",
-  "Something went wrong while contacting the AI model.": "حدث خطأ أثناء التواصل مع نموذج الذكاء الاصطناعي.",
+  "The AI model is temporarily overloaded — please try again in a moment.":
+    "نموذج الذكاء الاصطناعي محمّل فوق طاقته مؤقتًا — حاول مجددًا بعد قليل.",
+  "The AI model is rate-limited right now — please try again in a minute.":
+    "تم تجاوز حد استخدام نموذج الذكاء الاصطناعي حاليًا — حاول مجددًا بعد دقيقة.",
+  "The AI service rejected the request — check the model and API key in Settings.":
+    "رفضت خدمة الذكاء الاصطناعي الطلب — تحقق من النموذج ومفتاح API في الإعدادات.",
+  "The configured AI model was not found — pick another model in Settings.":
+    "لم يُعثر على نموذج الذكاء الاصطناعي المضبوط — اختر نموذجًا آخر من الإعدادات.",
+  "The AI request timed out — please try again.":
+    "انتهت مهلة طلب الذكاء الاصطناعي — حاول مجددًا.",
+  "Something went wrong while contacting the AI model.":
+    "حدث خطأ أثناء التواصل مع نموذج الذكاء الاصطناعي.",
   "Payment health check": "فحص حالة المدفوعات",
   "Overdue clients": "العملاء المتأخرون",
   "Stuck approvals": "موافقات معلّقة",
@@ -1318,26 +1712,46 @@ export const AR: Record<string, string> = {
   "Zone comparison": "مقارنة المناطق",
   "Full health check": "فحص شامل للحالة",
   "Collection rate change": "تغيّر نسبة التحصيل",
-  "Ask anything about your utility, or pick a suggestion below — e.g. Which zone collects worst and why?": "اسأل أي شيء عن منشأتك أو اختر اقتراحًا بالأسفل — مثل: أي منطقة تحصيلها الأسوأ ولماذا؟",
-  "Give me a payment health check: pending approvals, rejections, overdue bills, and what needs my attention first.": "راجع معي حالة المدفوعات: الموافقات المعلقة والرفوف والفواتير المتأخرة وما يحتاج انتباهي أولًا.",
-  "Which clients have overdue bills and how much do they owe? Prioritize by amount.": "أي العملاء لديهم فواتير متأخرة وكم مديونيتهم؟ رتّبهم حسب المبلغ.",
-  "How many collections are pending my approval, since when, and how much money is stuck?": "كم تحصيلًا بانتظار موافقتي، ومنذ متى، وكم مالًا معطلًا؟",
-  "List the 10 clients who owe the most, with their balances and last payment date.": "أدرج أكبر 10 عملاء مديونية مع أرصدتهم وتاريخ آخر دفعة.",
-  "Compare my collectors: who is performing well, who has a low approval rate, and who is silent?": "قارن محصّليّ: من يبدع، ومن نسبة قبوله منخفضة، ومن لم يُسجّل شيئًا؟",
-  "Are there collectors with zero activity or zones without a collector assigned?": "هل يوجد محصلون بلا أي نشاط أو مناطق بلا محصل؟",
-  "How much did each collector collect this month vs last month?": "كم حصّل كل محصل هذا الشهر مقارنة بالشهر الماضي؟",
-  "Are field operators keeping up with meter readings? Show coverage for the current period and who is behind.": "هل يواكب موظفو الحقل قراءات العدادات؟ اعرض تغطية الشهر الحالي ومن يكت خلفًا.",
-  "Which switches have no reading in 2+ months? These are unbilled revenue.": "أي المفاتيح بلا قراءة منذ شهرين أو أكثر؟ هذه إيرادات غير مفوترة.",
-  "What is my net result this month vs last month, and which expense categories are growing?": "ما صافي نتيجتي هذا الشهر مقارنة بالماضي، وأي فئات المصاريف تنمو؟",
-  "Did any expense category spike recently? Break down this month's expenses by category.": "هل ارتفعت أي فئة مصاريف مؤخرًا؟ فصّل مصاريف هذا الشهر حسب الفئة.",
-  "Analyze my cost structure: expense ratio, biggest categories, and where I can save.": "حلّل هيكل تكاليفي: نسبة المصاريف وأكبر الفئات وأين يمكنني التوفير.",
-  "Find consumption anomalies: switches whose usage dropped sharply month-over-month (possible tampering or idle meters).": "اكتشف شذوذات الاستهلاك: المفاتيح التي انخفض استهلاكها بشدة عن الشهر السابق (تلاعب محتمل أو عدادات متوقفة).",
-  "What is my total kWh trend over the last 3 months and how does it compare to billed revenue?": "ما اتجاه إجمالي الكيلوواط خلال 3 أشهر وكيف يقارن بالإيراد المفوتر؟",
-  "Who are my top 10 consumers, and how concentrated is my revenue on them?": "من أكبر 10 مستهلكين لدي، وكم تتركز إيراداتي عليهم؟",
-  "Network health: offline or idle cabinets, unzoned cabinets, and zones without staff assigned.": "صحة الشبكة: خزائن معطلة أو ميتة، خزائن بلا منطقة، ومناطق بلا موظفين.",
-  "Compare zones: revenue, collection rate, outstanding balances, and asset status per zone.": "قارن المناطق: الإيراد ونسبة التحصيل والأرصدة المستحقة وحالة الأصول لكل منطقة.",
-  "Give me the full business health check: KPIs, detected issues, and your top recommendations.": "قدّم فحصًا شاملًا لصحة الأعمال: المؤشرات والمشاكل المكتشفة وأهم توصياتك.",
-  "What is my collection rate this month vs last month, and why did it change?": "ما نسبة تحصيلي هذا الشهر مقارنة بالماضي، ولماذا تغيّرت؟",
+  "Ask anything about your utility, or pick a suggestion below — e.g. Which zone collects worst and why?":
+    "اسأل أي شيء عن منشأتك أو اختر اقتراحًا بالأسفل — مثل: أي منطقة تحصيلها الأسوأ ولماذا؟",
+  "Give me a payment health check: pending approvals, rejections, overdue bills, and what needs my attention first.":
+    "راجع معي حالة المدفوعات: الموافقات المعلقة والرفوف والفواتير المتأخرة وما يحتاج انتباهي أولًا.",
+  "Which clients have overdue bills and how much do they owe? Prioritize by amount.":
+    "أي العملاء لديهم فواتير متأخرة وكم مديونيتهم؟ رتّبهم حسب المبلغ.",
+  "How many collections are pending my approval, since when, and how much money is stuck?":
+    "كم تحصيلًا بانتظار موافقتي، ومنذ متى، وكم مالًا معطلًا؟",
+  "List the 10 clients who owe the most, with their balances and last payment date.":
+    "أدرج أكبر 10 عملاء مديونية مع أرصدتهم وتاريخ آخر دفعة.",
+  "Compare my collectors: who is performing well, who has a low approval rate, and who is silent?":
+    "قارن محصّليّ: من يبدع، ومن نسبة قبوله منخفضة، ومن لم يُسجّل شيئًا؟",
+  "Are there collectors with zero activity or zones without a collector assigned?":
+    "هل يوجد محصلون بلا أي نشاط أو مناطق بلا محصل؟",
+  "How much did each collector collect this month vs last month?":
+    "كم حصّل كل محصل هذا الشهر مقارنة بالشهر الماضي؟",
+  "Are field operators keeping up with meter readings? Show coverage for the current period and who is behind.":
+    "هل يواكب موظفو الحقل قراءات العدادات؟ اعرض تغطية الشهر الحالي ومن يكت خلفًا.",
+  "Which switches have no reading in 2+ months? These are unbilled revenue.":
+    "أي المفاتيح بلا قراءة منذ شهرين أو أكثر؟ هذه إيرادات غير مفوترة.",
+  "What is my net result this month vs last month, and which expense categories are growing?":
+    "ما صافي نتيجتي هذا الشهر مقارنة بالماضي، وأي فئات المصاريف تنمو؟",
+  "Did any expense category spike recently? Break down this month's expenses by category.":
+    "هل ارتفعت أي فئة مصاريف مؤخرًا؟ فصّل مصاريف هذا الشهر حسب الفئة.",
+  "Analyze my cost structure: expense ratio, biggest categories, and where I can save.":
+    "حلّل هيكل تكاليفي: نسبة المصاريف وأكبر الفئات وأين يمكنني التوفير.",
+  "Find consumption anomalies: switches whose usage dropped sharply month-over-month (possible tampering or idle meters).":
+    "اكتشف شذوذات الاستهلاك: المفاتيح التي انخفض استهلاكها بشدة عن الشهر السابق (تلاعب محتمل أو عدادات متوقفة).",
+  "What is my total kWh trend over the last 3 months and how does it compare to billed revenue?":
+    "ما اتجاه إجمالي الكيلوواط خلال 3 أشهر وكيف يقارن بالإيراد المفوتر؟",
+  "Who are my top 10 consumers, and how concentrated is my revenue on them?":
+    "من أكبر 10 مستهلكين لدي، وكم تتركز إيراداتي عليهم؟",
+  "Network health: offline or idle cabinets, unzoned cabinets, and zones without staff assigned.":
+    "صحة الشبكة: خزائن معطلة أو ميتة، خزائن بلا منطقة، ومناطق بلا موظفين.",
+  "Compare zones: revenue, collection rate, outstanding balances, and asset status per zone.":
+    "قارن المناطق: الإيراد ونسبة التحصيل والأرصدة المستحقة وحالة الأصول لكل منطقة.",
+  "Give me the full business health check: KPIs, detected issues, and your top recommendations.":
+    "قدّم فحصًا شاملًا لصحة الأعمال: المؤشرات والمشاكل المكتشفة وأهم توصياتك.",
+  "What is my collection rate this month vs last month, and why did it change?":
+    "ما نسبة تحصيلي هذا الشهر مقارنة بالماضي، ولماذا تغيّرت؟",
   "Please choose an image file": "اختر ملف صورة",
   "Image must be 15 MB or smaller": "يجب أن تكون الصورة 15 ميغابايت أو أقل",
   "Photo updated": "تم تحديث الصورة",
@@ -1350,7 +1764,8 @@ export const AR: Record<string, string> = {
   "Client and cable code are required": "العميل ورمز الكابل مطلوبان",
   "Cable {code} added": "أُضيف الكابل {code}",
   "Could not add cable": "تعذر إضافة الكابل",
-  "Client, switch code and cable code are required": "العميل ورمز المفتاح ورمز الكابل مطلوبة",
+  "Client, switch code and cable code are required":
+    "العميل ورمز المفتاح ورمز الكابل مطلوبة",
   "Switch {code} added": "أُضيف المفتاح {code}",
   "Could not add switch": "تعذر إضافة المفتاح",
   "Attached to this cabinet": "أُلحق بهذه الخزنة",
@@ -1361,10 +1776,10 @@ export const AR: Record<string, string> = {
   "Cabinet photo": "صورة الخزنة",
   "No photo yet": "لا صورة بعد",
   "{name} photo": "صورة {name}",
-  "Replace": "استبدال",
-  "Upload": "رفع",
-  "Remove": "حذف",
-  "Cables": "الكابلات",
+  Replace: "استبدال",
+  Upload: "رفع",
+  Remove: "حذف",
+  Cables: "الكابلات",
   "AI meter photos": "صور العدادات (ذكاء اصطناعي)",
   "Connected cabinets": "الخزائن المرتبطة",
   "Loading topology…": "جارٍ تحميل الشبكة…",
@@ -1373,16 +1788,19 @@ export const AR: Record<string, string> = {
   "New cable": "كابل جديد",
   "No switches attached to this cabinet": "لا مفاتيح مرتبطة بهذه الخزنة",
   "No TV cables attached to this cabinet": "لا كابلات تلفاز مرتبطة بهذه الخزنة",
-  "No meter photos uploaded for this cabinet": "لا صور عدادات مرفوعة لهذه الخزنة",
+  "No meter photos uploaded for this cabinet":
+    "لا صور عدادات مرفوعة لهذه الخزنة",
   "Cabinet history": "سجل الخزنة",
   "New TV cable in {name}": "كابل تلفاز جديد في {name}",
-  "The cable will be attached to this TV cabinet and billed to the selected client.": "سيُلحق الكابل بخزنة التلفاز هذه ويُفوتر للعميل المحدد.",
+  "The cable will be attached to this TV cabinet and billed to the selected client.":
+    "سيُلحق الكابل بخزنة التلفاز هذه ويُفوتر للعميل المحدد.",
   "New switch in {name}": "مفتاح جديد في {name}",
-  "The switch will be attached to this electricity cabinet and billed to the selected client.": "سيُلحق المفتاح بخزنة الكهرباء هذه ويُفوتر للعميل المحدد.",
+  "The switch will be attached to this electricity cabinet and billed to the selected client.":
+    "سيُلحق المفتاح بخزنة الكهرباء هذه ويُفوتر للعميل المحدد.",
   "e.g. TV-014": "مثل TV-014",
   "Monthly price override ({currency})": "تجاوز السعر الشهري ({currency})",
   "Default: {money}": "الافتراضي: {money}",
-  "Percent": "النسبة",
+  Percent: "النسبة",
   "e.g. 50": "مثل 50",
   "Add cable": "إضافة كابل",
   "Add switch": "إضافة مفتاح",
@@ -1392,17 +1810,21 @@ export const AR: Record<string, string> = {
   "Fixed price override ({currency})": "تجاوز السعر الثابت ({currency})",
   "Leave empty for default": "اتركه فارغًا للافتراضي",
   "Map existing {kind} to {name}": "ربط {kind} موجود بـ{name}",
-  "Pick a {kind} attached to another {source} cabinet. It moves here; billing is unaffected.": "اختر {kind} مرتبطًا بخزنة {source} أخرى. ينتقل إلى هنا؛ الفوترة لا تتأثر.",
+  "Pick a {kind} attached to another {source} cabinet. It moves here; billing is unaffected.":
+    "اختر {kind} مرتبطًا بخزنة {source} أخرى. ينتقل إلى هنا؛ الفوترة لا تتأثر.",
   "Search by {kind} code…": "ابحث برمز الـ{kind}…",
   "No items found": "لا عناصر",
-  "item": "عنصر",
+  item: "عنصر",
   "Latest reading": "آخر قراءة",
-  "waived": "معفى",
+  waived: "معفى",
   "Network map": "خريطة الشبكة",
-  "Every cabinet with GPS coordinates, color-coded by kind and status.": "كل خزنة لديها إحداثيات GPS، ملوّنة حسب النوع والحالة.",
-  "Every switch plotted at its cabinet's location, color-coded by type.": "كل مفتاح مرسوم عند موقع خزنته، ملوّن حسب النوع.",
-  "Click a pin to locate it · double-click to open details.": "انقر الدبوس لتحديده · نقرة مزدوجة لفتح التفاصيل.",
-  "Topology": "الهيكل الشبكي",
+  "Every cabinet with GPS coordinates, color-coded by kind and status.":
+    "كل خزنة لديها إحداثيات GPS، ملوّنة حسب النوع والحالة.",
+  "Every switch plotted at its cabinet's location, color-coded by type.":
+    "كل مفتاح مرسوم عند موقع خزنته، ملوّن حسب النوع.",
+  "Click a pin to locate it · double-click to open details.":
+    "انقر الدبوس لتحديده · نقرة مزدوجة لفتح التفاصيل.",
+  Topology: "الهيكل الشبكي",
   "All kinds": "كل الأنواع",
   "TV cabinets": "خزائن التلفاز",
   "Electricity cabinets": "خزائن الكهرباء",
@@ -1413,29 +1835,38 @@ export const AR: Record<string, string> = {
   "feed: parent → child": "تغذية: من الأم إلى الابن",
   "degraded feed": "تغذية متدهورة",
   "(degraded feed)": "(تغذية متدهورة)",
-  "No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.": "لا خزائن تطابق الفلاتر الحالية، أو لا تملك أي منها إحداثيات GPS بعد. أضف خط العرض/الطول من صفحة الخزائن.",
-  "No switches match the current filters, or their cabinets have no GPS coordinates yet.": "لا مفاتيح تطابق الفلاتر الحالية، أو خزائنها بلا إحداثيات GPS بعد.",
+  "No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.":
+    "لا خزائن تطابق الفلاتر الحالية، أو لا تملك أي منها إحداثيات GPS بعد. أضف خط العرض/الطول من صفحة الخزائن.",
+  "No switches match the current filters, or their cabinets have no GPS coordinates yet.":
+    "لا مفاتيح تطابق الفلاتر الحالية، أو خزائنها بلا إحداثيات GPS بعد.",
   "Open details": "فتح التفاصيل",
-  "Click to locate on map · double-click to open details": "انقر للتحديد على الخريطة · نقرة مزدوجة لفتح التفاصيل",
+  "Click to locate on map · double-click to open details":
+    "انقر للتحديد على الخريطة · نقرة مزدوجة لفتح التفاصيل",
   "no zone": "بدون منطقة",
   "No switches match the filters.": "لا مفاتيح تطابق الفلاتر.",
   "No cabinets match the filters.": "لا خزائن تطابق الفلاتر.",
   "Missing GPS": "بلا إحداثيات GPS",
-  "Every cabinet in this filter is mapped.": "كل خزنة في هذا التصفية مرسومة على الخريطة.",
+  "Every cabinet in this filter is mapped.":
+    "كل خزنة في هذا التصفية مرسومة على الخريطة.",
   "add coordinates": "أضف الإحداثيات",
   "{count} TV cables tracked": "{count} كابل تلفاز متتبع",
   "{count} switches tracked": "{count} مفتاح متتبع",
-  " (simulated — add WhatsApp keys to go live)": " (محاكاة — أضف مفاتيح واتساب للإرسال الحقيقي)",
+  " (simulated — add WhatsApp keys to go live)":
+    " (محاكاة — أضف مفاتيح واتساب للإرسال الحقيقي)",
   " — {count} will be skipped": " — سيتم تخطي {count}",
-  ". A template is assigned to this status — create its task now, or skip it.": ". قالب مرتبط بهذه الحالة — أنشئ مهمته الآن أو تخطَّها.",
+  ". A template is assigned to this status — create its task now, or skip it.":
+    ". قالب مرتبط بهذه الحالة — أنشئ مهمته الآن أو تخطَّها.",
   "All active clients": "كل العملاء النشطين",
   "Any (table filter)": "أي (تصفية الجدول)",
-  "Appended to the template title so the task points at this device.": "يُلحق بعنوان القالب لتشير المهمة إلى هذا الجهاز.",
+  "Appended to the template title so the task points at this device.":
+    "يُلحق بعنوان القالب لتشير المهمة إلى هذا الجهاز.",
   Approved: "معتمدة",
   Archived: "مؤرشفة",
   Audience: "الجمهور",
-  "Auto-created after {label} changed status to {status} (zone {zone}).": "أُنشئت تلقائيًا بعد تغيير حالة {label} إلى {status} (منطقة {zone}).",
-  "Auto-created after {label} changed status to {status}.": "أُنشئت تلقائيًا بعد تغيير حالة {label} إلى {status}.",
+  "Auto-created after {label} changed status to {status} (zone {zone}).":
+    "أُنشئت تلقائيًا بعد تغيير حالة {label} إلى {status} (منطقة {zone}).",
+  "Auto-created after {label} changed status to {status}.":
+    "أُنشئت تلقائيًا بعد تغيير حالة {label} إلى {status}.",
   "Back to this cabinet's neighborhood": "العودة إلى محيط هذه الخزنة",
   "Bigger or smaller canvas": "تكبير أو تصغير اللوحة",
   "Clear selection": "مسح التحديد",
@@ -1443,15 +1874,18 @@ export const AR: Record<string, string> = {
   Compact: "مضغوط",
   "Compact view": "عرض مضغوط",
   "Create a follow-up task?": "إنشاء مهمة متابعة؟",
-  "Create accounts with phone numbers and temporary passwords. Users change their password at first login.": "أنشئ حسابات بأرقام هواتف وكلمات مرور مؤقتة. يغيّر المستخدمون كلمة المرور عند أول دخول.",
+  "Create accounts with phone numbers and temporary passwords. Users change their password at first login.":
+    "أنشئ حسابات بأرقام هواتف وكلمات مرور مؤقتة. يغيّر المستخدمون كلمة المرور عند أول دخول.",
   "Create plain task": "إنشاء مهمة عادية",
   "Create task": "إنشاء مهمة",
   "Create template": "إنشاء القالب",
   "Creating…": "جارٍ الإنشاء…",
-  "Defaults to the field operator assigned to {zone} — change it if someone else should handle it.": "افتراضيًا الموظف الميداني المسند إلى {zone} — غيّره إن كان غيره من سيتولى الأمر.",
+  "Defaults to the field operator assigned to {zone} — change it if someone else should handle it.":
+    "افتراضيًا الموظف الميداني المسند إلى {zone} — غيّره إن كان غيره من سيتولى الأمر.",
   "Delete selected ({count})": "حذف المحدد ({count})",
   "Photo deleted{readings}": "تم حذف الصورة{readings}",
-  "Delete {code}? It archives automatically if it has readings.": "حذف {code}؟ سيُأرشف تلقائيًا إذا كانت له قراءات.",
+  "Delete {code}? It archives automatically if it has readings.":
+    "حذف {code}؟ سيُأرشف تلقائيًا إذا كانت له قراءات.",
   "Edit switch {code}": "تعديل المفتاح {code}",
   "Delete switch {code}": "حذف المفتاح {code}",
   "Delete {count} meter photo(s)?": "حذف {count} صورة عدادات؟",
@@ -1484,16 +1918,19 @@ export const AR: Record<string, string> = {
   Maximize: "تكبير",
   "Maximize the graph": "تكبير الرسم",
   "Message body": "نص الرسالة",
-  "Mirrors the {count} client(s) currently visible in the table.": "يطابق {count} عميل الظاهرين حاليًا في الجدول.",
+  "Mirrors the {count} client(s) currently visible in the table.":
+    "يطابق {count} عميل الظاهرين حاليًا في الجدول.",
   Move: "نقل",
   "Network topology — full screen": "الهيكل الشبكي — ملء الشاشة",
   "New template": "قالب جديد",
   "New template…": "قالب جديد…",
   "No cabinets match this type filter.": "لا خزائن تطابق تصفية النوع هذه.",
-  "No changes recorded yet — edits, status changes and removals will appear here.": "لا تغييرات مسجلة بعد — التعديلات وتغييرات الحالة والحذف ستظهر هنا.",
+  "No changes recorded yet — edits, status changes and removals will appear here.":
+    "لا تغييرات مسجلة بعد — التعديلات وتغييرات الحالة والحذف ستظهر هنا.",
   "No matches found": "لا نتائج مطابقة",
   "No task": "لا مهمة",
-  "No task template is assigned to the “{status}” status yet. You can still create a plain follow-up task below, or ask a tenant admin to add a template on the Tasks page.": "لا قالب مهام مرتبط بحالة «{status}» بعد. لا يزال بإمكانك إنشاء مهمة متابعة عادية بالأسفل، أو اطلب من مدير المؤسسة إضافة قالب من صفحة المهام.",
+  "No task template is assigned to the “{status}” status yet. You can still create a plain follow-up task below, or ask a tenant admin to add a template on the Tasks page.":
+    "لا قالب مهام مرتبط بحالة «{status}» بعد. لا يزال بإمكانك إنشاء مهمة متابعة عادية بالأسفل، أو اطلب من مدير المؤسسة إضافة قالب من صفحة المهام.",
   "No tasks match this view.": "لا مهام تطابق هذا العرض.",
   "Nothing yet — you're all caught up.": "لا شيء بعد — أنت على اطلاع بكل شيء.",
   "One client": "عميل واحد",
@@ -1519,7 +1956,8 @@ export const AR: Record<string, string> = {
   "Select…": "اختر…",
   "Send a payment reminder to": "أرسل تذكير دفع إلى",
   "Send to {count} client(s)": "إرسال إلى {count} عميل",
-  "Sending via your saved Meta WhatsApp account (Settings).": "الإرسال عبر حساب واتساب Meta المحفوظ (الإعدادات).",
+  "Sending via your saved Meta WhatsApp account (Settings).":
+    "الإرسال عبر حساب واتساب Meta المحفوظ (الإعدادات).",
   "Sending…": "جارٍ الإرسال…",
   "Show every cabinet in the network": "إظهار كل خزائن الشبكة",
   "Show every child": "إظهار كل الأبناء",
@@ -1540,7 +1978,8 @@ export const AR: Record<string, string> = {
   "Template name": "اسم القالب",
   "Template needs a name and a task title": "القالب يحتاج اسمًا وعنوان مهمة",
   "Template updated": "حُدّث القالب",
-  "The selected cabinet is outside the current type filter.": "الخزنة المحددة خارج تصفية النوع الحالية.",
+  "The selected cabinet is outside the current type filter.":
+    "الخزنة المحددة خارج تصفية النوع الحالية.",
   "This cabinet": "هذه الخزنة",
   "Timeline view": "عرض الخط الزمني",
   "Type filter": "تصفية النوع",
@@ -1549,12 +1988,15 @@ export const AR: Record<string, string> = {
   "Void bill": "إلغاء الفاتورة",
   "WhatsApp bill reminders": "تذكيرات فواتير واتساب",
   "Whole network": "كل الشبكة",
-  "Without WhatsApp credentials (yours or the platform's), messages are simulated (no real WhatsApp traffic).": "بدون بيانات اعتماد واتساب (خاصة أو الخاصة بالمنصة)، تُحاكى الرسائل (بلا مرور واتساب حقيقي).",
+  "Without WhatsApp credentials (yours or the platform's), messages are simulated (no real WhatsApp traffic).":
+    "بدون بيانات اعتماد واتساب (خاصة أو الخاصة بالمنصة)، تُحاكى الرسائل (بلا مرور واتساب حقيقي).",
   "Zoom (or scroll on the graph)": "تكبير (أو مرر على الرسم)",
   "Zoom in": "تكبير",
   "Zoom out": "تصغير",
   "a filtered group of clients": "مجموعة عملاء مفلترة",
   "all active clients": "كل العملاء النشطين",
+  "For safety, each reminder run is limited to {count} clients. Use the filtered audience to send smaller groups.":
+    "لأسباب تتعلق بالسلامة، يقتصر كل إرسال تذكير على {count} عميلاً. استخدم الجمهور المفلتر لإرسال مجموعات أصغر.",
   "are filled per client.": "تُملأ لكل عميل.",
   cabinet: "خزنة",
   due: "مستحق",
@@ -1565,14 +2007,18 @@ export const AR: Record<string, string> = {
   "not functioning": "لا يعمل",
   "one client": "عميل واحد",
   "over WhatsApp. Placeholders like": "عبر واتساب. العناصر النائبة مثل",
-  "scroll to zoom · drag to pan · Esc to exit": "مرر للتكبير · اسحب للتحرك · Esc للخروج",
+  "scroll to zoom · drag to pan · Esc to exit":
+    "مرر للتكبير · اسحب للتحرك · Esc للخروج",
   "this zone": "هذه المنطقة",
   "zone “{zone}”": "منطقة «{zone}»",
   "{code} · no phone": "{code} · بلا هاتف",
-  "{count} cabinets · {unlinked} fed directly from the grid": "{count} خزنة · {unlinked} تُغذى مباشرة من الشبكة",
+  "{count} cabinets · {unlinked} fed directly from the grid":
+    "{count} خزنة · {unlinked} تُغذى مباشرة من الشبكة",
   "{count} failed": "فشل {count}",
-  "{count} in view (of {total}) — centered on {code}": "{count} في العرض (من {total}) — متمركز على {code}",
-  "{count} of {total} selected client(s) can be messaged (phone on file)": "{count} من {total} عميل محدد يمكن مراسلتهم (هاتف مسجل)",
+  "{count} in view (of {total}) — centered on {code}":
+    "{count} في العرض (من {total}) — متمركز على {code}",
+  "{count} of {total} selected client(s) can be messaged (phone on file)":
+    "{count} من {total} عميل محدد يمكن مراسلتهم (هاتف مسجل)",
   "{count} over the send cap": "{count} فوق حد الإرسال",
   "{count} recipient(s)": "{count} مستلم",
   "{count} sent": "أُرسل {count}",
@@ -1580,7 +2026,8 @@ export const AR: Record<string, string> = {
   "{count}d ago": "قبل {count} يوم",
   "{count}h ago": "قبل {count} ساعة",
   "{count}m ago": "قبل {count} دقيقة",
-  "{label} ({code}) — click for switches & details": "{label} ({code}) — انقر للمفاتيح والتفاصيل",
+  "{label} ({code}) — click for switches & details":
+    "{label} ({code}) — انقر للمفاتيح والتفاصيل",
   "{label} is now": "{label} أصبحت الآن",
   "{name} (zone field operator)": "{name} (موظف ميداني للمنطقة)",
   "{title} — {label}": "{title} — {label}",
@@ -1588,30 +2035,38 @@ export const AR: Record<string, string> = {
   "Failed to move task": "فشل نقل المهمة",
   "Give the task a title": "أعطِ المهمة عنوانًا",
   " and assigned": " وأُسندت",
-  "You can only move your own or assigned tasks": "يمكنك نقل مهامك أو المهام المسندة إليك فقط",
+  "You can only move your own or assigned tasks":
+    "يمكنك نقل مهامك أو المهام المسندة إليك فقط",
   "Start from a template": "ابدأ من قالب",
-  "Blank task — pick a template to pre-fill": "مهمة فارغة — اختر قالبًا للتعبئة",
+  "Blank task — pick a template to pre-fill":
+    "مهمة فارغة — اختر قالبًا للتعبئة",
   "Blank task (no template)": "مهمة فارغة (بلا قالب)",
-  "Templates pre-fill title, description, priority and default assignee — you can still edit everything below.": "القوالب تملأ العنوان والوصف والأولوية والمسند الافتراضي — يمكنك تعديل كل شيء بالأسفل.",
+  "Templates pre-fill title, description, priority and default assignee — you can still edit everything below.":
+    "القوالب تملأ العنوان والوصف والأولوية والمسند الافتراضي — يمكنك تعديل كل شيء بالأسفل.",
   "e.g. Replace burnt switch SW-002": "مثل استبدال المفتاح المحترق SW-002",
   "What needs to be done?": "ما المطلوب إنجازه؟",
   "Task templates": "قوالب المهام",
-  "Reusable blueprints for follow-up work. Each template is tied to a status change on one device family — cabinets use operational / maintenance / offline, while TV cables and switches use active / suspended / archived. When someone saves that status change, the app offers to create the template's task with a suggested assignee.": "قوالب جاهزة للأعمال المتابعة. كل قالب مرتبط بتغيير حالة لعائلة أجهزة — الخزائن تستخدم تعمل / صيانة / متوقفة، وكابلات التلفاز والمفاتيح تستخدم نشط / موقوف / مؤرشف. عند حفظ تغيير الحالة يعرض التطبيق إنشاء مهمة القالب مع مسند مقترح.",
-  "No templates yet — create the first one below.": "لا قوالب بعد — أنشئ الأول بالأسفل.",
+  "Reusable blueprints for follow-up work. Each template is tied to a status change on one device family — cabinets use operational / maintenance / offline, while TV cables and switches use active / suspended / archived. When someone saves that status change, the app offers to create the template's task with a suggested assignee.":
+    "قوالب جاهزة للأعمال المتابعة. كل قالب مرتبط بتغيير حالة لعائلة أجهزة — الخزائن تستخدم تعمل / صيانة / متوقفة، وكابلات التلفاز والمفاتيح تستخدم نشط / موقوف / مؤرشف. عند حفظ تغيير الحالة يعرض التطبيق إنشاء مهمة القالب مع مسند مقترح.",
+  "No templates yet — create the first one below.":
+    "لا قوالب بعد — أنشئ الأول بالأسفل.",
   "When to offer this task": "متى تُعرض هذه المهمة",
   "Fires when": "تُطلق عند",
-  "e.g. Inspect cabinet after maintenance flag": "مثل فحص الخزنة بعد وسم الصيانة",
+  "e.g. Inspect cabinet after maintenance flag":
+    "مثل فحص الخزنة بعد وسم الصيانة",
   "What should the assignee check or do?": "ماذا يفحص المسند إليه أو ينفذ؟",
   "Default assignee": "المسند إليه الافتراضي",
   "No default — picked at creation": "بلا افتراضي — يُختار عند الإنشاء",
   "New instead": "جديد بدلًا من ذلك",
   "Switch not found.": "لم يُعثر على المفتاح.",
-  "Full details, billing configuration and reading history.": "التفاصيل الكاملة وإعداد الفوترة وسجل القراءات.",
+  "Full details, billing configuration and reading history.":
+    "التفاصيل الكاملة وإعداد الفوترة وسجل القراءات.",
   "Reading history": "سجل القراءات",
   "No readings yet.": "لا قراءات بعد.",
   "Price override": "تجاوز السعر",
   "Cable not found.": "لم يُعثر على الكابل.",
-  "Configuration, pricing and status of this cable.": "إعداد وتسعير وحالة هذا الكابل.",
+  "Configuration, pricing and status of this cable.":
+    "إعداد وتسعير وحالة هذا الكابل.",
   "Pricing mode": "نمط التسعير",
   "Waived — excluded from billing": "معفى — مستثنى من الفوترة",
   "Billed monthly": "يُفوتر شهريًا",
@@ -1619,15 +2074,27 @@ export const AR: Record<string, string> = {
   "No bills yet.": "لا فواتير بعد.",
   "TV Cable {code}": "كابل التلفاز {code}",
   "Switch {code}": "المفتاح {code}",
+  "Back to network": "العودة إلى الشبكة",
+  Previous: "السابق",
+  "Switch details and history": "تفاصيل المفتاح وسجله",
+  "Switch configuration": "إعدادات المفتاح",
+  "Switch history": "سجل المفتاح",
+  "Cable details and history": "تفاصيل الكابل وسجله",
+  "Cable configuration": "إعدادات الكابل",
+  "TV cable history": "سجل كابل التلفاز",
   "e.g. Cabinet maintenance visit": "مثل زيارة صيانة الخزنة",
   Zoom: "تكبير",
   "Show or hide": "إظهار أو إخفاء",
-  "Not numbered yet — use “Assign bill numbers”": "بلا رقم بعد — استخدم «إسناد أرقام الفواتير»",
-  "fixed": "ثابت",
-  "percent": "نسبة",
-  "Send a payment reminder to {audience} over WhatsApp. Placeholders like {placeholder} are filled per client.": "أرسل تذكير دفع إلى {audience} عبر واتساب. العناصر النائبة مثل {placeholder} تُملأ لكل عميل.",
-  "Update the details. Only you (the creator) and admins can edit them.": "حدّث التفاصيل. أنت (المنشئ) والمديرون فقط يمكنكم تعديلها.",
-  "Assign work to a team member. They'll see it on their board.": "أسند العمل لعضو من الفريق. ستظهر له في لوحته.",
+  "Not numbered yet — use “Assign bill numbers”":
+    "بلا رقم بعد — استخدم «إسناد أرقام الفواتير»",
+  fixed: "ثابت",
+  percent: "نسبة",
+  "Send a payment reminder to {audience} over WhatsApp. Placeholders like {placeholder} are filled per client.":
+    "أرسل تذكير دفع إلى {audience} عبر واتساب. العناصر النائبة مثل {placeholder} تُملأ لكل عميل.",
+  "Update the details. Only you (the creator) and admins can edit them.":
+    "حدّث التفاصيل. أنت (المنشئ) والمديرون فقط يمكنكم تعديلها.",
+  "Assign work to a team member. They'll see it on their board.":
+    "أسند العمل لعضو من الفريق. ستظهر له في لوحته.",
   "Created by {name}": "أنشأها {name}",
   "Delete template": "حذف القالب",
   "Edit “{name}”": "تحرير «{name}»",
@@ -1636,13 +2103,14 @@ export const AR: Record<string, string> = {
   "Analysis deleted": "حُذف التحليل",
 
   "Cron Jobs": "المهام المجدولة",
-  "Background workers — status, logs and history.": "العمليات الخلفية — الحالة والسجل والتاريخ.",
-  "live": "مباشر",
-  "healthy": "سليمة",
-  "stale": "متوقفة",
-  "failing": "فاشلة",
-  "success": "نجحت",
-  "warnings": "تحذيرات",
+  "Background workers — status, logs and history.":
+    "العمليات الخلفية — الحالة والسجل والتاريخ.",
+  live: "مباشر",
+  healthy: "سليمة",
+  stale: "متوقفة",
+  failing: "فاشلة",
+  success: "نجحت",
+  warnings: "تحذيرات",
   "Last run {ago} ago": "آخر تشغيل قبل {ago}",
   "No runs recorded yet": "لا عمليات مسجلة بعد",
   "Processing started": "بدأت المعالجة",
@@ -1656,59 +2124,75 @@ export const AR: Record<string, string> = {
   "Confirm purge": "تأكيد الحذف",
   "All logs deleted": "حُذفت كل السجلات",
   "Job log cleared": "سُجل المهمة مُفرّغ",
-  "Deleted {count} logs. More remain; run again to continue.": "تم حذف {count} سجلًا. لا تزال هناك سجلات؛ أعد العملية للمتابعة.",
-  "Deleted {count} logs before cleanup stopped. Run again to continue.": "تم حذف {count} سجلًا قبل توقف التنظيف. أعد العملية للمتابعة.",
+  "Deleted {count} logs. More remain; run again to continue.":
+    "تم حذف {count} سجلًا. لا تزال هناك سجلات؛ أعد العملية للمتابعة.",
+  "Deleted {count} logs before cleanup stopped. Run again to continue.":
+    "تم حذف {count} سجلًا قبل توقف التنظيف. أعد العملية للمتابعة.",
   "Clear {job}": "تفريغ {job}",
-  "No log entries match the current filters.": "لا سجلات تطابق الفلاتر الحالية.",
-  "Level": "المستوى",
-  "Message": "الرسالة",
-  "Duration": "المدة",
+  "No log entries match the current filters.":
+    "لا سجلات تطابق الفلاتر الحالية.",
+  Level: "المستوى",
+  Message: "الرسالة",
+  Duration: "المدة",
   "Delete this log": "حذف هذا السجل",
   "Log deleted": "حُذف السجل",
   "recent activity, no failures": "نشاط حديث بلا أخطاء",
   "no activity for {min}+ min": "لا نشاط لأكثر من {min} دقائق",
   "recent errors outnumber successes": "الأخطاء الحديثة أكثر من النجاحات",
   "Select type…": "اختر النوع…",
-  "Switch type capacity must be a whole number between 1 and 1000": "يجب أن تكون سعة نوع المفتاح رقماً صحيحاً بين 1 و 1000",
-  "Switch type fixed cost must be zero or more": "يجب أن تكون التكلفة الثابتة لنوع المفتاح صفراً أو أكثر",
+  "Switch type capacity must be a whole number between 1 and 1000":
+    "يجب أن تكون سعة نوع المفتاح رقماً صحيحاً بين 1 و 1000",
+  "Switch type fixed cost must be zero or more":
+    "يجب أن تكون التكلفة الثابتة لنوع المفتاح صفراً أو أكثر",
   "Duplicate switch type: {label}": "نوع مفتاح مكرر: {label}",
   "Switch types": "أنواع المفاتيح",
-  "The switch types your teams can pick from — add as many as you need. Each type has a capacity (amperes) and a wiring kind; the fixed cost is the monthly price charged for fixed-mode switches of this type.": "أنواع المفاتيح التي يمكن لفريقك الاختيار من بينها — أضف ما تحتاجه بلا حدود. لكل نوع سعة (أمبير) ونوع توصيل؛ والتكلفة الثابتة هي السعر الشهري للمفاتيح ذات الفوترة الثابتة من هذا النوع.",
-  "No switch types yet — add your first one below.": "لا توجد أنواع مفاتيح بعد — أضف أول نوع أدناه.",
+  "The switch types your teams can pick from — add as many as you need. Each type has a capacity (amperes) and a wiring kind; the fixed cost is the monthly price charged for fixed-mode switches of this type.":
+    "أنواع المفاتيح التي يمكن لفريقك الاختيار من بينها — أضف ما تحتاجه بلا حدود. لكل نوع سعة (أمبير) ونوع توصيل؛ والتكلفة الثابتة هي السعر الشهري للمفاتيح ذات الفوترة الثابتة من هذا النوع.",
+  "No switch types yet — add your first one below.":
+    "لا توجد أنواع مفاتيح بعد — أضف أول نوع أدناه.",
   "Capacity (A)": "السعة (أمبير)",
-  "Wiring": "التوصيل",
-  "Mono": "أحادي الطور",
-  "Triphase": "ثلاثي الأطوار",
+  Wiring: "التوصيل",
+  Mono: "أحادي الطور",
+  Triphase: "ثلاثي الأطوار",
   "Fixed cost": "التكلفة الثابتة",
   "Remove switch type {label}": "إزالة نوع المفتاح {label}",
   "Add switch type": "إضافة نوع مفتاح",
-  "Types available on the Network page: {types}": "الأنواع المتوفرة في صفحة الشبكة: {types}",
-  "Fixed-mode switches bill at their type's fixed cost above. The per-kWh rate applies to consumption switches.": "تُفوتر المفاتيح ذات الفوترة الثابتة بسعر نوعها الثابت أعلاه. وسعر الكيلوواط ساعة يُطبق على مفاتيح الاستهلاك.",
+  "Types available on the Network page: {types}":
+    "الأنواع المتوفرة في صفحة الشبكة: {types}",
+  "Fixed-mode switches bill at their type's fixed cost above. The per-kWh rate applies to consumption switches.":
+    "تُفوتر المفاتيح ذات الفوترة الثابتة بسعر نوعها الثابت أعلاه. وسعر الكيلوواط ساعة يُطبق على مفاتيح الاستهلاك.",
   "Image (optional)": "صورة (اختياري)",
-  "Delete \"{title}\"? This also removes its image. This cannot be undone.": "حذف \"{title}\"؟ سيُحذف ملف الصورة المرتبط بها أيضاً. لا يمكن التراجع عن هذا الإجراء.",
+  'Delete "{title}"? This also removes its image. This cannot be undone.':
+    'حذف "{title}"؟ سيُحذف ملف الصورة المرتبط بها أيضاً. لا يمكن التراجع عن هذا الإجراء.',
   "Deleting…": "جارٍ الحذف…",
-  "Search name, code, phone or address…": "ابحث بالاسم أو الرمز أو الهاتف أو العنوان…",
+  "Search name, code, phone or address…":
+    "ابحث بالاسم أو الرمز أو الهاتف أو العنوان…",
   "Due > 0": "مستحق > 0",
   "Remove image": "إزالة الصورة",
-  "Devices": "الأجهزة",
+  Devices: "الأجهزة",
   "TV cables: {n}": "كابلات التلفاز: {n}",
   "Switches: {n}": "المفاتيح: {n}",
   "Payment pending": "بانتظار الموافقة",
-  "Cancelled": "ملغاة",
+  Cancelled: "ملغاة",
   "Void all": "إلغاء الكل",
   "Voiding…": "جارٍ الإلغاء…",
   "Void all bills for {period}?": "إلغاء جميع فواتير {period}؟",
-  "Bills without approved payments are voided and their amounts removed from client balances. Bills with approved payments are kept. Pending collections on voided bills are rejected. Regenerate the bills afterwards with “Generate bills”. This cannot be undone in one click.": "تُلغى الفواتير بدون مدفوعات معتمدة ويُخصم مبلغها من أرصدة العملاء. تُبقى الفواتير ذات المدفوعات المعتمدة. تُرفض التحصيلات المعلقة على الفواتير الملغاة. أعد إنشاء الفواتير بعد ذلك عبر «إنشاء الفواتير». لا يمكن التراجع بنقرة واحدة.",
-  "Bills without any recorded collections are voided. Bills with pending or approved collections are kept. Regenerate afterwards with Generate bills. This cannot be undone in one click.": "تُلغى الفواتير التي لا تحتوي على تحصيلات مسجلة. وتُبقى الفواتير ذات التحصيلات المعلقة أو المعتمدة. أعد إنشاء الفواتير لاحقًا عبر إنشاء الفواتير. لا يمكن التراجع بنقرة واحدة.",
+  "Bills without approved payments are voided and their amounts removed from client balances. Bills with approved payments are kept. Pending collections on voided bills are rejected. Regenerate the bills afterwards with “Generate bills”. This cannot be undone in one click.":
+    "تُلغى الفواتير بدون مدفوعات معتمدة ويُخصم مبلغها من أرصدة العملاء. تُبقى الفواتير ذات المدفوعات المعتمدة. تُرفض التحصيلات المعلقة على الفواتير الملغاة. أعد إنشاء الفواتير بعد ذلك عبر «إنشاء الفواتير». لا يمكن التراجع بنقرة واحدة.",
+  "Bills without any recorded collections are voided. Bills with pending or approved collections are kept. Regenerate afterwards with Generate bills. This cannot be undone in one click.":
+    "تُلغى الفواتير التي لا تحتوي على تحصيلات مسجلة. وتُبقى الفواتير ذات التحصيلات المعلقة أو المعتمدة. أعد إنشاء الفواتير لاحقًا عبر إنشاء الفواتير. لا يمكن التراجع بنقرة واحدة.",
   "Voided bills for {period}: {parts}": "فواتير {period} الملغاة: {parts}",
   "{count} voided": "أُلغيت {count}",
   "Nothing to void for {period}": "لا شيء لإلغائه في {period}",
   "Failed to void bills": "فشل إلغاء الفواتير",
-  "Void every bill of this month that has no approved payment": "إلغاء كل فواتير الشهر التي لا تملك مدفوعات معتمدة",
-  "Void bills in this month without recorded collections": "إلغاء فواتير هذا الشهر التي لا تحتوي على تحصيلات مسجلة",
+  "Void every bill of this month that has no approved payment":
+    "إلغاء كل فواتير الشهر التي لا تملك مدفوعات معتمدة",
+  "Void bills in this month without recorded collections":
+    "إلغاء فواتير هذا الشهر التي لا تحتوي على تحصيلات مسجلة",
   "Print bill": "طباعة الفاتورة",
   "Overdue ageing": "أعمار الفواتير المتأخرة",
-  "No overdue bills — collections are on track.": "لا فواتير متأخرة — التحصيل على المسار الصحيح.",
+  "No overdue bills — collections are on track.":
+    "لا فواتير متأخرة — التحصيل على المسار الصحيح.",
   "1–7 days": "1–7 أيام",
   "8–30 days": "8–30 يومًا",
   "31–60 days": "31–60 يومًا",
@@ -1716,7 +2200,11 @@ export const AR: Record<string, string> = {
 };
 
 /** Translate an English UI string. Placeholders {x} are substituted. */
-export function translate(lang: Lang, key: string, vars?: Record<string, string | number>): string {
+export function translate(
+  lang: Lang,
+  key: string,
+  vars?: Record<string, string | number>,
+): string {
   const raw = lang === "ar" ? (AR[key] ?? key) : key;
   if (!vars) return raw;
   return raw.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? `{${k}}`));
@@ -1748,12 +2236,18 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
   const setLang = useCallback((l: Lang) => setLangState(l), []);
   const t = useCallback(
-    (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars),
+    (key: string, vars?: Record<string, string | number>) =>
+      translate(lang, key, vars),
     [lang],
   );
 
   const value = useMemo(
-    () => ({ lang, setLang, t, dir: (lang === "ar" ? "rtl" : "ltr") as "ltr" | "rtl" }),
+    () => ({
+      lang,
+      setLang,
+      t,
+      dir: (lang === "ar" ? "rtl" : "ltr") as "ltr" | "rtl",
+    }),
     [lang, setLang, t],
   );
 
@@ -1762,7 +2256,9 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   // of the html attribute, which otherwise pins composed UI LTR in Arabic.
   return (
     <DirectionProvider dir={lang === "ar" ? "rtl" : "ltr"}>
-      <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>
+      <LanguageContext.Provider value={value}>
+        {children}
+      </LanguageContext.Provider>
     </DirectionProvider>
   );
 }

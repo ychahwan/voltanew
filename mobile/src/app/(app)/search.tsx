@@ -31,7 +31,7 @@ import { useCurrentUser } from "@/lib/useCurrentUser";
 import { friendlyError } from "@/lib/errors";
 import { receiptHtml, paymentReceiptHtml, printReceiptsHtml } from "@/lib/receipt";
 
-type SearchClient = FunctionReturnType<typeof api.clients.quickSearch>[number];
+type SearchClient = FunctionReturnType<typeof api.clients.quickSearch>["results"][number];
 
 /**
  * Client search — a "Google search" for people and their bills.
@@ -62,7 +62,8 @@ export default function ClientSearch() {
   const isAdmin =
     user?.role === "tenant_admin" || user?.role === "platform_admin";
 
-  const results = useQuery(api.clients.quickSearch, { q });
+  const search = useQuery(api.clients.quickSearch, { q });
+  const results = search?.results;
   const bills = useQuery(
     api.bills.listForClientWithState,
     selectedId ? { clientId: selectedId } : "skip",
@@ -77,11 +78,12 @@ export default function ClientSearch() {
     return parseAmountToCents(amount) !== null;
   })();
 
-  const openBillCount = (bills?.available ? bills.bills : []).filter(
+  const billHistoryAvailable = bills?.available === true;
+  const openBillCount = (billHistoryAvailable ? bills.bills : []).filter(
     (b) => b.status === "open" || b.status === "partial",
   ).length;
-  const hasOutstanding = (bills?.available ? bills.bills : []).some((bill) => bill.dueAmount > 0);
-  const outstandingBalance = formatBillBalance(bills?.available ? bills.bills : []);
+  const hasOutstanding = billHistoryAvailable && bills.bills.some((bill) => bill.dueAmount > 0);
+  const outstandingBalance = billHistoryAvailable ? formatBillBalance(bills.bills) : "Unavailable";
 
   const submitPayment = async () => {
     if (!payModal) return;
@@ -172,7 +174,7 @@ export default function ClientSearch() {
 
   return (
     <Screen>
-      <ScreenHeader title="Find a client" subtitle="Search by name, family, phone or client code" />
+      <ScreenHeader title="Find a client" subtitle="Search by name or family, or by phone/code prefix" />
       <View style={[s.searchWrap, { backgroundColor: t.surface, borderColor: t.border }]}>
         <Ionicons name="search" size={18} color={t.textMuted} />
         <TextInput
@@ -205,6 +207,8 @@ export default function ClientSearch() {
             />
           ) : results === undefined ? (
             <ActivityIndicator color={t.auroraA} style={{ marginTop: 24 }} />
+          ) : search?.available === false ? (
+            <Empty icon="alert-circle-outline" text="Search is temporarily unavailable. Refine the search and try again." />
           ) : results.length === 0 ? (
             <Empty icon="search-outline" text={`No clients match “${q}”.`} />
           ) : (
@@ -222,7 +226,7 @@ export default function ClientSearch() {
                       {c.name} {c.family ?? ""}
                     </Text>
                     <Text style={[s.resultSub, { color: t.textMuted }]} numberOfLines={1}>
-                      {[c.code, c.phone, c.address].filter(Boolean).join(" · ")}
+                      {[c.code, c.phone].filter(Boolean).join(" · ")}
                     </Text>
                   </View>
                   {c.balanceByCurrency === null ? (
@@ -271,8 +275,8 @@ export default function ClientSearch() {
                 </Text>
               </View>
               <Chip
-                label={`${openBillCount} open bill${openBillCount === 1 ? "" : "s"}`}
-                tone={openBillCount > 0 ? "info" : "success"}
+                label={billHistoryAvailable ? `${openBillCount} open bill${openBillCount === 1 ? "" : "s"}` : "Bill summary unavailable"}
+                tone={!billHistoryAvailable ? "neutral" : openBillCount > 0 ? "info" : "success"}
               />
             </View>
           </Card>

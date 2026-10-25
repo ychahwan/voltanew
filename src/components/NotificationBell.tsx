@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useQuery, useMutation } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { useNavigate } from "react-router";
 import { Bell, BellRing, CheckCheck } from "lucide-react";
@@ -13,15 +15,8 @@ import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { useLanguage } from "@/lib/i18n";
 
-type Notification = {
-  _id: string;
-  type: string;
-  title: string;
-  body: string;
-  link: string;
-  readAt?: number;
-  createdAt: number;
-};
+type Notification = FunctionReturnType<typeof api.notifications.list>[number];
+type MarkAllReadPage = FunctionReturnType<typeof api.notifications.markAllRead>;
 
 const TYPE_ICON: Record<string, string> = {
   "task.assigned": "📌",
@@ -39,29 +34,25 @@ function timeAgo(ts: number, t: (k: string, v?: Record<string, string | number>)
 }
 
 export function NotificationBell() {
+  const [markingAllRead, setMarkingAllRead] = useState(false);
   const { t } = useLanguage();
   const navigate = useNavigate();
-  const notifications = useQuery(api.notifications.list, {}) as
-    | Notification[]
-    | undefined;
-  const unread = useQuery(api.notifications.unreadCount, {}) as
-    | number
-    | undefined;
+  const notifications = useQuery(api.notifications.list, {});
+  const unread = useQuery(api.notifications.unreadCount, {});
 
   const markRead = useMutation(api.notifications.markRead);
   const markAllRead = useMutation(api.notifications.markAllRead);
 
   const open = async (n: Notification) => {
     try {
-      if (!n.readAt) await markRead({ id: n._id as any });
+      if (!n.readAt) await markRead({ id: n._id });
     } catch (e) {
       toast.error(friendlyError(e, t("Failed")));
     }
     if (n.link) navigate(n.link);
   };
 
-  const unreadLocal = (notifications ?? []).filter((n) => !n.readAt).length;
-  const count = unread ?? unreadLocal;
+  const count = unread ?? (notifications ?? []).filter((n) => !n.readAt).length;
 
   return (
     <Popover>
@@ -82,20 +73,32 @@ export function NotificationBell() {
       <PopoverContent align="end" side="bottom" sideOffset={8} collisionPadding={12} className="z-50 w-[calc(100vw-2rem)] max-w-80 p-0">
         <div className="flex items-center justify-between border-b px-3 py-2">
           <p className="text-sm font-semibold">{t("Notifications")}</p>
-          {unreadLocal > 0 && (
+          {count > 0 && (
             <Button
               size="sm"
               variant="ghost"
               className="h-7 gap-1 text-xs text-muted-foreground"
+              disabled={markingAllRead}
               onClick={async () => {
+                setMarkingAllRead(true);
                 try {
-                  await markAllRead({});
+                  let cursor: string | null = null;
+                  let isDone = false;
+                  while (!isDone) {
+                    const page: MarkAllReadPage = await markAllRead({
+                      paginationOpts: { numItems: 100, cursor },
+                    });
+                    cursor = page.continueCursor;
+                    isDone = page.isDone;
+                  }
                 } catch (e) {
                   toast.error(friendlyError(e, t("Failed")));
+                } finally {
+                  setMarkingAllRead(false);
                 }
               }}
             >
-              <CheckCheck className="size-3.5" /> {t("Mark all read")}
+              <CheckCheck className="size-3.5" /> {markingAllRead ? t("Loading…") : t("Mark all read")}
             </Button>
           )}
         </div>

@@ -2,7 +2,7 @@ import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import {
@@ -18,16 +18,14 @@ import {
 } from "@/components/ui/alert-dialog";
 import { CheckCheck, Trash2 } from "lucide-react";
 import {
-  buildClientIndex,
-  clientLabelFromIndex,
-  clientCodeFromIndex,
-  collectorFilterOptions,
+  isPaymentViewNarrowed,
   matchesCollectorFilter,
   recordedMatch,
   resolveBulkScope,
   totalsWithFallback,
 } from "@/lib/collections-view";
-import { paymentTotals } from "@/lib/payments";
+import { paymentTotals, type CurrencyTotals } from "@/lib/payments";
+import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -58,14 +56,34 @@ export default function Collections() {
   const role = user?.role;
   const canReview =
     role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
+  const ownCollectorView = role === ROLES.COLLECTOR;
+  const [collectionSearchInput, setCollectionSearchInput] = useState("");
+  const [collectionSearch, setCollectionSearch] = useState("");
+  const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const timer = window.setTimeout(() => setCollectionSearch(collectionSearchInput.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [collectionSearchInput]);
+  const handleTableFilters = useCallback((filters: Record<string, string>) => {
+    setTableFilters((current) =>
+      current.status === filters.status && current.collector === filters.collector
+        ? current
+        : filters,
+    );
+  }, []);
 
   const paymentPage = usePaginatedQuery(
     api.payments.listWithBillPage,
-    {},
+    {
+      ...(collectionSearch.length >= 2
+        ? { search: collectionSearch }
+        : {}),
+      ...(tableFilters.status ? { status: tableFilters.status as "pending" | "approved" | "rejected" } : {}),
+      ...(tableFilters.collector ? { collectorId: tableFilters.collector as Id<"users"> } : {}),
+    },
     { initialNumItems: 50 },
   );
   const payments = paymentPage.results;
-  const clients = useQuery(api.clients.list, {});
   const approve = useMutation(api.payments.approve);
   const approveMany = useMutation(api.payments.approveMany);
   const reject = useMutation(api.payments.reject);
@@ -93,23 +111,25 @@ export default function Collections() {
     setVisibleKeys(keys);
     setVisibleReady(true);
   }, []);
-  const pendingCount = payments.filter((p) => p.status === "pending").length;
+  const pendingCount = payments.filter((p) => p.status === "pending" && p.clientStatus !== "archived").length;
   const pendingTotal = pendingCount;
   // Distinct filter options derived from live data.
-  const collectorOptions = collectorFilterOptions(payments);
+  const collectorOptions = useQuery(api.payments.collectorOptions, canReview ? {} : "skip") ?? [];
   const zoneOptions = [
     ...new Set(
       payments
+        .filter((p) => p.clientZoneAvailable)
         .map((p) => p.clientZone ?? "")
         .filter(Boolean),
     ),
   ].sort((a, b) => a.localeCompare(b));
-  const noZone = payments.some((p) => !p.clientZone);
+  const noZone = payments.some((p) => p.clientZoneAvailable && !p.clientZone);
 
-  // O(1) client name/code lookups (was: per-row array scans).
-  const clientIndex = useMemo(() => buildClientIndex(clients), [clients]);
-  const clientName = (id: string) => clientLabelFromIndex(clientIndex, id);
-  const clientCode = (id: string) => clientCodeFromIndex(clientIndex, id);
+  // Names and codes are joined to this bounded payment page in Convex, so the
+  // screen does not subscribe to the tenant's entire client directory.
+  const clientName = (payment: Payment) =>
+    `${payment.clientName ?? "—"} ${payment.clientFamily ?? ""}`.trim();
+  const clientCode = (payment: Payment) => payment.clientCode ?? "";
 
   // Rows the table currently shows (its filters + search applied), reported
   // via onVisibleRowsChange. Everything below consumes these keys directly —
@@ -132,11 +152,11 @@ export default function Collections() {
   // is intersected with the visible set, so rows the user filtered out no
   // longer silently drive the bulk scope.
   const pendingRows = useMemo(
-    () => payments.filter((p) => p.status === "pending"),
+    () => payments.filter((p) => p.status === "pending" && p.clientStatus !== "archived"),
     [payments],
   );
   const filteredPending = useMemo(
-    () => visibleRows.filter((p) => p.status === "pending"),
+    () => visibleRows.filter((p) => p.status === "pending" && p.clientStatus !== "archived"),
     [visibleRows],
   );
   const visibleKeySet = useMemo(() => new Set(visibleKeys), [visibleKeys]);
@@ -152,15 +172,18 @@ export default function Collections() {
       .filter((id) => visibleKeySet.has(id))
       .map((id) => paymentsById.get(id))
       .filter((payment): payment is Payment =>
-        payment !== undefined && payment.status !== "approved",
+        payment !== undefined && payment.status !== "approved" && payment.clientStatus !== "archived",
       )
       .map((payment) => payment._id),
     [selectedIds, visibleKeySet, paymentsById],
   );
-  const narrowed = useMemo(
-    () => visibleReady && visibleKeys.length < payments.length,
-    [visibleReady, visibleKeys, payments],
-  );
+  const narrowed = isPaymentViewNarrowed({
+    visibleReady,
+    visibleCount: visibleKeys.length,
+    loadedCount: payments.length,
+    search: collectionSearchInput,
+    filters: tableFilters,
+  });
   const hasMore = paymentPage.status === "CanLoadMore" || paymentPage.status === "LoadingMore";
   const bulkScope = resolveBulkScope(
     selectedVisiblePending.length,
@@ -186,16 +209,20 @@ export default function Collections() {
   // sums computed once in the query instead of on every client render, and
   // the subscription only tracks payments — not bills/users/network rows —
   // so unrelated changes don't invalidate the card).
-  const allTotals = useQuery(api.payments.totalsByCurrency);
-  const totals = useMemo(
-    () => narrowed
+  const allTotals = useQuery(
+    api.payments.totalsByCurrency,
+    canReview ? {} : "skip",
+  );
+  const totals = useMemo<CurrencyTotals[]>(
+    () => ownCollectorView || narrowed
       ? allTotals?.available
+        && canReview
         ? totalsWithFallback(allTotals.totals, visibleTotals)
         : visibleTotals
       : allTotals?.available
         ? allTotals.totals
         : [],
-    [allTotals, visibleTotals, narrowed],
+    [allTotals, visibleTotals, narrowed, ownCollectorView, canReview],
   );
 
   const doApproveBulk = async () => {
@@ -262,7 +289,7 @@ export default function Collections() {
   };
 
   const reviewOne = async (payment: Payment, action: "approve" | "reject") => {
-    if (reviewingIdsRef.current.has(payment._id) || payment.status !== "pending") return;
+    if (reviewingIdsRef.current.has(payment._id) || payment.status !== "pending" || payment.clientStatus === "archived") return;
     reviewingIdsRef.current.add(payment._id);
     setReviewingIds(new Set(reviewingIdsRef.current));
     try {
@@ -285,22 +312,26 @@ export default function Collections() {
     {
       key: "client",
       header: t("Client"),
-      value: (p) => clientName(p.clientId),
+      value: (p) => clientName(p),
       render: (p) => (
-        <Link
-          to={`/app/clients/${p.clientId}`}
-          className="font-medium text-primary hover:underline"
-        >
-          {clientName(p.clientId)}
-        </Link>
+        canReview ? (
+          <Link
+            to={`/app/clients/${p.clientId}`}
+            className="font-medium text-primary hover:underline"
+          >
+            {clientName(p)}
+          </Link>
+        ) : (
+          <span className="font-medium">{clientName(p)}</span>
+        )
       ),
     },
     {
       key: "clientCode",
       header: t("Code"),
-      value: (p) => clientCode(p.clientId),
+      value: (p) => clientCode(p),
       render: (p) => (
-        <span className="text-muted-foreground">{clientCode(p.clientId) || "—"}</span>
+        <span className="text-muted-foreground">{clientCode(p) || "—"}</span>
       ),
     },
     {
@@ -357,7 +388,9 @@ export default function Collections() {
       header: t("Zone"),
       value: (p) => p.clientZone ?? "",
       render: (p) =>
-        p.clientZone ? (
+        !p.clientZoneAvailable ? (
+          <span className="text-xs text-muted-foreground">{t("Zone unavailable")}</span>
+        ) : p.clientZone ? (
           <span className="flex items-center gap-1.5 text-sm">
             <MapPin className="size-3.5 text-muted-foreground" />
             {p.clientZone}
@@ -398,7 +431,7 @@ export default function Collections() {
                 <div className="flex justify-end gap-1">
                   <Button
                     size="sm"
-                    disabled={reviewingIds.has(p._id) || approving || deleting}
+                    disabled={p.clientStatus === "archived" || reviewingIds.has(p._id) || approving || deleting}
                     onClick={() => void reviewOne(p, "approve")}
                   >
                     <Check className="size-4" /> {t("Approve")}
@@ -409,7 +442,7 @@ export default function Collections() {
                     className="text-destructive hover:text-destructive"
                     title={t("Reject this pending collection")}
                     aria-label={t("Reject this pending collection")}
-                    disabled={reviewingIds.has(p._id) || approving || deleting}
+                    disabled={p.clientStatus === "archived" || reviewingIds.has(p._id) || approving || deleting}
                     onClick={() => void reviewOne(p, "reject")}
                   >
                     <X className="size-4" />
@@ -515,10 +548,7 @@ export default function Collections() {
         </div>
       </div>
 
-      {paymentPage.status === "LoadingFirstPage" ? (
-        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
-      ) : (
-        <>
+      <>
           {/* Totals summary — per currency, respecting the status filter */}
           {allTotals?.available === false && (
             <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
@@ -544,7 +574,12 @@ export default function Collections() {
                               {t("Filtered")}
                             </span>
                           )}
-                          {!narrowed && hasMore && (
+                          {ownCollectorView && hasMore && (
+                            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              {t("Loaded")}
+                            </span>
+                          )}
+                          {!ownCollectorView && !narrowed && hasMore && (
                             <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                               {t("All-time")}
                             </span>
@@ -590,8 +625,26 @@ export default function Collections() {
               columns={columns}
               rows={payments}
               rowKey={(p) => p._id}
-              pageSize={10}
-              searchPlaceholder={t("Search client…")}
+              pageSize={50}
+              maxPageSize={50}
+              totalRecordCount={
+                exactTotalForUnfilteredQuery(
+                  allTotals?.available ? allTotals.totalRecordCount : undefined,
+                  allTotals?.available,
+                  Boolean(
+                    collectionSearchInput.trim() ||
+                      Object.values(tableFilters).some(Boolean)
+                  ),
+                )
+              }
+              hasMoreRows={paymentPage.status === "CanLoadMore"}
+              isLoadingMore={paymentPage.status === "LoadingMore"}
+              isLoading={paymentPage.status === "LoadingFirstPage"}
+              onLoadMore={(pageSize) => paymentPage.loadMore(pageSize)}
+              serverSearch={collectionSearch.length >= 2}
+              onSearchChange={setCollectionSearchInput}
+              onFilteredChange={handleTableFilters}
+              searchPlaceholder={t("Search client name, code or phone…")}
               selectable={canReview}
               onSelectionChange={setSelectedIds}
               selectionResetKey={selectionResetKey}
@@ -634,7 +687,9 @@ export default function Collections() {
                           ...(noZone ? [{ value: "__none__", label: t("No zone") }] : []),
                         ],
                         match: (p: Payment, v: string) =>
-                          v === "__none__" ? !p.clientZone : p.clientZone === v,
+                          v === "__none__"
+                            ? p.clientZoneAvailable && !p.clientZone
+                            : p.clientZoneAvailable && p.clientZone === v,
                       },
                     ]
                   : []),
@@ -642,27 +697,23 @@ export default function Collections() {
               emptyState={
                 <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
                   <HandCoins className="size-6" />
-                  {t("No collections yet. Collectors can record payments from the Bills page.")}
+                  {collectionSearch.length >= 2
+                    ? t("No matching collections. Refine the client name or use their full code or phone number.")
+                    : t("No collections yet. Collectors can record payments from the Bills page.")}
                 </span>
               }
             />
-            {paymentPage.status === "CanLoadMore" || paymentPage.status === "LoadingMore" ? (
+            {paymentPage.status !== "Exhausted" ? (
               <div className="flex flex-col items-center gap-2 py-4">
                 <p className="text-xs text-muted-foreground">
-                  {t("Search, filters, totals, and bulk actions cover loaded records; load more to include older collections.")}
+                  {ownCollectorView
+                    ? t("Your totals cover loaded records. Use Next to include older collections.")
+                    : t("Zone filtering, totals, and bulk actions cover loaded records. Use Next to include older collections.")}
                 </p>
-                <Button
-                  variant="outline"
-                  disabled={paymentPage.status === "LoadingMore"}
-                  onClick={() => paymentPage.loadMore(50)}
-                >
-                  {paymentPage.status === "LoadingMore" ? t("Loading…") : t("Load more collections")}
-                </Button>
               </div>
             ) : null}
           </div>
-        </>
-      )}
+      </>
 
       {/* Bill receipt/details popup — opened by clicking a bill reference above */}
       <BillPopup

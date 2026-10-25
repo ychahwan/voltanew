@@ -22,6 +22,15 @@ function fixture(withForeignReference = false) {
       attachmentId: "storage-old",
       createdAt: now - 10_000,
     }],
+    expenseCategories: [{
+      _id: "category-a",
+      tenantId: "tenant-a",
+      name: "Operations",
+      icon: "Tag",
+      color: "slate",
+      isTemplate: false,
+      status: "active",
+    }],
     cabinets: withForeignReference
       ? [{ _id: "cabinet-b", tenantId: "tenant-b", photoStorageId: "storage-old" }]
       : [],
@@ -35,10 +44,11 @@ function fixture(withForeignReference = false) {
       createdAt: now - 1_000,
       expiresAt: now + 60_000,
     }],
+    events: [],
   };
   const deletedStorage = vi.fn(async () => undefined);
-  const get = vi.fn(async (id: string) =>
-    Object.values(tables).flat().find((row) => row._id === id) ?? null,
+  const get = vi.fn(async (idOrTable: string, id?: string) =>
+    Object.values(tables).flat().find((row) => row._id === (id ?? idOrTable)) ?? null,
   );
   const cursorFor = (table: string) => {
     let rows = [...(tables[table] ?? [])];
@@ -66,6 +76,13 @@ function fixture(withForeignReference = false) {
     auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
     db: {
       get,
+      insert: vi.fn(async (table: string, value: Record<string, unknown>) => {
+        const id = `${table}-new`;
+        tables[table].push({ ...value, _id: id });
+        return id;
+      }),
+      normalizeId: (table: string, id: string) =>
+        tables[table]?.some((row) => row._id === id) ? id : null,
       system: {
         normalizeId: (table: string, id: string) =>
           table === "_storage" && (id === "storage-new" || id === "storage-old") ? id : null,
@@ -75,19 +92,23 @@ function fixture(withForeignReference = false) {
             : null,
       },
       query: vi.fn(cursorFor),
-      patch: vi.fn(async (id: string, patch: Record<string, unknown>) => {
+      patch: vi.fn(async (tableOrId: string, idOrPatch: string | Record<string, unknown>, patch?: Record<string, unknown>) => {
+        const id = patch && typeof idOrPatch === "string" ? idOrPatch : tableOrId;
+        const values = patch ?? (typeof idOrPatch === "string" ? {} : idOrPatch);
         const row = Object.values(tables).flat().find((item) => item._id === id);
         if (!row) throw new Error("not found");
-        Object.assign(row, patch);
+        Object.assign(row, values);
       }),
-      delete: vi.fn(async (id: string) => {
+      delete: vi.fn(async (tableOrId: string, id?: string) => {
+        const targetId = id ?? tableOrId;
         for (const [table, rows] of Object.entries(tables)) {
-          const index = rows.findIndex((row) => row._id === id);
+          const index = rows.findIndex((row) => row._id === targetId);
           if (index !== -1) rows.splice(index, 1);
           tables[table] = rows;
         }
       }),
     },
+    runMutation: vi.fn(async () => undefined),
     storage: { delete: deletedStorage },
   };
   return { ctx, tables, deletedStorage };

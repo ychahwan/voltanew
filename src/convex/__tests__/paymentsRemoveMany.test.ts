@@ -8,7 +8,10 @@ function fixture(role = "tenant_admin") {
     users: [{ _id: "admin-a", role, tenantId: "tenant-a" }],
     tenants: [{ _id: "tenant-a", archived: false }],
     clients: [{ _id: "client-a", tenantId: "tenant-a", balanceDue: 700 }],
-    bills: [{ _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", status: "partial" }],
+    bills: [
+      { _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", currency: "USD", total: 1_000, status: "partial" },
+      { _id: "bill-b", tenantId: "tenant-b", clientId: "client-b", currency: "USD", total: 1_000, status: "open" },
+    ],
     payments: [
       { _id: "pending-a", tenantId: "tenant-a", clientId: "client-a", billId: "bill-a", status: "pending", amount: 100, currency: "USD", method: "cash", collectedBy: "collector-a" },
       { _id: "rejected-a", tenantId: "tenant-a", clientId: "client-a", billId: "bill-a", status: "rejected", amount: 200, currency: "USD", method: "transfer", collectedBy: "collector-a" },
@@ -19,9 +22,15 @@ function fixture(role = "tenant_admin") {
   };
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: "admin-a" }) },
+    runMutation: async () => undefined,
     db: {
-      get: async (id: string) => Object.values(rows).flat().find((row) => row._id === id) ?? null,
-      delete: async (id: string) => {
+      get: async (tableOrId: string, maybeId?: string) =>
+        Object.values(rows).flat().find((row) => row._id === (maybeId ?? tableOrId)) ?? null,
+      query: () => ({ collect: async () => [] }),
+      normalizeId: (table: string, id: string) =>
+        rows[table]?.some((row) => row._id === id) ? id : null,
+      delete: async (tableOrId: string, maybeId?: string) => {
+        const id = maybeId ?? tableOrId;
         const index = rows.payments.findIndex((row) => row._id === id);
         if (index >= 0) rows.payments.splice(index, 1);
       },
@@ -87,6 +96,38 @@ describe("bulk collection deletion", () => {
       expect(rows.payments).toHaveLength(4);
       expect(rows.events).toHaveLength(0);
     }
+  });
+
+  it("refuses deletion when a pending record has inconsistent bill/client links or an invalid amount", async () => {
+    const corruptions = [
+      (rows: Record<string, Row[]>) => {
+        rows.clients.push({ _id: "client-b", tenantId: "tenant-b" });
+        Object.assign(rows.payments[0], { clientId: "client-b" });
+      },
+      (rows: Record<string, Row[]>) => {
+        Object.assign(rows.payments[0], { billId: "bill-b" });
+      },
+      (rows: Record<string, Row[]>) => {
+        Object.assign(rows.payments[0], { amount: Number.POSITIVE_INFINITY });
+      },
+    ];
+
+    for (const corrupt of corruptions) {
+      const { ctx, rows } = fixture();
+      corrupt(rows);
+      await expect(invoke(ctx, ["pending-a"])).rejects.toThrow(/inconsistent|invalid financial amount/);
+      expect(rows.payments).toHaveLength(4);
+      expect(rows.events).toHaveLength(0);
+    }
+  });
+
+  it("blocks collection deletion for an archived client before writes", async () => {
+    const { ctx, rows } = fixture();
+    rows.clients[0].status = "archived";
+
+    await expect(invoke(ctx, ["pending-a"])).rejects.toThrow(/archived clients/i);
+    expect(rows.payments).toHaveLength(4);
+    expect(rows.events).toHaveLength(0);
   });
 
   it("fails safely when a selected row has vanished or the batch exceeds the limit", async () => {

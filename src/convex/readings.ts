@@ -1,9 +1,25 @@
 import { v } from "convex/values";
-import { query, mutation, internalMutation, type MutationCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
-import { requireTenantId, requireUser, canRecordReadings, requireStaff } from "./roles";
+import { paginationOptsValidator } from "convex/server";
+import { query, type MutationCtx } from "./_generated/server";
+import { mutation, internalMutation } from "./overviewAggregates";
+import { countTenantReadingPeriod } from "./overviewAggregates";
+import { readingPeriodCountsReady } from "./rollupStatus";
+import type { Doc, Id } from "./_generated/dataModel";
+import {
+  requireTenantId,
+  requireUser,
+  canRecordReadings,
+  canViewReadings,
+  canManageClients,
+  requireStaff,
+} from "./roles";
 import { ROLES } from "./schema";
+import { audit } from "./events";
 import { calculateReadingChain } from "../lib/reading-chain";
+import {
+  MAX_RECENT_READING_ROWS,
+  summarizeRecentReadings,
+} from "../lib/recent-reading-summary";
 
 interface ReadingWriteInput {
   tenantId: Id<"tenants">;
@@ -16,17 +32,69 @@ interface ReadingWriteInput {
   via?: "manual" | "ai";
   uploadId?: Id<"uploads">;
   allowUpdate?: boolean;
+  /** Preloaded inside the same mutation to avoid a second history read. */
+  existingRows?: Doc<"readings">[];
 }
 
-/** Persist a reading and recalculate later deltas in the same transaction. */
-export async function writeReadingWithChain(
+export const MAX_READING_CHAIN_ROWS = 1_000;
+export const MAX_IMPORT_CHAIN_READ_ROWS = 8_000;
+export const MAX_IMPORT_WRITE_BUDGET = 7_000;
+const LEGACY_PERIOD_LIST_LIMIT = 250;
+
+async function assertReadingAssociation(
   ctx: MutationCtx,
-  input: ReadingWriteInput,
-): Promise<{ id: Id<"readings">; created: boolean; kwh: number }> {
-  const all = await ctx.db
-    .query("readings")
-    .withIndex("by_switch_period", (q) => q.eq("switchId", input.switchId))
-    .collect();
+  reading: Doc<"readings">,
+): Promise<Doc<"switches">> {
+  const [networkSwitch, client] = await Promise.all([
+    ctx.db.get(reading.switchId),
+    ctx.db.get(reading.clientId),
+  ]);
+  if (
+    !networkSwitch || networkSwitch.tenantId !== reading.tenantId ||
+    !client || client.tenantId !== reading.tenantId
+  ) {
+    throw new Error("Reading switch/client tenant association is inconsistent");
+  }
+  return networkSwitch;
+}
+
+async function auditReadingWrite(
+  ctx: MutationCtx,
+  input: {
+    tenantId: Id<"tenants">;
+    readingId: Id<"readings">;
+    clientId: Id<"clients">;
+    actorId: Id<"users">;
+    switchCode: string;
+    year: number;
+    month: number;
+    currValue: number;
+    kwh: number;
+    created: boolean;
+  },
+): Promise<void> {
+  await audit(ctx, {
+    tenantId: input.tenantId,
+    type: input.created ? "reading.recorded" : "reading.corrected",
+    entity: "readings",
+    entityId: input.readingId,
+    actorId: input.actorId,
+    clientId: input.clientId,
+    summary: `Manual meter reading ${input.created ? "recorded" : "corrected"} for ${input.switchCode}, ${input.month}/${input.year}: ${input.currValue} (${input.kwh} kWh)`,
+  });
+}
+
+async function loadReadingChain(ctx: MutationCtx, switchId: Id<"switches">) {
+  const rows = await ctx.db.query("readings")
+    .withIndex("by_switch_period", (q) => q.eq("switchId", switchId))
+    .take(MAX_READING_CHAIN_ROWS + 1);
+  if (rows.length > MAX_READING_CHAIN_ROWS) {
+    throw new Error("This switch reading chain exceeds the safe one-operation recalculation limit");
+  }
+  return rows;
+}
+
+function prepareReadingChain(all: Doc<"readings">[], input: ReadingWriteInput) {
   const existing = all.find((row) => row.year === input.year && row.month === input.month);
   if (existing && !input.allowUpdate) {
     throw new Error(`A reading already exists for ${input.month}/${input.year} on this switch`);
@@ -48,7 +116,15 @@ export async function writeReadingWithChain(
   ]);
   const target = chain.find((row) => row.year === input.year && row.month === input.month);
   if (!target) throw new Error("Could not calculate reading period");
+  return { all, existing, temporaryId, chain, target };
+}
 
+async function persistReadingChain(
+  ctx: MutationCtx,
+  input: ReadingWriteInput,
+  plan: ReturnType<typeof prepareReadingChain>,
+): Promise<{ id: Id<"readings">; created: boolean; kwh: number }> {
+  const { all, existing, temporaryId, chain, target } = plan;
   let id: Id<"readings">;
   const created = !existing;
   if (existing) {
@@ -70,9 +146,10 @@ export async function writeReadingWithChain(
     });
   }
 
+  const byId = new Map(all.map((row) => [String(row._id), row]));
   for (const row of chain) {
     if (row.id === temporaryId || row.id === id) continue;
-    const previous = all.find((item) => item._id === row.id);
+    const previous = byId.get(String(row.id));
     if (previous && (previous.prevValue !== row.prevValue || previous.kwh !== row.kwh)) {
       await ctx.db.patch(previous._id, { prevValue: row.prevValue, kwh: row.kwh });
     }
@@ -88,15 +165,21 @@ export async function writeReadingWithChain(
   return { id, created, kwh: target.kwh };
 }
 
+/** Persist a reading and recalculate later deltas in the same transaction. */
+export async function writeReadingWithChain(
+  ctx: MutationCtx,
+  input: ReadingWriteInput,
+): Promise<{ id: Id<"readings">; created: boolean; kwh: number }> {
+  const all = input.existingRows ?? await loadReadingChain(ctx, input.switchId);
+  return await persistReadingChain(ctx, input, prepareReadingChain(all, input));
+}
+
 /** Rebase all retained periods after a reading is removed. */
 export async function recalculateSwitchReadingChain(
   ctx: MutationCtx,
   switchId: Id<"switches">,
 ): Promise<void> {
-  const rows = await ctx.db
-    .query("readings")
-    .withIndex("by_switch_period", (q) => q.eq("switchId", switchId))
-    .collect();
+  const rows = await loadReadingChain(ctx, switchId);
   const chain = calculateReadingChain(rows.map((row) => ({
     id: row._id,
     year: row.year,
@@ -117,12 +200,121 @@ export const listByPeriod = query({
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return [];
     if (!tenantId) return [];
-    return await ctx.db
+    canViewReadings(user);
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999 ||
+      !Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid reading period");
+    }
+    const readings = await ctx.db
       .query("readings")
       .withIndex("by_tenant_period", (q) =>
         q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
       )
-      .collect();
+      .order("desc")
+      .take(LEGACY_PERIOD_LIST_LIMIT + 1);
+    if (readings.length > LEGACY_PERIOD_LIST_LIMIT) {
+      throw new Error("This legacy reading period exceeds its safe 250-row limit; use the paginated endpoint");
+    }
+    return readings;
+  },
+});
+
+/** Bounded, tenant-scoped period list for the staff Readings screen. */
+export const listByPeriodPage = query({
+  args: {
+    year: v.number(),
+    month: v.number(),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    canViewReadings(user);
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999 ||
+      !Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid reading period");
+    }
+
+    const result = await ctx.db.query("readings")
+      .withIndex("by_tenant_period", (q) =>
+        q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
+      )
+      .order("desc")
+      .paginate({
+        ...args.paginationOpts,
+        numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
+      });
+
+    const page = await Promise.all(result.page.map(async (reading) => {
+      const [networkSwitch, client] = await Promise.all([
+        ctx.db.get(reading.switchId),
+        ctx.db.get(reading.clientId),
+      ]);
+      const validSwitch = networkSwitch?.tenantId === tenantId && networkSwitch.clientId === reading.clientId
+        ? networkSwitch
+        : null;
+      const validClient = client?.tenantId === tenantId ? client : null;
+      return {
+        ...reading,
+        switchCode: validSwitch?.code ?? reading.switchId,
+        clientName: validClient ? `${validClient.name} ${validClient.family ?? ""}`.trim() : reading.clientId,
+      };
+    }));
+    return { ...result, page };
+  },
+});
+
+/** Exact tenant-scoped total for the selected period, with a bounded rollout fallback. */
+export const directoryCountByPeriod = query({
+  args: { year: v.number(), month: v.number() },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) return null;
+    canViewReadings(user);
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999 ||
+      !Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid reading period");
+    }
+    if (await readingPeriodCountsReady(ctx)) {
+      return { totalRecordCount: await countTenantReadingPeriod(ctx, tenantId, args.year, args.month) };
+    }
+    const rows = await ctx.db.query("readings")
+      .withIndex("by_tenant_period", (q) =>
+        q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
+      )
+      .take(5_001);
+    return rows.length <= 5_000 ? { totalRecordCount: rows.length } : null;
+  },
+});
+
+/** Small indexed code-prefix lookup for the manual reading form. */
+export const searchActiveConsumptionSwitches = query({
+  args: { q: v.string() },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) return [];
+    canViewReadings(user);
+    const prefix = args.q.trim().toUpperCase();
+    if (prefix.length < 2 || prefix.length > 40) return [];
+    const candidates = await ctx.db.query("switches")
+      .withIndex("by_tenant_billing_status_code", (q) =>
+        q.eq("tenantId", tenantId).eq("billingMode", "consumption").eq("status", "active")
+          .gte("code", prefix).lt("code", `${prefix}${String.fromCharCode(0xffff)}`),
+      )
+      .take(20);
+    const matches = candidates;
+    return await Promise.all(matches.map(async (networkSwitch) => {
+      const client = await ctx.db.get(networkSwitch.clientId);
+      return {
+        _id: networkSwitch._id,
+        code: networkSwitch.code,
+        clientName: client?.tenantId === tenantId
+          ? `${client.name} ${client.family ?? ""}`.trim()
+          : "—",
+      };
+    }));
   },
 });
 
@@ -133,15 +325,52 @@ export const forSwitch = query({
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return [];
     if (!tenantId) return [];
+    canViewReadings(user);
     const switchId = ctx.db.normalizeId("switches", args.switchId);
     if (!switchId) return [];
     const sw = await ctx.db.get(switchId);
     if (!sw || sw.tenantId !== tenantId) return [];
-    return await ctx.db
+    const readings = await ctx.db
       .query("readings")
       .withIndex("by_switch_period", (q) => q.eq("switchId", switchId))
       .order("desc")
-      .collect();
+      .take(251);
+    if (readings.length > 250) {
+      throw new Error("Switch reading history exceeds the safe one-shot limit; use the paginated endpoint");
+    }
+    return readings.filter((reading) => reading.tenantId === tenantId);
+  },
+});
+
+/** Cursor-paginated switch history for the staff details dialog. */
+export const forSwitchPage = query({
+  args: {
+    switchId: v.string(),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    canViewReadings(user);
+    const switchId = ctx.db.normalizeId("switches", args.switchId);
+    if (!switchId) return { page: [], isDone: true, continueCursor: "" };
+    const networkSwitch = await ctx.db.get(switchId);
+    if (!networkSwitch || networkSwitch.tenantId !== tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    const result = await ctx.db.query("readings")
+      .withIndex("by_switch_period", (q) => q.eq("switchId", switchId))
+      .order("desc")
+      .paginate({
+        ...args.paginationOpts,
+        numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
+      });
+    return {
+      ...result,
+      page: result.page.filter((reading) => reading.tenantId === tenantId),
+    };
   },
 });
 
@@ -152,13 +381,42 @@ export const listByClient = query({
     const client = await ctx.db.get(args.clientId);
     if (!client) return [];
     if (user.role === ROLES.CUSTOMER && (client.userId !== user._id || client.tenantId !== tenantId)) return [];
-    if (user.role !== ROLES.CUSTOMER && client.tenantId !== tenantId) return [];
+    if (user.role !== ROLES.CUSTOMER) {
+      canManageClients(user);
+      if (client.tenantId !== tenantId) return [];
+    }
     const readings = await ctx.db
       .query("readings")
       .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
       .order("desc")
-      .collect();
+      .take(8_001);
+    if (readings.length > 8_000) {
+      throw new Error("Reading history exceeds the safe one-shot limit; use the recent summary endpoint");
+    }
     return readings.filter((reading) => reading.tenantId === tenantId);
+  },
+});
+
+/** Exact recent consumption for the customer dashboard, bounded to its six latest periods. */
+export const recentConsumption = query({
+  args: { clientId: v.id("clients") },
+  handler: async (ctx, args) => {
+    const { user, tenantId } = await requireTenantId(ctx);
+    if (user.role !== ROLES.CUSTOMER || !tenantId) {
+      return { status: "unavailable" as const, periods: [] };
+    }
+    const client = await ctx.db.get(args.clientId);
+    if (!client || client.tenantId !== tenantId || client.userId !== user._id) {
+      return { status: "unavailable" as const, periods: [] };
+    }
+
+    // Read the six newest billing periods. The extra row lets us prove that
+    // the oldest included period ended before the cap. If not, fail closed.
+    const candidates = await ctx.db.query("readings")
+      .withIndex("by_client_period", (q) => q.eq("clientId", args.clientId))
+      .order("desc")
+      .take(MAX_RECENT_READING_ROWS + 1);
+    return summarizeRecentReadings(candidates, tenantId, client._id);
   },
 });
 
@@ -174,14 +432,19 @@ export const record = mutation({
     canRecordReadings(user);
     const { tenantId } = await requireTenantId(ctx);
     if (!tenantId) throw new Error("No tenant assigned");
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999 ||
+      !Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid reading period");
+    }
 
     const sw = await ctx.db.get(args.switchId);
     if (!sw || sw.tenantId !== tenantId) throw new Error("Switch not found in your tenant");
     if (sw.status !== "active") throw new Error("Switch is not active");
+    if (sw.billingMode !== "consumption") throw new Error("Fixed-billing switches do not accept meter readings");
     if (!Number.isSafeInteger(args.currValue) || args.currValue < 0) {
       throw new Error("Reading must be a non-negative whole number");
     }
-    return (await writeReadingWithChain(ctx, {
+    const saved = await writeReadingWithChain(ctx, {
       tenantId,
       switchId: args.switchId,
       clientId: sw.clientId,
@@ -189,11 +452,24 @@ export const record = mutation({
       month: args.month,
       currValue: args.currValue,
       recordedBy: user._id,
-    })).id;
+    });
+    await auditReadingWrite(ctx, {
+      tenantId,
+      readingId: saved.id,
+      clientId: sw.clientId,
+      actorId: user._id,
+      switchCode: sw.code,
+      year: args.year,
+      month: args.month,
+      currValue: args.currValue,
+      kwh: saved.kwh,
+      created: saved.created,
+    });
+    return saved.id;
   },
 });
 
-/** Internal: insert a reading without permission checks (demo seeding). */
+/** Internal: insert the initial reading for a newly seeded consumption switch. */
 export const recordInternal = internalMutation({
   args: {
     tenantId: v.id("tenants"),
@@ -206,6 +482,41 @@ export const recordInternal = internalMutation({
     recordedBy: v.id("users"),
   },
   handler: async (ctx, args) => {
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999 ||
+      !Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid reading period");
+    }
+    if (!Number.isSafeInteger(args.prevValue) || args.prevValue < 0 ||
+      !Number.isSafeInteger(args.currValue) || args.currValue < args.prevValue ||
+      !Number.isSafeInteger(args.currValue - args.prevValue)) {
+      throw new Error("Reading values must be safe non-negative integers in chronological order");
+    }
+
+    const [tenant, client, networkSwitch, recorder] = await Promise.all([
+      ctx.db.get(args.tenantId),
+      ctx.db.get(args.clientId),
+      ctx.db.get(args.switchId),
+      ctx.db.get(args.recordedBy),
+    ]);
+    if (!tenant || !client || client.tenantId !== args.tenantId ||
+      !networkSwitch || networkSwitch.tenantId !== args.tenantId ||
+      networkSwitch.clientId !== args.clientId ||
+      networkSwitch.billingMode !== "consumption" || networkSwitch.status !== "active") {
+      throw new Error("Reading switch/client relationship is inconsistent");
+    }
+    if (!recorder || recorder.tenantId !== args.tenantId) {
+      // Internal seed records still need a valid same-tenant actor. Do not
+      // let an internal caller fabricate attribution or use a customer account.
+      throw new Error("Reading recorder is not authorized for this tenant");
+    }
+    canRecordReadings(recorder);
+    const existing = await ctx.db.query("readings")
+      .withIndex("by_switch_period", (q) =>
+        q.eq("switchId", args.switchId).eq("year", args.year).eq("month", args.month),
+      )
+      .first();
+    if (existing) throw new Error("A reading already exists for this switch period");
+
     return await ctx.db.insert("readings", {
       tenantId: args.tenantId,
       switchId: args.switchId,
@@ -233,10 +544,11 @@ export const update = mutation({
     const reading = await ctx.db.get(args.id);
     if (!reading) throw new Error("Reading not found");
     await requireStaff(ctx, reading.tenantId);
+    const networkSwitch = await assertReadingAssociation(ctx, reading);
     if (!Number.isSafeInteger(args.currValue) || args.currValue < 0) {
       throw new Error("Reading must be a non-negative whole number");
     }
-    await writeReadingWithChain(ctx, {
+    const saved = await writeReadingWithChain(ctx, {
       tenantId: reading.tenantId,
       switchId: reading.switchId,
       clientId: reading.clientId,
@@ -246,6 +558,18 @@ export const update = mutation({
       recordedBy: reading.recordedBy,
       via: "manual",
       allowUpdate: true,
+    });
+    await auditReadingWrite(ctx, {
+      tenantId: reading.tenantId,
+      readingId: reading._id,
+      clientId: reading.clientId,
+      actorId: user._id,
+      switchCode: networkSwitch.code,
+      year: reading.year,
+      month: reading.month,
+      currValue: args.currValue,
+      kwh: saved.kwh,
+      created: false,
     });
   },
 });
@@ -258,83 +582,108 @@ export const update = mutation({
  * columns and the reading state for the requested period.
  */
 export const worksheet = query({
-  args: { year: v.number(), month: v.number() },
+  args: {
+    year: v.number(),
+    month: v.number(),
+    paginationOpts: paginationOptsValidator,
+  },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER) return [];
-    if (!tenantId) return [];
-
-    const [switches, clients, cabinets] = await Promise.all([
-      ctx.db.query("switches").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
-      ctx.db.query("clients").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
-      ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
-    ]);
-
-    // Zone (cabinet.zone) + zone staff (collector/field) per switch.
-    const zoneByCabinet = new Map(cabinets.map((c) => [c._id, c.zone ?? ""]));
-    const assignments = await ctx.db
-      .query("zoneStaffAssignments")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    // Zone name -> collector user ids.
-    const staffByZone = new Map<string, Set<string>>();
-    for (const a of assignments) {
-      if (a.kind !== "collector") continue;
-      const set = staffByZone.get(a.zone) ?? new Set();
-      set.add(a.userId);
-      staffByZone.set(a.zone, set);
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
     }
-    const staffName = new Map<string, string>();
-    const uniqStaff = [...new Set(assignments.map((a) => a.userId))];
-    await Promise.all(
-      uniqStaff.map(async (id) => {
-        const u = await ctx.db.get(id);
-        if (u) staffName.set(id, u.name ?? u.phone ?? "—");
-      }),
-    );
+    canViewReadings(user);
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999 ||
+      !Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid worksheet period");
+    }
 
-    const clientById = new Map(clients.map((c) => [c._id, c]));
-    const rows = await Promise.all(
-      switches
-        .filter((s) => s.billingMode === "consumption")
-        .sort((a, b) => a.code.localeCompare(b.code))
-        .map(async (s) => {
-          const history = await ctx.db
-            .query("readings")
-            .withIndex("by_switch_period", (q) => q.eq("switchId", s._id))
-            .collect();
-          history.sort((a, b) => b.year - a.year || b.month - a.month);
-          const current = history.find(
-            (r) => r.year === args.year && r.month === args.month,
-          );
-          const prior = history.find(
-            (r) => r.year < args.year || (r.year === args.year && r.month < args.month),
-          );
-          const cab = zoneByCabinet.get(s.cabinetId) ?? "";
-          const collectors = [...(staffByZone.get(cab) ?? [])]
-            .map((id) => staffName.get(id) ?? "—")
-            .sort();
-          const client = clientById.get(s.clientId);
-          return {
-            switchId: s._id,
-            switchCode: s.code,
-            switchType: s.type,
-            status: s.status,
-            clientId: s.clientId,
-            clientName: client ? `${client.name} ${client.family ?? ""}`.trim() : "—",
-            clientCode: client?.code ?? "",
-            zone: cab,
-            collectors,
-            cabinetId: s.cabinetId,
-            prevValue: prior?.currValue ?? 0,
-            hasPrior: prior !== undefined,
-            currValue: current?.currValue ?? null,
-            kwh: current?.kwh ?? null,
-            via: current?.via ?? null,
-          };
-        }),
-    );
-    return rows;
+    const page = await ctx.db.query("switches")
+      .withIndex("by_tenant_billing_mode_code", (q) =>
+        q.eq("tenantId", tenantId).eq("billingMode", "consumption"),
+      )
+      .order("asc")
+      .paginate({
+        ...args.paginationOpts,
+        numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 25)),
+      });
+    const switches = page.page;
+    const joined = await Promise.all(switches.map(async (networkSwitch) => {
+      const [client, cabinet, currentRows, priorSameYear, priorYear] = await Promise.all([
+        ctx.db.get(networkSwitch.clientId),
+        ctx.db.get(networkSwitch.cabinetId),
+        ctx.db.query("readings").withIndex("by_switch_period", (q) =>
+          q.eq("switchId", networkSwitch._id).eq("year", args.year).eq("month", args.month),
+        ).take(2),
+        ctx.db.query("readings").withIndex("by_switch_period", (q) =>
+          q.eq("switchId", networkSwitch._id).eq("year", args.year).lt("month", args.month),
+        ).order("desc").first(),
+        ctx.db.query("readings").withIndex("by_switch_period", (q) =>
+          q.eq("switchId", networkSwitch._id).lt("year", args.year),
+        ).order("desc").first(),
+      ]);
+      if (currentRows.length > 1) {
+        throw new Error(`Duplicate reading period for switch ${networkSwitch.code}; review required`);
+      }
+      const readingMatches = (reading: typeof priorSameYear) => Boolean(
+        reading && reading.tenantId === tenantId &&
+        reading.switchId === networkSwitch._id && reading.clientId === networkSwitch.clientId,
+      );
+      const current = currentRows[0] && readingMatches(currentRows[0]) ? currentRows[0] : null;
+      const sameYear = readingMatches(priorSameYear) ? priorSameYear : null;
+      const earlierYear = readingMatches(priorYear) ? priorYear : null;
+      const prior = sameYear ?? earlierYear;
+      const safeClient = client?.tenantId === tenantId ? client : null;
+      const safeCabinet = cabinet?.tenantId === tenantId ? cabinet : null;
+      return {
+        networkSwitch,
+        client: safeClient,
+        zone: safeCabinet?.zone ?? "",
+        current,
+        prior,
+      };
+    }));
+
+    const zones = [...new Set(joined.map((item) => item.zone).filter(Boolean))];
+    const assignmentRowsByZone = new Map<string, Doc<"zoneStaffAssignments">[]>();
+    for (const zone of zones) {
+      const assignments = await ctx.db.query("zoneStaffAssignments")
+        .withIndex("by_tenant_zone", (q) => q.eq("tenantId", tenantId).eq("zone", zone))
+        .take(101);
+      if (assignments.length > 100) {
+        throw new Error(`Too many staff assignments in zone ${zone} for a safe worksheet page`);
+      }
+      assignmentRowsByZone.set(zone, assignments.filter((row) => row.tenantId === tenantId && row.kind === "collector"));
+    }
+    const collectorIds = [...new Set([...assignmentRowsByZone.values()].flat().map((row) => row.userId))];
+    const collectorRows = await Promise.all(collectorIds.map((id) => ctx.db.get(id)));
+    const collectorNames = new Map(collectorIds.map((id, index) => {
+      const collector = collectorRows[index];
+      return [id, collector?.tenantId === tenantId ? collector.name ?? collector.phone ?? "—" : "—"] as const;
+    }));
+
+    return {
+      ...page,
+      page: joined.map(({ networkSwitch, client, zone, current, prior }) => ({
+        switchId: networkSwitch._id,
+        switchCode: networkSwitch.code,
+        switchType: networkSwitch.type,
+        status: networkSwitch.status,
+        clientId: networkSwitch.clientId,
+        clientName: client ? `${client.name} ${client.family ?? ""}`.trim() : "—",
+        clientCode: client?.code ?? "",
+        zone,
+        collectors: (assignmentRowsByZone.get(zone) ?? [])
+          .map((assignment) => collectorNames.get(assignment.userId) ?? "—")
+          .sort(),
+        cabinetId: networkSwitch.cabinetId,
+        prevValue: prior?.currValue ?? 0,
+        hasPrior: prior !== null,
+        currValue: current?.currValue ?? null,
+        kwh: current?.kwh ?? null,
+        via: current?.via ?? null,
+      })),
+    };
   },
 });
 
@@ -357,7 +706,10 @@ export const setReading = mutation({
     if (!Number.isSafeInteger(args.currValue) || args.currValue < 0) {
       throw new Error("Reading must be a non-negative whole number");
     }
-    if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999 ||
+      !Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid reading period");
+    }
 
     const sw = await ctx.db.get(args.switchId);
     if (!sw || sw.tenantId !== tenantId) throw new Error("Switch not found in your tenant");
@@ -366,7 +718,7 @@ export const setReading = mutation({
       throw new Error(`Switch ${sw.code} is fixed-billing — no meter reading needed`);
     }
 
-    return await writeReadingWithChain(ctx, {
+    const saved = await writeReadingWithChain(ctx, {
       tenantId,
       switchId: args.switchId,
       clientId: sw.clientId,
@@ -377,6 +729,19 @@ export const setReading = mutation({
       via: "manual",
       allowUpdate: true,
     });
+    await auditReadingWrite(ctx, {
+      tenantId,
+      readingId: saved.id,
+      clientId: sw.clientId,
+      actorId: user._id,
+      switchCode: sw.code,
+      year: args.year,
+      month: args.month,
+      currValue: args.currValue,
+      kwh: saved.kwh,
+      created: saved.created,
+    });
+    return saved;
   },
 });
 
@@ -401,7 +766,10 @@ export const importReadings = mutation({
     canRecordReadings(user);
     const { tenantId } = await requireTenantId(ctx);
     if (!tenantId) throw new Error("No tenant assigned");
-    if (args.month < 1 || args.month > 12) throw new Error("Invalid month");
+    if (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999 ||
+      !Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
+      throw new Error("Invalid reading period");
+    }
     if (args.rows.length > 2000) throw new Error("Import limited to 2000 rows per batch");
 
     const duplicateCodes = new Set<string>();
@@ -414,11 +782,19 @@ export const importReadings = mutation({
       if (count > 1) duplicateCodes.add(code);
     }
 
-    const switches = await ctx.db
-      .query("switches")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    const byCode = new Map(switches.map((s) => [s.code.toUpperCase(), s]));
+    // Resolve only codes present in this bounded import. Collecting the tenant's
+    // full switch directory made a small spreadsheet import proportional to
+    // every switch the tenant had ever created.
+    const requestedCodes = [...new Set(args.rows.map((row) => row.switchCode.trim().toUpperCase()))]
+      .filter((code) => code.length > 0);
+    const switchMatches = await Promise.all(requestedCodes.map(async (code) => {
+      const matches = await ctx.db
+        .query("switches")
+        .withIndex("by_tenant_code", (q) => q.eq("tenantId", tenantId).eq("code", code))
+        .take(2);
+      return [code, matches] as const;
+    }));
+    const switchesByCode = new Map(switchMatches);
 
     const results: {
       switchCode: string;
@@ -426,13 +802,21 @@ export const importReadings = mutation({
       error?: string;
       kwh?: number;
     }[] = [];
+    let chainRowsRead = 0;
+    let reservedWrites = 0;
+    let chainReadLimitReached = false;
     for (const row of args.rows) {
       const code = row.switchCode.trim().toUpperCase();
       if (duplicateCodes.has(code)) {
         results.push({ switchCode: code, ok: false, error: "Duplicate switch in this import batch" });
         continue;
       }
-      const sw = byCode.get(code);
+      const matches = switchesByCode.get(code) ?? [];
+      if (matches.length > 1) {
+        results.push({ switchCode: code, ok: false, error: "Duplicate switch code in tenant; contact an administrator" });
+        continue;
+      }
+      const sw = matches[0];
       if (!sw) {
         results.push({ switchCode: code, ok: false, error: "Unknown switch code" });
         continue;
@@ -449,26 +833,80 @@ export const importReadings = mutation({
         results.push({ switchCode: code, ok: false, error: "Value must be a non-negative whole number" });
         continue;
       }
+
+      if (chainReadLimitReached) {
+        results.push({ switchCode: code, ok: false, error: "Import exceeded the safe aggregate history-read budget; split into smaller batches" });
+        continue;
+      }
+
+      let chainRows: Doc<"readings">[];
       try {
-        const saved = await writeReadingWithChain(ctx, {
-          tenantId,
-          switchId: sw._id,
-          clientId: sw.clientId,
-          year: args.year,
-          month: args.month,
-          currValue: row.currValue,
-          recordedBy: user._id,
-          via: "manual",
-          allowUpdate: true,
-        });
-        results.push({ switchCode: code, ok: true, kwh: saved.kwh });
+        chainRows = await loadReadingChain(ctx, sw._id);
       } catch (error) {
         results.push({
           switchCode: code,
           ok: false,
           error: error instanceof Error ? error.message : "Invalid reading sequence",
         });
+        continue;
       }
+      chainRowsRead += chainRows.length;
+      if (chainRowsRead > MAX_IMPORT_CHAIN_READ_ROWS) {
+        chainReadLimitReached = true;
+        results.push({ switchCode: code, ok: false, error: "Import exceeded the safe aggregate history-read budget; split into smaller batches" });
+        continue;
+      }
+
+      const input: ReadingWriteInput = {
+        tenantId,
+        switchId: sw._id,
+        clientId: sw.clientId,
+        year: args.year,
+        month: args.month,
+        currValue: row.currValue,
+        recordedBy: user._id,
+        via: "manual",
+        allowUpdate: true,
+        existingRows: chainRows,
+      };
+      let plan: ReturnType<typeof prepareReadingChain>;
+      try {
+        // Keep expected meter-chain validation failures row-local, but do all
+        // validation before the first write for this row. Database write
+        // failures below are deliberately not caught so Convex rolls back the
+        // complete mutation instead of committing a partial chain.
+        plan = prepareReadingChain(chainRows, input);
+      } catch (error) {
+        results.push({
+          switchCode: code,
+          ok: false,
+          error: error instanceof Error ? error.message : "Invalid reading sequence",
+        });
+        continue;
+      }
+
+      // Existing chain writes (or insertion) plus one event per successful
+      // imported reading. Reserve for both before any row writes.
+      const writeUpperBound = chainRows.length + 2;
+      if (reservedWrites + writeUpperBound > MAX_IMPORT_WRITE_BUDGET) {
+        results.push({ switchCode: code, ok: false, error: "Import exceeded the safe transaction write budget; split into smaller batches" });
+        continue;
+      }
+      reservedWrites += writeUpperBound;
+      const saved = await persistReadingChain(ctx, input, plan);
+      await auditReadingWrite(ctx, {
+        tenantId,
+        readingId: saved.id,
+        clientId: sw.clientId,
+        actorId: user._id,
+        switchCode: sw.code,
+        year: args.year,
+        month: args.month,
+        currValue: row.currValue,
+        kwh: saved.kwh,
+        created: saved.created,
+      });
+      results.push({ switchCode: code, ok: true, kwh: saved.kwh });
     }
     return results;
   },
@@ -482,7 +920,17 @@ export const remove = mutation({
     const reading = await ctx.db.get(args.id);
     if (!reading) return;
     await requireStaff(ctx, reading.tenantId);
+    const networkSwitch = await assertReadingAssociation(ctx, reading);
     await ctx.db.delete(args.id);
     await recalculateSwitchReadingChain(ctx, reading.switchId);
+    await audit(ctx, {
+      tenantId: reading.tenantId,
+      type: "reading.deleted",
+      entity: "readings",
+      entityId: reading._id,
+      actorId: user._id,
+      clientId: reading.clientId,
+      summary: `Meter reading removed for ${networkSwitch.code}, ${reading.month}/${reading.year}: ${reading.currValue} (${reading.kwh} kWh)`,
+    });
   },
 });

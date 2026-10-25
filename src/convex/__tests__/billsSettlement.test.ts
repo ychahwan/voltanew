@@ -39,9 +39,12 @@ function fixture() {
 
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: "admin" }) },
+    runMutation: async () => undefined,
     db: {
-      get: async (id: string) =>
-        Object.values(tables).flat().find((row) => row._id === id) ?? null,
+      get: async (tableOrId: string, maybeId?: string) =>
+        Object.values(tables).flat().find((row) => row._id === (maybeId ?? tableOrId)) ?? null,
+      normalizeId: (table: string, id: string) =>
+        tables[table]?.some((row) => row._id === id) ? id : null,
       query: (table: string) => {
         let rows = [...(tables[table] ?? [])];
         const cursor = {
@@ -60,7 +63,9 @@ function fixture() {
         };
         return cursor;
       },
-      patch: async (id: string, patch: Record<string, unknown>) => {
+      patch: async (tableOrId: string, idOrPatch: string | Record<string, unknown>, maybePatch?: Record<string, unknown>) => {
+        const id = typeof idOrPatch === "string" ? idOrPatch : tableOrId;
+        const patch = typeof idOrPatch === "string" ? maybePatch! : idOrPatch;
         const row = Object.values(tables).flat().find((item) => item._id === id);
         if (!row) throw new Error("not found");
         Object.assign(row, patch);
@@ -87,6 +92,8 @@ describe("office bill settlement period scope", () => {
     expect(tables.bills.find((bill) => bill._id === "bill-apr")?.status).toBe("open");
     expect(tables.payments.find((payment) => payment._id === "pending-apr")?.status).toBe("pending");
     expect(tables.clients[0].balanceDue).toBe(500);
+    expect(tables.events.filter((event) => event.type === "bill.settled")).toHaveLength(2);
+    expect(tables.events.filter((event) => event.type === "bill.settled").every((event) => event.actorId === "admin")).toBe(true);
   });
 
   it("fails closed on malformed historical collections before creating settlement entries", async () => {

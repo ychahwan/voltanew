@@ -20,6 +20,15 @@ export interface ReceiptBill {
   dueDate?: number;
   paidAmount: number;
   dueAmount: number;
+  paymentHistory?: {
+    createdAt: number;
+    amount: number;
+    currency: string;
+    method?: string;
+    source: "collection" | "office_adjustment";
+  }[];
+  approvedPaymentCount?: number;
+  paymentHistoryTruncated?: boolean;
   client: {
     name: string;
     family?: string;
@@ -55,6 +64,27 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
       </tr>`,
     )
     .join("");
+  const paymentRows = (b.paymentHistory ?? [])
+    .map(
+      (payment) => `
+      <tr>
+        <td>${new Date(payment.createdAt).toLocaleDateString()}</td>
+        <td>${payment.source === "office_adjustment" ? "Office adjustment" : "Collection"}</td>
+        <td>${esc(payment.method ?? "—")}</td>
+        <td class="r">${money(payment.amount, payment.currency || b.currency)}</td>
+      </tr>`,
+    )
+    .join("");
+  const paymentHistory = paymentRows
+    ? `<section class="payment-history">
+        <h3>Payment history</h3>
+        <table>
+          <thead><tr><th>Date</th><th>Type</th><th>Method</th><th class="r">Amount</th></tr></thead>
+          <tbody>${paymentRows}</tbody>
+        </table>
+        ${b.paymentHistoryTruncated ? `<p class="muted">Showing the latest ${b.paymentHistory?.length ?? 0} of ${b.approvedPaymentCount ?? b.paymentHistory?.length ?? 0} approved payments.</p>` : ""}
+      </section>`
+    : "";
 
   return `
   <div class="receipt">
@@ -104,6 +134,7 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
               : `<tr><td colspan="4">No balance due</td></tr>`}
       </tfoot>
     </table>
+    ${paymentHistory}
     <p class="foot muted">Statement of this bill and its approved payments. This is not a receipt for an individual collection.</p>
   </div>`;
 }
@@ -173,6 +204,8 @@ export const PRINT_CSS = `
   .r { text-align: right; }
   .mono { font-family: ui-monospace, monospace; font-size: 13px; }
   header { border-bottom: 2px solid #111; padding-bottom: 12px; margin-bottom: 16px; }
+  .payment-history { margin-top: 18px; }
+  .payment-history h3 { margin-bottom: 6px; font-size: 12px; }
   .meta { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; margin-bottom: 16px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th { text-align: left; border-bottom: 1px solid #d4d4d8; padding: 6px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #52525b; }

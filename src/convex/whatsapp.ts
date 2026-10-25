@@ -8,18 +8,36 @@ import {
   query,
 } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import type { ActionCtx } from "./_generated/server";
+import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { requireUser, requireTenantId, canManageClients } from "./roles";
-import { ROLES } from "./schema";
 import {
   renderTemplate,
   assertValidTemplateBody,
   planBulkSend,
+  REMINDER_BULK_CAP,
   placeholdersIn,
   reminderBalanceFields,
 } from "../lib/messages";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthoritativeClientBalanceBreakdown } from "./clientBalance";
+
+const DISPATCH_LEASE_MS = 120_000;
+const PROVIDER_REQUEST_TIMEOUT_MS = 30_000;
+const MAX_MESSAGE_TEMPLATES = 500;
+
+async function listTenantMessageTemplates(
+  ctx: QueryCtx | MutationCtx,
+  tenantId: Id<"tenants">,
+) {
+  const templates = await ctx.db
+    .query("messageTemplates")
+    .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+    .take(MAX_MESSAGE_TEMPLATES + 1);
+  if (templates.length > MAX_MESSAGE_TEMPLATES) {
+    throw new Error("Message template directory exceeds the safe limit of 500; remove unused templates or contact support.");
+  }
+  return templates;
+}
 
 // ── Templates CRUD ──────────────────────────────────────────────────────────
 
@@ -28,12 +46,9 @@ export const listTemplates = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER) return []; // staff tooling
+    canManageClients(user);
     if (!tenantId) return [];
-    return await ctx.db
-      .query("messageTemplates")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+    return await listTenantMessageTemplates(ctx, tenantId);
   },
 });
 
@@ -53,9 +68,9 @@ export const createTemplate = mutation({
 
     const existing = await ctx.db
       .query("messageTemplates")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    if (existing.some((t) => t.name === name)) {
+      .withIndex("by_tenant_name", (q) => q.eq("tenantId", tenantId).eq("name", name))
+      .take(2);
+    if (existing.length) {
       throw new Error(`Template "${name}" already exists`);
     }
 
@@ -96,8 +111,8 @@ export const updateTemplate = mutation({
       // ambiguous — same rule as createTemplate.
       const clash = await ctx.db
         .query("messageTemplates")
-        .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-        .collect();
+        .withIndex("by_tenant_name", (q) => q.eq("tenantId", tenantId).eq("name", name))
+        .take(2);
       if (clash.some((t) => t.name === name && t._id !== args.id)) {
         throw new Error(`Template "${name}" already exists`);
       }
@@ -158,25 +173,43 @@ export const sendReminders = mutation({
     const tpl = await ctx.db.get(args.templateId);
     if (!tpl || tpl.tenantId !== tenantId) throw new Error("Template not found");
 
+    const clientIds = args.clientIds ?? [];
+    if (clientIds.length > REMINDER_BULK_CAP) {
+      throw new Error(`Select no more than ${REMINDER_BULK_CAP} clients per reminder run`);
+    }
+    if (new Set(clientIds).size !== clientIds.length) {
+      throw new Error("Duplicate clients are not allowed in a reminder audience");
+    }
+
     let targets: Doc<"clients">[] = [];
     if (args.audience === "individual") {
-      if (!args.clientIds || args.clientIds.length !== 1) {
+      if (clientIds.length !== 1) {
         throw new Error("Pick exactly one client");
       }
-      const c = await ctx.db.get(args.clientIds[0]);
+      const c = await ctx.db.get(clientIds[0]);
       if (c && c.tenantId === tenantId) targets = [c];
-    } else {
-      const all = await ctx.db
-        .query("clients")
-        .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-        .collect();
-      targets = all;
-      if (args.audience === "filtered") {
-        const wanted = new Set<string>((args.clientIds ?? []).map(String));
-        targets = targets.filter((c) => wanted.has(String(c._id)));
+    } else if (args.audience === "filtered") {
+      if (clientIds.length === 0) throw new Error("Pick at least one client");
+      const selected = await Promise.all(clientIds.map((id) => ctx.db.get(id)));
+      if (selected.some((client) => !client || client.tenantId !== tenantId)) {
+        throw new Error("One or more selected clients are unavailable");
       }
-      // Bulk reminders only go to active clients.
-      targets = targets.filter((c) => c.status === "active");
+      targets = selected.filter((client): client is Doc<"clients"> => client !== null);
+      // Bulk reminders only go to active clients. Preserve the selected order.
+      targets = targets.filter((client) => client.status === "active");
+    } else {
+      const active = await ctx.db
+        .query("clients")
+        .withIndex("by_tenant_status", (q) =>
+          q.eq("tenantId", tenantId).eq("status", "active"),
+        )
+        .take(REMINDER_BULK_CAP + 1);
+      if (active.length > REMINDER_BULK_CAP) {
+        throw new Error(
+          `This workspace has more than ${REMINDER_BULK_CAP} active clients. Use the filtered audience and send smaller groups.`,
+        );
+      }
+      targets = active;
     }
 
     // Resolve placeholders against the tenant's billing currency.
@@ -239,11 +272,12 @@ export const sendReminders = mutation({
 
 /** Fetch a queued log row for dispatch (internal — used by the action). */
 export const getLogForDispatch = internalQuery({
-  args: { logId: v.id("messageLog") },
+  args: { logId: v.id("messageLog"), claimToken: v.string() },
   handler: async (ctx, args) => {
     const m = await ctx.db.get(args.logId);
-    if (!m) return null;
-    if (m.status !== "pending") return null; // already dispatched/skipped
+    if (!m || m.status !== "pending" || m.dispatchClaimToken !== args.claimToken) return null;
+    const tenant = await ctx.db.get(m.tenantId);
+    if (!tenant || tenant.archived || tenant.deletionStartedAt !== undefined) return null;
     if (!m.templateBody) return { to: m.to, body: m.body, tenantId: m.tenantId };
     if (!m.clientId) throw new Error("Cannot send a balance reminder without a client");
     const client = await ctx.db.get(m.clientId);
@@ -271,6 +305,38 @@ export const getLogForDispatch = internalQuery({
       ...reminderFields,
     });
     return { to: m.to, body, tenantId: m.tenantId };
+  },
+});
+
+/** Recheck workspace lifecycle immediately before resolving and sending a queued message. */
+export const canDispatchClaim = internalQuery({
+  args: { logId: v.id("messageLog"), claimToken: v.string() },
+  handler: async (ctx, args) => {
+    const message = await ctx.db.get(args.logId);
+    if (
+      !message || message.status !== "pending" ||
+      message.dispatchClaimToken !== args.claimToken
+    ) return false;
+    const tenant = await ctx.db.get(message.tenantId);
+    return Boolean(tenant && !tenant.archived && tenant.deletionStartedAt === undefined);
+  },
+});
+
+/** Atomically acquire a short lease before any external provider request. */
+export const claimForDispatch = internalMutation({
+  args: { logId: v.id("messageLog"), claimToken: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.logId);
+    if (!row || row.status !== "pending") return false;
+    const tenant = await ctx.db.get(row.tenantId);
+    if (!tenant || tenant.archived || tenant.deletionStartedAt !== undefined) return false;
+    const now = Date.now();
+    if (row.dispatchLeaseUntil !== undefined && row.dispatchLeaseUntil > now) return false;
+    await ctx.db.patch(row._id, {
+      dispatchClaimToken: args.claimToken,
+      dispatchLeaseUntil: now + DISPATCH_LEASE_MS,
+    });
+    return true;
   },
 });
 
@@ -308,16 +374,23 @@ export const resolveWhatsappCreds = internalQuery({
 export const markDispatched = internalMutation({
   args: {
     logId: v.id("messageLog"),
+    claimToken: v.string(),
     ok: v.boolean(),
     simulated: v.boolean(),
     error: v.optional(v.string()),
     body: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.logId);
+    if (!row || row.status !== "pending" || row.dispatchClaimToken !== args.claimToken) {
+      throw new Error("Message dispatch claim is no longer active");
+    }
     await ctx.db.patch(args.logId, {
       status: args.ok ? "sent" : "failed",
       provider: args.simulated ? "simulated" : "whatsapp",
       error: args.error,
+      dispatchClaimToken: undefined,
+      dispatchLeaseUntil: undefined,
       ...(args.body === undefined ? {} : { body: args.body }),
       templateBody: undefined,
     });
@@ -371,10 +444,13 @@ export const dispatchOutbound = internalAction({
       return { delivered: true as boolean, simulated: true, error: undefined };
     }
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), PROVIDER_REQUEST_TIMEOUT_MS);
     try {
       const res = await fetch(
         `https://graph.facebook.com/v21.0/${creds.phoneNumberId}/messages`,
         {
+          signal: controller.signal,
           method: "POST",
           headers: {
             Authorization: `Bearer ${creds.token}`,
@@ -406,6 +482,8 @@ export const dispatchOutbound = internalAction({
         simulated: false,
         error: e instanceof Error ? e.message : String(e),
       };
+    } finally {
+      clearTimeout(timeout);
     }
   },
 });
@@ -419,15 +497,24 @@ export const dispatchOutbound = internalAction({
 async function dispatchPending(
   ctx: ActionCtx,
   logIds: (string | Id<"messageLog">)[],
-): Promise<{ delivered: number; failed: number; simulated: boolean }> {
+): Promise<{ delivered: number; failed: number; simulated: boolean; attempted: number }> {
   let delivered = 0;
   let failed = 0;
   let simulated = false;
+  let attempted = 0;
   for (const logId of logIds) {
+    const claimToken = crypto.randomUUID();
+    const claimed = await ctx.runMutation(internal.whatsapp.claimForDispatch, {
+      logId: logId as Id<"messageLog">,
+      claimToken,
+    });
+    if (!claimed) continue;
+    attempted++;
     let row;
     try {
       row = await ctx.runQuery(internal.whatsapp.getLogForDispatch, {
         logId: logId as Id<"messageLog">,
+        claimToken,
       });
     } catch {
       // Missing/invalid/too-large authoritative history must never fall back
@@ -435,6 +522,7 @@ async function dispatchPending(
       // the provider; the audit row retains the non-financial placeholder.
       await ctx.runMutation(internal.whatsapp.markDispatched, {
         logId: logId as Id<"messageLog">,
+        claimToken,
         ok: false,
         simulated: false,
         error: "Could not verify the current balance; reminder was not sent",
@@ -443,9 +531,19 @@ async function dispatchPending(
       continue;
     }
     if (!row) continue; // already dispatched or row vanished
+    const canDispatch = await ctx.runQuery(internal.whatsapp.canDispatchClaim, {
+      logId: logId as Id<"messageLog">,
+      claimToken,
+    });
+    if (!canDispatch) continue;
     const creds = await ctx.runQuery(internal.whatsapp.resolveWhatsappCreds, {
       tenantId: row.tenantId,
     });
+    const stillCanDispatch = await ctx.runQuery(internal.whatsapp.canDispatchClaim, {
+      logId: logId as Id<"messageLog">,
+      claimToken,
+    });
+    if (!stillCanDispatch) continue;
     const out = await ctx.runAction(internal.whatsapp.dispatchOutbound, {
       to: row.to,
       body: row.body,
@@ -454,6 +552,7 @@ async function dispatchPending(
     if (out.simulated) simulated = true;
     await ctx.runMutation(internal.whatsapp.markDispatched, {
       logId: logId as Id<"messageLog">,
+      claimToken,
       ok: out.delivered,
       simulated: out.simulated,
       error: out.error,
@@ -462,7 +561,7 @@ async function dispatchPending(
     if (out.delivered) delivered++;
     else failed++;
   }
-  return { delivered, failed, simulated };
+  return { delivered, failed, simulated, attempted };
 }
 
 /**
@@ -544,6 +643,6 @@ export const retryPendingSweep = internalAction({
     });
     if (stuck.length === 0) return { retried: 0, delivered: 0, failed: 0 };
     const out = await dispatchPending(ctx, stuck);
-    return { retried: stuck.length, delivered: out.delivered, failed: out.failed };
+    return { retried: out.attempted, delivered: out.delivered, failed: out.failed };
   },
 });

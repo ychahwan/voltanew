@@ -156,6 +156,26 @@ export function assertValidTemplateBody(body: string): void {
 /** Hard cap on WhatsApp sends per reminder run (provider/abuse safety). */
 export const REMINDER_BULK_CAP = 200;
 
+/** Keep an in-flight reminder submission locked even if its dialog is closed. */
+export function claimReminderSend(lock: { current: boolean }): boolean {
+  if (lock.current) return false;
+  lock.current = true;
+  return true;
+}
+
+export function releaseReminderSend(lock: { current: boolean }): void {
+  lock.current = false;
+}
+
+/** Use the saved template body for send previews and the draft while editing. */
+export function reminderPreviewBody(
+  mode: "send" | "templates",
+  draftBody: string,
+  selectedTemplateBody: string | undefined,
+): string {
+  return mode === "templates" ? draftBody : (selectedTemplateBody ?? "");
+}
+
 /**
  * Decide which recipients get dispatched this run, under the bulk cap.
  * Pure so the accounting (skipped-no-phone vs over-cap) is unit-testable.

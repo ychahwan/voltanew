@@ -29,6 +29,14 @@ export const ANALYST_RESOURCES = [
 
 export type AnalystResource = (typeof ANALYST_RESOURCES)[number];
 
+type ClientStatus = "active" | "suspended" | "archived";
+type CabinetKind = "tv" | "electricity";
+type AssetStatus = ClientStatus;
+type BillStatus = "open" | "partial" | "paid" | "void";
+type PaymentStatus = "pending" | "approved" | "rejected";
+type StaffRole = "platform_admin" | "tenant_admin" | "office_operator" | "field_operator" | "collector";
+type TaskStatus = "todo" | "in_progress" | "done";
+
 export const MAX_ROWS = 200;
 export const MAX_GROUP_KEYS = 20;
 const MAX_CELL_CHARS = 220;
@@ -84,6 +92,78 @@ export interface QuerySpec {
   sort?: { by: string; dir?: "asc" | "desc" };
   limit?: number;
 }
+
+export type AnalystQueryBudget = {
+  reservePageSize(maxPageSize: number): number;
+  recordPage(documents: number, bytes: number): void;
+};
+
+/** Bounds repeated queryData tool calls within one Analyst run. */
+export function createAnalystQueryBudget(
+  maxDocuments: number,
+  maxBytes: number,
+): AnalystQueryBudget {
+  let documentsRead = 0;
+  let bytesRead = 0;
+  let exhausted = false;
+
+  return {
+    reservePageSize(maxPageSize) {
+      if (exhausted) throw new Error("This analysis reached its total query read budget. Start a narrower analysis.");
+      const remaining = maxDocuments - documentsRead;
+      if (remaining <= 0) {
+        exhausted = true;
+        throw new Error("This analysis reached its total query read budget. Start a narrower analysis.");
+      }
+      // Read at most one extra row past the cap to detect an oversized query;
+      // that row is counted and the whole query result is discarded.
+      return Math.min(maxPageSize, remaining + 1);
+    },
+    recordPage(pageDocuments, pageBytes) {
+      if (
+        exhausted ||
+        !Number.isSafeInteger(pageDocuments) || pageDocuments < 0 ||
+        !Number.isSafeInteger(pageBytes) || pageBytes < 0
+      ) {
+        exhausted = true;
+        throw new Error("This analysis reached its total query read budget. Start a narrower analysis.");
+      }
+      documentsRead += pageDocuments;
+      bytesRead += pageBytes;
+      if (
+        !Number.isSafeInteger(documentsRead) ||
+        !Number.isSafeInteger(bytesRead) ||
+        documentsRead > maxDocuments ||
+        bytesRead > maxBytes
+      ) {
+        exhausted = true;
+        throw new Error("This analysis reached its total query read budget. Start a narrower analysis.");
+      }
+    },
+  };
+}
+
+/** Indexed, tenant-constrained scope required before the Analyst may read rows. */
+export type AnalystQueryScope =
+  | { resource: "clients"; kind: "status"; value: ClientStatus }
+  | { resource: "clients"; kind: "code"; value: string }
+  | { resource: "cabinets"; kind: "code"; value: string }
+  | { resource: "cabinets"; kind: "kind"; value: CabinetKind }
+  | { resource: "tvCables"; kind: "code"; value: string }
+  | { resource: "switches"; kind: "code"; value: string }
+  | { resource: "switches"; kind: "status"; value: AssetStatus }
+  | { resource: "readings"; kind: "period"; year: number; month: number }
+  | { resource: "bills"; kind: "period"; year: number; month: number; status?: BillStatus }
+  | { resource: "payments"; kind: "status"; value: PaymentStatus }
+  | { resource: "expenses"; kind: "date"; value: string }
+  | { resource: "expenseCategories"; kind: "name"; value: string }
+  | { resource: "users"; kind: "role"; value: StaffRole }
+  | { resource: "tasks"; kind: "status"; value: TaskStatus }
+  | { resource: "zoneStaffAssignments"; kind: "zone"; value: string };
+
+export type AnalystQueryScopeResult =
+  | { ok: true; scope: AnalystQueryScope }
+  | { ok: false; error: string };
 
 export interface QueryRow {
   [k: string]: unknown;
@@ -265,6 +345,130 @@ export function parseQuerySpec(input: unknown): ParsedQuerySpec {
   if (!parsed.ok) return parsed;
   const error = validateParsedSpec(parsed.spec);
   return error ? { ok: false, error } : parsed;
+}
+
+function exactFilter(spec: QuerySpec, field: string): unknown {
+  const raw = spec.filters?.[`${spec.resource}.${field}`];
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return "eq" in raw ? Reflect.get(raw, "eq") : undefined;
+  }
+  return raw;
+}
+
+function stringExact(spec: QuerySpec, field: string): string | undefined {
+  const value = exactFilter(spec, field);
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function integerExact(spec: QuerySpec, field: string): number | undefined {
+  const value = exactFilter(spec, field);
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
+}
+
+function oneOf<T extends string>(value: string | undefined, values: readonly T[]): T | undefined {
+  return values.find((candidate) => candidate === value);
+}
+
+/**
+ * Select a real compound-index range for queryData. The bounded result limit
+ * is not considered a scope: without one of these indexed constraints a small
+ * response could still require scanning an entire tenant table.
+ */
+export function planAnalystQueryScope(spec: QuerySpec): AnalystQueryScopeResult {
+  switch (spec.resource) {
+    case "clients": {
+      const code = stringExact(spec, "code");
+      if (code) return { ok: true, scope: { resource: "clients", kind: "code", value: code } };
+      const status = oneOf(stringExact(spec, "status"), ["active", "suspended", "archived"]);
+      if (status) return { ok: true, scope: { resource: "clients", kind: "status", value: status } };
+      break;
+    }
+    case "cabinets": {
+      const kindValue = oneOf(stringExact(spec, "kind"), ["tv", "electricity"]);
+      if (kindValue) return { ok: true, scope: { resource: "cabinets", kind: "kind", value: kindValue } };
+      const code = stringExact(spec, "code");
+      if (code) return { ok: true, scope: { resource: "cabinets", kind: "code", value: code } };
+      break;
+    }
+    case "tvCables":
+    case "switches": {
+      const code = stringExact(spec, "code");
+      if (code) return { ok: true, scope: { resource: spec.resource, kind: "code", value: code } };
+      const status = oneOf(stringExact(spec, "status"), ["active", "suspended", "archived"]);
+      if (spec.resource === "switches" && status) {
+        return { ok: true, scope: { resource: "switches", kind: "status", value: status } };
+      }
+      break;
+    }
+    case "readings": {
+      const year = integerExact(spec, "year");
+      const month = integerExact(spec, "month");
+      if (year !== undefined && year >= 1 && year <= 9999 && month !== undefined && month >= 1 && month <= 12) {
+        return { ok: true, scope: { resource: "readings", kind: "period", year, month } };
+      }
+      break;
+    }
+    case "bills": {
+      const year = integerExact(spec, "year");
+      const month = integerExact(spec, "month");
+      if (year !== undefined && year >= 1 && year <= 9999 && month !== undefined && month >= 1 && month <= 12) {
+        const status = oneOf(stringExact(spec, "status"), ["open", "partial", "paid", "void"]);
+        return { ok: true, scope: { resource: "bills", kind: "period", year, month, ...(status ? { status } : {}) } };
+      }
+      break;
+    }
+    case "payments": {
+      const status = oneOf(stringExact(spec, "status"), ["pending", "approved", "rejected"]);
+      if (status) return { ok: true, scope: { resource: "payments", kind: "status", value: status } };
+      break;
+    }
+    case "expenses": {
+      const date = stringExact(spec, "date");
+      if (date) return { ok: true, scope: { resource: "expenses", kind: "date", value: date } };
+      break;
+    }
+    case "expenseCategories": {
+      const name = stringExact(spec, "name");
+      if (name) return { ok: true, scope: { resource: "expenseCategories", kind: "name", value: name } };
+      break;
+    }
+    case "users": {
+      const role = oneOf(stringExact(spec, "role"), ["platform_admin", "tenant_admin", "office_operator", "field_operator", "collector"]);
+      if (role) return { ok: true, scope: { resource: "users", kind: "role", value: role } };
+      break;
+    }
+    case "tasks": {
+      const status = oneOf(stringExact(spec, "status"), ["todo", "in_progress", "done"]);
+      if (status) return { ok: true, scope: { resource: "tasks", kind: "status", value: status } };
+      break;
+    }
+    case "zoneStaffAssignments": {
+      const zone = stringExact(spec, "zone");
+      if (zone) return { ok: true, scope: { resource: "zoneStaffAssignments", kind: "zone", value: zone } };
+      break;
+    }
+  }
+  return {
+    ok: false,
+    error: `queryData needs an exact indexed scope for ${spec.resource}; add a supported exact filter (for example ${exampleScope(spec.resource)}). Broad tenant scans are not run.`,
+  };
+}
+
+function exampleScope(resource: AnalystResource): string {
+  switch (resource) {
+    case "clients": return '"clients.status" or "clients.code"';
+    case "cabinets": return '"cabinets.code"';
+    case "tvCables": return '"tvCables.code"';
+    case "switches": return '"switches.code" or "switches.status"';
+    case "readings": return '"readings.year" and "readings.month"';
+    case "bills": return '"bills.year" and "bills.month"';
+    case "payments": return '"payments.status"';
+    case "expenses": return '"expenses.date"';
+    case "expenseCategories": return '"expenseCategories.name"';
+    case "users": return '"users.role" (non-customer roles)';
+    case "tasks": return '"tasks.status"';
+    case "zoneStaffAssignments": return '"zoneStaffAssignments.zone"';
+  }
 }
 
 // ── Filter matching ──────────────────────────────────────────────────────────

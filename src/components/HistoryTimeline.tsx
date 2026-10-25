@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import type { FunctionReturnType } from "convex/server";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
@@ -53,6 +53,12 @@ const TYPE_META: Record<
   "client.portal_linked": { icon: UserRound, classes: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300", label: "Portal link" },
   "client.portal_unlinked": { icon: UserRound, classes: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400", label: "Portal unlink" },
   "client.history_cleared": { icon: Trash2, classes: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", label: "History cleared" },
+  "client.note_added": { icon: Plus, classes: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300", label: "Note added" },
+  "client.note_updated": { icon: Pencil, classes: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300", label: "Note updated" },
+  "client.note_deleted": { icon: Trash2, classes: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", label: "Note deleted" },
+  "cabinet.note_added": { icon: Plus, classes: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300", label: "Note added" },
+  "cabinet.note_updated": { icon: Pencil, classes: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300", label: "Note updated" },
+  "cabinet.note_deleted": { icon: Trash2, classes: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", label: "Note deleted" },
   "cable.created": { icon: Plus, classes: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300", label: "Added" },
   "cable.updated": { icon: Pencil, classes: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300", label: "Updated" },
   "cable.removed": { icon: Trash2, classes: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", label: "Removed" },
@@ -94,7 +100,7 @@ function timeAgo(ts: number): string {
 }
 
 interface HistoryTimelineProps {
-  entity: string;
+  entity: FunctionArgs<typeof api.events.forEntity>["entity"];
   entityId: string;
   title?: string;
   className?: string;

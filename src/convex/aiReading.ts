@@ -14,12 +14,12 @@ import {
   internalAction,
   internalMutation,
   internalQuery,
-  mutation,
   query,
   type MutationCtx,
+  type QueryCtx,
 } from "./_generated/server";
+import { mutation } from "./overviewAggregates";
 import { internal } from "./_generated/api";
-import { cronJobs } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ROLES } from "./schema";
@@ -30,8 +30,10 @@ import { buildPrompt, parseAiMeters } from "../lib/ai-meter";
 import { callAi, normalizeProvider, resolveModel } from "../lib/ai-providers";
 import { shouldLogIdle } from "../lib/job-status";
 import { normalizeApprovedOpenAiBaseUrl } from "../lib/security";
-import { createUploadIntent, consumeUploadIntent } from "./storageUploads";
+import { createUploadIntent, consumeUploadIntent, getVerifiedStorageUrl } from "./storageUploads";
 import { deleteStorageIfUnreferenced } from "./storageReferences";
+
+const MAX_AI_SWITCHES_PER_CABINET = 1_000;
 
 /** Registered job id — matches jobLogs.KNOWN_JOBS. */
 const JOB_ID = "aiMeterReading";
@@ -51,15 +53,7 @@ export const generateUploadUrl = mutation({
     if (!userId) throw new Error("Not authenticated");
     const user = await ctx.db.get(userId);
     if (!user || !user.tenantId) throw new Error("No tenant assigned");
-    const allowed = [
-      ROLES.FIELD_OPERATOR,
-      ROLES.TENANT_ADMIN,
-      ROLES.OFFICE_OPERATOR,
-      ROLES.PLATFORM_ADMIN,
-    ] as const;
-    if (!allowed.includes(user.role as (typeof allowed)[number])) {
-      throw new Error("Forbidden: operators/admins only");
-    }
+    assertUploadManager(user);
     await assertTenantActive(ctx, user);
     return await createUploadIntent(ctx, {
       tenantId: user.tenantId,
@@ -84,15 +78,7 @@ export const createUpload = mutation({
     if (!userId) throw new Error("Not authenticated");
     const user = await ctx.db.get(userId);
     if (!user || !user.tenantId) throw new Error("No tenant assigned");
-    const allowed = [
-      ROLES.FIELD_OPERATOR,
-      ROLES.TENANT_ADMIN,
-      ROLES.OFFICE_OPERATOR,
-      ROLES.PLATFORM_ADMIN,
-    ] as const;
-    if (!allowed.includes(user.role as (typeof allowed)[number])) {
-      throw new Error("Forbidden: operators/admins only");
-    }
+    assertUploadManager(user);
     await assertTenantActive(ctx, user);
     if (!Number.isInteger(args.month) || args.month < 1 || args.month > 12) {
       throw new Error("Invalid month");
@@ -145,6 +131,8 @@ const UPLOAD_MANAGER_ROLES: readonly string[] = [
   ROLES.PLATFORM_ADMIN,
 ];
 
+const MAX_UPLOAD_READINGS_TO_DELETE = 1_000;
+
 function assertUploadManager(user: Doc<"users">): void {
   if (!UPLOAD_MANAGER_ROLES.includes(user.role ?? "")) {
     throw new Error("Forbidden: operators/admins only");
@@ -178,13 +166,19 @@ async function deleteUploadCore(
 
   let readingsDeleted = 0;
   if (opts.deleteReadings) {
-    // Readings link back to their source photo via `uploadId`; there is no
-    // dedicated index, so a small filtered scan is used (values per photo are
-    // a handful of rows).
+    // Use an index rather than scanning the entire readings table. Preflight
+    // before deleting so oversized/corrupt historical associations fail
+    // atomically instead of partially removing records.
     const byUpload = await ctx.db
       .query("readings")
-      .filter((q) => q.eq(q.field("uploadId"), uploadId))
-      .collect();
+      .withIndex("by_upload", (q) => q.eq("uploadId", uploadId))
+      .take(MAX_UPLOAD_READINGS_TO_DELETE + 1);
+    if (byUpload.length > MAX_UPLOAD_READINGS_TO_DELETE) {
+      throw new Error("Too many linked readings to remove safely in one operation");
+    }
+    if (byUpload.some((reading) => reading.tenantId !== upload.tenantId)) {
+      throw new Error("Cannot remove upload with a cross-tenant reading association");
+    }
     const affectedSwitches = new Set<Id<"switches">>();
     for (const r of byUpload) {
       await ctx.db.delete(r._id);
@@ -285,28 +279,38 @@ export const listUploads = query({
     const userId = await getAuthUserId(ctx);
     if (!userId) return [];
     const user = await ctx.db.get(userId);
-    if (!user || !user.tenantId) return [];
+    const tenantId = user?.tenantId;
+    if (!user || !tenantId) return [];
     assertUploadManager(user);
     await assertTenantActive(ctx, user);
     const uploads = await ctx.db
       .query("uploads")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", user.tenantId!))
+      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .order("desc")
       .take(50);
     const sorted = uploads;
     return await Promise.all(
-      sorted.map(async (u) => ({
-        _id: u._id,
-        cabinetId: u.cabinetId,
-        year: u.year,
-        month: u.month,
-        status: u.status,
-        error: u.error,
-        readingsCreated: u.readingsCreated,
-        proposals: u.proposals,
-        createdAt: u.createdAt,
-        imageUrl: await ctx.storage.getUrl(u.storageId),
-      })),
+      sorted.map(async (u) => {
+        const cabinet = await ctx.db.get(u.cabinetId);
+        return {
+          _id: u._id,
+          cabinetId: u.cabinetId,
+          cabinetCode: cabinet?.tenantId === user.tenantId ? cabinet?.code ?? null : null,
+          cabinetName: cabinet?.tenantId === user.tenantId ? cabinet?.name ?? null : null,
+          year: u.year,
+          month: u.month,
+          status: u.status,
+          error: u.error,
+          readingsCreated: u.readingsCreated,
+          proposals: u.proposals,
+          createdAt: u.createdAt,
+          imageUrl: await getVerifiedStorageUrl(ctx, {
+            storageId: u.storageId,
+            tenantId,
+            kind: "meterPhoto",
+          }),
+        };
+      }),
     );
   },
 });
@@ -323,7 +327,7 @@ export const viewerRole = internalQuery({
     return {
       role: user.role,
       tenantId: user.tenantId ?? null,
-      tenantActive: !tenant?.archived,
+      tenantActive: !tenant?.archived && tenant?.deletionStartedAt === undefined,
       mustChangePassword: user.mustChangePassword ?? false,
     };
   },
@@ -336,8 +340,8 @@ export const processNow = action({
     const viewer = await ctx.runQuery(internal.aiReading.viewerRole, {});
     if (!viewer) throw new Error("Not authenticated");
     assertPasswordReady(viewer);
-    if (!viewer.role || !UPLOAD_MANAGER_ROLES.includes(viewer.role)) {
-      throw new Error("Forbidden: operators/admins only");
+    if (viewer.role !== ROLES.TENANT_ADMIN && viewer.role !== ROLES.PLATFORM_ADMIN) {
+      throw new Error("Forbidden: admins only");
     }
     if (viewer.role !== ROLES.PLATFORM_ADMIN && (!viewer.tenantId || !viewer.tenantActive)) {
       throw new Error("No active tenant assigned to this account");
@@ -355,9 +359,15 @@ const PROCESSING_LEASE_MS = 15 * 60 * 1000;
 const MAX_PROCESSING_ATTEMPTS = 3;
 const STALE_PROCESSING_SCAN_LIMIT = 100;
 
+async function tenantAllowsUploadWork(ctx: QueryCtx | MutationCtx, tenantId: Id<"tenants">) {
+  const tenant = await ctx.db.get(tenantId);
+  return !!tenant && !tenant.archived && tenant.deletionStartedAt === undefined;
+}
+
 export const nextPendingUpload = internalQuery({
   args: { tenantId: v.optional(v.id("tenants")) },
   handler: async (ctx, args) => {
+    if (args.tenantId && !(await tenantAllowsUploadWork(ctx, args.tenantId))) return null;
     const processing = args.tenantId
       ? await ctx.db
           .query("uploads")
@@ -371,26 +381,30 @@ export const nextPendingUpload = internalQuery({
           .withIndex("by_status", (q) => q.eq("status", "processing"))
           .order("asc")
           .take(STALE_PROCESSING_SCAN_LIMIT);
-    const stale = processing.find(
-      (upload) =>
-        (upload.processedAt ?? upload.createdAt) <= Date.now() - PROCESSING_LEASE_MS,
-    );
-    if (stale) return stale._id;
+    for (const upload of processing) {
+      if (
+        (upload.processedAt ?? upload.createdAt) <= Date.now() - PROCESSING_LEASE_MS &&
+        await tenantAllowsUploadWork(ctx, upload.tenantId)
+      ) return upload._id;
+    }
 
-    const pending = args.tenantId
+    const pendingRows = args.tenantId
       ? await ctx.db
           .query("uploads")
           .withIndex("by_tenant_status", (q) =>
             q.eq("tenantId", args.tenantId!).eq("status", "pending"),
           )
           .order("asc")
-          .first()
+          .take(STALE_PROCESSING_SCAN_LIMIT)
       : await ctx.db
           .query("uploads")
           .withIndex("by_status", (q) => q.eq("status", "pending"))
           .order("asc")
-          .first();
-    return pending?._id ?? null;
+          .take(STALE_PROCESSING_SCAN_LIMIT);
+    for (const upload of pendingRows) {
+      if (await tenantAllowsUploadWork(ctx, upload.tenantId)) return upload._id;
+    }
+    return null;
   },
 });
 
@@ -400,6 +414,7 @@ export const claimUpload = internalMutation({
   handler: async (ctx, args) => {
     const upload = await ctx.db.get(args.uploadId);
     if (!upload) return false;
+    if (!(await tenantAllowsUploadWork(ctx, upload.tenantId))) return false;
     const now = Date.now();
     const isPending = upload.status === "pending";
     const leaseExpired =
@@ -433,12 +448,21 @@ export const uploadContext = internalQuery({
   handler: async (ctx, args) => {
     const upload = await ctx.db.get(args.uploadId);
     if (!upload) return null;
+    if (!(await tenantAllowsUploadWork(ctx, upload.tenantId))) {
+      // An archive can race with an already-claimed worker. Keep the upload
+      // eligible for processing if the tenant is later restored; do not mark
+      // it failed or send its image to an AI provider while archived.
+      return { skipped: true as const };
+    }
     const cabinet = await ctx.db.get(upload.cabinetId);
     if (!cabinet || cabinet.tenantId !== upload.tenantId) return null;
     const switches = await ctx.db
       .query("switches")
       .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id))
-      .collect();
+      .take(MAX_AI_SWITCHES_PER_CABINET + 1);
+    if (switches.length > MAX_AI_SWITCHES_PER_CABINET) {
+      return { error: "This cabinet exceeds the AI reading context limit of 1,000 switches" };
+    }
     const settings = await ctx.db
       .query("settings")
       .withIndex("by_tenant", (q) => q.eq("tenantId", upload.tenantId))
@@ -457,6 +481,16 @@ export const uploadContext = internalQuery({
       tenantOpenaiKey: settings?.openaiApiKey,
       tenantOpenaiBaseUrl: settings?.openaiBaseUrl,
     };
+  },
+});
+
+/** Recheck tenant lifecycle immediately before storage/provider side effects. */
+export const canProcessUpload = internalQuery({
+  args: { uploadId: v.id("uploads") },
+  handler: async (ctx, args) => {
+    const upload = await ctx.db.get(args.uploadId);
+    return !!upload && upload.status === "processing" &&
+      await tenantAllowsUploadWork(ctx, upload.tenantId);
   },
 });
 
@@ -481,6 +515,8 @@ export const markUpload = internalMutation({
     };
     if (args.error !== undefined) patch.error = args.error;
     if (args.readingsCreated !== undefined) patch.readingsCreated = args.readingsCreated;
+    const upload = await ctx.db.get(args.uploadId);
+    if (!upload || !(await tenantAllowsUploadWork(ctx, upload.tenantId))) return;
     await ctx.db.patch(args.uploadId, patch);
   },
 });
@@ -489,13 +525,25 @@ export const markUpload = internalMutation({
 export const switchByCode = internalQuery({
   args: { cabinetId: v.id("cabinets"), code: v.string() },
   handler: async (ctx, args) => {
+    const code = args.code.trim();
+    const exact = await ctx.db
+      .query("switches")
+      .withIndex("by_cabinet_code", (q) => q.eq("cabinetId", args.cabinetId).eq("code", code))
+      .first();
+    if (exact) return exact;
+
+    // Preserve legacy case-insensitive matching, but bound that fallback. New
+    // and normalized codes take the exact composite-index path above.
     const switches = await ctx.db
       .query("switches")
       .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.cabinetId))
-      .collect();
+      .take(MAX_AI_SWITCHES_PER_CABINET + 1);
+    if (switches.length > MAX_AI_SWITCHES_PER_CABINET) {
+      throw new Error("This cabinet exceeds the safe case-insensitive switch lookup limit");
+    }
     return (
       switches.find(
-        (s) => s.code.toLowerCase() === args.code.toLowerCase().trim(),
+        (s) => s.code.toLowerCase() === code.toLowerCase(),
       ) ?? null
     );
   },
@@ -517,6 +565,9 @@ export const saveAiProposals = internalMutation({
     if (!upload || upload.status !== "processing") {
       throw new Error("Upload is no longer being processed");
     }
+    // The provider request may have started before a tenant archive. Never
+    // persist its result after the workspace lifecycle lock has committed.
+    if (!(await tenantAllowsUploadWork(ctx, upload.tenantId))) return null;
     const proposals: NonNullable<Doc<"uploads">["proposals"]> = [];
     const seen = new Set<string>();
     for (const proposal of args.proposals) {
@@ -692,6 +743,9 @@ export const processOneUpload = internalAction({
     const contextData = await ctx.runQuery(internal.aiReading.uploadContext, {
       uploadId,
     });
+    if (contextData && "skipped" in contextData) {
+      return { processed: false };
+    }
     if (!contextData) {
       await ctx.runMutation(internal.aiReading.markUpload, {
         uploadId,
@@ -702,6 +756,21 @@ export const processOneUpload = internalAction({
         job: JOB_ID,
         level: "error",
         message: "Upload or cabinet missing",
+        uploadId,
+      });
+      return { processed: false };
+    }
+    if ("error" in contextData) {
+      await ctx.runMutation(internal.aiReading.markUpload, {
+        uploadId,
+        status: "failed",
+        error: contextData.error,
+      });
+      await ctx.runMutation(internal.jobLogsInternal.appendLog, {
+        job: JOB_ID,
+        level: "error",
+        message: "AI reading context exceeded the safe cabinet-switch limit",
+        detail: contextData.error,
         uploadId,
       });
       return { processed: false };
@@ -736,6 +805,12 @@ export const processOneUpload = internalAction({
         // Logging is best effort and must not change the upload's state.
       }
     };
+    const canContinueProcessing = async () => await ctx.runQuery(
+      internal.aiReading.canProcessUpload,
+      { uploadId },
+    );
+    if (!(await canContinueProcessing())) return { processed: false };
+
     // Tenant-customized model (free-text in Settings). Empty/whitespace
     // falls back to the provider default; anything else is used as-is.
     const provider = normalizeProvider(aiProvider);
@@ -764,6 +839,7 @@ export const processOneUpload = internalAction({
     }
 
     try {
+      if (!(await canContinueProcessing())) return { processed: false };
       const blob = await ctx.storage.get(upload.storageId);
       if (!blob) throw new Error("Stored image not found");
       // The default Convex runtime has Web APIs but no Node.js Buffer.
@@ -774,6 +850,11 @@ export const processOneUpload = internalAction({
         binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
       }
       const base64 = btoa(binary);
+
+      // The archive state may change while the image is being read/encoded.
+      // Recheck at the external boundary so the provider never receives an
+      // image after the tenant has been archived or deletion has begun.
+      if (!(await canContinueProcessing())) return { processed: false };
 
       const visionMessages = [
         {
@@ -805,6 +886,7 @@ export const processOneUpload = internalAction({
               temperature: 0,
               maxOutputTokens: 8192,
             });
+      if (!(await canContinueProcessing())) return { processed: false };
       const meters = parseAiMeters(turn.text);
 
       const proposals: {
@@ -842,6 +924,7 @@ export const processOneUpload = internalAction({
         uploadId,
         proposals,
       });
+      if (proposed === null) return { processed: false };
       if (errors.length) {
         await ctx.runMutation(internal.aiReading.markUpload, {
           uploadId,
@@ -856,6 +939,7 @@ export const processOneUpload = internalAction({
       );
       return { processed: true, proposed };
     } catch (e) {
+      if (!(await canContinueProcessing())) return { processed: false };
       const msg = (e instanceof Error ? e.message : "Unknown error").slice(0, 500);
       await ctx.runMutation(internal.aiReading.markUpload, {
         uploadId,
@@ -867,16 +951,6 @@ export const processOneUpload = internalAction({
     }
   },
 });
-
-/** Cron: drain pending AI uploads every minute (one per tick). */
-const crons = cronJobs();
-crons.interval(
-  "process AI meter uploads",
-  { minutes: 1 },
-  internal.aiReading.processOneUpload,
-  {},
-);
-export default crons;
 
 // keep type import referenced
 export type UploadId = Id<"uploads">;

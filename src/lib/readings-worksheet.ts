@@ -4,8 +4,8 @@
  * UI lives in pages/app/ReadingsWorksheet.tsx; backend in convex/readings.ts.
  */
 
-export type WorksheetRow = {
-  switchId: string;
+export type WorksheetRow<SwitchId extends string = string> = {
+  switchId: SwitchId;
   switchCode: string;
   switchType: string;
   status: string;

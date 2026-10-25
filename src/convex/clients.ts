@@ -1,29 +1,41 @@
 import { v } from "convex/values";
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import {
-  query,
-  mutation,
-  internalMutation,
-  type QueryCtx,
-} from "./_generated/server";
+  mutation as aggregateMutation,
+  internalMutation as aggregateInternalMutation,
+} from "./overviewAggregates";
+import { mutation, internalMutation } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import {
   requireTenantId,
   requireStaff,
   requireUser,
   canManageClients,
-  isStaffRole,
+  canCollect,
   requireRole,
 } from "./roles";
-import { ROLES, type Role } from "./schema";
+import { ROLES } from "./schema";
+import {
+  collectorAssignedZones,
+  firstClientCollectionZone,
+  type ClientCollectionZoneReadBudget,
+} from "./collectionScope";
 import { normalizePhone } from "./auth/phonePassword";
 import { audit } from "./events";
 import {
-  calculateClientBalance,
   getAuthoritativeClientBalanceBreakdown,
   getAuthoritativeClientBalanceSummary,
   MAX_BALANCE_HISTORY_DOCUMENTS,
   type BalanceHistoryReadBudget,
 } from "./clientBalance";
+import {
+  paginationOptsValidator,
+  paginationResultValidator,
+} from "convex/server";
+import { linkedClientForCustomer } from "./clientAccess";
+import { getVerifiedStorageUrl } from "./storageUploads";
+import { LIMITS } from "../lib/limits";
+import { resolveTenantClientSearch } from "./clientDirectorySearch";
 
 const clientStatus = v.union(
   v.literal("active"),
@@ -32,17 +44,176 @@ const clientStatus = v.union(
 );
 
 const MAX_CLIENT_BALANCE_BATCH_SIZE = 100;
+const CLIENT_DIRECTORY_PAGE_SIZE = 25;
+const MAX_LEGACY_CLIENT_DIRECTORY_ROWS = 1_000;
+const MAX_LEGACY_NETWORK_METADATA_ROWS = 2_000;
+const CLIENT_NETWORK_ASSET_LIMIT = 50;
+const CLIENT_DETAIL_ASSET_LIMIT = 500;
+const CUSTOMER_PROFILE_ASSETS_PER_STATUS = 250;
+
+type ClientProfileInput = {
+  name: string;
+  family?: string;
+  address: string;
+  building?: string;
+  street?: string;
+  phone?: string;
+};
+
+function requiredClientText(value: string, field: string, maxLength: number) {
+  const normalized = value.trim();
+  if (!normalized) throw new Error(`${field} is required`);
+  if (normalized.length > maxLength) {
+    throw new Error(`${field} must be ${maxLength} characters or fewer`);
+  }
+  return normalized;
+}
+
+function optionalClientText(
+  value: string | undefined,
+  field: string,
+  maxLength: number,
+) {
+  if (value === undefined) return undefined;
+  const normalized = value.trim();
+  if (!normalized) return undefined;
+  if (normalized.length > maxLength) {
+    throw new Error(`${field} must be ${maxLength} characters or fewer`);
+  }
+  return normalized;
+}
+
+/** Shared server-side validation for the public and internal client writers. */
+export function normalizeClientProfile(input: Partial<ClientProfileInput>) {
+  const normalized: Partial<ClientProfileInput> = {};
+  if (input.name !== undefined) {
+    normalized.name = requiredClientText(
+      input.name,
+      "Client name",
+      LIMITS.name,
+    );
+  }
+  if (input.family !== undefined) {
+    normalized.family = optionalClientText(
+      input.family,
+      "Family name",
+      LIMITS.family,
+    );
+  }
+  if (input.address !== undefined) {
+    normalized.address = requiredClientText(
+      input.address,
+      "Address",
+      LIMITS.address,
+    );
+  }
+  if (input.building !== undefined) {
+    normalized.building = optionalClientText(
+      input.building,
+      "Building",
+      LIMITS.address,
+    );
+  }
+  if (input.street !== undefined) {
+    normalized.street = optionalClientText(
+      input.street,
+      "Street",
+      LIMITS.address,
+    );
+  }
+  if (input.phone !== undefined) {
+    const phone = optionalClientText(input.phone, "Phone number", LIMITS.phone);
+    normalized.phone = phone ? normalizePhone(phone) : undefined;
+  }
+  return normalized;
+}
+
+const clientCodeCounterKey = (tenantId: Id<"tenants">) =>
+  `${tenantId}:client_code`;
+
+async function currentClientCodeSequence(
+  ctx: Pick<QueryCtx, "db">,
+  tenantId: Id<"tenants">,
+): Promise<{ counterId?: Id<"counters">; value: number }> {
+  const counter = await ctx.db
+    .query("counters")
+    .withIndex("by_key", (q) => q.eq("key", clientCodeCounterKey(tenantId)))
+    .unique();
+  if (counter) {
+    if (!Number.isSafeInteger(counter.value) || counter.value < 0) {
+      throw new Error("Client code sequence requires review");
+    }
+    return { counterId: counter._id, value: counter.value };
+  }
+
+  const highest = await ctx.db
+    .query("clients")
+    .withIndex("by_tenant_code", (q) =>
+      q.eq("tenantId", tenantId).gte("code", "CL-").lte("code", "CL-\uffff"),
+    )
+    .order("desc")
+    .first();
+  const match = highest?.code.match(/^CL-(\d+)$/);
+  if (highest && !match) {
+    throw new Error(
+      "Existing client code sequence requires review before creating more clients",
+    );
+  }
+  const value = match ? Number(match[1]) : 0;
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    (highest !== null && value === 0)
+  ) {
+    throw new Error(
+      "Existing client code sequence requires review before creating more clients",
+    );
+  }
+  return { value };
+}
+
+/** Reserve a contiguous tenant client-code range atomically in the mutation. */
+export async function reserveClientCodes(
+  ctx: MutationCtx,
+  tenantId: Id<"tenants">,
+  count: number,
+): Promise<string[]> {
+  if (!Number.isInteger(count) || count < 1 || count > 500) {
+    throw new Error("Client code reservation count is outside the safe range");
+  }
+  const current = await currentClientCodeSequence(ctx, tenantId);
+  const last = current.value + count;
+  if (!Number.isSafeInteger(last))
+    throw new Error("Client code sequence exceeds safe integer range");
+  if (current.counterId) {
+    await ctx.db.patch(current.counterId, { value: last });
+  } else {
+    await ctx.db.insert("counters", {
+      key: clientCodeCounterKey(tenantId),
+      value: last,
+    });
+  }
+  return Array.from(
+    { length: count },
+    (_, index) => `CL-${String(current.value + index + 1).padStart(6, "0")}`,
+  );
+}
+
+async function nextClientCode(
+  ctx: Pick<QueryCtx, "db">,
+  tenantId: Id<"tenants">,
+): Promise<string> {
+  const current = await currentClientCodeSequence(ctx, tenantId);
+  if (!Number.isSafeInteger(current.value + 1)) {
+    throw new Error("Client code sequence exceeds safe integer range");
+  }
+  return `CL-${String(current.value + 1).padStart(6, "0")}`;
+}
 
 function withoutCachedBalance<T extends { balanceDue?: number }>(client: T) {
   const { balanceDue, ...result } = client;
   void balanceDue;
   return result;
-}
-
-function requireClientStaffRole(role: Role | undefined): void {
-  if (!isStaffRole(role)) {
-    throw new Error("Forbidden: a recognized staff role is required");
-  }
 }
 
 export const list = query({
@@ -55,30 +226,35 @@ export const list = query({
 
     // Customers only ever see their own linked account.
     if (user.role === ROLES.CUSTOMER) {
-      const own = await ctx.db
-        .query("clients")
-        .withIndex("by_user", (q) => q.eq("userId", user._id))
-        .first();
-      return own && tenantId && own.tenantId === tenantId ? [withoutCachedBalance(own)] : [];
+      if (!tenantId) return [];
+      const own = await linkedClientForCustomer(ctx, tenantId, user._id);
+      return own ? [withoutCachedBalance(own)] : [];
     }
-    requireClientStaffRole(user.role);
+    canManageClients(user);
 
     if (!tenantId) return [];
-    let clients = await ctx.db
+    const clients = await ctx.db
       .query("clients")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    if (args.status) clients = clients.filter((c) => c.status === args.status);
+      .take(MAX_LEGACY_CLIENT_DIRECTORY_ROWS + 1);
+    if (clients.length > MAX_LEGACY_CLIENT_DIRECTORY_ROWS) {
+      throw new Error(
+        "This legacy client list exceeds its safe 1,000-row limit; use directoryPage",
+      );
+    }
+    let filteredClients = clients;
+    if (args.status)
+      filteredClients = filteredClients.filter((c) => c.status === args.status);
     const search = args.search?.trim().toLowerCase();
     if (search) {
-      clients = clients.filter(
+      filteredClients = filteredClients.filter(
         (c) =>
           c.name.toLowerCase().includes(search) ||
           c.code.toLowerCase().includes(search) ||
           c.address.toLowerCase().includes(search),
       );
     }
-    return withNetworkMeta(ctx, tenantId, clients);
+    return withNetworkMeta(ctx, tenantId, filteredClients);
   },
 });
 
@@ -91,13 +267,252 @@ export const withMeta = query({
   args: {},
   handler: async (ctx) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    requireClientStaffRole(user.role);
+    canManageClients(user);
     if (!tenantId) return [];
     const clients = await ctx.db
       .query("clients")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_LEGACY_CLIENT_DIRECTORY_ROWS + 1);
+    if (clients.length > MAX_LEGACY_CLIENT_DIRECTORY_ROWS) {
+      throw new Error(
+        "This legacy client metadata list exceeds its safe 1,000-row limit; use directoryPage",
+      );
+    }
     return withNetworkMeta(ctx, tenantId, clients);
+  },
+});
+
+const clientDirectoryRowValidator = v.object({
+  _id: v.id("clients"),
+  _creationTime: v.number(),
+  tenantId: v.id("tenants"),
+  name: v.string(),
+  family: v.optional(v.string()),
+  address: v.string(),
+  building: v.optional(v.string()),
+  street: v.optional(v.string()),
+  code: v.string(),
+  phone: v.optional(v.string()),
+  status: clientStatus,
+  userId: v.optional(v.id("users")),
+  waived: v.optional(v.boolean()),
+  createdAt: v.number(),
+  cabinetIds: v.array(v.id("cabinets")),
+  cabinetCodes: v.array(v.string()),
+  zone: v.optional(v.string()),
+  networkMetadataAvailable: v.boolean(),
+});
+
+/**
+ * Cursor-paginated directory for the Clients screen. Unlike the legacy list
+ * query, this never materializes the tenant's entire client, cable, or cabinet
+ * table in one request. Network metadata is joined only for this bounded page.
+ */
+export const directoryPage = query({
+  args: {
+    paginationOpts: paginationOptsValidator,
+    search: v.optional(v.string()),
+    searchField: v.optional(v.union(v.literal("name"), v.literal("family"))),
+    status: v.optional(
+      v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
+    ),
+  },
+  returns: paginationResultValidator(clientDirectoryRowValidator),
+  handler: async (
+    ctx,
+    { paginationOpts, search, searchField = "name", status },
+  ) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    canManageClients(user);
+    if (!tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+
+    const pageSize = Math.min(
+      Math.max(1, paginationOpts.numItems),
+      CLIENT_DIRECTORY_PAGE_SIZE,
+    );
+    const needle = search?.trim();
+    const codePrefix = needle?.toUpperCase();
+    const phoneChars = needle?.replace(/[ ().-]/g, "");
+    let result;
+    if (codePrefix && /^CL-[A-Z0-9-]*$/.test(codePrefix)) {
+      const clientsByCode = status
+        ? ctx.db.query("clients").withIndex("by_tenant_status_code", (q) =>
+            q
+              .eq("tenantId", tenantId)
+              .eq("status", status)
+              .gte("code", codePrefix)
+              .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+          )
+        : ctx.db.query("clients").withIndex("by_tenant_code", (q) =>
+            q
+              .eq("tenantId", tenantId)
+              .gte("code", codePrefix)
+              .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+          );
+      result = await clientsByCode
+        .order("asc")
+        .paginate({ ...paginationOpts, numItems: pageSize });
+    } else if (phoneChars && /^[+]?\d{2,15}$/.test(phoneChars)) {
+      const phonePrefix = phoneChars.startsWith("+")
+        ? phoneChars
+        : phoneChars.startsWith("961")
+          ? `+${phoneChars}`
+          : `+961${phoneChars.replace(/^0+/, "")}`;
+      const clientsByPhone = status
+        ? ctx.db.query("clients").withIndex("by_tenant_status_phone", (q) =>
+            q
+              .eq("tenantId", tenantId)
+              .eq("status", status)
+              .gte("phone", phonePrefix)
+              .lt("phone", `${phonePrefix}${String.fromCharCode(0xffff)}`),
+          )
+        : ctx.db.query("clients").withIndex("by_tenant_phone", (q) =>
+            q
+              .eq("tenantId", tenantId)
+              .gte("phone", phonePrefix)
+              .lt("phone", `${phonePrefix}${String.fromCharCode(0xffff)}`),
+          );
+      result = await clientsByPhone
+        .order("asc")
+        .paginate({ ...paginationOpts, numItems: pageSize });
+    } else if (needle && needle.length >= 2) {
+      result = await ctx.db
+        .query("clients")
+        .withSearchIndex(
+          searchField === "family" ? "search_family" : "search_name",
+          (q) => {
+            const searchQuery = q
+              .search(searchField, needle)
+              .eq("tenantId", tenantId);
+            return status ? searchQuery.eq("status", status) : searchQuery;
+          },
+        )
+        .paginate({ ...paginationOpts, numItems: pageSize });
+    } else {
+      const clientsByScope = status
+        ? ctx.db
+            .query("clients")
+            .withIndex("by_tenant_status", (q) =>
+              q.eq("tenantId", tenantId).eq("status", status),
+            )
+        : ctx.db
+            .query("clients")
+            .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId));
+      result = await clientsByScope.paginate({
+        ...paginationOpts,
+        numItems: pageSize,
+      });
+    }
+    const page = await Promise.all(
+      result.page.map(async (client) => {
+        const [cables, switches] = await Promise.all([
+          ctx.db
+            .query("tvCables")
+            .withIndex("by_client", (q) => q.eq("clientId", client._id))
+            .take(CLIENT_NETWORK_ASSET_LIMIT + 1),
+          ctx.db
+            .query("switches")
+            .withIndex("by_client", (q) => q.eq("clientId", client._id))
+            .take(CLIENT_NETWORK_ASSET_LIMIT + 1),
+        ]);
+        const assets = [...cables, ...switches].filter(
+          (asset) => asset.tenantId === tenantId,
+        );
+        const overflow =
+          cables.length > CLIENT_NETWORK_ASSET_LIMIT ||
+          switches.length > CLIENT_NETWORK_ASSET_LIMIT;
+        const cabinetIds = [...new Set(assets.map((asset) => asset.cabinetId))];
+        const cabinetRows = overflow
+          ? []
+          : await Promise.all(
+              cabinetIds.map((cabinetId) => ctx.db.get(cabinetId)),
+            );
+        const cabinets = cabinetRows.filter(
+          (cabinet): cabinet is NonNullable<typeof cabinet> =>
+            Boolean(cabinet && cabinet.tenantId === tenantId),
+        );
+        return {
+          ...withoutCachedBalance(client),
+          cabinetIds: cabinets.map((cabinet) => cabinet._id),
+          cabinetCodes: [
+            ...new Set(cabinets.map((cabinet) => cabinet.code)),
+          ].sort(),
+          zone: cabinets.find((cabinet) => cabinet?.zone)?.zone,
+          networkMetadataAvailable: !overflow,
+        };
+      }),
+    );
+    return { ...result, page };
+  },
+});
+
+/**
+ * Resolve an exact client code/phone together with optional network filters.
+ * The ordinary directory filters network metadata after a bounded cursor page;
+ * this exact lookup lets an operator find a known client directly without
+ * advancing through unrelated pages first.
+ */
+export const findDirectoryMatch = query({
+  args: {
+    search: v.string(),
+    status: v.optional(clientStatus),
+    zone: v.optional(v.string()),
+    cabinetId: v.optional(v.id("cabinets")),
+  },
+  returns: v.union(clientDirectoryRowValidator, v.null()),
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    canManageClients(user);
+    if (!tenantId || (!args.zone && !args.cabinetId)) return null;
+
+    const search = args.search.trim();
+    const isCode = /^CL-[A-Z0-9-]+$/i.test(search);
+    const phoneDigits = search.replace(/\D/g, "");
+    const isPhone = /^[+\d ().-]+$/.test(search) && phoneDigits.length >= 7;
+    if (!isCode && !isPhone) return null;
+
+    const resolved = await resolveTenantClientSearch(ctx, tenantId, search);
+    if (resolved.status !== "found") return null;
+    const client = resolved.client;
+    if (args.status && client.status !== args.status) return null;
+
+    const [cables, switches] = await Promise.all([
+      ctx.db.query("tvCables")
+        .withIndex("by_client", (q) => q.eq("clientId", client._id))
+        .take(CLIENT_NETWORK_ASSET_LIMIT + 1),
+      ctx.db.query("switches")
+        .withIndex("by_client", (q) => q.eq("clientId", client._id))
+        .take(CLIENT_NETWORK_ASSET_LIMIT + 1),
+    ]);
+    if (
+      cables.length > CLIENT_NETWORK_ASSET_LIMIT ||
+      switches.length > CLIENT_NETWORK_ASSET_LIMIT ||
+      [...cables, ...switches].some((asset) => asset.tenantId !== tenantId)
+    ) return null;
+
+    const cabinetIds = [...new Set([...cables, ...switches].map((asset) => asset.cabinetId))];
+    const cabinetRows = await Promise.all(cabinetIds.map((id) => ctx.db.get(id)));
+    if (cabinetRows.some((cabinet) => !cabinet || cabinet.tenantId !== tenantId)) return null;
+    const cabinets = cabinetRows.filter(
+      (cabinet): cabinet is NonNullable<typeof cabinet> => cabinet !== null,
+    );
+    const zone = cabinets.find((cabinet) => cabinet.zone)?.zone;
+    if (args.zone && zone !== args.zone) return null;
+    if (args.cabinetId && !cabinetIds.includes(args.cabinetId)) return null;
+
+    return {
+      ...withoutCachedBalance(client),
+      cabinetIds,
+      cabinetCodes: [...new Set(cabinets.map((cabinet) => cabinet.code))].sort(),
+      zone,
+      networkMetadataAvailable: true,
+    };
   },
 });
 
@@ -110,9 +525,23 @@ async function withNetworkMeta<
   TClient extends { _id: string; balanceDue: number },
 >(ctx: QueryCtx, tenantId: Id<"tenants">, clients: TClient[]) {
   const [cables, cabinets] = await Promise.all([
-    ctx.db.query("tvCables").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
-    ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
+    ctx.db
+      .query("tvCables")
+      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+      .take(MAX_LEGACY_NETWORK_METADATA_ROWS + 1),
+    ctx.db
+      .query("cabinets")
+      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+      .take(MAX_LEGACY_NETWORK_METADATA_ROWS + 1),
   ]);
+  if (
+    cables.length > MAX_LEGACY_NETWORK_METADATA_ROWS ||
+    cabinets.length > MAX_LEGACY_NETWORK_METADATA_ROWS
+  ) {
+    throw new Error(
+      "This legacy network metadata query exceeds its safe 2,000-row limit; use a paginated or search endpoint",
+    );
+  }
   const cabById = new Map(cabinets.map((cb) => [cb._id, cb]));
   const cablesByClient = new Map<string, typeof cables>();
   for (const cb of cables) {
@@ -138,19 +567,23 @@ async function withNetworkMeta<
  * history-read budget shared across all requested clients. */
 export const balancesForPage = query({
   args: { clientIds: v.array(v.id("clients")) },
-  returns: v.array(v.object({
-    clientId: v.id("clients"),
-    byCurrency: v.union(
-      v.array(v.object({ currency: v.string(), amount: v.number() })),
-      v.null(),
-    ),
-  })),
+  returns: v.array(
+    v.object({
+      clientId: v.id("clients"),
+      byCurrency: v.union(
+        v.array(v.object({ currency: v.string(), amount: v.number() })),
+        v.null(),
+      ),
+    }),
+  ),
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    requireClientStaffRole(user.role);
+    canManageClients(user);
     if (!tenantId) return [];
     if (args.clientIds.length > MAX_CLIENT_BALANCE_BATCH_SIZE) {
-      throw new Error(`At most ${MAX_CLIENT_BALANCE_BATCH_SIZE} client balances can be requested at once`);
+      throw new Error(
+        `At most ${MAX_CLIENT_BALANCE_BATCH_SIZE} client balances can be requested at once`,
+      );
     }
     if (new Set(args.clientIds).size !== args.clientIds.length) {
       throw new Error("Duplicate client IDs are not allowed");
@@ -177,15 +610,23 @@ export const balancesForPage = query({
       try {
         rows.push({
           clientId,
-          byCurrency: await getAuthoritativeClientBalanceBreakdown(ctx, tenantId, clientId, budget),
+          byCurrency: await getAuthoritativeClientBalanceBreakdown(
+            ctx,
+            tenantId,
+            clientId,
+            budget,
+          ),
         });
       } catch (error) {
         if (
           error instanceof Error &&
-          (error.message.includes("history exceeds the safe reconciliation limit") ||
+          (error.message.includes(
+            "history exceeds the safe reconciliation limit",
+          ) ||
             error.message.startsWith("Cannot calculate balance:"))
         ) {
-          historyUnavailable = budget.remaining === 0 || error.message.includes("history exceeds");
+          historyUnavailable =
+            budget.remaining === 0 || error.message.includes("history exceeds");
           rows.push({ clientId, byCurrency: null });
           continue;
         }
@@ -212,28 +653,113 @@ export const myProfile = query({
     const { user, tenantId } = await requireTenantId(ctx);
     if (user.role !== ROLES.CUSTOMER) return null;
     if (!tenantId) return null;
-    const client = await ctx.db
-      .query("clients")
-      .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .first();
-    if (!client || client.tenantId !== tenantId) return null;
+    const client = await linkedClientForCustomer(ctx, tenantId, user._id);
+    if (!client) return null;
 
-    const [settings, cableRows, switchRows, cabinets] = await Promise.all([
+    const clientSummary = {
+      _id: client._id,
+      code: client.code,
+      name: client.name,
+      family: client.family,
+      address: client.address,
+      status: client.status,
+    };
+    const [
+      settings,
+      activeCables,
+      suspendedCables,
+      archivedCables,
+      activeSwitches,
+      suspendedSwitches,
+      archivedSwitches,
+    ] = await Promise.all([
       ctx.db
         .query("settings")
         .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
         .first(),
-      ctx.db.query("tvCables").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
-      ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
-      ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", tenantId)).collect(),
+      ctx.db
+        .query("tvCables")
+        .withIndex("by_client_status", (q) =>
+          q.eq("clientId", client._id).eq("status", "active"),
+        )
+        .take(CUSTOMER_PROFILE_ASSETS_PER_STATUS + 1),
+      ctx.db
+        .query("tvCables")
+        .withIndex("by_client_status", (q) =>
+          q.eq("clientId", client._id).eq("status", "suspended"),
+        )
+        .take(CUSTOMER_PROFILE_ASSETS_PER_STATUS + 1),
+      ctx.db
+        .query("tvCables")
+        .withIndex("by_client_status", (q) =>
+          q.eq("clientId", client._id).eq("status", "archived"),
+        )
+        .take(CUSTOMER_PROFILE_ASSETS_PER_STATUS + 1),
+      ctx.db
+        .query("switches")
+        .withIndex("by_client_status", (q) =>
+          q.eq("clientId", client._id).eq("status", "active"),
+        )
+        .take(CUSTOMER_PROFILE_ASSETS_PER_STATUS + 1),
+      ctx.db
+        .query("switches")
+        .withIndex("by_client_status", (q) =>
+          q.eq("clientId", client._id).eq("status", "suspended"),
+        )
+        .take(CUSTOMER_PROFILE_ASSETS_PER_STATUS + 1),
+      ctx.db
+        .query("switches")
+        .withIndex("by_client_status", (q) =>
+          q.eq("clientId", client._id).eq("status", "archived"),
+        )
+        .take(CUSTOMER_PROFILE_ASSETS_PER_STATUS + 1),
     ]);
-    const cables = cableRows.filter((cable) => cable.tenantId === tenantId);
-    const switches = switchRows.filter((sw) => sw.tenantId === tenantId);
+    const serviceRows = [
+      ...activeCables,
+      ...suspendedCables,
+      ...activeSwitches,
+      ...suspendedSwitches,
+    ];
+    const allAssetRows = [
+      ...activeCables,
+      ...suspendedCables,
+      ...archivedCables,
+      ...activeSwitches,
+      ...suspendedSwitches,
+      ...archivedSwitches,
+    ];
+    if (
+      activeCables.length > CUSTOMER_PROFILE_ASSETS_PER_STATUS ||
+      suspendedCables.length > CUSTOMER_PROFILE_ASSETS_PER_STATUS ||
+      archivedCables.length > CUSTOMER_PROFILE_ASSETS_PER_STATUS ||
+      activeSwitches.length > CUSTOMER_PROFILE_ASSETS_PER_STATUS ||
+      suspendedSwitches.length > CUSTOMER_PROFILE_ASSETS_PER_STATUS ||
+      archivedSwitches.length > CUSTOMER_PROFILE_ASSETS_PER_STATUS ||
+      allAssetRows.some(
+        (row) => row.tenantId !== tenantId || row.clientId !== client._id,
+      )
+    ) {
+      return { unavailable: true as const, client: clientSummary };
+    }
+    const cables = [...activeCables, ...suspendedCables];
+    const switches = [...activeSwitches, ...suspendedSwitches];
+    const cabinetIds = [...new Set(serviceRows.map((row) => row.cabinetId))];
+    const cabinets = await Promise.all(
+      cabinetIds.map((cabinetId) => ctx.db.get(cabinetId)),
+    );
+    if (cabinets.some((cabinet) => !cabinet || cabinet.tenantId !== tenantId)) {
+      return { unavailable: true as const, client: clientSummary };
+    }
 
-    const hasCable = cables.some((c) => c.status !== "archived");
-    const hasElectricity = switches.some((s) => s.status !== "archived");
+    const hasCable = cables.length > 0;
+    const hasElectricity = switches.length > 0;
 
-    const cabById = new Map(cabinets.map((c) => [c._id, c]));
+    const validCabinets = cabinets.filter(
+      (cabinet): cabinet is NonNullable<typeof cabinet> => cabinet !== null,
+    );
+    const cabById = new Map(
+      validCabinets.map((cabinet) => [cabinet._id, cabinet] as const),
+    );
     const station = settings?.stationStatus ?? "operational";
 
     // Tenant-level outage dominates, then any cabinet the client's services
@@ -247,14 +773,15 @@ export const myProfile = query({
         ...switches.map((s) => cabById.get(s.cabinetId)),
       ].filter((c): c is NonNullable<typeof c> => !!c);
       if (relevantCabs.some((c) => c.status === "offline")) status = "down";
-      else if (relevantCabs.some((c) => c.status === "maintenance")) status = "maintenance";
+      else if (relevantCabs.some((c) => c.status === "maintenance"))
+        status = "maintenance";
     }
     if (status === "up") {
       const anyActive = hasCable || hasElectricity;
       const allSuspended =
         anyActive &&
-        (!hasCable || cables.every((c) => c.status === "suspended")) &&
-        (!hasElectricity || switches.every((s) => s.status === "suspended"));
+        (!hasCable || activeCables.length === 0) &&
+        (!hasElectricity || activeSwitches.length === 0);
       if (allSuspended) status = "down";
     }
 
@@ -263,28 +790,26 @@ export const myProfile = query({
     const serviceStatus = (
       rows: (typeof cables)[number][] | (typeof switches)[number][],
     ): "up" | "down" | "maintenance" => {
-      const active = rows.filter((r) => r.status !== "archived");
-      if (active.length === 0) return "down"; // service not present
+      if (rows.length === 0) return "down"; // service not present
       if (station === "offline") return "down";
       if (station === "maintenance") return "maintenance";
-      const cabs = active
+      const cabs = rows
         .map((r) => cabById.get(r.cabinetId))
         .filter((c): c is NonNullable<typeof c> => !!c);
       if (cabs.some((c) => c.status === "offline")) return "down";
       if (cabs.some((c) => c.status === "maintenance")) return "maintenance";
-      if (active.every((r) => r.status === "suspended")) return "down";
+      if (rows.every((r) => r.status === "suspended")) return "down";
       return "up";
     };
 
     return {
-      client: {
-        _id: client._id,
-        code: client.code,
-        name: client.name,
-        family: client.family,
-        address: client.address,
-        status: client.status,
-      },
+      client: clientSummary,
+      tvCableCount:
+        activeCables.length + suspendedCables.length + archivedCables.length,
+      switchCount:
+        activeSwitches.length +
+        suspendedSwitches.length +
+        archivedSwitches.length,
       services: { cable: hasCable, electricity: hasElectricity },
       serviceStatus: {
         cable: serviceStatus(cables),
@@ -303,7 +828,9 @@ export const get = query({
     const client = await ctx.db.get(args.id);
     if (!client) return null;
     if (user.role === ROLES.CUSTOMER) {
-      return client.userId === user._id && client.tenantId === tenantId ? client : null;
+      return client.userId === user._id && client.tenantId === tenantId
+        ? client
+        : null;
     }
     if (!tenantId || client.tenantId !== tenantId) return null;
     return client;
@@ -318,18 +845,23 @@ export const balance = query({
   args: { clientId: v.id("clients") },
   handler: async (ctx, args) => {
     const { user, tenantId } = await requireTenantId(ctx);
+    if (user.role !== ROLES.CUSTOMER) canManageClients(user);
     const client = await ctx.db.get(args.clientId);
     if (!client) return null;
 
     if (user.role === ROLES.CUSTOMER) {
-      if (client.userId !== user._id || client.tenantId !== tenantId) return null;
+      if (client.userId !== user._id || client.tenantId !== tenantId)
+        return null;
     } else {
-      requireClientStaffRole(user.role);
       if (!tenantId || client.tenantId !== tenantId) return null;
     }
 
     try {
-      const summary = await getAuthoritativeClientBalanceSummary(ctx, client.tenantId, client._id);
+      const summary = await getAuthoritativeClientBalanceSummary(
+        ctx,
+        client.tenantId,
+        client._id,
+      );
       return {
         status: "available" as const,
         ...summary,
@@ -337,7 +869,9 @@ export const balance = query({
     } catch (error) {
       if (
         error instanceof Error &&
-        (error.message.includes("history exceeds the safe reconciliation limit") ||
+        (error.message.includes(
+          "history exceeds the safe reconciliation limit",
+        ) ||
           error.message.startsWith("Cannot calculate balance:"))
       ) {
         return { status: "unavailable" as const };
@@ -347,10 +881,172 @@ export const balance = query({
   },
 });
 
+/** Paginated meter history for the authenticated customer's own account or an
+ * authorized staff client's detail page. AI source photos remain staff-only. */
+export const readingsPage = query({
+  args: {
+    clientId: v.id("clients"),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args) => {
+    const { user, tenantId } = await requireTenantId(ctx);
+    if (user.role !== ROLES.CUSTOMER) canManageClients(user);
+    const client = await ctx.db.get(args.clientId);
+    if (!client) return { page: [], isDone: true, continueCursor: "" };
+    if (user.role === ROLES.CUSTOMER) {
+      if (client.userId !== user._id || client.tenantId !== tenantId) {
+        return { page: [], isDone: true, continueCursor: "" };
+      }
+    } else {
+      if (!tenantId || client.tenantId !== tenantId) {
+        return { page: [], isDone: true, continueCursor: "" };
+      }
+    }
+
+    const result = await ctx.db
+      .query("readings")
+      .withIndex("by_client_period", (q) => q.eq("clientId", client._id))
+      .order("desc")
+      .paginate({
+        ...args.paginationOpts,
+        numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 25)),
+      });
+    if (
+      result.page.some(
+        (reading) =>
+          reading.tenantId !== client.tenantId ||
+          reading.clientId !== client._id,
+      )
+    ) {
+      throw new Error(
+        "Reading history contains an inconsistent tenant or client link",
+      );
+    }
+
+    const page = await Promise.all(
+      result.page.map(async (reading) => {
+        const networkSwitch = await ctx.db.get(reading.switchId);
+        if (networkSwitch && networkSwitch.tenantId !== client.tenantId) {
+          throw new Error(
+            "Reading history contains a foreign-tenant switch link",
+          );
+        }
+        let imageUrl: string | null = null;
+        if (
+          user.role !== ROLES.CUSTOMER &&
+          reading.via === "ai" &&
+          reading.uploadId
+        ) {
+          const upload = await ctx.db.get(reading.uploadId);
+          if (
+            upload &&
+            upload.tenantId === client.tenantId &&
+            upload.year === reading.year &&
+            upload.month === reading.month &&
+            upload.proposals?.some(
+              (proposal) =>
+                proposal.status === "approved" &&
+                proposal.readingId === reading._id &&
+                proposal.switchId === reading.switchId,
+            )
+          ) {
+            const cabinet = await ctx.db.get(upload.cabinetId);
+            if (cabinet?.tenantId === client.tenantId) {
+              imageUrl = await getVerifiedStorageUrl(ctx, {
+                storageId: upload.storageId,
+                tenantId: client.tenantId,
+                kind: "meterPhoto",
+              });
+            }
+          }
+        }
+        return {
+          _id: reading._id,
+          year: reading.year,
+          month: reading.month,
+          switchCode:
+            networkSwitch?.tenantId === client.tenantId
+              ? networkSwitch.code
+              : "—",
+          prevValue: reading.prevValue,
+          currValue: reading.currValue,
+          kwh: reading.kwh,
+          via: reading.via ?? "manual",
+          imageUrl,
+        };
+      }),
+    );
+    return { ...result, page };
+  },
+});
+
+/** Paginated payment history. Each visible row is checked against its bill so
+ * inconsistent legacy links cannot present foreign or misleading money. */
+export const paymentHistoryPage = query({
+  args: {
+    clientId: v.id("clients"),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args) => {
+    const { user, tenantId } = await requireTenantId(ctx);
+    if (user.role !== ROLES.CUSTOMER) canManageClients(user);
+    const client = await ctx.db.get(args.clientId);
+    if (!client) return { page: [], isDone: true, continueCursor: "" };
+    if (user.role === ROLES.CUSTOMER) {
+      if (client.userId !== user._id || client.tenantId !== tenantId) {
+        return { page: [], isDone: true, continueCursor: "" };
+      }
+    } else {
+      if (!tenantId || client.tenantId !== tenantId) {
+        return { page: [], isDone: true, continueCursor: "" };
+      }
+    }
+
+    const result = await ctx.db
+      .query("payments")
+      .withIndex("by_client_tenant_createdAt", (q) =>
+        q.eq("clientId", client._id).eq("tenantId", client.tenantId),
+      )
+      .order("desc")
+      .paginate({
+        ...args.paginationOpts,
+        numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 25)),
+      });
+    const page = [];
+    for (const payment of result.page) {
+      if (
+        payment.clientId !== client._id ||
+        payment.tenantId !== client.tenantId ||
+        !Number.isSafeInteger(payment.amount) ||
+        payment.amount <= 0
+      ) {
+        throw new Error(
+          "Payment history contains an invalid client, tenant, or amount",
+        );
+      }
+      if (user.role === ROLES.CUSTOMER && payment.status === "rejected")
+        continue;
+      const bill = await ctx.db.get(payment.billId);
+      if (
+        !bill ||
+        bill.tenantId !== client.tenantId ||
+        bill.clientId !== client._id ||
+        bill.currency !== payment.currency
+      ) {
+        throw new Error(
+          "Payment history contains an inconsistent bill relationship",
+        );
+      }
+      page.push(payment);
+    }
+    return { ...result, page };
+  },
+});
+
 /**
- * Client detail: the client plus every related object — TV cables, switches,
- * readings (with switch codes), bills (newest first), payments, and the
- * linked portal user (if any).
+ * Client detail shell: client, attached service assets, and linked portal user.
+ * Meter and payment histories are loaded through the paginated endpoints above;
+ * bill rows come from the paginated bills.listForClientWithStatePage query.
  */
 export const detail = query({
   // Route params are untrusted strings; normalize server-side so malformed
@@ -364,88 +1060,57 @@ export const detail = query({
     const client = await ctx.db.get(clientId);
     if (!client) return null;
     if (user.role === ROLES.CUSTOMER) {
-      if (client.userId !== user._id || client.tenantId !== tenantId) return null;
+      if (client.userId !== user._id || client.tenantId !== tenantId)
+        return null;
     } else if (client.tenantId !== tenantId) {
       return null;
     }
 
-    const [cableRows, switchRows, sourceReadingRows, billRows, paymentRows] = await Promise.all([
-      ctx.db.query("tvCables").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
-      ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
-      ctx.db.query("readings").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
-      ctx.db.query("bills").withIndex("by_client_period", (q) => q.eq("clientId", client._id)).collect(),
-      ctx.db.query("payments").withIndex("by_client", (q) => q.eq("clientId", client._id)).collect(),
+    const [cableRows, switchRows] = await Promise.all([
+      ctx.db
+        .query("tvCables")
+        .withIndex("by_client", (q) => q.eq("clientId", client._id))
+        .take(CLIENT_DETAIL_ASSET_LIMIT + 1),
+      ctx.db
+        .query("switches")
+        .withIndex("by_client", (q) => q.eq("clientId", client._id))
+        .take(CLIENT_DETAIL_ASSET_LIMIT + 1),
     ]);
+    if (
+      cableRows.length > CLIENT_DETAIL_ASSET_LIMIT ||
+      switchRows.length > CLIENT_DETAIL_ASSET_LIMIT
+    ) {
+      throw new Error(
+        "Client service asset history exceeds the safe detail limit",
+      );
+    }
     const cables = cableRows.filter((row) => row.tenantId === client.tenantId);
-    const switches = switchRows.filter((row) => row.tenantId === client.tenantId);
-    const readings = sourceReadingRows.filter((row) => row.tenantId === client.tenantId);
-    const bills = billRows.filter((row) => row.tenantId === client.tenantId);
-    const payments = paymentRows.filter((row) => row.tenantId === client.tenantId);
+    const switches = switchRows.filter(
+      (row) => row.tenantId === client.tenantId,
+    );
 
     // Direct read — the previous global users-table scan (by phone index,
     // ALL tenants) only ever needed this one row and could hit the read cap.
-    const linkedUserRow = client.userId ? await ctx.db.get(client.userId) : null;
-    const linkedUser = linkedUserRow?.tenantId === client.tenantId ? linkedUserRow : null;
-
-    const switchCode = (id: string) => switches.find((s) => s._id === id)?.code ?? "—";
-    const balanceDue = calculateClientBalance(client.tenantId, bills, payments);
-    const recentReadings = readings
-      .sort((a, b) => b.year - a.year || b.month - a.month)
-      .slice(0, 60);
-    const readingRows = await Promise.all(recentReadings.map(async (reading) => {
-      let imageUrl: string | null = null;
-      // Source photos can contain neighboring meters, so only staff may see
-      // them. Validate the upload tenant, period, cabinet, and approved
-      // proposal linkage before returning a storage URL.
-      if (user.role !== ROLES.CUSTOMER && reading.via === "ai" && reading.uploadId) {
-        const upload = await ctx.db.get(reading.uploadId);
-        if (
-          upload &&
-          upload.tenantId === client.tenantId &&
-          upload.year === reading.year &&
-          upload.month === reading.month &&
-          upload.proposals?.some((proposal) =>
-            proposal.status === "approved" &&
-            proposal.readingId === reading._id &&
-            proposal.switchId === reading.switchId
-          )
-        ) {
-          const cabinet = await ctx.db.get(upload.cabinetId);
-          if (cabinet?.tenantId === client.tenantId) {
-            imageUrl = await ctx.storage.getUrl(upload.storageId);
-          }
-        }
-      }
-      return {
-        _id: reading._id,
-        year: reading.year,
-        month: reading.month,
-        switchCode: switchCode(reading.switchId),
-        prevValue: reading.prevValue,
-        currValue: reading.currValue,
-        kwh: reading.kwh,
-        via: reading.via ?? "manual",
-        imageUrl,
-      };
-    }));
+    const linkedUserRow = client.userId
+      ? await ctx.db.get(client.userId)
+      : null;
+    const linkedUser =
+      linkedUserRow?.tenantId === client.tenantId ? linkedUserRow : null;
 
     return {
-      client: { ...client, balanceDue },
+      client: withoutCachedBalance(client),
       linkedUser: linkedUser
-        ? { _id: linkedUser._id, name: linkedUser.name, phone: linkedUser.phone }
+        ? {
+            _id: linkedUser._id,
+            name: linkedUser.name,
+            phone: linkedUser.phone,
+          }
         : null,
       cables: cables.sort((a, b) => a.code.localeCompare(b.code)),
       switches: switches.sort((a, b) => a.code.localeCompare(b.code)),
-      readings: readingRows,
-      bills: bills.sort((a, b) => b.year - a.year || b.month - a.month),
-      payments: payments.sort((a, b) => b.createdAt - a.createdAt),
       counts: {
         cables: cables.length,
         switches: switches.length,
-        readings: readings.length,
-        bills: bills.length,
-        payments: payments.length,
-        openBalance: balanceDue,
       },
     };
   },
@@ -467,11 +1132,16 @@ export const clearHistory = mutation({
     // Asset events carry a client association so it can be detached while
     // preserving the asset's own history and any earlier assignment history.
     const maxEvents = 5_000;
-    const directEvents = await ctx.db.query("events")
-      .withIndex("by_entity", (q) => q.eq("entity", "clients").eq("entityId", clientId))
+    const directEvents = await ctx.db
+      .query("events")
+      .withIndex("by_tenant_entity_entityId", (q) =>
+        q.eq("tenantId", client.tenantId).eq("entity", "clients").eq("entityId", clientId),
+      )
       .take(maxEvents + 1);
     if (directEvents.length > maxEvents) {
-      throw new Error("Client history is too large to clear safely in one operation");
+      throw new Error(
+        "Client history is too large to clear safely in one operation",
+      );
     }
     const eventIds: Id<"events">[] = directEvents
       .filter((event) => event.tenantId === client.tenantId)
@@ -480,11 +1150,16 @@ export const clearHistory = mutation({
     let scannedEvents = directEvents.length;
     for (const entity of ["tvCables", "switches"] as const) {
       const remaining = maxEvents - scannedEvents;
-      const rows = await ctx.db.query("events")
-        .withIndex("by_client_entity", (q) => q.eq("clientId", clientId).eq("entity", entity))
+      const rows = await ctx.db
+        .query("events")
+        .withIndex("by_tenant_client_entity", (q) =>
+          q.eq("tenantId", client.tenantId).eq("clientId", clientId).eq("entity", entity),
+        )
         .take(remaining + 1);
       if (rows.length > remaining) {
-        throw new Error("Client history is too large to clear safely in one operation");
+        throw new Error(
+          "Client history is too large to clear safely in one operation",
+        );
       }
       scannedEvents += rows.length;
       for (const event of rows) {
@@ -516,15 +1191,11 @@ export const nextCode = query({
     const { tenantId, user } = await requireTenantId(ctx);
     canManageClients(user);
     if (!tenantId) return "CL-000001";
-    const clients = await ctx.db
-      .query("clients")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    return `CL-${String(clients.length + 1).padStart(6, "0")}`;
+    return nextClientCode(ctx, tenantId);
   },
 });
 
-export const create = mutation({
+export const create = aggregateMutation({
   args: {
     name: v.string(),
     family: v.optional(v.string()),
@@ -539,21 +1210,21 @@ export const create = mutation({
     canManageClients(user);
     const { tenantId } = await requireTenantId(ctx);
     if (!tenantId) throw new Error("No tenant assigned to this account");
+    const name = requiredClientText(args.name, "Client name", LIMITS.name);
+    const address = requiredClientText(args.address, "Address", LIMITS.address);
+    const profile = normalizeClientProfile(args);
 
-    const clients = await ctx.db
-      .query("clients")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    const code = `CL-${String(clients.length + 1).padStart(6, "0")}`;
+    const [code] = await reserveClientCodes(ctx, tenantId, 1);
+    if (!code) throw new Error("Unable to reserve client code");
 
     const id = await ctx.db.insert("clients", {
       tenantId,
-      name: args.name.trim(),
-      family: args.family?.trim(),
-      address: args.address.trim(),
-      building: args.building?.trim(),
-      street: args.street?.trim(),
-      phone: args.phone ? normalizePhone(args.phone) : undefined,
+      name,
+      family: profile.family,
+      address,
+      building: profile.building,
+      street: profile.street,
+      phone: profile.phone,
       code,
       status: "active",
       waived: args.waived ?? false,
@@ -567,13 +1238,13 @@ export const create = mutation({
       entityId: id,
       actorId: user._id,
       clientId: id,
-      summary: `Client ${code} (${args.name.trim()} ${args.family ?? ""}`.trim() + ") added",
+      summary: `Client ${code} (${name}${profile.family ? ` ${profile.family}` : ""}) added`,
     });
     return id;
   },
 });
 
-export const update = mutation({
+export const update = aggregateMutation({
   args: {
     id: v.id("clients"),
     name: v.optional(v.string()),
@@ -588,15 +1259,25 @@ export const update = mutation({
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     canManageClients(user);
+    const isAdmin =
+      user.role === ROLES.TENANT_ADMIN || user.role === ROLES.PLATFORM_ADMIN;
+    if (args.status === "archived" && !isAdmin) {
+      throw new Error("Forbidden: only admins can archive clients");
+    }
     const client = await ctx.db.get(args.id);
     if (!client) throw new Error("Client not found");
     await requireStaff(ctx, client.tenantId);
-
-    const patch: Partial<typeof client> = {};
-    for (const field of ["name", "family", "address", "building", "street"] as const) {
-      if (args[field] !== undefined) patch[field] = args[field]!.trim();
+    if (client.status === "archived" && args.status === "active" && !isAdmin) {
+      throw new Error("Forbidden: only admins can reactivate archived clients");
     }
-    if (args.phone !== undefined) patch.phone = args.phone ? normalizePhone(args.phone) : undefined;
+    if (
+      args.waived !== undefined &&
+      (client.status === "archived" || args.status === "archived")
+    ) {
+      throw new Error("Billing waivers are unavailable for archived clients");
+    }
+
+    const patch: Partial<typeof client> = normalizeClientProfile(args);
     if (args.status !== undefined) patch.status = args.status;
     if (args.waived !== undefined) patch.waived = args.waived;
     await ctx.db.patch(args.id, patch);
@@ -606,18 +1287,22 @@ export const update = mutation({
       changes.push(`status ${client.status} → ${args.status}`);
     if (args.waived !== undefined && args.waived !== (client.waived ?? false))
       changes.push(args.waived ? "payments waived" : "waiver removed");
-    if (args.name !== undefined && args.name.trim() !== client.name)
-      changes.push(`renamed "${client.name}" → "${args.name.trim()}"`);
-    if (args.phone !== undefined)
-      changes.push("contact info updated");
-    if (args.address !== undefined || args.building !== undefined || args.street !== undefined)
+    if (patch.name !== undefined && patch.name !== client.name)
+      changes.push(`renamed "${client.name}" → "${patch.name}"`);
+    if (args.phone !== undefined) changes.push("contact info updated");
+    if (
+      args.address !== undefined ||
+      args.building !== undefined ||
+      args.street !== undefined
+    )
       changes.push("address updated");
     if (changes.length > 0) {
       await audit(ctx, {
         tenantId: client.tenantId,
-        type: args.status !== undefined && args.status !== client.status
-          ? "client.status_changed"
-          : "client.updated",
+        type:
+          args.status !== undefined && args.status !== client.status
+            ? "client.status_changed"
+            : "client.updated",
         entity: "clients",
         entityId: args.id,
         actorId: user._id,
@@ -628,11 +1313,14 @@ export const update = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = aggregateMutation({
   args: { id: v.id("clients") },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) {
+    if (
+      user.role !== ROLES.TENANT_ADMIN &&
+      user.role !== ROLES.PLATFORM_ADMIN
+    ) {
       throw new Error("Forbidden: only admins can delete clients");
     }
     const client = await ctx.db.get(args.id);
@@ -654,7 +1342,7 @@ export const remove = mutation({
 });
 
 /** Internal: create a client without permission checks (demo seeding). */
-export const createInternal = internalMutation({
+export const createInternal = aggregateInternalMutation({
   args: {
     tenantId: v.id("tenants"),
     name: v.string(),
@@ -664,18 +1352,19 @@ export const createInternal = internalMutation({
     street: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const clients = await ctx.db
-      .query("clients")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
-      .collect();
+    const name = requiredClientText(args.name, "Client name", LIMITS.name);
+    const address = requiredClientText(args.address, "Address", LIMITS.address);
+    const profile = normalizeClientProfile(args);
+    const [code] = await reserveClientCodes(ctx, args.tenantId, 1);
+    if (!code) throw new Error("Unable to reserve client code");
     return await ctx.db.insert("clients", {
       tenantId: args.tenantId,
-      name: args.name,
-      family: args.family,
-      address: args.address,
-      building: args.building,
-      street: args.street,
-      code: `CL-${String(clients.length + 1).padStart(6, "0")}`,
+      name,
+      family: profile.family,
+      address,
+      building: profile.building,
+      street: profile.street,
+      code,
       status: "active",
       balanceDue: 0,
       createdAt: Date.now(),
@@ -689,47 +1378,154 @@ export const linkUserInternal = internalMutation({
   handler: async (ctx, args) => {
     const client = await ctx.db.get(args.clientId);
     if (!client) throw new Error("Client not found");
-    await ctx.db.patch(args.userId, {
-      role: ROLES.CUSTOMER,
-      tenantId: client.tenantId,
-    });
+    const target = await ctx.db.get(args.userId);
+    if (!target) throw new Error("Customer account not found");
+    if (target.role !== ROLES.CUSTOMER || target.tenantId !== client.tenantId) {
+      throw new Error("Customer account must already belong to this tenant");
+    }
+    const existingClients = await ctx.db
+      .query("clients")
+      .withIndex("by_user", (q) => q.eq("userId", target._id))
+      .take(2);
+    if (existingClients.some((existing) => existing._id !== client._id)) {
+      throw new Error("Customer account is already linked to another client");
+    }
     await ctx.db.patch(args.clientId, { userId: args.userId });
   },
 });
 /**
- * Fast client lookup for field search (mobile): matches name, family,
- * phone, or code against a prefix of the query. Returns a small page
- * (max 8 rows) — designed for type-as-you-search UIs, not bulk export.
- * Staff roles only (collectors use it to find a client before recording
- * a payment; admins to inspect bills/balance).
+ * Fast client lookup for the mobile collection workflow: indexed name/family
+ * search, plus tenant-scoped code and normalized-phone prefixes. Returns a
+ * small collection-specific projection (max 8 rows), not a client directory.
  */
 export const quickSearch = query({
   args: { q: v.string() },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    if (user.role === ROLES.CUSTOMER) return [];
-    requireClientStaffRole(user.role);
-    if (!tenantId) return [];
-    const needle = args.q.trim().toLowerCase();
-    if (needle.length < 2) return [];
+    if (user.role === ROLES.CUSTOMER) return { available: true, results: [] };
+    canCollect(user);
+    if (!tenantId) return { available: true, results: [] };
+    const needle = args.q.trim();
+    if (needle.length < 2 || needle.length > 100) {
+      return { available: true, results: [] };
+    }
+    const codePrefix = needle.toUpperCase();
+    const phoneDigits = needle.replace(/\D/g, "");
+    const isPhoneQuery = /^[+\d\s().-]+$/.test(needle);
+    const includeTextSearch = /\p{L}/u.test(needle);
+    const phonePrefix = needle.startsWith("+")
+      ? `+${phoneDigits}`
+      : phoneDigits.startsWith("961")
+        ? `+${phoneDigits}`
+        : `+961${phoneDigits.replace(/^0+/, "")}`;
 
-    const rows = await ctx.db
-      .query("clients")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    const matches = rows
-      .filter((c) => {
-        const hay = [
-          c.name,
-          c.family ?? "",
-          `${c.name} ${c.family ?? ""}`.trim(),
-          c.phone ?? "",
-          c.code,
-        ]
-          .join(" ")
-          .toLowerCase();
-        return needle.split(/\s+/).every((part) => hay.includes(part));
-      })
+    // Bound each indexed candidate source; never scan the tenant directory on
+    // every mobile keystroke. Search-index queries are tenant-filtered, while
+    // code and phone use compound tenant-prefix indexes.
+    const [nameMatches, familyMatches, codeMatches, phoneMatches] =
+      await Promise.all([
+        includeTextSearch
+          ? ctx.db
+              .query("clients")
+              .withSearchIndex("search_name", (q) =>
+                q.search("name", needle).eq("tenantId", tenantId),
+              )
+              .take(20)
+          : Promise.resolve([]),
+        includeTextSearch
+          ? ctx.db
+              .query("clients")
+              .withSearchIndex("search_family", (q) =>
+                q.search("family", needle).eq("tenantId", tenantId),
+              )
+              .take(20)
+          : Promise.resolve([]),
+        ctx.db
+          .query("clients")
+          .withIndex("by_tenant_code", (q) =>
+            q
+              .eq("tenantId", tenantId)
+              .gte("code", codePrefix)
+              .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+          )
+          .take(20),
+        isPhoneQuery && phoneDigits.length >= 2
+          ? ctx.db
+              .query("clients")
+              .withIndex("by_tenant_phone", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .gte("phone", phonePrefix)
+                  .lt("phone", `${phonePrefix}${String.fromCharCode(0xffff)}`),
+              )
+              .take(20)
+          : Promise.resolve([]),
+      ]);
+    const candidates = new Map(
+      [...nameMatches, ...familyMatches, ...codeMatches, ...phoneMatches]
+        .filter((client) => client.tenantId === tenantId)
+        .map((client) => [client._id, client] as const),
+    );
+    const searchTerms = needle.toLowerCase().split(/\s+/);
+    let scopedCandidates = [...candidates.values()].filter((client) => {
+      if (client.status === "archived") return false;
+      const hay = [
+        client.name,
+        client.family ?? "",
+        client.code,
+        client.phone ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      const textMatch = searchTerms.every((part) => hay.includes(part));
+      const phoneMatch =
+        isPhoneQuery &&
+        phoneDigits.length >= 2 &&
+        client.phone?.startsWith(phonePrefix);
+      return textMatch || phoneMatch;
+    });
+    if (user.role === ROLES.COLLECTOR) {
+      const assigned = await collectorAssignedZones(ctx, tenantId, user._id);
+      if (!assigned.available) return { available: false, results: [] };
+      if (assigned.zones.length > 0) {
+        const assignedZones = new Set(assigned.zones);
+        const orderedCandidates = scopedCandidates.sort((a, b) =>
+          a.name.localeCompare(b.name),
+        );
+        const readBudget: ClientCollectionZoneReadBudget = {
+          assetsRemaining: MAX_LEGACY_NETWORK_METADATA_ROWS,
+          cabinetsRemaining: MAX_LEGACY_NETWORK_METADATA_ROWS,
+        };
+        const inZone: typeof scopedCandidates = [];
+        try {
+          for (const client of orderedCandidates) {
+            const zone = await firstClientCollectionZone(
+              ctx,
+              tenantId,
+              client._id,
+              readBudget,
+            );
+            if (zone !== undefined && assignedZones.has(zone)) inZone.push(client);
+            if (inZone.length === 8) break;
+          }
+        } catch (error) {
+          // A partial candidate set could omit an in-zone result. Return an
+          // explicit unavailable state instead of presenting false emptiness
+          // or an incomplete match list.
+          if (
+            error instanceof Error &&
+            /safe read budget|safe collector authorization limit|inconsistent tenant reference|invalid cabinet reference/i.test(
+              error.message,
+            )
+          ) {
+            return { available: false, results: [] };
+          }
+          throw error;
+        }
+        scopedCandidates = inZone;
+      }
+    }
+    const matches = scopedCandidates
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(0, 8);
     const balanceBudget: BalanceHistoryReadBudget = {
@@ -738,8 +1534,8 @@ export const quickSearch = query({
     let historyUnavailable = false;
     const results = [];
     for (const client of matches) {
-      let balanceDue: number | null = null;
-      let balanceByCurrency: { currency: string; amount: number }[] | null = null;
+      let balanceByCurrency: { currency: string; amount: number }[] | null =
+        null;
       if (!historyUnavailable) {
         try {
           balanceByCurrency = await getAuthoritativeClientBalanceBreakdown(
@@ -748,23 +1544,23 @@ export const quickSearch = query({
             client._id,
             balanceBudget,
           );
-          const combined = balanceByCurrency.reduce((sum, row) => sum + row.amount, 0);
-          if (!Number.isSafeInteger(combined)) {
-            throw new Error("Cannot calculate balance: combined history exceeds safe integer cents");
-          }
-          balanceDue = combined;
         } catch (error) {
           balanceByCurrency = null;
           if (
             error instanceof Error &&
-            error.message.includes("history exceeds the safe reconciliation limit")
+            error.message.includes(
+              "history exceeds the safe reconciliation limit",
+            )
           ) {
             // Do not fall back to the denormalized value. Once the bounded
             // aggregate read budget is exhausted, remaining matches are
             // returned with an explicit unavailable balance.
             historyUnavailable = true;
           } else if (
-            !(error instanceof Error && error.message.startsWith("Cannot calculate balance:"))
+            !(
+              error instanceof Error &&
+              error.message.startsWith("Cannot calculate balance:")
+            )
           ) {
             throw error;
           }
@@ -776,13 +1572,11 @@ export const quickSearch = query({
         name: client.name,
         family: client.family,
         phone: client.phone,
-        address: client.address,
-        balanceDue,
         balanceByCurrency,
         status: client.status,
       });
     }
-    return results;
+    return { available: true, results };
   },
 });
 
@@ -801,25 +1595,26 @@ export const linkUser = mutation({
       .query("users")
       .withIndex("phone", (q) => q.eq("phone", phone))
       .unique();
-    if (!target) {
-      throw new Error(`No user found with phone ${phone} — create them on the Users page first`);
-    }
-    // SECURITY: the target must already belong to the caller's tenant.
-    // Without this check, a phone from ANOTHER tenant (or the platform
-    // admin's phone) would be silently reassigned to the caller's tenant and
-    // demoted to customer — a cross-tenant account take-over.
-    if (target.tenantId !== client.tenantId) {
-      throw new Error("That user belongs to another workspace — accounts cannot be moved between tenants");
+    // Do not let a tenant operator use this global phone index to discover
+    // whether an account belongs to another workspace.
+    if (!target || target.tenantId !== client.tenantId) {
+      throw new Error(
+        "No eligible customer account is available in this workspace; verify the phone or create a customer account here first",
+      );
     }
     if (target.role !== ROLES.CUSTOMER) {
-      throw new Error("Only customer accounts can be linked as client portal accounts");
+      throw new Error(
+        "Only customer accounts can be linked as client portal accounts",
+      );
     }
-    const existingClient = await ctx.db
+    const existingClients = await ctx.db
       .query("clients")
       .withIndex("by_user", (q) => q.eq("userId", target._id))
-      .first();
-    if (existingClient && existingClient._id !== client._id) {
-      throw new Error("This customer account is already linked to another client");
+      .take(2);
+    if (existingClients.some((existing) => existing._id !== client._id)) {
+      throw new Error(
+        "This customer account is already linked to another client",
+      );
     }
 
     // Keep the role immutable here. Linking a portal identity must never
@@ -832,7 +1627,7 @@ export const linkUser = mutation({
       entityId: args.id,
       actorId: user._id,
       clientId: args.id,
-      summary: `Portal account linked (${phone})`,
+      summary: "Portal account linked",
     });
   },
 });
@@ -846,7 +1641,8 @@ export const unlinkUser = mutation({
     const client = await ctx.db.get(args.id);
     if (!client) throw new Error("Client not found");
     await requireStaff(ctx, client.tenantId);
-    if (!client.userId) throw new Error("This client has no linked portal user");
+    if (!client.userId)
+      throw new Error("This client has no linked portal user");
     await ctx.db.patch(args.id, { userId: undefined });
     await audit(ctx, {
       tenantId: client.tenantId,

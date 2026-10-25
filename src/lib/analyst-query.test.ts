@@ -4,6 +4,8 @@ import {
   filterRows,
   summarizeQuery,
   validateSpec,
+  planAnalystQueryScope,
+  createAnalystQueryBudget,
 } from "./analyst-query";
 import { calculate } from "./analyst-calculator";
 
@@ -20,6 +22,23 @@ const lookups = {
     ["c3", "Omar"],
   ]),
 };
+
+describe("createAnalystQueryBudget", () => {
+  it("caps aggregate rows across separate indexed reads and remains exhausted after overflow", () => {
+    const budget = createAnalystQueryBudget(5, 100);
+    expect(budget.reservePageSize(4)).toBe(4);
+    budget.recordPage(4, 40);
+    expect(budget.reservePageSize(4)).toBe(2);
+    expect(() => budget.recordPage(2, 20)).toThrow(/total query read budget/);
+    expect(() => budget.reservePageSize(1)).toThrow(/total query read budget/);
+  });
+
+  it("caps aggregate bytes even when individual page rows stay under the row limit", () => {
+    const budget = createAnalystQueryBudget(10, 50);
+    budget.recordPage(2, 30);
+    expect(() => budget.recordPage(2, 21)).toThrow(/total query read budget/);
+  });
+});
 
 describe("validateSpec", () => {
   it("rejects unknown resources", () => {
@@ -65,6 +84,21 @@ describe("validateSpec", () => {
 
   it("rejects out-of-range limits", () => {
     expect(validateSpec({ resource: "clients", limit: 9999 })).toMatch(/limit/);
+  });
+});
+
+describe("planAnalystQueryScope", () => {
+  it("requires a selective exact filter aligned with a tenant-leading index", () => {
+    expect(planAnalystQueryScope({ resource: "bills", filters: { "bills.year": 2026, "bills.month": 10 } })).toMatchObject({ ok: true, scope: { resource: "bills", kind: "period" } });
+    expect(planAnalystQueryScope({ resource: "clients", filters: { "clients.status": "active" } })).toMatchObject({ ok: true, scope: { resource: "clients", kind: "status", value: "active" } });
+    expect(planAnalystQueryScope({ resource: "expenses", filters: { "expenses.date": "2026-10-20" } })).toMatchObject({ ok: true, scope: { resource: "expenses", kind: "date" } });
+    expect(planAnalystQueryScope({ resource: "bills", filters: { "bills.status": { ne: "void" } } })).toMatchObject({ ok: false, error: expect.stringContaining("Broad tenant scans are not run") });
+  });
+
+  it("rejects malformed values rather than coercing them into index constraints", () => {
+    expect(planAnalystQueryScope({ resource: "readings", filters: { "readings.year": "2026", "readings.month": 10 } })).toMatchObject({ ok: false });
+    expect(planAnalystQueryScope({ resource: "bills", filters: { "bills.year": 2026, "bills.month": 13 } })).toMatchObject({ ok: false });
+    expect(planAnalystQueryScope({ resource: "users", filters: { "users.role": "customer" } })).toMatchObject({ ok: false });
   });
 });
 

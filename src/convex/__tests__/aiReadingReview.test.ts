@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { approveAiProposal, claimUpload, nextPendingUpload, rejectAiProposal, removeUpload } from "../aiReading";
+import { approveAiProposal, claimUpload, markUpload, nextPendingUpload, rejectAiProposal, removeUpload, saveAiProposals } from "../aiReading";
 
 type Row = Record<string, unknown> & { _id: string };
 
@@ -49,9 +49,14 @@ function fixture(role = "field_operator", uploadTenant = "tenant-a") {
 
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+    runMutation: async () => undefined,
     db: {
-      get: async (id: string) =>
-        Object.values(tables).flat().find((row) => row._id === id) ?? null,
+      normalizeId: (table: string, id: string) =>
+        tables[table]?.some((row) => row._id === id) ? id : null,
+      get: async (tableOrId: string, maybeId?: string) =>
+        Object.values(tables)
+          .flat()
+          .find((row) => row._id === (maybeId ?? tableOrId)) ?? null,
       query: (table: string) => {
         let rows = [...(tables[table] ?? [])];
         const cursor = {
@@ -99,12 +104,19 @@ function fixture(role = "field_operator", uploadTenant = "tenant-a") {
         tables[table].push({ ...value, _id: id });
         return id;
       },
-      patch: async (id: string, patch: Record<string, unknown>) => {
+      patch: async (
+        tableOrId: string,
+        idOrPatch: string | Record<string, unknown>,
+        maybePatch?: Record<string, unknown>,
+      ) => {
+        const id = typeof idOrPatch === "string" ? idOrPatch : tableOrId;
+        const patch = typeof idOrPatch === "string" ? maybePatch! : idOrPatch;
         const row = Object.values(tables).flat().find((item) => item._id === id);
         if (!row) throw new Error("not found");
         Object.assign(row, patch);
       },
-      delete: async (id: string) => {
+      delete: async (tableOrId: string, maybeId?: string) => {
+        const id = maybeId ?? tableOrId;
         for (const rows of Object.values(tables)) {
           const index = rows.findIndex((row) => row._id === id);
           if (index >= 0) rows.splice(index, 1);
@@ -221,6 +233,46 @@ it("rebases later meter readings when an upload's readings are removed", async (
   });
 });
 
+it("preflights upload-linked readings before deleting when the per-upload safety bound is exceeded", async () => {
+  const { ctx, tables } = fixture();
+  tables.readings.push(...Array.from({ length: 1_001 }, (_, index) => ({
+    _id: `reading-upload-${index}`,
+    switchId: "switch-a",
+    tenantId: "tenant-a",
+    year: 2026 + Math.floor(index / 12),
+    month: (index % 12) + 1,
+    prevValue: index,
+    currValue: index + 1,
+    kwh: 1,
+    uploadId: "upload-a",
+  })));
+
+  await expect(invoke(removeUpload, ctx, { id: "upload-a", deleteReadings: true }))
+    .rejects.toThrow(/Too many linked readings/);
+  expect(tables.readings).toHaveLength(1_002);
+  expect(tables.uploads).toHaveLength(1);
+});
+
+it("refuses to delete an upload when a corrupt reading association crosses tenant boundaries", async () => {
+  const { ctx, tables } = fixture();
+  tables.readings.push({
+    _id: "reading-foreign-upload",
+    switchId: "switch-a",
+    tenantId: "tenant-b",
+    year: 2026,
+    month: 3,
+    prevValue: 100,
+    currValue: 125,
+    kwh: 25,
+    uploadId: "upload-a",
+  });
+
+  await expect(invoke(removeUpload, ctx, { id: "upload-a", deleteReadings: true }))
+    .rejects.toThrow(/cross-tenant reading association/);
+  expect(tables.readings).toHaveLength(2);
+  expect(tables.uploads).toHaveLength(1);
+});
+
 it("rejects proposals without creating a reading", async () => {
   const { ctx, tables } = fixture();
   await invoke(rejectAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a" });
@@ -280,6 +332,40 @@ it("claims a pending upload once so overlapping workers cannot process it twice"
   await expect(invoke(claimUpload, ctx, { uploadId: "upload-a" })).resolves.toBe(false);
   expect(tables.uploads[0]).toMatchObject({ status: "processing", processingAttempts: 1 });
   expect(tables.uploads[0].processedAt).toBeGreaterThan(0);
+});
+
+it("does not claim an upload after tenant deletion starts", async () => {
+  const { ctx, tables } = fixture();
+  tables.uploads[0].status = "pending";
+  tables.tenants[0].deletionStartedAt = 1;
+
+  await expect(invoke(claimUpload, ctx, { uploadId: "upload-a" })).resolves.toBe(false);
+  expect(tables.uploads[0].status).toBe("pending");
+});
+
+it("does not persist an in-flight AI response or status change after tenant archival", async () => {
+  const { ctx, tables } = fixture();
+  tables.tenants[0].archived = true;
+  tables.uploads[0].status = "processing";
+  const originalProposals = tables.uploads[0].proposals;
+
+  await expect(invoke(saveAiProposals, ctx, {
+    uploadId: "upload-a",
+    proposals: [{
+      switchId: "switch-a",
+      switchCode: "SW-1",
+      meterValue: 125,
+      confidence: 0.9,
+    }],
+  })).resolves.toBeNull();
+  await invoke(markUpload, ctx, {
+    uploadId: "upload-a",
+    status: "failed",
+    error: "provider failed",
+  });
+
+  expect(tables.uploads[0].status).toBe("processing");
+  expect(tables.uploads[0].proposals).toBe(originalProposals);
 });
 
 it("recovers a stale processing lease and increments its bounded attempt count", async () => {

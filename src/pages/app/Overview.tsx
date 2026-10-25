@@ -5,6 +5,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { usePeriod } from "@/hooks/use-period";
 import { formatAmountsByCurrency, fmtMoney, periodLabel } from "@/lib/format";
 import { ROLES } from "@/convex/schema";
+import { canLoadDemoData } from "@/lib/demo-access";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,10 +44,7 @@ import {
 import { Link } from "react-router";
 import { useState } from "react";
 import { useLanguage } from "@/lib/i18n";
-import {
-  OVERDUE_AGE_BAR,
-  OVERDUE_AGE_LABEL,
-} from "@/lib/bill-status";
+import { OVERDUE_AGE_BAR, OVERDUE_AGE_LABEL } from "@/lib/bill-status";
 
 // ── Chart helpers ─────────────────────────────────────────────────────────────
 
@@ -82,7 +80,10 @@ function MoneyTooltip({
       <p className="mb-1 font-medium text-popover-foreground">{label}</p>
       {payload.map((p) => (
         <div key={String(p.dataKey)} className="flex items-center gap-2 py-0.5">
-          <span className="size-2 rounded-full" style={{ background: p.color }} />
+          <span
+            className="size-2 rounded-full"
+            style={{ background: p.color }}
+          />
           <span className="capitalize text-muted-foreground">{p.name}:</span>
           <span className="font-medium tabular-nums">
             {fmtMoney(Number(p.value ?? 0), currency)}
@@ -111,6 +112,7 @@ export default function Overview() {
   const [seeding, setSeeding] = useState(false);
   const isCustomer = role === ROLES.CUSTOMER;
   const isAdmin = role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
+  const canSeedDemoData = canLoadDemoData(role);
   // Role-scoped quick actions — only surface shortcuts the role can actually use
   const canManageClients = isAdmin || role === ROLES.OFFICE_OPERATOR;
   const canViewExpenses = isAdmin || role === ROLES.OFFICE_OPERATOR;
@@ -118,31 +120,54 @@ export default function Overview() {
   const totals = useQuery(api.bills.totalsByPeriod, { year, month });
   const overviewSummary = useQuery(api.overview.summary, {});
   const settings = useQuery(api.settings.get, {});
-  const events = useQuery(api.events.recent, { limit: 12 });
+  const events = useQuery(api.events.recent, isAdmin ? { limit: 12 } : "skip");
   const analytics = useQuery(api.bills.analytics, {});
-  const expensesByCategory = useQuery(api.bills.expensesByCategory, {});
+  const expensesByCategory = useQuery(
+    api.bills.expensesByCategory,
+    canViewExpenses ? {} : "skip",
+  );
   const ageing = useQuery(api.bills.overdueAgeingSummary, {});
   const seedDemo = useAction(api.demo.createDummyData);
   const currency = settings?.currency ?? "USD";
+  const summaryAvailable = overviewSummary?.available === true;
   const billedPeriod = totals?.available
-    ? totals.totals.map((row) => fmtMoney(row.total, row.currency)).join(" · ") || fmtMoney(0, currency)
-    : totals?.available === false ? tr("Unavailable") : "…";
+    ? totals.totals
+        .map((row) => fmtMoney(row.total, row.currency))
+        .join(" · ") || fmtMoney(0, currency)
+    : totals?.available === false
+      ? tr("Unavailable")
+      : "…";
   const paidPeriod = totals?.available
-    ? totals.totals.map((row) => fmtMoney(row.paid, row.currency)).join(" · ") || fmtMoney(0, currency)
-    : totals?.available === false ? tr("Unavailable") : "…";
+    ? totals.totals
+        .map((row) => fmtMoney(row.paid, row.currency))
+        .join(" · ") || fmtMoney(0, currency)
+    : totals?.available === false
+      ? tr("Unavailable")
+      : "…";
   const paidRates = totals?.available
     ? totals.totals
         .filter((row) => row.total > 0)
-        .map((row) => `${Math.round((row.paid / row.total) * 100)}% ${row.currency}`)
+        .map(
+          (row) =>
+            `${Math.round((row.paid / row.total) * 100)}% ${row.currency}`,
+        )
         .join(" · ")
     : undefined;
-  const analyticsUnavailableMessage = analytics && !analytics.available
-    ? analytics.reason === "mixed_currencies"
-      ? tr("Financial chart unavailable for mixed currencies.")
-      : analytics.reason === "history_limit"
-        ? tr("Financial chart unavailable because the source history exceeds the safe limit.")
-        : tr("Financial chart unavailable because the source contains invalid financial data.")
-    : tr("Unavailable");
+  const analyticsUnavailableMessage =
+    analytics && !analytics.available
+      ? analytics.reason === "mixed_currencies"
+        ? tr("Financial chart unavailable for mixed currencies.")
+        : analytics.reason === "history_limit"
+          ? tr(
+              "Bill and payment aggregate backfills are required for exact charts at this scale.",
+            )
+          : tr(
+              "Financial chart unavailable because the source contains invalid financial data.",
+            )
+      : tr("Unavailable");
+  const summaryRollupPending = overviewSummary?.available === false;
+  const financialRollupPending =
+    analytics?.available === false && analytics.reason === "history_limit";
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
@@ -182,7 +207,11 @@ export default function Overview() {
               icon={ReceiptText}
               label={tr("Billed ({period})", { period: label })}
               value={billedPeriod}
-              sub={totals?.available ? `${totals.totals.reduce((sum, row) => sum + row.count, 0)} ${tr("bills")}` : undefined}
+              sub={
+                totals?.available
+                  ? `${totals.totals.reduce((sum, row) => sum + row.count, 0)} ${tr("bills")}`
+                  : undefined
+              }
             />
             <MetricCard
               icon={HandCoins}
@@ -193,22 +222,54 @@ export default function Overview() {
             <MetricCard
               icon={Users}
               label={tr("Active clients")}
-              value={overviewSummary === undefined ? "…" : overviewSummary.available ? String(overviewSummary.activeClients) : tr("Unavailable")}
-              sub={overviewSummary?.available === false ? tr("Summary unavailable beyond the safe record limit.") : undefined}
+              value={
+                overviewSummary === undefined
+                  ? "…"
+                  : summaryAvailable
+                    ? String(overviewSummary.activeClients)
+                    : tr("Unavailable")
+              }
+              sub={
+                overviewSummary?.available === false
+                  ? tr(
+                      "Complete client and cabinet summary rollups to show exact counts for the full workspace.",
+                    )
+                  : undefined
+              }
             />
             <MetricCard
               icon={Boxes}
               label={tr("Cabinets")}
-              value={overviewSummary === undefined ? "…" : overviewSummary.available ? String(overviewSummary.cabinetCount) : tr("Unavailable")}
+              value={
+                overviewSummary === undefined
+                  ? "…"
+                  : summaryAvailable
+                    ? String(overviewSummary.cabinetCount)
+                    : tr("Unavailable")
+              }
               sub={
-                overviewSummary?.available === false
-                  ? tr("Summary unavailable beyond the safe record limit.")
-                  : overviewSummary?.available
+                summaryAvailable
                   ? `${overviewSummary.attentionCabinets} ${tr("need attention")}`
-                  : undefined
+                  : overviewSummary?.available === false
+                    ? tr(
+                        "Complete client and cabinet summary rollups to show exact counts for the full workspace.",
+                      )
+                    : undefined
               }
             />
           </div>
+
+          {(summaryRollupPending || financialRollupPending) && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100"
+              data-testid="overview-rollup-notice"
+            >
+              {tr(
+                "Exact workspace counts and financial charts remain unavailable until their historical aggregate backfills finish. If this message remains after reloading once the backfills report complete, ask your deployment administrator to verify this app and its Convex functions use the same deployment.",
+              )}
+            </div>
+          )}
 
           {/* ── Charts row 1: revenue trend + payment methods ── */}
           <div className="grid gap-4 lg:grid-cols-3">
@@ -220,8 +281,12 @@ export default function Overview() {
                     {tr("Billed vs collected — last 6 months")}
                   </span>
                   {analytics?.available && (
-                    <Badge variant="outline" className="gap-1 rounded-full font-normal">
-                      {analytics.trend.reduce((s, t) => s + t.billCount, 0)} {tr("bills")}
+                    <Badge
+                      variant="outline"
+                      className="gap-1 rounded-full font-normal"
+                    >
+                      {analytics.trend.reduce((s, t) => s + t.billCount, 0)}{" "}
+                      {tr("bills")}
                     </Badge>
                   )}
                 </CardTitle>
@@ -237,20 +302,57 @@ export default function Overview() {
                   <ChartContainer
                     config={{
                       billed: { label: tr("Billed"), color: "var(--chart-1)" },
-                      collected: { label: tr("Collected"), color: "var(--chart-5)" },
-                      outstanding: { label: tr("Outstanding"), color: "var(--chart-3)" },
+                      collected: {
+                        label: tr("Collected"),
+                        color: "var(--chart-5)",
+                      },
+                      outstanding: {
+                        label: tr("Outstanding"),
+                        color: "var(--chart-3)",
+                      },
                     }}
                     className="aspect-auto h-[260px] w-full"
                   >
-                    <AreaChart data={analytics.trend} margin={{ left: 4, right: 8, top: 8 }}>
+                    <AreaChart
+                      data={analytics.trend}
+                      margin={{ left: 4, right: 8, top: 8 }}
+                    >
                       <defs>
-                        <linearGradient id="fillBilled" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.28} />
-                          <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0.02} />
+                        <linearGradient
+                          id="fillBilled"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="5%"
+                            stopColor="var(--chart-1)"
+                            stopOpacity={0.28}
+                          />
+                          <stop
+                            offset="95%"
+                            stopColor="var(--chart-1)"
+                            stopOpacity={0.02}
+                          />
                         </linearGradient>
-                        <linearGradient id="fillCollected" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="var(--chart-5)" stopOpacity={0.3} />
-                          <stop offset="95%" stopColor="var(--chart-5)" stopOpacity={0.02} />
+                        <linearGradient
+                          id="fillCollected"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="5%"
+                            stopColor="var(--chart-5)"
+                            stopOpacity={0.3}
+                          />
+                          <stop
+                            offset="95%"
+                            stopColor="var(--chart-5)"
+                            stopOpacity={0.02}
+                          />
                         </linearGradient>
                       </defs>
                       <CartesianGrid vertical={false} strokeDasharray="3 3" />
@@ -293,14 +395,28 @@ export default function Overview() {
                 )}
                 {analytics?.available && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <ChartDot color="var(--chart-1)" label={`${tr("Billed")} ${fmtMoney(analytics.trend.reduce((s, t) => s + t.billed, 0), currency)}`} />
-                    <ChartDot color="var(--chart-5)" label={`${tr("Collected")} ${fmtMoney(analytics.trend.reduce((s, t) => s + t.collected, 0), currency)}`} />
-                    <ChartDot color="var(--chart-3)" label={`${tr("Outstanding")} ${fmtMoney(Math.max(0, analytics.trend.reduce((s, t) => s + t.billed, 0) - analytics.trend.reduce((s, t) => s + t.collected, 0)), currency)}`} />
+                    <ChartDot
+                      color="var(--chart-1)"
+                      label={`${tr("Billed")} ${fmtMoney(
+                        analytics.trend.reduce((s, t) => s + t.billed, 0),
+                        currency,
+                      )}`}
+                    />
+                    <ChartDot
+                      color="var(--chart-5)"
+                      label={`${tr("Collected")} ${fmtMoney(
+                        analytics.trend.reduce((s, t) => s + t.collected, 0),
+                        currency,
+                      )}`}
+                    />
+                    <ChartDot
+                      color="var(--chart-3)"
+                      label={`${tr("Outstanding")} ${fmtMoney(Math.max(0, analytics.trend.reduce((s, t) => s + t.billed, 0) - analytics.trend.reduce((s, t) => s + t.collected, 0)), currency)}`}
+                    />
                   </div>
                 )}
               </CardContent>
             </Card>
-
             <Card className="card-layered rounded-2xl">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
@@ -315,7 +431,9 @@ export default function Overview() {
                   <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
                     {analyticsUnavailableMessage}
                   </div>
-                ) : analytics.methodTotals.cash + analytics.methodTotals.transfer === 0 ? (
+                ) : analytics.methodTotals.cash +
+                    analytics.methodTotals.transfer ===
+                  0 ? (
                   <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-border text-center text-sm text-muted-foreground">
                     {tr("No approved payments yet this month.")}
                   </div>
@@ -324,16 +442,27 @@ export default function Overview() {
                     <ChartContainer
                       config={{
                         cash: { label: tr("Cash"), color: "var(--chart-1)" },
-                        transfer: { label: tr("Transfer"), color: "var(--chart-2)" },
+                        transfer: {
+                          label: tr("Transfer"),
+                          color: "var(--chart-2)",
+                        },
                       }}
                       className="aspect-auto h-[160px] w-full"
                     >
                       <PieChart>
-                        <Tooltip content={<MoneyTooltip currency={currency} />} />
+                        <Tooltip
+                          content={<MoneyTooltip currency={currency} />}
+                        />
                         <Pie
                           data={[
-                            { name: tr("cash"), value: analytics.methodTotals.cash },
-                            { name: tr("transfer"), value: analytics.methodTotals.transfer },
+                            {
+                              name: tr("cash"),
+                              value: analytics.methodTotals.cash,
+                            },
+                            {
+                              name: tr("transfer"),
+                              value: analytics.methodTotals.transfer,
+                            },
                           ]}
                           dataKey="value"
                           nameKey="name"
@@ -373,7 +502,9 @@ export default function Overview() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                {!analytics || !analytics.available || analytics.outcome.total === 0 ? (
+                {!analytics ||
+                !analytics.available ||
+                analytics.outcome.total === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     {analytics === undefined
                       ? tr("Loading…")
@@ -386,28 +517,55 @@ export default function Overview() {
                     <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
                       <div
                         className="bg-emerald-500 transition-all"
-                        style={{ width: `${(analytics.outcome.paid / analytics.outcome.total) * 100}%` }}
+                        style={{
+                          width: `${(analytics.outcome.paid / analytics.outcome.total) * 100}%`,
+                        }}
                       />
                       <div
                         className="bg-sky-500 transition-all"
-                        style={{ width: `${(analytics.outcome.partial / analytics.outcome.total) * 100}%` }}
+                        style={{
+                          width: `${(analytics.outcome.partial / analytics.outcome.total) * 100}%`,
+                        }}
                       />
                       <div
                         className="bg-amber-500 transition-all"
-                        style={{ width: `${(analytics.outcome.open / analytics.outcome.total) * 100}%` }}
+                        style={{
+                          width: `${(analytics.outcome.open / analytics.outcome.total) * 100}%`,
+                        }}
                       />
                     </div>
                     <div className="space-y-2 text-sm">
-                      <OutcomeRow icon={CheckCircle2} tone="text-emerald-600" label={tr("Fully paid")} value={analytics.outcome.paid} total={analytics.outcome.total} />
-                      <OutcomeRow icon={CircleDot} tone="text-sky-600" label={tr("Partially paid")} value={analytics.outcome.partial} total={analytics.outcome.total} />
-                      <OutcomeRow icon={CircleDashed} tone="text-amber-600" label={tr("Still open")} value={analytics.outcome.open} total={analytics.outcome.total} />
+                      <OutcomeRow
+                        icon={CheckCircle2}
+                        tone="text-emerald-600"
+                        label={tr("Fully paid")}
+                        value={analytics.outcome.paid}
+                        total={analytics.outcome.total}
+                      />
+                      <OutcomeRow
+                        icon={CircleDot}
+                        tone="text-sky-600"
+                        label={tr("Partially paid")}
+                        value={analytics.outcome.partial}
+                        total={analytics.outcome.total}
+                      />
+                      <OutcomeRow
+                        icon={CircleDashed}
+                        tone="text-amber-600"
+                        label={tr("Still open")}
+                        value={analytics.outcome.open}
+                        total={analytics.outcome.total}
+                      />
                     </div>
                   </>
                 )}
               </CardContent>
             </Card>
 
-            <Card className="card-layered rounded-2xl" data-testid="overview-overdue-ageing">
+            <Card
+              className="card-layered rounded-2xl"
+              data-testid="overview-overdue-ageing"
+            >
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center justify-between text-base">
                   <span className="flex items-center gap-2">
@@ -415,7 +573,10 @@ export default function Overview() {
                     {tr("Overdue ageing")}
                   </span>
                   {ageing && ageing.count > 0 && (
-                    <Badge variant="outline" className="gap-1 rounded-full font-normal">
+                    <Badge
+                      variant="outline"
+                      className="gap-1 rounded-full font-normal"
+                    >
                       {ageing.count} {tr("bills")}
                     </Badge>
                   )}
@@ -423,10 +584,14 @@ export default function Overview() {
               </CardHeader>
               <CardContent className="space-y-4">
                 {!ageing ? (
-                  <p className="text-sm text-muted-foreground">{tr("Loading…")}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {tr("Loading…")}
+                  </p>
                 ) : ageing.available === false ? (
                   <div className="flex min-h-[140px] items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
-                    {tr("Overdue totals unavailable because this workspace exceeds the safe history-read limit.")}
+                    {tr(
+                      "Complete the overdue summary rollup to show exact totals for the full workspace.",
+                    )}
                   </div>
                 ) : ageing.count === 0 ? (
                   <div className="flex h-[140px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
@@ -435,11 +600,20 @@ export default function Overview() {
                 ) : (
                   <div className="space-y-5">
                     {ageing.currencies.map((currencyAgeing) => (
-                      <section key={currencyAgeing.currency} aria-label={currencyAgeing.currency}>
+                      <section
+                        key={currencyAgeing.currency}
+                        aria-label={currencyAgeing.currency}
+                      >
                         <div className="mb-2 flex items-baseline justify-between gap-2 text-sm">
-                          <span className="font-medium">{currencyAgeing.currency}</span>
+                          <span className="font-medium">
+                            {currencyAgeing.currency}
+                          </span>
                           <span className="text-xs text-muted-foreground">
-                            {currencyAgeing.count} {tr("bills")} · {fmtMoney(currencyAgeing.amount, currencyAgeing.currency)}
+                            {currencyAgeing.count} {tr("bills")} ·{" "}
+                            {fmtMoney(
+                              currencyAgeing.amount,
+                              currencyAgeing.currency,
+                            )}
                           </span>
                         </div>
                         <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
@@ -469,7 +643,10 @@ export default function Overview() {
                               <span className="tabular-nums text-muted-foreground">
                                 {entry.count} {tr("bills")} ·{" "}
                                 <span className="font-medium text-foreground">
-                                  {fmtMoney(entry.amount, currencyAgeing.currency)}
+                                  {fmtMoney(
+                                    entry.amount,
+                                    currencyAgeing.currency,
+                                  )}
                                 </span>
                               </span>
                             </div>
@@ -482,75 +659,101 @@ export default function Overview() {
               </CardContent>
             </Card>
 
-            <Card className="card-layered rounded-2xl lg:col-span-2">
-              <CardHeader className="pb-3">
-                <CardTitle className="flex items-center justify-between text-base">
-                  <span className="flex items-center gap-2">
-                    <Wallet className="size-4 text-primary" />
-                    {tr("Expenses by category")}
-                  </span>
-                  <Button asChild variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground">
-                    <Link to="/app/expenses">{tr("View all")}</Link>
-                  </Button>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {expensesByCategory === undefined ? (
-                  <ChartSkeleton />
-                ) : !expensesByCategory.available ? (
-                  <div className="flex h-[180px] items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
-                    {expensesByCategory.reason === "history_limit"
-                      ? tr("Expense chart unavailable because expense history exceeds the safe limit.")
-                      : tr("Expense chart unavailable because source data is inconsistent.")}
-                  </div>
-                ) : expensesByCategory.categories.length === 0 ? (
-                  <div className="flex h-[180px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
-                    {tr("No expenses recorded yet.")}
-                  </div>
-                ) : (
-                  <ChartContainer
-                    config={{ amount: { label: tr("Amount") } }}
-                    className="aspect-auto h-[200px] w-full"
-                  >
-                    <BarChart
-                      layout="vertical"
-                      data={expensesByCategory.categories}
-                      margin={{ left: 8, right: 16, top: 4 }}
+            {canViewExpenses && (
+              <Card className="card-layered rounded-2xl lg:col-span-2">
+                <CardHeader className="pb-3">
+                  <CardTitle className="flex items-center justify-between text-base">
+                    <span className="flex items-center gap-2">
+                      <Wallet className="size-4 text-primary" />
+                      {tr("Expenses by category (USD)")}
+                    </span>
+                    <Button
+                      asChild
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-xs text-muted-foreground"
                     >
-                      <CartesianGrid horizontal={false} strokeDasharray="3 3" />
-                      <XAxis
-                        type="number"
-                        tickLine={false}
-                        axisLine={false}
-                        fontSize={11}
-                        tickFormatter={(v: number) => fmtShortMoney(v)}
-                      />
-                      <YAxis
-                        type="category"
-                        dataKey="name"
-                        tickLine={false}
-                        axisLine={false}
-                        width={110}
-                        fontSize={12}
-                      />
-                      <Tooltip
-                        cursor={{ fill: "var(--muted)", opacity: 0.4 }}
-                        content={<MoneyTooltip currency={currency} />}
-                      />
-                      <Bar dataKey="amount" radius={[0, 6, 6, 0]} barSize={18}>
-                        {expensesByCategory.categories.map((_, i) => (
-                          <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ChartContainer>
-                )}
-              </CardContent>
-            </Card>
+                      <Link to="/app/expenses">{tr("View all")}</Link>
+                    </Button>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {expensesByCategory === undefined ? (
+                    <ChartSkeleton />
+                  ) : !expensesByCategory.available ? (
+                    <div className="flex h-[180px] items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
+                      {expensesByCategory.reason === "history_limit"
+                        ? tr(
+                            "Expense aggregate backfill is required for this chart at larger scale.",
+                          )
+                        : expensesByCategory.reason === "category_limit"
+                          ? tr(
+                              "Expense chart unavailable because category count exceeds the safe limit.",
+                            )
+                          : tr(
+                              "Expense chart unavailable because source data is inconsistent.",
+                            )}
+                    </div>
+                  ) : expensesByCategory.categories.length === 0 ? (
+                    <div className="flex h-[180px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
+                      {tr("No USD expenses recorded yet.")}
+                    </div>
+                  ) : (
+                    <ChartContainer
+                      config={{ amount: { label: tr("Amount") } }}
+                      className="aspect-auto h-[200px] w-full"
+                    >
+                      <BarChart
+                        layout="vertical"
+                        data={expensesByCategory.categories}
+                        margin={{ left: 8, right: 16, top: 4 }}
+                      >
+                        <CartesianGrid
+                          horizontal={false}
+                          strokeDasharray="3 3"
+                        />
+                        <XAxis
+                          type="number"
+                          tickLine={false}
+                          axisLine={false}
+                          fontSize={11}
+                          tickFormatter={(v: number) => fmtShortMoney(v)}
+                        />
+                        <YAxis
+                          type="category"
+                          dataKey="name"
+                          tickLine={false}
+                          axisLine={false}
+                          width={110}
+                          fontSize={12}
+                        />
+                        <Tooltip
+                          cursor={{ fill: "var(--muted)", opacity: 0.4 }}
+                          content={<MoneyTooltip currency="USD" />}
+                        />
+                        <Bar
+                          dataKey="amount"
+                          radius={[0, 6, 6, 0]}
+                          barSize={18}
+                        >
+                          {expensesByCategory.categories.map((_, i) => (
+                            <Cell
+                              key={i}
+                              fill={CHART_COLORS[i % CHART_COLORS.length]}
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ChartContainer>
+                  )}
+                </CardContent>
+              </Card>
+            )}
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Card className="card-layered rounded-2xl lg:col-span-2">
+          <div className={`grid gap-4 ${isAdmin ? "lg:grid-cols-3" : "grid-cols-1"}`}>
+            {isAdmin && (
+              <Card className="card-layered rounded-2xl lg:col-span-2">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Activity className="size-4 text-primary" />
@@ -559,14 +762,18 @@ export default function Overview() {
               </CardHeader>
               <CardContent>
                 {!events && (
-                  <p className="text-sm text-muted-foreground">{tr("Loading…")}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {tr("Loading…")}
+                  </p>
                 )}
                 {events && events.length === 0 && (
                   <div className="rounded-xl border border-dashed border-border p-8 text-center">
                     <p className="text-sm text-muted-foreground">
-                      {tr("No activity yet. Load demo data to explore the full flow: users, clients, cables & switches, bills, collections.")}
+                      {tr(
+                        "No activity yet. Load demo data to explore the full flow: users, clients, cables & switches, bills, collections.",
+                      )}
                     </p>
-                    {(role === ROLES.TENANT_ADMIN || role === ROLES.OFFICE_OPERATOR) && (
+                    {canSeedDemoData && (
                       <Button
                         size="sm"
                         className="mt-4"
@@ -575,16 +782,22 @@ export default function Overview() {
                           setSeeding(true);
                           try {
                             const res = await seedDemo({});
-                            const creds = (res.users as string[]).filter((u) => u.includes("/"));
+                            const creds = (res.users as string[]).filter((u) =>
+                              u.includes("/"),
+                            );
                             if (creds.length > 0) {
                               toast.info(
-                                tr("Demo users created: {creds}", { creds: creds.join(" · ") }),
+                                tr("Demo users created: {creds}", {
+                                  creds: creds.join(" · "),
+                                }),
                                 { duration: 15000 },
                               );
                             }
                           } catch (err) {
                             toast.error(
-                              err instanceof Error ? err.message : tr("Seeding failed"),
+                              err instanceof Error
+                                ? err.message
+                                : tr("Seeding failed"),
                             );
                           } finally {
                             setSeeding(false);
@@ -612,47 +825,76 @@ export default function Overview() {
                   ))}
                 </div>
               </CardContent>
-            </Card>
+              </Card>
+            )}
 
             <div className="space-y-4">
               <Card className="card-layered rounded-2xl">
                 <CardHeader className="pb-3">
-                  <CardTitle className="text-base">{tr("Quick actions")}</CardTitle>
+                  <CardTitle className="text-base">
+                    {tr("Quick actions")}
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2">
                   {canManageClients && (
-                    <Button asChild variant="secondary" className="w-full justify-start">
+                    <Button
+                      asChild
+                      variant="secondary"
+                      className="w-full justify-start"
+                    >
                       <Link to="/app/clients">
                         <Users className="size-4" /> {tr("Manage clients")}
                       </Link>
                     </Button>
                   )}
-                  <Button asChild variant="secondary" className="w-full justify-start">
+                  <Button
+                    asChild
+                    variant="secondary"
+                    className="w-full justify-start"
+                  >
                     <Link to="/app/network">
                       <Cable className="size-4" /> {tr("Cables & switches")}
                     </Link>
                   </Button>
                   {isAdmin && (
-                    <Button asChild variant="secondary" className="w-full justify-start">
+                    <Button
+                      asChild
+                      variant="secondary"
+                      className="w-full justify-start"
+                    >
                       <Link to="/app/bills">
-                        <ReceiptText className="size-4" /> {tr("Generate bills")}
+                        <ReceiptText className="size-4" />{" "}
+                        {tr("Generate bills")}
                       </Link>
                     </Button>
                   )}
                   {isAdmin && (
-                    <Button asChild variant="secondary" className="w-full justify-start">
+                    <Button
+                      asChild
+                      variant="secondary"
+                      className="w-full justify-start"
+                    >
                       <Link to="/app/collections">
-                        <HandCoins className="size-4" /> {tr("Approve collections")}
+                        <HandCoins className="size-4" />{" "}
+                        {tr("Approve collections")}
                       </Link>
                     </Button>
                   )}
-                  <Button asChild variant="secondary" className="w-full justify-start">
+                  <Button
+                    asChild
+                    variant="secondary"
+                    className="w-full justify-start"
+                  >
                     <Link to="/app/tasks">
                       <KanbanSquare className="size-4" /> {tr("Team tasks")}
                     </Link>
                   </Button>
                   {canViewExpenses && (
-                    <Button asChild variant="secondary" className="w-full justify-start">
+                    <Button
+                      asChild
+                      variant="secondary"
+                      className="w-full justify-start"
+                    >
                       <Link to="/app/expenses">
                         <Wallet className="size-4" /> {tr("Expenses")}
                       </Link>
@@ -746,8 +988,10 @@ function MetricCard({
 
 function CustomerOverview() {
   const { t: tr } = useLanguage();
-  const clients = useQuery(api.clients.list, {});
-  const client = clients?.[0];
+  const profile = useQuery(api.clients.myProfile, {});
+  const client = profile && "client" in profile ? profile.client : null;
+  const profileUnavailable =
+    profile !== null && profile !== undefined && "unavailable" in profile;
   const canonicalBalance = useQuery(
     api.clients.balance,
     client ? { clientId: client._id } : "skip",
@@ -755,42 +999,27 @@ function CustomerOverview() {
   const settings = useQuery(api.settings.get, {});
   const currency = settings?.currency ?? "USD";
 
-  const myCables = useQuery(
-    api.network.listTvCables,
-    client ? { clientId: client._id } : "skip",
-  );
-  const mySwitches = useQuery(
-    api.network.listSwitches,
-    client ? { clientId: client._id } : "skip",
-  );
-  const myReadings = useQuery(
-    api.readings.listByClient,
+  const recentConsumption = useQuery(
+    api.readings.recentConsumption,
     client ? { clientId: client._id } : "skip",
   );
 
-  if (!clients) return <p className="text-sm text-muted-foreground">{tr("Loading…")}</p>;
+  if (profile === undefined)
+    return <p className="text-sm text-muted-foreground">{tr("Loading…")}</p>;
   if (!client) {
     return (
       <Card className="card-layered rounded-2xl">
         <CardContent className="p-8 text-center text-sm text-muted-foreground">
-          {tr("Your account is not linked to a client record yet. Please contact your operator.")}
+          {tr(
+            "Your account is not linked to a client record yet. Please contact your operator.",
+          )}
         </CardContent>
       </Card>
     );
   }
 
-  // Aggregate kWh per period, ascending, last 6 periods.
-  const byPeriod = new Map<string, { label: string; kwh: number }>();
-  for (const r of myReadings ?? []) {
-    const key = `${r.year}-${String(r.month).padStart(2, "0")}`;
-    const label = `${r.month}/${String(r.year).slice(2)}`;
-    const prev = byPeriod.get(key) ?? { label, kwh: 0 };
-    byPeriod.set(key, { label, kwh: prev.kwh + r.kwh });
-  }
-  const consumption = [...byPeriod.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .slice(-6)
-    .map(([, v]) => v);
+  const consumption =
+    recentConsumption?.status === "available" ? recentConsumption.periods : [];
 
   return (
     <div className="space-y-4">
@@ -798,16 +1027,43 @@ function CustomerOverview() {
         <MetricCard
           icon={ReceiptText}
           label={tr("Balance due")}
-          value={canonicalBalance === undefined
-            ? tr("Loading…")
-            : canonicalBalance === null
-              ? "—"
-              : canonicalBalance.status === "available"
-                ? formatAmountsByCurrency(canonicalBalance.byCurrency, currency)
-                : tr("Balance unavailable")}
+          value={
+            canonicalBalance === undefined
+              ? tr("Loading…")
+              : canonicalBalance === null
+                ? "—"
+                : canonicalBalance.status === "available"
+                  ? formatAmountsByCurrency(
+                      canonicalBalance.byCurrency,
+                      currency,
+                    )
+                  : tr("Balance unavailable")
+          }
         />
-        <MetricCard icon={Cable} label={tr("TV cables")} value={String(myCables?.length ?? 0)} />
-        <MetricCard icon={Zap} label={tr("Switches")} value={String(mySwitches?.length ?? 0)} />
+        <MetricCard
+          icon={Cable}
+          label={tr("TV cables")}
+          value={
+            profileUnavailable
+              ? tr("Unavailable")
+              : String(
+                  profile && "tvCableCount" in profile
+                    ? profile.tvCableCount
+                    : 0,
+                )
+          }
+        />
+        <MetricCard
+          icon={Zap}
+          label={tr("Switches")}
+          value={
+            profileUnavailable
+              ? tr("Unavailable")
+              : String(
+                  profile && "switchCount" in profile ? profile.switchCount : 0,
+                )
+          }
+        />
       </div>
 
       <Card className="card-layered rounded-2xl">
@@ -818,7 +1074,15 @@ function CustomerOverview() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {consumption.length === 0 ? (
+          {recentConsumption === undefined ? (
+            <div className="flex h-[160px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
+              {tr("Loading…")}
+            </div>
+          ) : recentConsumption.status === "unavailable" ? (
+            <div className="flex h-[160px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
+              {tr("Consumption history is too large to summarize safely.")}
+            </div>
+          ) : consumption.length === 0 ? (
             <div className="flex h-[160px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
               {tr("No meter readings for your account yet.")}
             </div>
@@ -827,13 +1091,35 @@ function CustomerOverview() {
               config={{ kwh: { label: tr("kWh"), color: "var(--chart-2)" } }}
               className="aspect-auto h-[200px] w-full"
             >
-              <BarChart data={consumption} margin={{ left: 0, right: 8, top: 8 }}>
+              <BarChart
+                data={consumption}
+                margin={{ left: 0, right: 8, top: 8 }}
+              >
                 <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} fontSize={12} />
-                <YAxis tickLine={false} axisLine={false} width={40} fontSize={11} />
+                <XAxis
+                  dataKey="label"
+                  tickLine={false}
+                  axisLine={false}
+                  tickMargin={8}
+                  fontSize={12}
+                />
+                <YAxis
+                  tickLine={false}
+                  axisLine={false}
+                  width={40}
+                  fontSize={11}
+                />
                 <Tooltip
                   cursor={{ fill: "var(--muted)", opacity: 0.4 }}
-                  content={({ active, payload, label }: { active?: boolean; payload?: TooltipPayloadItem[]; label?: string | number }) =>
+                  content={({
+                    active,
+                    payload,
+                    label,
+                  }: {
+                    active?: boolean;
+                    payload?: TooltipPayloadItem[];
+                    label?: string | number;
+                  }) =>
                     active && payload?.length ? (
                       <div className="rounded-xl border bg-popover px-3 py-2 text-xs shadow-md">
                         <p className="font-medium">{label}</p>
@@ -844,7 +1130,12 @@ function CustomerOverview() {
                     ) : null
                   }
                 />
-                <Bar dataKey="kwh" fill="var(--chart-2)" radius={[6, 6, 0, 0]} barSize={36} />
+                <Bar
+                  dataKey="kwh"
+                  fill="var(--chart-2)"
+                  radius={[6, 6, 0, 0]}
+                  barSize={36}
+                />
               </BarChart>
             </ChartContainer>
           )}

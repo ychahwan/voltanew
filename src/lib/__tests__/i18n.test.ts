@@ -14,6 +14,10 @@ import { translate } from "@/lib/i18n";
 const I18N_PATH = "src/lib/i18n.tsx";
 const SRC_ROOT = "src";
 
+function decodeStringLiteralBody(value: string): string {
+  return value.replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+}
+
 // ── AR dictionary extraction ─────────────────────────────────────────────────
 
 /** Parse the AR dict source (quoted + bare keys) without executing TSX. */
@@ -27,12 +31,17 @@ function parseArDict(): Map<string, string> {
   const quoted = /^[\t ]+"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"/gm;
   for (const [, k, v] of dict.matchAll(quoted)) {
     expect(entries.has(k), `duplicate quoted key: ${k}`).toBe(false);
-    entries.set(k, v.replace(/\\"/g, '"').replace(/\\\\/g, "\\"));
+    entries.set(k, decodeStringLiteralBody(v));
+  }
+  const singleQuoted = /^[\t ]+'((?:[^'\\]|\\.)*)'\s*:\s*"((?:[^"\\]|\\.)*)"/gm;
+  for (const [, k, v] of dict.matchAll(singleQuoted)) {
+    expect(entries.has(k), `duplicate single-quoted key: ${k}`).toBe(false);
+    entries.set(k, decodeStringLiteralBody(v));
   }
   const bare = /^[\t ]+([A-Za-z_$][\w$]*)\s*:\s*"((?:[^"\\]|\\.)*)"/gm;
   for (const [, k, v] of dict.matchAll(bare)) {
     expect(entries.has(k), `duplicate key (bare vs quoted): ${k}`).toBe(false);
-    entries.set(k, v);
+    entries.set(k, decodeStringLiteralBody(v));
   }
   return entries;
 }
@@ -49,7 +58,7 @@ function collectUsedKeys(): string[] {
         if (name !== "_generated") walk(p);
       } else if (/\.tsx?$/.test(name) && name !== "i18n.tsx") {
         const text = readFileSync(p, "utf-8");
-        for (const m of text.matchAll(call)) used.add(m[1]);
+        for (const m of text.matchAll(call)) used.add(decodeStringLiteralBody(m[1]));
       }
     }
   };

@@ -1,5 +1,7 @@
 import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import {
   requireTenantId,
   requireRole,
@@ -16,6 +18,27 @@ import {
 } from "../lib/switch-types";
 import { normalizeApprovedOpenAiBaseUrl } from "../lib/security";
 import { validateSettingsFinancialInput } from "../lib/settings-validation";
+
+const MAX_ZONE_STAFF_PER_ROLE = 500;
+const MAX_ZONE_STAFF_ASSIGNMENTS = 1_000;
+
+async function findZoneStaffAssignments(
+  ctx: MutationCtx,
+  tenantId: Id<"tenants">,
+  zone: string,
+  userId: Id<"users">,
+) {
+  const rows = await ctx.db
+    .query("zoneStaffAssignments")
+    .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+    .take(MAX_ZONE_STAFF_ASSIGNMENTS + 1);
+  if (rows.length > MAX_ZONE_STAFF_ASSIGNMENTS) {
+    throw new Error("This workspace has too many zone assignments for safe editing; use paginated staffing management.");
+  }
+  return rows.filter((row) =>
+    row.userId === userId && row.zone.trim().toLowerCase() === zone.trim().toLowerCase(),
+  );
+}
 
 export const get = query({
   args: {
@@ -405,6 +428,42 @@ export const update = mutation({
           : `TVA: enabled → disabled`,
       });
     }
+
+    // Integration settings can change provider behavior, external data
+    // handling, and outbound messaging. Record that administrative change,
+    // but never copy credentials, prompts, phone IDs, or endpoint values to
+    // the general-purpose history feed.
+    const aiConfigurationChanged =
+      (Object.prototype.hasOwnProperty.call(patch, "aiProvider") && patch.aiProvider !== existing.aiProvider) ||
+      (Object.prototype.hasOwnProperty.call(patch, "aiModel") && patch.aiModel !== existing.aiModel) ||
+      (Object.prototype.hasOwnProperty.call(patch, "aiPromptExtra") && patch.aiPromptExtra !== existing.aiPromptExtra) ||
+      (Object.prototype.hasOwnProperty.call(patch, "openaiBaseUrl") && patch.openaiBaseUrl !== existing.openaiBaseUrl) ||
+      args.geminiApiKey !== undefined ||
+      args.openaiApiKey !== undefined;
+    if (aiConfigurationChanged) {
+      await audit(ctx, {
+        tenantId,
+        type: "settings.integration_changed",
+        entity: "settings",
+        entityId: existing._id,
+        actorId: user._id,
+        summary: "AI provider configuration updated",
+      });
+    }
+    const whatsappConfigurationChanged =
+      args.whatsappPhoneNumberId !== undefined ||
+      args.whatsappAccessToken !== undefined ||
+      args.whatsappFromNumber !== undefined;
+    if (whatsappConfigurationChanged) {
+      await audit(ctx, {
+        tenantId,
+        type: "settings.integration_changed",
+        entity: "settings",
+        entityId: existing._id,
+        actorId: user._id,
+        summary: "WhatsApp integration credentials updated",
+      });
+    }
   },
 });
 
@@ -427,23 +486,40 @@ export const zoneStaff = query({
     const assignments = await ctx.db
       .query("zoneStaffAssignments")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_ZONE_STAFF_ASSIGNMENTS + 1);
+    if (assignments.length > MAX_ZONE_STAFF_ASSIGNMENTS) {
+      throw new Error("This workspace has too many zone assignments for the current settings view; use paginated staffing management.");
+    }
     const rows = await Promise.all(
       assignments.map(async (a) => {
         const u = await ctx.db.get(a.userId);
+        if (!u || u.tenantId !== tenantId || !isStaffRole(u.role)) {
+          throw new Error("Zone assignment contains an invalid staff reference; review workspace assignments");
+        }
         return {
           _id: a._id,
           zone: a.zone,
           userId: a.userId,
-          userName: u?.name ?? u?.phone ?? "—",
+          userName: u.name ?? u.phone ?? "—",
           kind: a.kind,
         };
       }),
     );
-    const staff = await ctx.db
+    const staffRoles = [
+      ROLES.PLATFORM_ADMIN,
+      ROLES.TENANT_ADMIN,
+      ROLES.OFFICE_OPERATOR,
+      ROLES.FIELD_OPERATOR,
+      ROLES.COLLECTOR,
+    ] as const;
+    const staffByRole = await Promise.all(staffRoles.map((role) => ctx.db
       .query("users")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .withIndex("by_tenant_role", (q) => q.eq("tenantId", tenantId).eq("role", role))
+      .take(MAX_ZONE_STAFF_PER_ROLE + 1)));
+    if (staffByRole.some((users) => users.length > MAX_ZONE_STAFF_PER_ROLE)) {
+      throw new Error("This workspace exceeds the zone staff directory limit; use paginated staffing management.");
+    }
+    const staff = staffByRole.flat();
     return {
       assignments: rows.sort(
         (a, b) =>
@@ -476,8 +552,9 @@ export const assignZoneStaff = mutation({
     canManageSettings(user);
     const { tenantId } = await requireTenantId(ctx, args?.tenantId ?? undefined);
     if (!tenantId) throw new Error("No tenant assigned");
-    const zone = args.zone.trim();
-    if (!zone) throw new Error("Zone is required");
+    const requestedZone = args.zone.trim();
+    if (requestedZone.length > 60) throw new Error("Zone name is too long");
+    if (!requestedZone) throw new Error("Zone is required");
 
     // The zone must be one of the configured zones.
     const s = await ctx.db
@@ -485,9 +562,14 @@ export const assignZoneStaff = mutation({
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .unique();
     const configured = s?.zones ?? [];
-    if (!configured.some((z) => z.toLowerCase() === zone.toLowerCase())) {
-      throw new Error(`"${zone}" is not a configured zone — add it first`);
-    }
+    // Store the canonical configured label. Collector authorization and
+    // worksheet joins use indexed exact-match zone values, so accepting a
+    // case-insensitive match but storing caller casing would split one zone
+    // into multiple effective assignments.
+    const zone = configured.find(
+      (configuredZone) => configuredZone.trim().toLowerCase() === requestedZone.toLowerCase(),
+    );
+    if (!zone) throw new Error(`"${requestedZone}" is not a configured zone — add it first`);
     const target = await ctx.db.get(args.userId);
     if (!target || target.tenantId !== tenantId) {
       throw new Error("Staff member not found in this tenant");
@@ -500,18 +582,12 @@ export const assignZoneStaff = mutation({
     }
 
     // One assignment per (zone, user): re-assigning updates the kind.
-    const existing = await ctx.db
-      .query("zoneStaffAssignments")
-      .withIndex("by_tenant_zone", (q) =>
-        q.eq("tenantId", tenantId).eq("zone", zone),
-      )
-      .collect();
-    const mine = existing.find(
-      (a) => a.userId === args.userId,
-    );
+    const existing = await findZoneStaffAssignments(ctx, tenantId, zone, args.userId);
+    if (existing.length > 1) throw new Error("Duplicate zone assignments need administrator review before editing");
+    const mine = existing[0];
     if (mine) {
-      if (mine.kind === args.kind) return;
-      await ctx.db.patch(mine._id, { kind: args.kind });
+      if (mine.kind === args.kind && mine.zone === zone) return;
+      await ctx.db.patch(mine._id, { kind: args.kind, zone });
     } else {
       await ctx.db.insert("zoneStaffAssignments", {
         tenantId,
@@ -537,14 +613,21 @@ export const unassignZoneStaff = mutation({
     canManageSettings(user);
     const { tenantId } = await requireTenantId(ctx, args?.tenantId ?? undefined);
     if (!tenantId) throw new Error("No tenant assigned");
-    const zone = args.zone.trim();
-    const existing = await ctx.db
-      .query("zoneStaffAssignments")
-      .withIndex("by_tenant_zone", (q) =>
-        q.eq("tenantId", tenantId).eq("zone", zone),
-      )
-      .collect();
-    const mine = existing.find((a) => a.userId === args.userId);
+    const requestedZone = args.zone.trim();
+    if (!requestedZone) throw new Error("Zone is required");
+    // Resolve the current canonical label when possible. If the zone was
+    // removed from settings, the submitted name is still matched against
+    // stored rows case-insensitively so legacy assignments can be cleaned up.
+    const settings = await ctx.db
+      .query("settings")
+      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+      .unique();
+    const zone = (settings?.zones ?? []).find(
+      (configuredZone) => configuredZone.trim().toLowerCase() === requestedZone.toLowerCase(),
+    ) ?? requestedZone;
+    const existing = await findZoneStaffAssignments(ctx, tenantId, zone, args.userId);
+    if (existing.length > 1) throw new Error("Duplicate zone assignments need administrator review before removal");
+    const mine = existing[0];
     if (mine) await ctx.db.delete(mine._id);
   },
 });

@@ -1,9 +1,10 @@
 import { v } from "convex/values";
 import {
   internalAction,
-  internalMutation,
   internalQuery,
 } from "./_generated/server";
+import { internalMutation as aggregateInternalMutation } from "./overviewAggregates";
+import { internalMutation } from "./_generated/server";
 import { anyApi } from "convex/server";
 import {
   createAccount,
@@ -11,6 +12,7 @@ import {
 } from "@convex-dev/auth/server";
 import { normalizePhone } from "./auth/phonePassword";
 import { ROLES } from "./schema";
+import { deleteStorageIfUnreferenced } from "./storageReferences";
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
 const api = anyApi;
@@ -114,17 +116,25 @@ export const PURGE_TABLES = [
   "payments",
   "readings",
   "bills",
+  "billGenerationJobs",
   "tvCables",
   "switches",
   "clients",
   "zoneStaffAssignments",
   "uploads",
+  "uploadIntents",
   "expenses",
   "expenseCategories",
   "tasks",
+  "taskCompletionPhotos",
+  "taskTemplates",
+  "messageTemplates",
+  "messageLog",
   "notifications",
   "analystRuns",
+  "jobLogs",
   "events",
+  "internalNotes",
   "cabinets",
   "counters",
   "settings",
@@ -138,46 +148,67 @@ export const PURGE_TABLES = [
   "authRateLimits",
 ] as const;
 
+const MAX_TABLE_COUNT_SAMPLE = 500;
+
+function requirePurgeTable(table: string): (typeof PURGE_TABLES)[number] {
+  if (!(PURGE_TABLES as readonly string[]).includes(table)) {
+    throw new Error("Unsupported table count request");
+  }
+  return table as (typeof PURGE_TABLES)[number];
+}
+
 /**
  * Delete up to (limit / #tables) rows per table, per invocation. Called in a
  * loop by purgeAllData until every table reports 0 deleted.
  */
-export const purgeChunkInternal = internalMutation({
+export const purgeChunkInternal = aggregateInternalMutation({
   args: { limit: v.number() },
   handler: async (ctx, args): Promise<Record<string, number>> => {
     const perTable = Math.max(1, Math.floor(args.limit / PURGE_TABLES.length));
     const result: Record<string, number> = {};
     for (const table of PURGE_TABLES) {
       const rows = await ctx.db.query(table).take(perTable);
-      for (const row of rows) await ctx.db.delete(row._id);
+      for (const row of rows) {
+        const storageId =
+          "storageId" in row ? row.storageId
+            : "attachmentId" in row ? row.attachmentId
+              : "imageStorageId" in row ? row.imageStorageId
+                : "photoStorageId" in row ? row.photoStorageId
+                  : undefined;
+        await ctx.db.delete(row._id);
+        if (storageId) {
+          await deleteStorageIfUnreferenced(ctx, storageId);
+        }
+      }
       result[table] = rows.length;
     }
     return result;
   },
 });
 
-/** Count rows in a table (purge verification / sanity checks). */
+/** Bounded leftover probe used after the destructive purge has finished. */
 export const countTableInternal = internalQuery({
   args: { table: v.string() },
   handler: async (ctx, args) => {
-    const table = args.table as (typeof PURGE_TABLES)[number];
-    return { count: (await ctx.db.query(table).collect()).length };
+    const table = requirePurgeTable(args.table);
+    const rows = await ctx.db.query(table).take(1);
+    return { hasLeftovers: rows.length > 0 };
   },
 });
 
 /**
- * Total row count per table — quick sanity report after seeding.
- *
- * NOTE: this runs a single-table `.collect()` per invocation, so it must be
- * called once per table (e.g. from demoData:createAll) instead of counting
- * every table in one transaction — that blew through Convex's 32k
- * documents-read-per-transaction limit once the demo DB grew to ~34k docs.
+ * Bounded per-table count for the demo seeder. Counts are exact up to the
+ * sample cap; larger tables report a lower bound and `complete: false`.
  */
 export const statsInternal = internalQuery({
   args: { table: v.string() },
   handler: async (ctx, args) => {
-    const table = args.table as (typeof PURGE_TABLES)[number];
-    return (await ctx.db.query(table).collect()).length;
+    const table = requirePurgeTable(args.table);
+    const rows = await ctx.db.query(table).take(MAX_TABLE_COUNT_SAMPLE + 1);
+    return {
+      count: Math.min(rows.length, MAX_TABLE_COUNT_SAMPLE),
+      complete: rows.length <= MAX_TABLE_COUNT_SAMPLE,
+    };
   },
 });
 
@@ -188,13 +219,13 @@ export const statsInternal = internalQuery({
  */
 export const statsAllTablesInternal = internalMutation({
   args: {},
-  handler: async (ctx): Promise<Record<string, number>> => {
-    const out: Record<string, number> = {};
+  handler: async (ctx): Promise<Record<string, { count: number; complete: boolean }>> => {
+    const out: Record<string, { count: number; complete: boolean }> = {};
     for (const table of PURGE_TABLES) {
       out[table] = (await ctx.runQuery(
         api.platform.statsInternal,
         { table },
-      )) as unknown as number;
+      )) as { count: number; complete: boolean };
     }
     return out;
   },
@@ -225,13 +256,13 @@ export const purgeAllData = internalAction({
       if (total === 0) break;
     }
     // Report final leftovers (should be all zeros).
-    const leftover: Record<string, number> = {};
+    const leftover: Record<string, boolean> = {};
     for (const table of PURGE_TABLES) {
       leftover[table] = (
         (await ctx.runQuery(api.platform.countTableInternal, { table })) as {
-          count: number;
+          hasLeftovers: boolean;
         }
-      ).count;
+      ).hasLeftovers;
     }
     return { rounds, leftover };
   },

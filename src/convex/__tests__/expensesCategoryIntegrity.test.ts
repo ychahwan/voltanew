@@ -15,6 +15,7 @@ function fixture(withExpense = true) {
     db: {
       get: async (id: string) => id === "admin-a"
         ? { _id: "admin-a", role: "tenant_admin", tenantId: "tenant-a" }
+        : id === "tenant-a" ? { _id: "tenant-a", archived: false }
         : id === "category-a" ? category : null,
       patch,
       query: (table: string) => {

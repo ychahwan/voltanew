@@ -463,15 +463,20 @@ export const ANALYSIS_LEVELS = [
 export const TOOLS_DOC = `You run in a loop. On every turn you may call ONE tool; the result comes back
 and you continue until you can answer. Tools:
 
-1. overview  — {} → tenant snapshot: settings, counts, billed/collected/outstanding totals grouped by currency,
-   this-month figures, expense totals. Call this FIRST for any "how are we doing" question.
-2. insights  — {} → proactive health report: a prioritized list of detected issues across six
+1. overview  — {} → bounded dashboard summaries: client/cabinet counts, collection totals by currency,
+   six recent bill periods, overdue ageing, and a recent expense window. Individual sources include
+   availability states. An unavailable result is NOT zero. It does not provide lifetime totals or
+   switch/cable/reading/task counts. Call this FIRST for general status questions.
+2. insights  — {} → full-dataset proactive health report: a prioritized list of detected issues across six
    domains (payments, collectors, operators, expenses, consumption, network), each with a
    severity, what it means, and a recommended action. Call this FIRST for any "any problems?",
-   "what should I fix?", or diagnostic question — then drill into raw data with queryData to
-   quantify or verify a finding.
+   "what should I fix?", or diagnostic question. This tool requires the complete tenant snapshot
+   and may be unavailable above the 10,000-record safety limit; never present a partial report as complete.
 3. queryData — { resource, filters?, select?, groupBy?, sort?, limit? } → rows of data.
-   Read-only and capped (max 200 rows, 20 group keys). Resources: clients, cabinets, tvCables,
+   Read-only and tenant-scoped. It requires an exact indexed scope (for example bill year+month,
+   client status/code, or payment status), reads at most 5,000 matching records, 200 rows/2 MiB
+   per page and 8 MiB total serialized action data, and fails closed rather than returning partial results above those bounds. Broad scans are
+   intentionally unsupported; use overview for its available aggregate metrics. Resources: clients, cabinets, tvCables,
    switches, readings, bills, payments, expenses, expenseCategories, users, tasks,
    zoneStaffAssignments.
    Filters: { field: value } with { gte, lte, gt, lt, ne, in } operators, e.g.
@@ -483,10 +488,10 @@ and you continue until you can answer. Tools:
 4. calculate — { expression } → arithmetic on integer cents (e.g. "billed - collected",
    "round((approved / total) * 10000) / 100" for a percentage with 2 decimals).
 
-Rules: prefer small queries; aggregate in the query when possible; run calculate for every
-derived number; if a query returns an error, fix the arguments and retry (max 3 tries). Your
-tool budget is limited — once the gathered data answers the question, write the final answer
-instead of querying more.`;
+Rules: never infer unavailable data as zero, never infer lifetime totals from a recent-period result,
+and never describe a capped/partial dataset as a tenant-wide result. Prefer overview's certified
+summaries for general questions. Your tool budget is limited — once available data answers the
+question, write the final answer instead of querying more.`;
 
 // ── System prompt ────────────────────────────────────────────────────────────
 

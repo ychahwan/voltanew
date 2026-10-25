@@ -1,5 +1,6 @@
-import { useQuery, useMutation } from "convex/react";
+import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
+import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useParams, Link } from "react-router";
 import { useState } from "react";
@@ -14,6 +15,7 @@ import {
   Clock,
   Coins,
   Gauge,
+  History,
   Link2,
   MapPin,
   Phone,
@@ -21,11 +23,13 @@ import {
   PowerOff,
   Printer,
   ReceiptText,
+  StickyNote,
   Stamp,
   Tag,
   Tv,
   UserCircle,
   Zap,
+  Archive,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -51,7 +55,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable, type Column } from "@/components/DataTable";
 import { MapItemDialog } from "@/components/MapItemDialog";
 import { HistoryTimeline } from "@/components/HistoryTimeline";
-import { SwitchDetailsDialog } from "@/components/SwitchDetailsDialog";
 import { BillPopup } from "@/components/BillPopup";
 import { formatAmountsByCurrency, fmtMoney, parseMoneyToCents, MONTH_NAMES, formatDueDate } from "@/lib/format";
 import { LIMITS } from "@/lib/limits";
@@ -60,11 +63,12 @@ import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
 import { updateClientAsset } from "@/lib/client-asset-actions";
+import { InternalNotesPanel } from "@/components/InternalNotesPanel";
 
 const STATUS_STYLE: Record<string, string> = {
   active: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
   suspended: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  archived: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
+  archived: "border border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-600 dark:bg-amber-950 dark:text-amber-200",
   open: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
   paid: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
   void: "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
@@ -74,35 +78,48 @@ const STATUS_STYLE: Record<string, string> = {
   rejected: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
 };
 
-function StatusBadge({ status }: { status: string }) {
+
+function StatusBadge({ status, prominent = false }: { status: string; prominent?: boolean }) {
   const { t } = useLanguage();
+  const normalizedStatus = status.toLowerCase();
+  const isArchived = normalizedStatus === "archived";
+
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[status] ?? "bg-muted text-muted-foreground"}`}
+      className={cn(
+        "inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold leading-none",
+        STATUS_STYLE[normalizedStatus] ?? "bg-muted text-muted-foreground",
+        isArchived && "uppercase tracking-wide",
+        isArchived && prominent &&
+          "gap-2 rounded-lg border-2 border-amber-500 bg-amber-100 px-3 py-2 text-sm font-bold shadow-sm dark:border-amber-500 dark:bg-amber-950 dark:text-amber-100",
+      )}
     >
+      {isArchived && <Archive className={cn("size-3.5", prominent && "size-4")} aria-hidden="true" />}
       {t(status)}
     </span>
   );
 }
 
 type Detail = NonNullable<FunctionReturnType<typeof api.clients.detail>>;
-type ReadingRow = Detail["readings"][number];
+type ReadingRow = FunctionReturnType<typeof api.clients.readingsPage>["page"][number];
 type CableRow = Detail["cables"][number];
 type SwitchRow = Detail["switches"][number];
-type PaymentRow = Detail["payments"][number];
+type PaymentRow = FunctionReturnType<typeof api.clients.paymentHistoryPage>["page"][number];
 
-type ClientBillsResult = FunctionReturnType<typeof api.bills.listForClientWithState>;
-type BillWithState = Extract<ClientBillsResult, { available: true }>["bills"][number];
+type BillWithState = FunctionReturnType<typeof api.bills.listForClientWithStatePage>["page"][number];
 
 function PayStateBadge({ b }: { b: BillWithState }) {
   const { t } = useLanguage();
+  if (!b.paymentSummaryAvailable) {
+    return <span className="text-xs text-muted-foreground">{t("Unavailable")}</span>;
+  }
   if (b.status === "paid" && b.dueAmount === 0)
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
         <CheckCircle2 className="size-3" /> {t("Paid")}
       </span>
     );
-  if (b.paidAmount > 0)
+  if ((b.paidAmount ?? 0) > 0)
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-950 dark:text-sky-300">
         {t("Partial")}
@@ -120,27 +137,42 @@ export default function ClientDetail() {
   const { user } = useAuth();
   const { t: tr } = useLanguage();
   const isAdmin = user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+  const canManageNotes = user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN || user?.role === ROLES.OFFICE_OPERATOR;
+  const [tab, setTab] = useState("bills");
 
   const data = useQuery(api.clients.detail, id ? { id } : "skip");
   const settings = useQuery(api.settings.get, {});
-  const billsWithState = useQuery(
-    api.bills.listForClientWithState,
+  const billPages = usePaginatedQuery(
+    api.bills.listForClientWithStatePage,
     data ? { clientId: data.client._id } : "skip",
+    { initialNumItems: 25 },
+  );
+  const readingPages = usePaginatedQuery(
+    api.clients.readingsPage,
+    data ? { clientId: data.client._id } : "skip",
+    { initialNumItems: 25 },
+  );
+  const paymentPages = usePaginatedQuery(
+    api.clients.paymentHistoryPage,
+    data ? { clientId: data.client._id } : "skip",
+    { initialNumItems: 25 },
+  );
+  const notePages = usePaginatedQuery(
+    api.notes.clientPage,
+    tab === "notes" && canManageNotes && data ? { clientId: data.client._id } : "skip",
+    { initialNumItems: 25 },
   );
   const settlePrevious = useMutation(api.bills.settlePrevious);
   const overrideStatusMutation = useMutation(api.bills.overrideStatus);
   const updateClient = useMutation(api.clients.update);
   const updateCable = useMutation(api.network.updateTvCable);
   const updateSwitch = useMutation(api.network.updateSwitch);
-  const allCables = useQuery(api.network.listTvCables, {}) as
-    | { _id: string; code: string; clientId: string; cabinetId: string; status: string }[]
-    | undefined;
-  const allSwitches = useQuery(api.network.listSwitches, {}) as
-    | { _id: string; code: string; type: string; clientId: string; cabinetId: string; status: string }[]
-    | undefined;
+  const addClientNote = useMutation(api.notes.addClient);
+  const updateClientNote = useMutation(api.notes.updateClient);
+  const deleteClientNote = useMutation(api.notes.deleteClient);
+  const [notesSaving, setNotesSaving] = useState(false);
   const [mapKind, setMapKind] = useState<"cable" | "switch" | null>(null);
   // Switch details popup — opened by clicking a switch's code (not navigation).
-  const [selectedSwitch, setSelectedSwitch] = useState<string | null>(null);
   // Bill status override (same flow as the Bills screen): mark paid in full,
   // mark partially paid with a collected amount, or reopen.
   const [markPaidFor, setMarkPaidFor] = useState<BillWithState | null>(null);
@@ -151,6 +183,7 @@ export default function ClientDetail() {
   const [readingPhotoUrl, setReadingPhotoUrl] = useState<string | null>(null);
 
   const openOverrideDialog = (b: BillWithState) => {
+    if (data?.client.status === "archived") return;
     setMarkPaidFor(b);
     setOverrideStatus(b.status === "paid" ? "open" : "paid");
     setOverrideAmount(((b.paidAmount ?? 0) / 100).toFixed(2));
@@ -158,7 +191,7 @@ export default function ClientDetail() {
   };
 
   const handleOverrideStatus = async () => {
-    if (!markPaidFor) return;
+    if (!markPaidFor || data?.client.status === "archived") return;
     let collected: number | undefined;
     if (overrideStatus === "partial") {
       try {
@@ -210,9 +243,53 @@ export default function ClientDetail() {
   };
 
   const currency = settings?.currency ?? "USD";
-  const [tab, setTab] = useState("bills");
+  const readings = readingPages.results ?? [];
+  const payments = paymentPages.results ?? [];
   const [settling, setSettling] = useState(false);
   const [popupIds, setPopupIds] = useState<string[] | null>(null);
+
+  const saveClientNote = async (body: string) => {
+    if (!data || notesSaving) return false;
+    setNotesSaving(true);
+    try {
+      await addClientNote({ clientId: data.client._id, body });
+      toast.success(tr("Note added"));
+      return true;
+    } catch (error) {
+      toast.error(friendlyError(error, tr("Could not save note")));
+      return false;
+    } finally {
+      setNotesSaving(false);
+    }
+  };
+  const editClientNote = async (noteId: Id<"internalNotes">, body: string) => {
+    if (!data || notesSaving) return false;
+    setNotesSaving(true);
+    try {
+      await updateClientNote({ clientId: data.client._id, noteId, body });
+      toast.success(tr("Note updated"));
+      return true;
+    } catch (error) {
+      toast.error(friendlyError(error, tr("Could not save note")));
+      return false;
+    } finally {
+      setNotesSaving(false);
+    }
+  };
+  const removeClientNote = async (noteId: Id<"internalNotes">) => {
+    if (!data || notesSaving) return false;
+    setNotesSaving(true);
+    try {
+      await deleteClientNote({ clientId: data.client._id, noteId });
+      toast.success(tr("Note deleted"));
+      return true;
+    } catch (error) {
+      toast.error(friendlyError(error, tr("Could not delete note")));
+      return false;
+    } finally {
+      setNotesSaving(false);
+    }
+  };
 
   if (!id || data === null) {
     return (
@@ -235,22 +312,30 @@ export default function ClientDetail() {
   }
 
   const c = data.client;
+  const clientArchived = c.status === "archived";
 
   // ── Bills tab: accumulated values + settle/print ───────────────────────────
-  const bills = billsWithState?.available ? billsWithState.bills : [];
-  const unpaid = bills.filter((b) => b.dueAmount > 0);
-  const unpaidDisplay = billsWithState === undefined
-    ? "…"
-    : !billsWithState.available
-      ? tr("Bill history unavailable because it exceeds the safe read limit.")
+  const rawBills = billPages.results ?? [];
+  const bills = rawBills.filter((bill) => bill.status !== "void");
+  const billHistoryComplete = billPages.status === "Exhausted";
+  const billSummariesComplete = billHistoryComplete && bills.every((bill) => bill.paymentSummaryAvailable);
+  const rawBillCount = rawBills.length;
+  const unpaid = billSummariesComplete
+    ? bills.filter((bill) => (bill.dueAmount ?? 0) > 0)
+    : [];
+  const unpaidDisplay = !billHistoryComplete
+    ? tr("Load all bill pages to calculate open charges.")
+    : !billSummariesComplete
+      ? tr("Bill payment summary unavailable; totals withheld.")
       : formatAmountsByCurrency(
-      unpaid.map((b) => ({ amount: b.dueAmount, currency: b.currency })),
-      currency,
-    );
+        unpaid.map((bill) => ({ amount: bill.dueAmount ?? 0, currency: bill.currency })),
+        currency,
+      );
   const lastUnpaid = unpaid.length ? unpaid[unpaid.length - 1] : null;
+  const canSettlePrevious = billSummariesComplete && rawBillCount <= 1_000;
 
   const handleSettlePrevious = async () => {
-    if (!lastUnpaid) return;
+    if (!lastUnpaid || clientArchived) return;
     setSettling(true);
     try {
       const res = await settlePrevious({ billId: lastUnpaid._id });
@@ -293,10 +378,12 @@ export default function ClientDetail() {
       key: "paid",
       header: tr("Paid"),
       align: "right",
-      value: (b) => b.paidAmount,
+      value: (b) => b.paidAmount ?? -1,
       render: (b) => (
         <span className="text-emerald-700 dark:text-emerald-300">
-          {b.paidAmount > 0 ? fmtMoney(b.paidAmount, b.currency) : "—"}
+          {!b.paymentSummaryAvailable
+            ? tr("Unavailable")
+            : (b.paidAmount ?? 0) > 0 ? fmtMoney(b.paidAmount ?? 0, b.currency) : "—"}
         </span>
       ),
     },
@@ -304,11 +391,13 @@ export default function ClientDetail() {
       key: "due",
       header: tr("Due"),
       align: "right",
-      value: (b) => b.dueAmount,
+      value: (b) => b.dueAmount ?? -1,
       render: (b) =>
-        b.dueAmount > 0 ? (
+        !b.paymentSummaryAvailable ? (
+          <span className="text-xs text-muted-foreground">{tr("Unavailable")}</span>
+        ) : (b.dueAmount ?? 0) > 0 ? (
           <span className="font-semibold text-rose-600 dark:text-rose-400">
-            {fmtMoney(b.dueAmount, b.currency)}
+            {fmtMoney(b.dueAmount ?? 0, b.currency)}
           </span>
         ) : (
           <span className="text-muted-foreground">—</span>
@@ -320,7 +409,7 @@ export default function ClientDetail() {
       value: (b) => b.dueDate ?? Infinity,
       render: (b) => {
         const overdue =
-          b.status !== "paid" && b.status !== "void" && b.dueAmount > 0 && b.dueDate !== undefined && Date.now() > b.dueDate;
+          b.status !== "paid" && b.status !== "void" && b.paymentSummaryAvailable && (b.dueAmount ?? 0) > 0 && b.dueDate !== undefined && Date.now() > b.dueDate;
         return (
           <span
             className={cn(
@@ -339,7 +428,7 @@ export default function ClientDetail() {
     {
       key: "payState",
       header: tr("State"),
-      value: (b) => (b.dueAmount === 0 ? "paid" : b.paidAmount > 0 ? "partial" : "unpaid"),
+      value: (b) => (!b.paymentSummaryAvailable ? "unavailable" : b.dueAmount === 0 ? "paid" : (b.paidAmount ?? 0) > 0 ? "partial" : "unpaid"),
       render: (b) => <PayStateBadge b={b} />,
     },
     {
@@ -349,7 +438,7 @@ export default function ClientDetail() {
       align: "right",
       render: (b) => (
         <div className="flex items-center justify-end gap-1">
-          {isAdmin && b.status !== "void" && (
+          {isAdmin && !clientArchived && b.status !== "void" && b.paymentSummaryAvailable && (
             <button
               type="button"
               onClick={(e) => {
@@ -358,7 +447,7 @@ export default function ClientDetail() {
               }}
               className="inline-flex items-center gap-1 text-xs text-emerald-600 hover:underline dark:text-emerald-400"
               title={
-                b.dueAmount > 0
+                (b.dueAmount ?? 0) > 0
                   ? tr("Record a payment — full or partial")
                   : tr("Payment options (full, partial, or reopen)")
               }
@@ -441,6 +530,10 @@ export default function ClientDetail() {
   };
 
   const toggleWaived = async (target: { kind: "cable"; row: CableRow } | { kind: "switch"; row: SwitchRow }) => {
+    if (clientArchived) {
+      toast.error(tr("Billing waivers are unavailable for archived clients"));
+      return;
+    }
     const { row } = target;
     try {
       await updateClientAsset(
@@ -468,7 +561,7 @@ export default function ClientDetail() {
 
   const cableCols: Column<CableRow>[] = [
     { key: "code", header: tr("Cable"), value: (c) => c.code, render: (c) => (
-      <Link to={`/app/cabinets/${c.cabinetId}`} className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline" title={tr("Open cabinet details")}>
+      <Link to={`/app/network/cables/${c._id}`} className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline" title={tr("View cable details")}>
         <Tv className="size-3.5" /> {c.code}
       </Link>
     ) },
@@ -485,6 +578,7 @@ export default function ClientDetail() {
           variant="ghost"
           size="sm"
           onClick={() => toggleWaived({ kind: "cable", row: c })}
+          disabled={clientArchived}
           className={c.waived ? "text-violet-600 dark:text-violet-300" : ""}
           title={c.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
           aria-label={c.waived ? tr("Remove waiver from cable {code}", { code: c.code }) : tr("Waive cable {code} from billing", { code: c.code })}
@@ -505,15 +599,14 @@ export default function ClientDetail() {
   ];
   const switchCols: Column<SwitchRow>[] = [
     { key: "code", header: tr("Switch"), value: (s) => s.code, render: (s) => (
-      <button
-        type="button"
-        onClick={() => setSelectedSwitch(s._id)}
+      <Link
+        to={`/app/network/switches/${s._id}`}
         className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline"
         title={tr("View switch details")}
         aria-label={tr("View switch {code} details", { code: s.code })}
       >
         <Zap className="size-3.5" /> {s.code}
-      </button>
+      </Link>
     ) },
     { key: "type", header: tr("Type"), value: (s) => s.type },
     { key: "mode", header: tr("Billing"), value: (s) => s.billingMode, render: (s) => (s.billingMode === "consumption" ? tr("Per kWh") : tr("Fixed")) },
@@ -530,6 +623,7 @@ export default function ClientDetail() {
           variant="ghost"
           size="sm"
           onClick={() => toggleWaived({ kind: "switch", row: s })}
+          disabled={clientArchived}
           className={s.waived ? "text-violet-600 dark:text-violet-300" : ""}
           title={s.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
           aria-label={s.waived ? tr("Remove waiver from switch {code}", { code: s.code }) : tr("Waive switch {code} from billing", { code: s.code })}
@@ -564,20 +658,23 @@ export default function ClientDetail() {
               <ArrowLeft className="size-4" />
             </Link>
           </Button>
-          <div>
-            <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-              <UserCircle className="size-6 text-primary" />
-              {c.name} {c.family ?? ""}
-            </h1>
-            <p className="mt-0.5 flex items-center gap-2 text-sm text-muted-foreground">
-              <Tag className="size-3.5" /> {c.code}
-              <StatusBadge status={c.status} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="flex min-w-0 items-center gap-2 text-2xl font-semibold tracking-tight">
+                <UserCircle className="size-6 shrink-0 text-primary" />
+                <span className="break-words">{c.name} {c.family ?? ""}</span>
+              </h1>
+              <StatusBadge status={c.status} prominent={clientArchived} />
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <Tag className="size-3.5" aria-hidden="true" />
+              <span>{c.code}</span>
               {c.waived && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700 dark:bg-violet-950 dark:text-violet-300">
                   <BadgePercent className="size-3" /> {tr("payment waived")}
                 </span>
               )}
-            </p>
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -585,7 +682,12 @@ export default function ClientDetail() {
             <Button
               variant={c.waived ? "default" : "outline"}
               size="sm"
+              disabled={clientArchived}
               onClick={async () => {
+                if (clientArchived) {
+                  toast.error(tr("Billing waivers are unavailable for archived clients"));
+                  return;
+                }
                 try {
                   await updateClient({ id: c._id, waived: !c.waived });
                   toast.success(
@@ -637,10 +739,16 @@ export default function ClientDetail() {
                 <Zap className="size-3.5" /> {tr("{count} switch(es)", { count: data.counts.switches })}
               </span>
               <span className="flex items-center gap-1.5 text-muted-foreground">
-                <Gauge className="size-3.5" /> {tr("{count} reading(s)", { count: data.counts.readings })}
+                <Gauge className="size-3.5" /> {tr("{count} reading(s) loaded", { count: readings.length })}
               </span>
               <span className="flex items-center gap-1.5 text-muted-foreground">
-                <ReceiptText className="size-3.5" /> {tr("{count} bill(s)", { count: data.counts.bills })}
+                <ReceiptText className="size-3.5" /> {tr("{count} active bill(s)", {
+                  count: billPages.status === "LoadingFirstPage"
+                    ? "…"
+                    : billHistoryComplete
+                      ? bills.length
+                      : tr("{count} loaded", { count: bills.length }),
+                })}
               </span>
             </div>
           </CardContent>
@@ -696,6 +804,14 @@ export default function ClientDetail() {
           <TabsTrigger value="payments" className="gap-1.5">
             <Banknote className="size-4" /> {tr("Payments")}
           </TabsTrigger>
+        {canManageNotes && (
+          <TabsTrigger value="notes" className="gap-1.5">
+            <StickyNote className="size-4" /> {tr("Notes")}
+          </TabsTrigger>
+        )}
+          <TabsTrigger value="history" className="gap-1.5">
+            <History className="size-4" /> {tr("History")}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="bills" className="mt-4 space-y-3">
@@ -707,8 +823,10 @@ export default function ClientDetail() {
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">
-                  {billsWithState?.available === false
-                    ? tr("Bill history unavailable")
+                  {!billHistoryComplete
+                    ? tr("Load all bill pages to calculate open charges.")
+                    : !billSummariesComplete
+                      ? tr("Bill payment summary unavailable; totals withheld.")
                     : unpaid.length === 0
                     ? tr("All bills settled — nothing outstanding")
                     : tr("{count} unpaid bill(s) accumulated", { count: unpaid.length })}
@@ -718,7 +836,7 @@ export default function ClientDetail() {
                 </p>
               </div>
             </div>
-            {isAdmin && lastUnpaid && billsWithState?.available && (
+            {isAdmin && lastUnpaid && canSettlePrevious && !clientArchived && (
               <Button onClick={handleSettlePrevious} disabled={settling} size="sm">
                 <Stamp className="mr-1.5 size-4" />
                 {settling
@@ -727,21 +845,42 @@ export default function ClientDetail() {
               </Button>
             )}
           </div>
-          {billsWithState?.available === false && (
+          {billHistoryComplete && !billSummariesComplete && (
             <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-              {tr("Bill history unavailable because it exceeds the safe read limit.")}
+              {tr("Bill payment summary unavailable; totals withheld.")}
             </p>
+          )}
+          {billHistoryComplete && rawBillCount > 1_000 && (
+            <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              {tr("Office settlement is limited to 1,000 bill records for one operation.")}
+            </p>
+          )}
+          {billPages.status === "LoadingFirstPage" && (
+            <p role="status" className="text-sm text-muted-foreground">{tr("Loading bill history…")}</p>
           )}
           <DataTable
             columns={billCols}
             rows={bills}
             rowKey={(b) => b._id}
-            pageSize={8}
+            pageSize={25}
+            maxPageSize={25}
+            hasMoreRows={billPages.status === "CanLoadMore"}
+            isLoadingMore={billPages.status === "LoadingMore"}
+            onLoadMore={(pageSize) => billPages.loadMore(pageSize)}
             onRowClick={(b) => setPopupIds([b._id])}
           />
         </TabsContent>
         <TabsContent value="readings" className="mt-4">
-          <DataTable columns={readingCols} rows={data.readings} rowKey={(r) => r._id} pageSize={8} />
+          <DataTable
+            columns={readingCols}
+            rows={readings}
+            rowKey={(r) => r._id}
+            pageSize={25}
+            maxPageSize={25}
+            hasMoreRows={readingPages.status === "CanLoadMore"}
+            isLoadingMore={readingPages.status === "LoadingMore"}
+            onLoadMore={(pageSize) => readingPages.loadMore(pageSize)}
+          />
         </TabsContent>
         <TabsContent value="cables" className="mt-4 space-y-3">
           {isAdmin && (
@@ -764,7 +903,39 @@ export default function ClientDetail() {
           <DataTable columns={switchCols} rows={data.switches} rowKey={(s) => s._id} pageSize={8} />
         </TabsContent>
         <TabsContent value="payments" className="mt-4">
-          <DataTable columns={paymentCols} rows={data.payments} rowKey={(p) => p._id} pageSize={8} />
+          <DataTable
+            columns={paymentCols}
+            rows={payments}
+            rowKey={(p) => p._id}
+            pageSize={25}
+            maxPageSize={25}
+            hasMoreRows={paymentPages.status === "CanLoadMore"}
+            isLoadingMore={paymentPages.status === "LoadingMore"}
+            onLoadMore={(pageSize) => paymentPages.loadMore(pageSize)}
+          />
+        </TabsContent>
+        {canManageNotes && (
+          <TabsContent value="notes" className="mt-4">
+            <InternalNotesPanel
+              notes={notePages.results ?? []}
+              isLoading={notePages.status === "LoadingFirstPage"}
+              hasMore={notePages.status === "CanLoadMore"}
+              isLoadingMore={notePages.status === "LoadingMore"}
+              isSaving={notesSaving}
+              onAdd={saveClientNote}
+              onUpdate={editClientNote}
+              onDelete={removeClientNote}
+              onLoadMore={() => notePages.loadMore(25)}
+            />
+          </TabsContent>
+        )}
+        <TabsContent value="history" className="mt-4">
+          <HistoryTimeline
+            entity="clients"
+            entityId={c._id}
+            title={tr("Client history")}
+            canClear={isAdmin}
+          />
         </TabsContent>
       </Tabs>
 
@@ -788,22 +959,7 @@ export default function ClientDetail() {
         </DialogContent>
       </Dialog>
 
-      {/* Full change history for this client */}
-      <HistoryTimeline
-        entity="clients"
-        entityId={c._id}
-        title={tr("Client history")}
-        canClear={isAdmin}
-      />
-
       {/* Switch details popup — opened by clicking a switch's code above */}
-      <SwitchDetailsDialog
-        switchId={selectedSwitch}
-        open={selectedSwitch !== null}
-        onOpenChange={(o) => {
-          if (!o) setSelectedSwitch(null);
-        }}
-      />
 
       {/* Bill status override — same capabilities as the Bills screen */}
       <Dialog open={!!markPaidFor} onOpenChange={(o) => !o && setMarkPaidFor(null)}>
@@ -916,8 +1072,6 @@ export default function ClientDetail() {
         kind={mapKind}
         clientId={c._id}
         clientName={`${c.name} ${c.family ?? ""}`.trim()}
-        cables={allCables ?? []}
-        switches={allSwitches ?? []}
         open={mapKind !== null}
         onOpenChange={(o) => {
           if (!o) setMapKind(null);

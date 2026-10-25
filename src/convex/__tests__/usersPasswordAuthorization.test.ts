@@ -13,7 +13,7 @@ vi.mock("@convex-dev/auth/server", async (importOriginal) => {
   return { ...actual, ...auth };
 });
 
-import { changeMyPassword, createTenant, resetPassword } from "../users";
+import { changeMyPassword, createTenant, createUser, resetPassword } from "../users";
 
 type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
@@ -25,7 +25,11 @@ function actionContext(options?: {
   targetRole?: string;
   targetTenantId?: string;
   archived?: boolean;
+  targetArchived?: boolean;
+  targetDeletionStartedAt?: number;
   mustChangePassword?: boolean;
+  auditWriteFails?: boolean;
+  operationOrder?: string[];
 }) {
   const caller = {
     _id: "caller",
@@ -48,13 +52,26 @@ function actionContext(options?: {
       queried.push(name);
       if (name === "users:meInternal") return caller;
       if (name === "tenantAdmin:getTenantInternal") {
-        return { _id: caller.tenantId, archived: options?.archived ?? false };
+        const isTargetTenant = options?.targetTenantId !== undefined;
+        return {
+          _id: isTargetTenant ? options.targetTenantId : caller.tenantId,
+          archived: isTargetTenant
+            ? options?.targetArchived ?? false
+            : options?.archived ?? false,
+          deletionStartedAt: isTargetTenant ? options?.targetDeletionStartedAt : undefined,
+        };
       }
       if (name === "users:getUserForAdmin") return target;
       return null;
     }),
     runMutation: vi.fn(async (ref: Parameters<typeof getFunctionName>[0]) => {
-      mutated.push(getFunctionName(ref));
+      const name = getFunctionName(ref);
+      mutated.push(name);
+      if (name === "users:markMustChangePassword") options?.operationOrder?.push("rotation-gate");
+      if (name === "users:recordAdminAccountEventInternal") {
+        if (options?.auditWriteFails) throw new Error("audit storage unavailable");
+        return true;
+      }
       return null;
     }),
   };
@@ -112,7 +129,73 @@ describe("password reset action authorization", () => {
       provider: "phonepassword",
       account: { id: "+10000000002", secret: "new-temporary-password" },
     });
+    expect(mutated).toEqual([
+      "users:markMustChangePassword",
+      "users:recordAdminAccountEventInternal",
+    ]);
+  });
+
+  it("sets the forced-rotation gate before updating the Auth credential", async () => {
+    const operationOrder: string[] = [];
+    const { ctx } = actionContext({ operationOrder });
+    auth.modifyAccountCredentials.mockImplementation(async () => {
+      operationOrder.push("auth-credential");
+    });
+
+    await invoke(ctx);
+
+    expect(operationOrder).toEqual(["rotation-gate", "auth-credential"]);
+  });
+
+  it("keeps the rotation gate and reports uncertain Auth outcomes", async () => {
+    const operationOrder: string[] = [];
+    const { ctx, mutated } = actionContext({ operationOrder });
+    auth.modifyAccountCredentials.mockImplementation(async () => {
+      operationOrder.push("auth-credential");
+      throw new Error("provider request timed out");
+    });
+
+    await expect(invoke(ctx)).rejects.toThrow(/outcome is uncertain.*flagged to change/i);
+
+    expect(operationOrder).toEqual(["rotation-gate", "auth-credential"]);
     expect(mutated).toEqual(["users:markMustChangePassword"]);
+  });
+
+  it("blocks a platform admin from resetting an account while its tenant is being deleted", async () => {
+    const { ctx, queried, mutated } = actionContext({
+      role: "platform_admin",
+      targetTenantId: "tenant-b",
+      targetDeletionStartedAt: 123,
+    });
+
+    await expect(invoke(ctx)).rejects.toThrow(/workspace is being permanently deleted/);
+
+    expect(queried).toContain("tenantAdmin:getTenantInternal");
+    expect(auth.modifyAccountCredentials).not.toHaveBeenCalled();
+    expect(mutated).toEqual([]);
+  });
+
+  it("preserves platform-admin password resets for archived tenants", async () => {
+    const { ctx } = actionContext({
+      role: "platform_admin",
+      targetTenantId: "tenant-b",
+      targetArchived: true,
+    });
+
+    await invoke(ctx);
+
+    expect(auth.modifyAccountCredentials).toHaveBeenCalledOnce();
+  });
+
+  it("reports a successful reset if its separate audit write fails", async () => {
+    const { ctx, mutated } = actionContext({ auditWriteFails: true });
+
+    await expect(invoke(ctx)).resolves.toEqual({ auditRecorded: false });
+    expect(auth.modifyAccountCredentials).toHaveBeenCalledOnce();
+    expect(mutated).toEqual([
+      "users:markMustChangePassword",
+      "users:recordAdminAccountEventInternal",
+    ]);
   });
 
   it("blocks an admin with temporary credentials from resetting another password", async () => {
@@ -217,6 +300,203 @@ describe("tenant creation action", () => {
     expect(getFunctionName(runMutation.mock.calls[0]![0])).toBe(
       "tenants:createForAdminInternal",
     );
+    expect(auth.createAccount).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "   ", adminName: "New admin", message: /Workspace name is required/ },
+    { name: "New workspace", adminName: "  ", message: /Administrator name is required/ },
+  ])("rejects blank names before tenant or Auth writes", async ({ name, adminName, message }) => {
+    const runMutation = vi.fn();
+    const ctx = {
+      runQuery: vi.fn(async (ref: Parameters<typeof getFunctionName>[0]) => {
+        if (getFunctionName(ref) === "users:meInternal") {
+          return { _id: "platform-admin", role: "platform_admin" };
+        }
+        return null;
+      }),
+      runMutation,
+    };
+
+    await expect((createTenant as unknown as Handler)._handler(ctx, {
+      name,
+      adminName,
+      adminPhone: "+10000000003",
+      adminPassword: "temporary-password",
+    })).rejects.toThrow(message);
+
+    expect(ctx.runQuery).toHaveBeenCalledTimes(1);
+    expect(runMutation).not.toHaveBeenCalled();
+    expect(auth.createAccount).not.toHaveBeenCalled();
+  });
+
+  it("trims tenant and administrator names before provisioning", async () => {
+    const runMutation = vi.fn(async (
+      ref: Parameters<typeof getFunctionName>[0],
+      args: Record<string, unknown>,
+    ) => getFunctionName(ref) === "tenants:createForAdminInternal" && args.name === "New workspace"
+      ? "tenant-new"
+      : null);
+    const ctx = {
+      runQuery: vi.fn(async (ref: Parameters<typeof getFunctionName>[0]) => {
+        if (getFunctionName(ref) === "users:meInternal") {
+          return { _id: "platform-admin", role: "platform_admin" };
+        }
+        return null;
+      }),
+      runMutation,
+    };
+    auth.createAccount.mockResolvedValue({ user: { _id: "admin-new" } });
+
+    await (createTenant as unknown as Handler)._handler(ctx, {
+      name: "  New workspace  ",
+      adminName: "  New admin  ",
+      adminPhone: "+10000000003",
+      adminPassword: "temporary-password",
+    });
+
+    expect(getFunctionName(runMutation.mock.calls[0]![0])).toBe("tenants:createForAdminInternal");
+    expect(runMutation.mock.calls[0]![1]).toEqual({
+      name: "New workspace",
+      actorId: "platform-admin",
+    });
+    expect(auth.createAccount).toHaveBeenCalledWith(ctx, expect.objectContaining({
+      profile: expect.objectContaining({ name: "New admin", tenantId: "tenant-new" }),
+    }));
+  });
+
+  it("returns an incomplete outcome when Auth account creation is uncertain", async () => {
+    auth.createAccount.mockRejectedValue(new Error("provider request timed out"));
+    const runMutation = vi.fn(async () => "tenant-new");
+    const ctx = {
+      runQuery: vi.fn(async (ref: Parameters<typeof getFunctionName>[0]) =>
+        getFunctionName(ref) === "users:meInternal"
+          ? { _id: "platform-admin", role: "platform_admin" }
+          : null,
+      ),
+      runMutation,
+    };
+
+    await expect((createTenant as unknown as Handler)._handler(ctx, {
+      name: "New workspace",
+      adminName: "New admin",
+      adminPhone: "+10000000003",
+      adminPassword: "temporary-password",
+    })).resolves.toEqual({ status: "incomplete", stage: "admin_account", tenantId: "tenant-new" });
+
+    expect(runMutation).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns an incomplete outcome when settings setup fails after account creation", async () => {
+    auth.createAccount.mockResolvedValue({ user: { _id: "admin-new" } });
+    const runMutation = vi.fn(async (ref: Parameters<typeof getFunctionName>[0]) => {
+      if (getFunctionName(ref) === "tenants:createForAdminInternal") return "tenant-new";
+      if (getFunctionName(ref) === "settings:ensure") throw new Error("settings write failed");
+      return null;
+    });
+    const ctx = {
+      runQuery: vi.fn(async (ref: Parameters<typeof getFunctionName>[0]) =>
+        getFunctionName(ref) === "users:meInternal"
+          ? { _id: "platform-admin", role: "platform_admin" }
+          : null,
+      ),
+      runMutation,
+    };
+
+    await expect((createTenant as unknown as Handler)._handler(ctx, {
+      name: "New workspace",
+      adminName: "New admin",
+      adminPhone: "+10000000003",
+      adminPassword: "temporary-password",
+    })).resolves.toEqual({
+      status: "incomplete",
+      stage: "workspace_setup",
+      tenantId: "tenant-new",
+      adminUserId: "admin-new",
+    });
+
+    expect(runMutation).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("user creation action authorization", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    auth.getAuthUserId.mockResolvedValue("caller");
+    auth.createAccount.mockResolvedValue({ user: { _id: "created-user" } });
+  });
+
+  const createUserArgs = {
+    name: "New operator",
+    phone: "+10000000003",
+    role: "collector",
+    tempPassword: "temporary-password",
+  };
+
+  it("denies limited roles before tenant lookup or account creation", async () => {
+    const { ctx, queried, mutated } = actionContext({ role: "office_operator" });
+
+    await expect((createUser as unknown as Handler)._handler(ctx, createUserArgs))
+      .rejects.toThrow(/only tenant admins can create users/);
+
+    expect(queried).toEqual(["users:meInternal"]);
+    expect(auth.createAccount).not.toHaveBeenCalled();
+    expect(mutated).toEqual([]);
+  });
+
+  it.each(["tenant_admin", "platform_admin"])(
+    "rejects direct assignment of the privileged %s role",
+    async (role) => {
+      const { ctx, queried } = actionContext({ role: "tenant_admin" });
+
+      await expect((createUser as unknown as Handler)._handler(ctx, {
+        ...createUserArgs,
+        role,
+      })).rejects.toThrow(/Use Create tenant/);
+
+      expect(queried).not.toContain("users:byPhone");
+      expect(auth.createAccount).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps tenant-admin account creation in their own workspace despite a foreign tenant argument", async () => {
+    const { ctx } = actionContext({ role: "tenant_admin", tenantId: "tenant-a" });
+
+    await (createUser as unknown as Handler)._handler(ctx, {
+      ...createUserArgs,
+      tenantId: "tenant-b",
+    });
+
+    expect(auth.createAccount).toHaveBeenCalledWith(ctx, expect.objectContaining({
+      profile: expect.objectContaining({ role: "collector", tenantId: "tenant-a" }),
+    }));
+  });
+
+  it("allows a platform admin to target an explicitly selected active tenant", async () => {
+    const { ctx } = actionContext({ role: "platform_admin", targetTenantId: "tenant-b" });
+
+    await (createUser as unknown as Handler)._handler(ctx, {
+      ...createUserArgs,
+      tenantId: "tenant-b",
+    });
+
+    expect(auth.createAccount).toHaveBeenCalledWith(ctx, expect.objectContaining({
+      profile: expect.objectContaining({ role: "collector", tenantId: "tenant-b" }),
+    }));
+  });
+
+  it("rejects a locked tenant before account creation", async () => {
+    const { ctx } = actionContext({
+      role: "platform_admin",
+      targetTenantId: "tenant-b",
+      targetDeletionStartedAt: 123,
+    });
+
+    await expect((createUser as unknown as Handler)._handler(ctx, {
+      ...createUserArgs,
+      tenantId: "tenant-b",
+    })).rejects.toThrow(/permanently deleted/);
+
     expect(auth.createAccount).not.toHaveBeenCalled();
   });
 });

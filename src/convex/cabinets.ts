@@ -1,5 +1,12 @@
 import { v } from "convex/values";
-import { query, mutation, internalMutation } from "./_generated/server";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { query, type QueryCtx } from "./_generated/server";
+import {
+  mutation as aggregateMutation,
+  internalMutation as aggregateInternalMutation,
+} from "./overviewAggregates";
+import { mutation } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   requireStaff,
   requireTenantId,
@@ -9,7 +16,7 @@ import {
 } from "./roles";
 import { ROLES } from "./schema";
 import { audit } from "./events";
-import { consumeUploadIntent } from "./storageUploads";
+import { consumeUploadIntent, getVerifiedStorageUrl } from "./storageUploads";
 
 const cabinetKind = v.union(v.literal("tv"), v.literal("electricity"));
 const cabinetStatus = v.union(
@@ -17,10 +24,26 @@ const cabinetStatus = v.union(
   v.literal("maintenance"),
   v.literal("offline"),
 );
+const MAX_LEGACY_CABINET_ROWS = 1_000;
+const MAX_LEGACY_DEVICE_ROWS = 2_000;
+const CABINET_DIRECTORY_PAGE_SIZE = 25;
+const CABINET_DEVICE_COUNT_LIMIT = 200;
+
+async function getVisibleCabinet(
+  ctx: QueryCtx,
+  cabinetId: Id<"cabinets">,
+): Promise<{ tenantId: Id<"tenants">; cabinet: Doc<"cabinets"> } | null> {
+  const { tenantId, user } = await requireTenantId(ctx);
+  if (user.role === ROLES.CUSTOMER || !tenantId) return null;
+  canViewNetwork(user);
+  const cabinet = await ctx.db.get(cabinetId);
+  if (!cabinet || cabinet.tenantId !== tenantId) return null;
+  return { tenantId, cabinet };
+}
 
 /**
- * Cabinet dependency data for the Connections tab: every cabinet with its
- * upstream parent and downstream children (fed-by / feeds).
+ * Compatibility cabinet dependency data. Current UI uses the paginated
+ * topologyPage endpoint; this one-shot endpoint is limited to 1,000 rows.
  */
 export const connections = query({
   args: {},
@@ -32,7 +55,10 @@ export const connections = query({
     const cabinets = await ctx.db
       .query("cabinets")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .take(MAX_LEGACY_CABINET_ROWS + 1);
+    if (cabinets.length > MAX_LEGACY_CABINET_ROWS) {
+      throw new Error("Cabinet connections exceed the safe 1,000-row limit; use topologyPage");
+    }
     const byId = new Map(cabinets.map((c) => [c._id, c]));
     return cabinets
       .sort((a, b) => a.code.localeCompare(b.code))
@@ -69,26 +95,190 @@ export const list = query({
     if (user.role === ROLES.CUSTOMER) return []; // internal network data
     canViewNetwork(user);
     if (!tenantId) return [];
-    let cabinets = await ctx.db
+    const cabinets = await ctx.db
       .query("cabinets")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    if (args.kind) cabinets = cabinets.filter((c) => c.kind === args.kind);
-    return cabinets.sort((a, b) => a.code.localeCompare(b.code));
+      .withIndex(args.kind ? "by_tenant_kind_code" : "by_tenant_code", (q) => {
+        const tenantRange = q.eq("tenantId", tenantId);
+        return args.kind ? tenantRange.eq("kind", args.kind) : tenantRange;
+      })
+      .take(MAX_LEGACY_CABINET_ROWS + 1);
+    if (cabinets.length > MAX_LEGACY_CABINET_ROWS) {
+      throw new Error("This legacy cabinet list exceeds its safe 1,000-row limit; use topologyPage or indexed search");
+    }
+    return cabinets;
+  },
+});
+
+/** Bounded tenant-scoped cabinet picker; searches the indexed code prefix. */
+export const searchOptions = query({
+  args: {
+    q: v.string(),
+    kind: v.optional(cabinetKind),
+    selectedId: v.optional(v.id("cabinets")),
+  },
+  handler: async (ctx, { q, kind, selectedId }) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || user.role === ROLES.CUSTOMER) return [];
+    canViewNetwork(user);
+
+    const selected = selectedId ? await ctx.db.get(selectedId) : null;
+    const selectedRow = selected && selected.tenantId === tenantId && (!kind || selected.kind === kind)
+      ? selected
+      : null;
+    const prefix = q.trim().toUpperCase();
+    if (prefix.length < 2 || prefix.length > 100) {
+      return selectedRow
+        ? [{ _id: selectedRow._id, code: selectedRow.code, name: selectedRow.name, kind: selectedRow.kind, zone: selectedRow.zone, location: selectedRow.location }]
+        : [];
+    }
+    const matches = await ctx.db.query("cabinets")
+      .withIndex(kind ? "by_tenant_kind_code" : "by_tenant_code", (range) => {
+        const tenantRange = range.eq("tenantId", tenantId);
+        const kindRange = kind ? tenantRange.eq("kind", kind) : tenantRange;
+        return kindRange.gte("code", prefix).lt("code", `${prefix}${String.fromCharCode(0xffff)}`);
+      })
+      .take(20);
+    const byId = new Map(
+      [...(selectedRow ? [selectedRow] : []), ...matches]
+        .map((cabinet) => [cabinet._id, cabinet] as const),
+    );
+    return [...byId.values()].slice(0, 20).map(({ _id, code, name, kind: cabinetKind, zone, location }) => ({
+      _id, code, name, kind: cabinetKind, zone, location,
+    }));
+  },
+});
+
+const cabinetDirectoryRowValidator = v.object({
+  _id: v.id("cabinets"),
+  _creationTime: v.number(),
+  tenantId: v.id("tenants"),
+  kind: cabinetKind,
+  name: v.string(),
+  code: v.string(),
+  location: v.string(),
+  zone: v.optional(v.string()),
+  parentCabinetId: v.optional(v.id("cabinets")),
+  gpsLat: v.optional(v.number()),
+  gpsLng: v.optional(v.number()),
+  status: cabinetStatus,
+  photoStorageId: v.optional(v.id("_storage")),
+  deviceCount: v.union(v.number(), v.null()),
+  deviceCountExact: v.boolean(),
+  deviceCountAvailable: v.boolean(),
+});
+
+/** Paginated Cabinets screen source with bounded per-cabinet device counts. */
+export const directoryPage = query({
+  args: {
+    paginationOpts: paginationOptsValidator,
+    search: v.optional(v.string()),
+    kind: v.optional(cabinetKind),
+    status: v.optional(cabinetStatus),
+  },
+  returns: paginationResultValidator(cabinetDirectoryRowValidator),
+  handler: async (ctx, { paginationOpts, search, kind, status }) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (!tenantId || user.role === ROLES.CUSTOMER) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    canViewNetwork(user);
+    const pageSize = Math.min(Math.max(1, paginationOpts.numItems), CABINET_DIRECTORY_PAGE_SIZE);
+    const needle = search?.trim();
+    const codePrefix = needle?.toUpperCase();
+    let result;
+    if (codePrefix && /^[A-Z0-9-]+$/.test(codePrefix)) {
+      const byCode = kind && status
+        ? ctx.db.query("cabinets").withIndex("by_tenant_kind_status_code", (q) =>
+            q.eq("tenantId", tenantId).eq("kind", kind).eq("status", status)
+              .gte("code", codePrefix).lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+          )
+        : kind
+          ? ctx.db.query("cabinets").withIndex("by_tenant_kind_code", (q) =>
+              q.eq("tenantId", tenantId).eq("kind", kind)
+                .gte("code", codePrefix).lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+            )
+          : status
+            ? ctx.db.query("cabinets").withIndex("by_tenant_status_code", (q) =>
+                q.eq("tenantId", tenantId).eq("status", status)
+                  .gte("code", codePrefix).lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+              )
+            : ctx.db.query("cabinets").withIndex("by_tenant_code", (q) =>
+                q.eq("tenantId", tenantId)
+                  .gte("code", codePrefix).lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+              );
+      result = await byCode
+        .order("asc")
+        .paginate({ ...paginationOpts, numItems: pageSize });
+    } else if (needle && needle.length >= 2) {
+      result = await ctx.db.query("cabinets")
+        .withSearchIndex("search_name", (q) => {
+          let searchQuery = q.search("name", needle).eq("tenantId", tenantId);
+          if (kind) searchQuery = searchQuery.eq("kind", kind);
+          if (status) searchQuery = searchQuery.eq("status", status);
+          return searchQuery;
+        })
+        .paginate({ ...paginationOpts, numItems: pageSize });
+    } else {
+      const byScope = kind && status
+        ? ctx.db.query("cabinets").withIndex("by_tenant_kind_status_code", (q) =>
+            q.eq("tenantId", tenantId).eq("kind", kind).eq("status", status),
+          )
+        : kind
+          ? ctx.db.query("cabinets").withIndex("by_tenant_kind_code", (q) =>
+              q.eq("tenantId", tenantId).eq("kind", kind),
+            )
+          : status
+            ? ctx.db.query("cabinets").withIndex("by_tenant_status_code", (q) =>
+                q.eq("tenantId", tenantId).eq("status", status),
+              )
+            : ctx.db.query("cabinets").withIndex("by_tenant_code", (q) => q.eq("tenantId", tenantId));
+      result = await byScope
+        .order("asc")
+        .paginate({ ...paginationOpts, numItems: pageSize });
+    }
+    const page = await Promise.all(result.page.map(async (cabinet) => {
+      const assets = cabinet.kind === "tv"
+        ? await ctx.db.query("tvCables")
+            .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id))
+            .take(CABINET_DEVICE_COUNT_LIMIT + 1)
+        : await ctx.db.query("switches")
+            .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id))
+            .take(CABINET_DEVICE_COUNT_LIMIT + 1);
+      const available = assets.every((asset) => asset.tenantId === tenantId);
+      const exact = assets.length <= CABINET_DEVICE_COUNT_LIMIT;
+      return {
+        ...cabinet,
+        deviceCount: available ? Math.min(assets.length, CABINET_DEVICE_COUNT_LIMIT) : null,
+        deviceCountExact: available && exact,
+        deviceCountAvailable: available,
+      };
+    }));
+    return { ...result, page };
+  },
+});
+
+/** Bounded cabinet rows for map/tree rendering; use cursors to load topology. */
+export const topologyPage = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { paginationOpts }) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    canViewNetwork(user);
+    return await ctx.db.query("cabinets")
+      .withIndex("by_tenant_code", (q) => q.eq("tenantId", tenantId))
+      .order("asc")
+      .paginate({
+        ...paginationOpts,
+        numItems: Math.min(Math.max(1, paginationOpts.numItems), 50),
+      });
   },
 });
 
 /**
- * Attached-device count per cabinet (cabinetId → n), for the Cabinets table.
- * TV cables count toward their TV cabinet, electricity switches toward their
- * electricity cabinet. Kept as a dedicated query so `list` stays a cheap
- * cabinets-only scan — collecting all cabinets + both device tables in one
- * transaction would exceed Convex's per-query read cap on large datasets.
- *
- * Read budget: one full by_tenant scan of BOTH device tables. Under Convex's
- * 4096-read cap this comfortably covers ~2000 cables + ~2000 switches per
- * tenant (current demo scale); a much larger tenant should switch to chunked
- * pagination or maintained counters instead of extending this scan.
+ * Compatibility tenant-wide device counts. The paginated Cabinets directory
+ * uses bounded per-cabinet reads; this endpoint refuses large tenants.
  */
 export const deviceCounts = query({
   args: {},
@@ -98,16 +288,21 @@ export const deviceCounts = query({
     if (user.role === ROLES.CUSTOMER) return counts; // internal network data
     canViewNetwork(user);
     if (!tenantId) return counts;
-    for (const c of await ctx.db
+    const cables = await ctx.db
       .query("tvCables")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect()) {
-      counts[c.cabinetId] = (counts[c.cabinetId] ?? 0) + 1;
-    }
-    for (const s of await ctx.db
+      .take(MAX_LEGACY_DEVICE_ROWS + 1);
+    const switches = await ctx.db
       .query("switches")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect()) {
+      .take(MAX_LEGACY_DEVICE_ROWS + 1);
+    if (cables.length > MAX_LEGACY_DEVICE_ROWS || switches.length > MAX_LEGACY_DEVICE_ROWS) {
+      throw new Error("Legacy device counts exceed the 2,000-row safety limit; use the paginated Cabinets directory");
+    }
+    for (const c of cables) {
+      counts[c.cabinetId] = (counts[c.cabinetId] ?? 0) + 1;
+    }
+    for (const s of switches) {
       counts[s.cabinetId] = (counts[s.cabinetId] ?? 0) + 1;
     }
     return counts;
@@ -123,6 +318,150 @@ export const get = query({
     const cabinet = await ctx.db.get(args.id);
     if (!cabinet || cabinet.tenantId !== tenantId) return null;
     return cabinet;
+  },
+});
+
+/** Small cabinet header/photo payload shared by detail and network previews. */
+export const detailHeader = query({
+  args: { id: v.string() },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role === ROLES.CUSTOMER || !tenantId) return null;
+    canViewNetwork(user);
+    const cabinetId = ctx.db.normalizeId("cabinets", args.id);
+    if (!cabinetId) return null;
+    const cabinet = await ctx.db.get(cabinetId);
+    if (!cabinet || cabinet.tenantId !== tenantId) return null;
+    return {
+      cabinet: {
+        ...cabinet,
+        photoUrl: cabinet.photoStorageId
+          ? await getVerifiedStorageUrl(ctx, {
+              storageId: cabinet.photoStorageId,
+              tenantId,
+              kind: "cabinetPhoto",
+            })
+          : null,
+      },
+    };
+  },
+});
+
+const MAX_CABINET_PAGE_SIZE = 50;
+const boundedCabinetPagination = (numItems: number) =>
+  Math.max(1, Math.min(numItems, MAX_CABINET_PAGE_SIZE));
+
+/** TV cables attached to one authorized cabinet, with page-scoped client labels. */
+export const cablesPage = query({
+  args: { cabinetId: v.id("cabinets"), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const visible = await getVisibleCabinet(ctx, args.cabinetId);
+    if (!visible || visible.cabinet.kind !== "tv") {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    const result = await ctx.db.query("tvCables")
+      .withIndex("by_cabinet_code", (q) => q.eq("cabinetId", visible.cabinet._id))
+      .order("asc")
+      .paginate({ ...args.paginationOpts, numItems: boundedCabinetPagination(args.paginationOpts.numItems) });
+    if (result.page.some((cable) => cable.tenantId !== visible.tenantId)) {
+      throw new Error("Cabinet contains inconsistent tenant references; cable page was withheld for review.");
+    }
+    const page = await Promise.all(result.page.map(async (cable) => {
+      const client = await ctx.db.get(cable.clientId);
+      const sameTenant = client?.tenantId === visible.tenantId;
+      if (!sameTenant) throw new Error("Cable references a client outside this tenant; page withheld for review.");
+      return {
+        _id: cable._id,
+        code: cable.code,
+        price: cable.price,
+        status: cable.status,
+        waived: cable.waived,
+        clientId: cable.clientId,
+        clientName: sameTenant ? `${client.name} ${client.family ?? ""}`.replace(/\s+/g, " ").trim() : "—",
+        clientCode: sameTenant ? client.code : "",
+        clientStatus: sameTenant ? client.status : null,
+      };
+    }));
+    return { ...result, page };
+  },
+});
+
+/** Electricity switches attached to one cabinet, with only each page's latest meter reading. */
+export const switchesPage = query({
+  args: { cabinetId: v.id("cabinets"), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const visible = await getVisibleCabinet(ctx, args.cabinetId);
+    if (!visible || visible.cabinet.kind !== "electricity") {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    const result = await ctx.db.query("switches")
+      .withIndex("by_cabinet_code", (q) => q.eq("cabinetId", visible.cabinet._id))
+      .order("asc")
+      .paginate({ ...args.paginationOpts, numItems: boundedCabinetPagination(args.paginationOpts.numItems) });
+    if (result.page.some((networkSwitch) => networkSwitch.tenantId !== visible.tenantId)) {
+      throw new Error("Cabinet contains inconsistent tenant references; switch page was withheld for review.");
+    }
+    const page = await Promise.all(result.page.map(async (networkSwitch) => {
+      const [client, latest] = await Promise.all([
+        ctx.db.get(networkSwitch.clientId),
+        ctx.db.query("readings")
+          .withIndex("by_switch_period", (q) => q.eq("switchId", networkSwitch._id))
+          .order("desc")
+          .first(),
+      ]);
+      const sameTenant = client?.tenantId === visible.tenantId;
+      if (!sameTenant) throw new Error("Switch references a client outside this tenant; page withheld for review.");
+      return {
+        _id: networkSwitch._id,
+        code: networkSwitch.code,
+        type: networkSwitch.type,
+        billingMode: networkSwitch.billingMode,
+        cableCode: networkSwitch.cableCode,
+        status: networkSwitch.status,
+        waived: networkSwitch.waived,
+        clientId: networkSwitch.clientId,
+        clientName: sameTenant ? `${client.name} ${client.family ?? ""}`.replace(/\s+/g, " ").trim() : "—",
+        clientCode: sameTenant ? client.code : "",
+        clientStatus: sameTenant ? client.status : null,
+        latestReading: latest
+          ? { year: latest.year, month: latest.month, currValue: latest.currValue, kwh: latest.kwh, via: latest.via ?? "manual" }
+          : null,
+      };
+    }));
+    return { ...result, page };
+  },
+});
+
+/** Recent cabinet upload summaries; only URLs for the visible page are resolved. */
+export const uploadsPage = query({
+  args: { cabinetId: v.id("cabinets"), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const visible = await getVisibleCabinet(ctx, args.cabinetId);
+    if (!visible || visible.cabinet.kind !== "electricity") {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    const result = await ctx.db.query("uploads")
+      .withIndex("by_cabinet_created_at", (q) => q.eq("cabinetId", visible.cabinet._id))
+      .order("desc")
+      .paginate({ ...args.paginationOpts, numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 20) });
+    if (result.page.some((upload) => upload.tenantId !== visible.tenantId)) {
+      throw new Error("Cabinet contains inconsistent tenant references; upload page was withheld for review.");
+    }
+    const page = await Promise.all(result.page.map(async (upload) => ({
+      _id: upload._id,
+      year: upload.year,
+      month: upload.month,
+      status: upload.status,
+      readingsCreated: upload.readingsCreated,
+      error: upload.error,
+      createdAt: upload.createdAt,
+      imageUrl: await getVerifiedStorageUrl(ctx, {
+        storageId: upload.storageId,
+        tenantId: visible.tenantId,
+        kind: "meterPhoto",
+      }),
+    })));
+    return { ...result, page };
   },
 });
 
@@ -146,13 +485,26 @@ export const detail = query({
     if (!cabinet || cabinet.tenantId !== tenantId) return null;
 
     const [cables, switches, uploads] = await Promise.all([
-      ctx.db.query("tvCables").withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id)).collect(),
-      ctx.db.query("switches").withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id)).collect(),
-      ctx.db.query("uploads").withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id)).collect(),
+      ctx.db.query("tvCables").withIndex("by_cabinet_code", (q) => q.eq("cabinetId", cabinet._id)).take(501),
+      ctx.db.query("switches").withIndex("by_cabinet_code", (q) => q.eq("cabinetId", cabinet._id)).take(501),
+      ctx.db.query("uploads").withIndex("by_cabinet_created_at", (q) => q.eq("cabinetId", cabinet._id)).order("desc").take(20),
     ]);
+    if (cables.length > 500 || switches.length > 500) {
+      throw new Error("Cabinet has too many attached assets for the legacy detail query; use paginated asset queries.");
+    }
+    if (
+      cables.some((cable) => cable.tenantId !== tenantId) ||
+      switches.some((networkSwitch) => networkSwitch.tenantId !== tenantId) ||
+      uploads.some((upload) => upload.tenantId !== tenantId)
+    ) {
+      throw new Error("Cabinet contains inconsistent tenant references; detail was withheld for review.");
+    }
 
     const clientIds = new Set([...cables.map((c) => c.clientId), ...switches.map((s) => s.clientId)]);
     const clients = await Promise.all([...clientIds].map((clientId) => ctx.db.get(clientId)));
+    if (clients.some((client) => !client || client.tenantId !== tenantId)) {
+      throw new Error("Cabinet assets reference clients outside this tenant; detail was withheld for review.");
+    }
     const clientsById = new Map(
       clients.flatMap((client) =>
         client && client.tenantId === tenantId ? [[client._id, client] as const] : [],
@@ -205,10 +557,7 @@ export const detail = query({
       }));
 
     const uploadRows = await Promise.all(
-      uploads
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, 20)
-        .map(async (u) => ({
+      uploads.map(async (u) => ({
           _id: u._id,
           year: u.year,
           month: u.month,
@@ -216,7 +565,11 @@ export const detail = query({
           readingsCreated: u.readingsCreated,
           error: u.error,
           createdAt: u.createdAt,
-          imageUrl: await ctx.storage.getUrl(u.storageId),
+          imageUrl: await getVerifiedStorageUrl(ctx, {
+            storageId: u.storageId,
+            tenantId,
+            kind: "meterPhoto",
+          }),
         })),
     );
 
@@ -224,7 +577,11 @@ export const detail = query({
       cabinet: {
         ...cabinet,
         photoUrl: cabinet.photoStorageId
-          ? await ctx.storage.getUrl(cabinet.photoStorageId)
+          ? await getVerifiedStorageUrl(ctx, {
+              storageId: cabinet.photoStorageId,
+              tenantId,
+              kind: "cabinetPhoto",
+            })
           : null,
       },
       cables: cableRows,
@@ -239,7 +596,7 @@ export const detail = query({
   },
 });
 
-export const create = mutation({
+export const create = aggregateMutation({
   args: {
     kind: cabinetKind,
     name: v.string(),
@@ -361,7 +718,7 @@ export const clearPhoto = mutation({
   },
 });
 
-export const update = mutation({
+export const update = aggregateMutation({
   args: {
     id: v.id("cabinets"),
     name: v.optional(v.string()),
@@ -416,6 +773,12 @@ export const update = mutation({
           cursor = await ctx.db.get(cursor.parentCabinetId);
           depth++;
         }
+        // Do not accept a parent chain whose full ancestry could not be
+        // checked. The old bounded loop stopped silently, allowing a cycle
+        // farther than 50 links away to be written.
+        if (cursor?.parentCabinetId) {
+          throw new Error("Parent hierarchy is too deep to validate safely");
+        }
       }
       patch.parentCabinetId = args.parentCabinetId ?? undefined;
     }
@@ -448,7 +811,7 @@ export const update = mutation({
 });
 
 /** Internal: create a cabinet without permission checks (demo seeding). */
-export const createInternal = internalMutation({
+export const createInternal = aggregateInternalMutation({
   args: {
     tenantId: v.id("tenants"),
     kind: cabinetKind,
@@ -475,7 +838,7 @@ export const createInternal = internalMutation({
   },
 });
 
-export const remove = mutation({
+export const remove = aggregateMutation({
   args: { id: v.id("cabinets") },
   handler: async (ctx, args) => {
     const user = await requireTenantId(ctx).then((r) => r.user);
@@ -486,16 +849,29 @@ export const remove = mutation({
     if (!cabinet) return;
     await requireStaff(ctx, cabinet.tenantId);
 
-    const cables = await ctx.db
-      .query("tvCables")
-      .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.id))
-      .first();
-    const switches = await ctx.db
-      .query("switches")
-      .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.id))
-      .first();
-    if (cables || switches) {
-      throw new Error("Cabinet still has attached cables/switches; reassign them first");
+    const [cables, switches, child, note] = await Promise.all([
+      ctx.db.query("tvCables")
+        .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.id))
+        .first(),
+      ctx.db.query("switches")
+        .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.id))
+        .first(),
+      ctx.db.query("cabinets")
+        .withIndex("by_parent", (q) => q.eq("parentCabinetId", args.id))
+        .first(),
+      ctx.db.query("internalNotes")
+        .withIndex("by_tenant_cabinet_created", (q) =>
+          q.eq("tenantId", cabinet.tenantId).eq("cabinetId", cabinet._id),
+        )
+        .first(),
+    ]);
+    if (note) {
+      throw new Error(
+        "Cabinet has internal notes that must be retained; deletion is blocked",
+      );
+    }
+    if (cables || switches || child) {
+      throw new Error("Cabinet still has attached assets or child cabinets; reassign them first");
     }
     await audit(ctx, {
       tenantId: cabinet.tenantId,
@@ -531,32 +907,49 @@ export const clearHistory = mutation({
     // expansion: the cabinet's own events plus the events of every cable and
     // switch currently attached. Deleting only entity="cabinets" rows left
     // child-item events in place, so the timeline appeared unchanged.
-    const cables = await ctx.db
-      .query("tvCables")
-      .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
-      .collect();
-    const switches = await ctx.db
-      .query("switches")
-      .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
-      .collect();
+    const MAX_HISTORY_ASSETS_PER_KIND = 200;
+    const MAX_HISTORY_EVENTS = 5_000;
+    const [cables, switches] = await Promise.all([
+      ctx.db
+        .query("tvCables")
+        .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
+        .take(MAX_HISTORY_ASSETS_PER_KIND + 1),
+      ctx.db
+        .query("switches")
+        .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinetId))
+        .take(MAX_HISTORY_ASSETS_PER_KIND + 1),
+    ]);
+    if (cables.length > MAX_HISTORY_ASSETS_PER_KIND || switches.length > MAX_HISTORY_ASSETS_PER_KIND) {
+      throw new Error("Cabinet history has too many attached assets to clear in one operation");
+    }
+    if ([...cables, ...switches].some((asset) => asset.tenantId !== cabinet.tenantId)) {
+      throw new Error("Cabinet history contains a cross-tenant asset link");
+    }
     const entitySets: { entity: string; ids: string[] }[] = [
       { entity: "cabinets", ids: [cabinetId] },
       { entity: "tvCables", ids: cables.map((c) => c._id) },
       { entity: "switches", ids: switches.map((s) => s._id) },
     ];
-    let removed = 0;
+    const eventIds: Id<"events">[] = [];
+    let scannedEvents = 0;
     for (const { entity, ids } of entitySets) {
       for (const id of ids) {
+        const remaining = MAX_HISTORY_EVENTS - scannedEvents;
         const events = await ctx.db
           .query("events")
-          .withIndex("by_entity", (q) => q.eq("entity", entity).eq("entityId", id))
-          .collect();
-        for (const e of events) {
-          await ctx.db.delete(e._id);
-          removed += 1;
+          .withIndex("by_tenant_entity_entityId", (q) =>
+            q.eq("tenantId", cabinet.tenantId).eq("entity", entity).eq("entityId", id),
+          )
+          .take(remaining + 1);
+        if (events.length > remaining) {
+          throw new Error("Cabinet history exceeds the safe one-operation clear limit");
         }
+        scannedEvents += events.length;
+        eventIds.push(...events.map((event) => event._id));
       }
     }
+    for (const eventId of eventIds) await ctx.db.delete(eventId);
+    const removed = eventIds.length;
     await audit(ctx, {
       tenantId: cabinet.tenantId,
       type: "cabinet.history_cleared",

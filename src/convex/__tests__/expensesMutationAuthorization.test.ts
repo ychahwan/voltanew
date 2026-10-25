@@ -39,23 +39,27 @@ function fixture(role = "tenant_admin") {
         createdAt: 1,
       },
     ],
+    events: [],
   };
-  const get = vi.fn(async (id: string) =>
-    Object.values(tables).flat().find((row) => row._id === id) ?? null,
+  const get = vi.fn(async (idOrTable: string, id?: string) =>
+    Object.values(tables).flat().find((row) => row._id === (id ?? idOrTable)) ?? null,
   );
   const insert = vi.fn(async (table: string, value: Record<string, unknown>) => {
     const id = `${table}-new`;
     tables[table].push({ ...value, _id: id });
     return id;
   });
-  const patch = vi.fn(async (id: string, value: Record<string, unknown>) => {
+  const patch = vi.fn(async (tableOrId: string, idOrValue: string | Record<string, unknown>, value?: Record<string, unknown>) => {
+    const id = value && typeof idOrValue === "string" ? idOrValue : tableOrId;
+    const update = value ?? (typeof idOrValue === "string" ? {} : idOrValue);
     const row = Object.values(tables).flat().find((item) => item._id === id);
     if (!row) throw new Error("not found");
-    Object.assign(row, value);
+    Object.assign(row, update);
   });
-  const removeRow = vi.fn(async (id: string) => {
+  const removeRow = vi.fn(async (tableOrId: string, id?: string) => {
+    const targetId = id ?? tableOrId;
     for (const rows of Object.values(tables)) {
-      const index = rows.findIndex((row) => row._id === id);
+      const index = rows.findIndex((row) => row._id === targetId);
       if (index >= 0) rows.splice(index, 1);
     }
   });
@@ -63,6 +67,8 @@ function fixture(role = "tenant_admin") {
     auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
     db: {
       get,
+      normalizeId: (table: string, id: string) =>
+        tables[table]?.some((row) => row._id === id) ? id : null,
       insert,
       patch,
       delete: removeRow,
@@ -85,6 +91,7 @@ function fixture(role = "tenant_admin") {
         return cursor;
       },
     },
+    runMutation: vi.fn(async () => undefined),
     storage: { delete: vi.fn(async () => undefined) },
   };
   return { ctx, tables, get, insert, patch, removeRow };
@@ -146,5 +153,66 @@ describe("expense mutation authorization and category integrity", () => {
 
     expect(patch).toHaveBeenCalledOnce();
     expect(expense.amount).toBe(600);
+  });
+
+  it("records tenant-scoped, actor-attributed creation and deletion history", async () => {
+    const createFixture = fixture();
+    await invoke(create, createFixture.ctx, {
+      categoryId: "category-active",
+      amount: 1250,
+      currency: "USD",
+      date: "2026-10-11",
+      status: "paid",
+      description: "private receipt details",
+      refCode: "sensitive-reference",
+    });
+    expect(createFixture.tables.events).toMatchObject([{
+      tenantId: "tenant-a",
+      type: "expense.created",
+      entity: "expenses",
+      entityId: "expenses-new",
+      actorId: "user-a",
+      summary: "Expense created: 1250 USD minor units, 2026-10-11, paid",
+    }]);
+    expect(JSON.stringify(createFixture.tables.events)).not.toContain("private receipt details");
+    expect(JSON.stringify(createFixture.tables.events)).not.toContain("sensitive-reference");
+
+    await invoke(remove, createFixture.ctx, { id: "expense-a" });
+    expect(createFixture.tables.events).toHaveLength(2);
+    expect(createFixture.tables.events[1]).toMatchObject({
+      tenantId: "tenant-a",
+      type: "expense.deleted",
+      entityId: "expense-a",
+      actorId: "user-a",
+      summary: "Expense deleted: 500 USD minor units, 2026-10-10, pending",
+    });
+  });
+
+  it("records the exact financial edit without copying free-text fields into history", async () => {
+    const { ctx, tables } = fixture();
+    await invoke(update, ctx, {
+      id: "expense-a",
+      amount: 600,
+      currency: "LBP",
+      date: "2026-10-12",
+      description: "private updated details",
+    });
+
+    expect(tables.events).toHaveLength(1);
+    expect(tables.events[0]).toMatchObject({
+      tenantId: "tenant-a",
+      type: "expense.updated",
+      entityId: "expense-a",
+      actorId: "user-a",
+      summary: "Expense updated: amount 500 USD minor units → 600 LBP minor units; date 2026-10-10 → 2026-10-12; description changed",
+    });
+    expect(JSON.stringify(tables.events)).not.toContain("private updated details");
+  });
+
+  it("does not create history for denied cross-tenant mutations", async () => {
+    const { ctx, tables } = fixture();
+    await expect(invoke(update, ctx, { id: "expense-b", amount: 800 })).rejects.toThrow(/wrong tenant/);
+    await expect(invoke(remove, ctx, { id: "expense-b" })).rejects.toThrow(/wrong tenant/);
+    expect(tables.events).toHaveLength(0);
   });
 });

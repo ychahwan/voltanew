@@ -29,8 +29,13 @@ test.describe("cabinets table", () => {
     // guarantees switch-rich electricity cabinets like EL-003.)
     // Search first: leftover e2e cabinets from other specs sort ahead of the
     // seeded rows, pushing EL-003 past page 1 of the paginated table.
-    await page.getByPlaceholder("Search code, name, location…").fill("EL-003");
+    const search = page.getByPlaceholder("Search code, name, location…");
+    await search.fill("EL-003");
     const codeLink = page.locator("tr").filter({ hasText: "EL-003" }).locator("a").first();
+    await expect(codeLink).toBeVisible();
+    // Remote cursor refreshes must leave the table mounted so typing does not
+    // lose focus or make the page jump back to its initial state.
+    await expect(search).toBeFocused();
     await codeLink.click();
     const switchesTab = page.getByRole("tab", { name: /Switches/ });
     await expect(switchesTab).toBeVisible();

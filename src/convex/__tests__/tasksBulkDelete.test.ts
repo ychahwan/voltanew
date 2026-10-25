@@ -6,7 +6,11 @@ type Handler = {
 };
 type TaskRow = { _id: string; tenantId: string; title: string; status: string };
 
-function fixture(taskCount: number, role = "tenant_admin") {
+function fixture(
+  taskCount: number,
+  role = "tenant_admin",
+  completionPhotos: Record<string, unknown>[] = [],
+) {
   const tasks: TaskRow[] = Array.from({ length: taskCount + 3 }, (_, index) => ({
     _id: `task-${index}`,
     tenantId: index < taskCount ? "tenant-a" : "tenant-b",
@@ -27,12 +31,14 @@ function fixture(taskCount: number, role = "tenant_admin") {
         deleted.push(id);
       },
       query: (table: string) => {
-        let selected: TaskRow[] = table === "tasks" ? tasks.filter((task) => !deleted.includes(task._id)) : [];
+        let selected: Record<string, unknown>[] = table === "tasks"
+          ? tasks.filter((task) => !deleted.includes(task._id))
+          : table === "taskCompletionPhotos" ? [...completionPhotos] : [];
         const cursor = {
           withIndex: (_name: string, select: (q: unknown) => unknown) => {
             const q = {
               eq: (field: string, value: string) => {
-                selected = selected.filter((row) => row[field as keyof TaskRow] === value);
+                selected = selected.filter((row) => row[field] === value);
                 return q;
               },
             };
@@ -76,6 +82,20 @@ describe("bounded tenant task deletion", () => {
 
     await expect(invoke(ctx)).rejects.toThrow(/Forbidden/);
     expect(readLimits).toEqual([]);
+    expect(deleted).toEqual([]);
+  });
+
+  it("preserves tasks and photos when a completion-photo link crosses tenants", async () => {
+    const foreignPhoto = {
+      _id: "photo-foreign",
+      taskId: "task-0",
+      tenantId: "tenant-b",
+      storageId: "storage-foreign",
+      createdBy: "user-b",
+    };
+    const { ctx, deleted } = fixture(1, "tenant_admin", [foreignPhoto]);
+
+    await expect(invoke(ctx)).rejects.toThrow(/another tenant/);
     expect(deleted).toEqual([]);
   });
 });

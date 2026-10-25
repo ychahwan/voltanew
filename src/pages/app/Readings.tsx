@@ -1,12 +1,12 @@
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { friendlyError } from "@/lib/auth-error";
-import { clientNameFromList } from "@/lib/client-name";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -25,42 +25,27 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DataTable, type Column } from "@/components/DataTable";
-import { SearchCombobox } from "@/components/SearchCombobox";
-import { SwitchDetailsDialog } from "@/components/SwitchDetailsDialog";
 import { usePeriod } from "@/hooks/use-period";
 import { MONTH_NAMES } from "@/lib/format";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 import { FileSpreadsheet, Gauge, Pencil, Plus, Sparkles, Trash2, Zap } from "lucide-react";
 
-type Switch = {
-  _id: string;
-  code: string;
-  clientId: string;
-  billingMode: "fixed" | "consumption";
-  status: string;
-};
-type Client = { _id: string; name: string; family?: string; code: string };
-type Reading = {
-  _id: any;
-  switchId: string;
-  clientId: string;
-  year: number;
-  month: number;
-  prevValue: number;
-  currValue: number;
-  kwh: number;
-  via?: "manual" | "ai";
-};
+type Reading = FunctionReturnType<typeof api.readings.listByPeriodPage>["page"][number];
+type SwitchOption = FunctionReturnType<typeof api.readings.searchActiveConsumptionSwitches>[number];
 
 export default function Readings() {
   const { t } = useLanguage();
   const period = usePeriod();
   const year = period.year;
   const month = period.month;
-  const switches = useQuery(api.network.listSwitches, {}) as Switch[] | undefined;
-  const clients = useQuery(api.clients.list, {}) as Client[] | undefined;
-  const readings = useQuery(api.readings.listByPeriod, { year, month }) as Reading[] | undefined;
+  const readingPages = usePaginatedQuery(
+    api.readings.listByPeriodPage,
+    { year, month },
+    { initialNumItems: 50 },
+  );
+  const readingCount = useQuery(api.readings.directoryCountByPeriod, { year, month });
+  const readings = readingPages.results;
   const recordReading = useMutation(api.readings.record);
   const updateReading = useMutation(api.readings.update);
   const removeReading = useMutation(api.readings.remove);
@@ -68,43 +53,39 @@ export default function Readings() {
   const [open, setOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Reading | null>(null);
   const [editValue, setEditValue] = useState("");
-  // Switch details popup — opened by clicking a switch's code (not navigation).
-  const [selectedSwitch, setSelectedSwitch] = useState<string | null>(null);
   const [selYear, setSelYear] = useState(year);
   const [selMonth, setSelMonth] = useState(month);
-  const [form, setForm] = useState({ switchId: "", currValue: "" });
-
-  const consumptionSwitches = (switches ?? []).filter(
-    (s) => s.billingMode === "consumption" && s.status === "active",
+  const [form, setForm] = useState<{ switchId: Id<"switches"> | ""; currValue: string }>({ switchId: "", currValue: "" });
+  const [switchSearch, setSwitchSearch] = useState("");
+  const [selectedSwitchOption, setSelectedSwitchOption] = useState<SwitchOption | null>(null);
+  const switchOptions = useQuery(
+    api.readings.searchActiveConsumptionSwitches,
+    open && switchSearch.trim().length >= 2 ? { q: switchSearch } : "skip",
   );
-
-  const clientName = (id: string) => clientNameFromList(id, clients, id);
-  const switchCode = (id: string) => switches?.find((s) => s._id === id)?.code ?? id;
 
   const columns: Column<Reading>[] = [
     {
       key: "switch",
       header: t("Switch"),
-      value: (r) => switchCode(r.switchId),
+      value: (r) => r.switchCode,
       render: (r) => (
-        <button
-          type="button"
-          onClick={() => setSelectedSwitch(r.switchId)}
+        <Link
+          to={`/app/network/switches/${r.switchId}`}
           className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
           title={t("View switch details")}
-          aria-label={t("View switch {code} details", { code: switchCode(r.switchId) })}
+          aria-label={t("View switch {code} details", { code: r.switchCode })}
         >
-          <Zap className="size-3.5" /> {switchCode(r.switchId)}
-        </button>
+          <Zap className="size-3.5" /> {r.switchCode}
+        </Link>
       ),
     },
     {
       key: "client",
       header: t("Client"),
-      value: (r) => clientName(r.clientId),
+      value: (r) => r.clientName,
       render: (r) => (
         <Link to={`/app/clients/${r.clientId}`} className="text-primary hover:underline">
-          {clientName(r.clientId)}
+          {r.clientName}
         </Link>
       ),
     },
@@ -239,17 +220,38 @@ export default function Readings() {
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label>{t("Switch (consumption mode)")}</Label>
-                <SearchCombobox
-                  value={form.switchId}
-                  onValueChange={(v) => setForm({ ...form, switchId: v })}
-                  options={consumptionSwitches.map((s) => ({
-                    value: s._id,
-                    label: `${s.code} — ${clientName(s.clientId)}`,
-                  }))}
-                  placeholder={t("Select switch…")}
-                  searchPlaceholder={t("Search switch or client…")}
+                <Label htmlFor="reading-switch-search">{t("Switch (consumption mode)")}</Label>
+                <Input
+                  id="reading-switch-search"
+                  value={switchSearch}
+                  onChange={(event) => setSwitchSearch(event.target.value)}
+                  placeholder={t("Search switch code…")}
                 />
+                {form.switchId && (
+                  <p className="text-xs text-muted-foreground">
+                    {selectedSwitchOption ? `${selectedSwitchOption.code} — ${selectedSwitchOption.clientName}` : form.switchId}
+                  </p>
+                )}
+                {switchSearch.trim().length >= 2 && (
+                  <div className="max-h-40 overflow-y-auto rounded-md border">
+                    {(switchOptions ?? []).map((option: SwitchOption) => (
+                      <button
+                        key={option._id}
+                        type="button"
+                        className="block w-full px-3 py-2 text-left text-sm hover:bg-accent"
+                        onClick={() => {
+                          setForm((current) => ({ ...current, switchId: option._id }));
+                          setSelectedSwitchOption(option);
+                        }}
+                      >
+                        <span className="font-mono">{option.code}</span> — {option.clientName}
+                      </button>
+                    ))}
+                    {switchOptions?.length === 0 && (
+                      <p className="px-3 py-2 text-sm text-muted-foreground">{t("No active consumption switches found.")}</p>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label>{t("Current meter value")}</Label>
@@ -267,8 +269,9 @@ export default function Readings() {
                 disabled={!form.switchId || form.currValue === ""}
                 onClick={async () => {
                   try {
+                    if (!form.switchId) return;
                     await recordReading({
-                      switchId: form.switchId as any,
+                      switchId: form.switchId,
                       year: selYear,
                       month: selMonth,
                       currValue: Number(form.currValue),
@@ -276,6 +279,8 @@ export default function Readings() {
                     toast.success(t("Reading recorded"));
                     setOpen(false);
                     setForm({ switchId: "", currValue: "" });
+                    setSwitchSearch("");
+                    setSelectedSwitchOption(null);
                   } catch (e) {
                     toast.error(friendlyError(e, t("Failed")));
                   }
@@ -298,7 +303,7 @@ export default function Readings() {
             {editTarget && (
               <div className="space-y-3">
                 <p className="text-sm text-muted-foreground">
-                  {switchCode(editTarget.switchId)} ·{" "}
+                  {editTarget.switchCode} ·{" "}
                   {MONTH_NAMES[editTarget.month - 1]} {editTarget.year} · {t("prev")}{" "}
                   {editTarget.prevValue.toLocaleString()}
                 </p>
@@ -360,7 +365,7 @@ export default function Readings() {
         />
       </div>
 
-      {!readings ? (
+      {readingPages.status === "LoadingFirstPage" ? (
         <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
       ) : (
         <div className="rounded-2xl border bg-card p-4 shadow-sm">
@@ -368,7 +373,12 @@ export default function Readings() {
             columns={columns}
             rows={readings}
             rowKey={(r) => r._id}
-            pageSize={10}
+            pageSize={50}
+            maxPageSize={50}
+            totalRecordCount={readingCount?.totalRecordCount}
+            hasMoreRows={readingPages.status === "CanLoadMore"}
+            isLoadingMore={readingPages.status === "LoadingMore"}
+            onLoadMore={(pageSize) => readingPages.loadMore(pageSize)}
             searchPlaceholder={t("Search switch or client…")}
             emptyState={
               <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
@@ -377,17 +387,16 @@ export default function Readings() {
               </span>
             }
           />
+          {readings.length > 0 && (
+            <p className="mt-3 text-center text-xs text-muted-foreground">
+              {readingCount?.totalRecordCount !== undefined
+                ? t("Showing {loaded} of {total} readings", { loaded: readings.length, total: readingCount.totalRecordCount })
+                : t("Showing {count} loaded readings; exact total is temporarily unavailable.", { count: readings.length })}
+            </p>
+          )}
         </div>
       )}
 
-      {/* Switch details popup — opened by clicking a switch's code above */}
-      <SwitchDetailsDialog
-        switchId={selectedSwitch}
-        open={selectedSwitch !== null}
-        onOpenChange={(o) => {
-          if (!o) setSelectedSwitch(null);
-        }}
-      />
     </div>
   );
 }

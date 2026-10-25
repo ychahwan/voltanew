@@ -1,17 +1,63 @@
 import { v } from "convex/values";
-import { internalAction, internalMutation } from "./_generated/server";
-import { anyApi } from "convex/server";
+import { internalAction } from "./_generated/server";
+import { internalMutation as aggregateInternalMutation } from "./overviewAggregates";
+import { internalMutation } from "./_generated/server";
+import { anyApi, type FunctionReference } from "convex/server";
 import {
   createAccount,
   modifyAccountCredentials,
 } from "@convex-dev/auth/server";
 import { normalizePhone } from "./auth/phonePassword";
-import { ROLES } from "./schema";
+import { ROLES, type Role } from "./schema";
 import { seedSwitchTypeCatalog } from "../lib/switch-types";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import { MAX_BILL_GENERATION_CLIENT_PAGE } from "./bills";
+import { normalizeClientProfile, reserveClientCodes } from "./clients";
+
+const MAX_ZONE_ASSIGNMENTS_PER_TENANT = 1_000;
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
 const api = anyApi;
+type ClientSeedRow = {
+  tenantId: Id<"tenants">;
+  name: string;
+  family?: string;
+  address: string;
+  building?: string;
+  street?: string;
+  phone?: string;
+};
+const typedInternal = {
+  userByPhone: api.users.byPhone,
+  createTenant: api.tenants.createInternal,
+  ensureSettings: api.settings.ensure,
+  insertClientBatch: api.demoData.insertClientBatch,
+} as unknown as {
+  userByPhone: FunctionReference<
+    "query",
+    "internal",
+    { phone: string },
+    Doc<"users"> | null
+  >;
+  createTenant: FunctionReference<
+    "mutation",
+    "internal",
+    { name: string },
+    Id<"tenants">
+  >;
+  ensureSettings: FunctionReference<
+    "mutation",
+    "internal",
+    { tenantId: Id<"tenants"> },
+    Id<"settings">
+  >;
+  insertClientBatch: FunctionReference<
+    "mutation",
+    "internal",
+    { rows: ClientSeedRow[] },
+    Id<"clients">[]
+  >;
+};
 
 // ── Deterministic demo credentials ───────────────────────────────────────────
 // `temp-${last4}-demo`, shared with e2e/profiles.spec.ts. Do not change the
@@ -20,8 +66,16 @@ const api = anyApi;
 /** Dora staff/portal accounts (also used by e2e). */
 const DORA_E2E_USERS = [
   { name: "Demo Tenant Admin", phone: "+9613111101", role: ROLES.TENANT_ADMIN },
-  { name: "Demo Office Operator", phone: "+9613111102", role: ROLES.OFFICE_OPERATOR },
-  { name: "Demo Field Operator", phone: "+9613111103", role: ROLES.FIELD_OPERATOR },
+  {
+    name: "Demo Office Operator",
+    phone: "+9613111102",
+    role: ROLES.OFFICE_OPERATOR,
+  },
+  {
+    name: "Demo Field Operator",
+    phone: "+9613111103",
+    role: ROLES.FIELD_OPERATOR,
+  },
   { name: "Demo Collector", phone: "+9613111104", role: ROLES.COLLECTOR },
   { name: "Demo Customer", phone: "+9613111105", role: ROLES.CUSTOMER },
 ];
@@ -43,17 +97,57 @@ function makeRng(seed: number) {
 }
 
 const FIRST_NAMES = [
-  "Ali", "Maria", "John", "Sara", "Khaled", "Nour", "George", "Rania",
-  "Hassan", "Lina", "Elie", "Yara", "Omar", "Mira", "Tarek", "Dana",
-  "Fadi", "Hala", "Charbel", "Rita", "Ahmad", "Lea", "Walid", "Nada",
+  "Ali",
+  "Maria",
+  "John",
+  "Sara",
+  "Khaled",
+  "Nour",
+  "George",
+  "Rania",
+  "Hassan",
+  "Lina",
+  "Elie",
+  "Yara",
+  "Omar",
+  "Mira",
+  "Tarek",
+  "Dana",
+  "Fadi",
+  "Hala",
+  "Charbel",
+  "Rita",
+  "Ahmad",
+  "Lea",
+  "Walid",
+  "Nada",
 ];
 const FAMILY_NAMES = [
-  "Hassan", "Karam", "Adams", "Khoury", "Haddad", "Nasr", "Aoun", "Saab",
-  "Gebran", "Mansour", "Sfeir", "Rahme", "Chamoun", "Barakat", "Fares",
+  "Hassan",
+  "Karam",
+  "Adams",
+  "Khoury",
+  "Haddad",
+  "Nasr",
+  "Aoun",
+  "Saab",
+  "Gebran",
+  "Mansour",
+  "Sfeir",
+  "Rahme",
+  "Chamoun",
+  "Barakat",
+  "Fares",
 ];
 const STREETS = [
-  "Main St", "Cedar Ave", "Riverside Rd", "Olive St", "Pine Rd",
-  "Sea Side Rd", "Old Souk St", "Industrial Ave",
+  "Main St",
+  "Cedar Ave",
+  "Riverside Rd",
+  "Olive St",
+  "Pine Rd",
+  "Sea Side Rd",
+  "Old Souk St",
+  "Industrial Ave",
 ];
 
 function pick<T>(rng: () => number, arr: readonly T[]): T {
@@ -98,12 +192,12 @@ const TENANT_SPECS: TenantSpec[] = [
 // ── Seeding helpers ──────────────────────────────────────────────────────────
 
 async function ensureUser(
-  ctx: any,
-  opts: { name: string; phone: string; role: string; tenantId: string },
+  ctx: import("./_generated/server").ActionCtx,
+  opts: { name: string; phone: string; role: Role; tenantId: Id<"tenants"> },
 ): Promise<string> {
   const phone = normalizePhone(opts.phone);
-  const existing = await ctx.runQuery(api.users.byPhone, { phone });
-  if (existing) return existing._id as string;
+  const existing = await ctx.runQuery(typedInternal.userByPhone, { phone });
+  if (existing) return existing._id;
   const { user } = await createAccount(ctx, {
     provider: "phonepassword",
     account: { id: phone, secret: tempPasswordFor(phone) },
@@ -118,7 +212,7 @@ async function ensureUser(
     shouldLinkViaEmail: false,
     shouldLinkViaPhone: true,
   });
-  return user._id as string;
+  return user._id;
 }
 
 // ── Entry points ─────────────────────────────────────────────────────────────
@@ -191,14 +285,19 @@ export const createAll = internalAction({
 
     for (const spec of TENANT_SPECS) {
       // 1. Tenant + settings (zones wired into settings for the map/forms).
-      const tenantId = (await ctx.runMutation(api.tenants.createInternal, {
+      const tenantId = await ctx.runMutation(typedInternal.createTenant, {
         name: spec.name,
-      })) as string;
-      await ctx.runMutation(api.settings.ensure, { tenantId } as any);
-      await ctx.runMutation(api.demoData.setZonesInternal, { tenantId, zones: spec.zones });
+      });
+      await ctx.runMutation(typedInternal.ensureSettings, { tenantId });
+      await ctx.runMutation(api.demoData.setZonesInternal, {
+        tenantId,
+        zones: spec.zones,
+      });
       // The switch-type catalog must exist before switches are created —
       // createSwitchInternal validates the label against settings.switchTypes.
-      await ctx.runMutation(api.demoData.seedSwitchTypeCatalogInternal, { tenantId });
+      await ctx.runMutation(api.demoData.seedSwitchTypeCatalogInternal, {
+        tenantId,
+      });
 
       // 2. Staff. Dora's five fixed accounts keep the e2e credentials;
       //    Jounieh gets its own staff on distinct phones with the same roles.
@@ -307,7 +406,7 @@ export const createAll = internalAction({
       const month = now.getMonth() + 1;
       const BATCH = 200;
       const allClientIds: string[] = [];
-      let batchRows: any[] = [];
+      let batchRows: ClientSeedRow[] = [];
 
       for (let c = 0; c < spec.clients; c++) {
         const rngC = makeRng(c * 31 + spec.name.length * 104729);
@@ -328,22 +427,24 @@ export const createAll = internalAction({
         if (batchRows.length >= BATCH || c === spec.clients - 1) {
           const rows = batchRows;
           batchRows = [];
-          const ids = (await ctx.runMutation(api.demoData.insertClientBatch, {
+          const ids = await ctx.runMutation(typedInternal.insertClientBatch, {
             rows,
-            startSeq: allClientIds.length + 1,
-          })) as string[];
+          });
           for (let i = 0; i < ids.length; i++) {
             const seq = allClientIds.length + i;
             const consumption = seq % 4 === 3;
-            const switchId = (await ctx.runMutation(api.network.createSwitchInternal, {
-              tenantId,
-              cabinetId: elecIds[seq % elecIds.length],
-              clientId: ids[i],
-              code: `SW-${String(seq + 1).padStart(6, "0")}`,
-              cableCode: `ELC-${String(seq + 1).padStart(6, "0")}`,
-              type: (["5A", "10A", "15A", "20A", "30A-3Φ"] as const)[seq % 5],
-              billingMode: consumption ? "consumption" : "fixed",
-            })) as string;
+            const switchId = (await ctx.runMutation(
+              api.network.createSwitchInternal,
+              {
+                tenantId,
+                cabinetId: elecIds[seq % elecIds.length],
+                clientId: ids[i],
+                code: `SW-${String(seq + 1).padStart(6, "0")}`,
+                cableCode: `ELC-${String(seq + 1).padStart(6, "0")}`,
+                type: (["5A", "10A", "15A", "20A", "30A-3Φ"] as const)[seq % 5],
+                billingMode: consumption ? "consumption" : "fixed",
+              },
+            )) as string;
             await ctx.runMutation(api.network.createTvCableInternal, {
               tenantId,
               cabinetId: tvIds[seq % tvIds.length],
@@ -370,8 +471,15 @@ export const createAll = internalAction({
 
       // 6. Bills for the current period, in client chunks.
       const bills = { created: 0, skipped: 0 };
-      for (let i = 0; i < allClientIds.length; i += BATCH) {
-        const slice = allClientIds.slice(i, i + BATCH);
+      for (
+        let i = 0;
+        i < allClientIds.length;
+        i += MAX_BILL_GENERATION_CLIENT_PAGE
+      ) {
+        const slice = allClientIds.slice(
+          i,
+          i + MAX_BILL_GENERATION_CLIENT_PAGE,
+        );
         const res = (await ctx.runMutation(api.bills.generateForPeriodChunk, {
           tenantId,
           year,
@@ -431,7 +539,10 @@ export const createAll = internalAction({
         tenantId,
         clients: allClientIds.length,
         cabinets: { electricity: elecIds.length, tv: tvIds.length },
-        staff: { collectors: collectors.length, fieldOperators: fieldOps.length },
+        staff: {
+          collectors: collectors.length,
+          fieldOperators: fieldOps.length,
+        },
         bills,
         payments: paymentCount,
       });
@@ -443,7 +554,7 @@ export const createAll = internalAction({
     const stats = (await ctx.runMutation(
       api.platform.statsAllTablesInternal,
       {},
-    )) as Record<string, number>;
+    )) as Record<string, { count: number; complete: boolean }>;
     return { summary, stats };
   },
 });
@@ -458,7 +569,8 @@ export const setZonesInternal = internalMutation({
       .query("settings")
       .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
       .unique();
-    if (!s) throw new Error("Settings row missing — call settings.ensure first");
+    if (!s)
+      throw new Error("Settings row missing — call settings.ensure first");
     await ctx.db.patch(s._id, { zones: args.zones });
   },
 });
@@ -474,7 +586,8 @@ export const seedSwitchTypeCatalogInternal = internalMutation({
       .query("settings")
       .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
       .unique();
-    if (!s) throw new Error("Settings row missing — call settings.ensure first");
+    if (!s)
+      throw new Error("Settings row missing — call settings.ensure first");
     if ((s.switchTypes as unknown[] | undefined)?.length) return;
     await ctx.db.patch(s._id, { switchTypes: seedSwitchTypeCatalog() });
   },
@@ -489,13 +602,19 @@ export const assignZoneStaffInternal = internalMutation({
     kind: v.union(v.literal("collector"), v.literal("field")),
   },
   handler: async (ctx, args) => {
-    const dup = await ctx.db
+    const assignments = await ctx.db
       .query("zoneStaffAssignments")
       .withIndex("by_tenant_zone", (q) =>
         q.eq("tenantId", args.tenantId).eq("zone", args.zone),
       )
-      .collect();
-    if (dup.some((a) => a.userId === args.userId && a.kind === args.kind)) return;
+      .take(MAX_ZONE_ASSIGNMENTS_PER_TENANT + 1);
+    if (assignments.length > MAX_ZONE_ASSIGNMENTS_PER_TENANT) {
+      throw new Error("Zone staffing exceeds the demo seed lookup limit");
+    }
+    if (
+      assignments.some((a) => a.userId === args.userId && a.kind === args.kind)
+    )
+      return;
     await ctx.db.insert("zoneStaffAssignments", {
       tenantId: args.tenantId,
       zone: args.zone,
@@ -511,7 +630,7 @@ export const assignZoneStaffInternal = internalMutation({
  * transaction. Codes are computed from an explicit start sequence so they
  * stay unique without rescanning the table per client.
  */
-export const insertClientBatch = internalMutation({
+export const insertClientBatch = aggregateInternalMutation({
   args: {
     rows: v.array(
       v.object({
@@ -524,14 +643,26 @@ export const insertClientBatch = internalMutation({
         phone: v.optional(v.string()),
       }),
     ),
-    /** 1-based sequence of the batch's first row (client codes CL-XXXXXX) */
-    startSeq: v.number(),
   },
   handler: async (ctx, args): Promise<Id<"clients">[]> => {
+    if (args.rows.length === 0) return [];
+    const tenantId = args.rows[0]!.tenantId;
+    if (args.rows.some((row) => row.tenantId !== tenantId)) {
+      throw new Error("Client batch must contain records for one tenant");
+    }
+    const rows = args.rows.map((row) => {
+      const name = row.name.trim();
+      const address = row.address.trim();
+      return {
+        ...row,
+        ...normalizeClientProfile({ ...row, name, address }),
+      };
+    });
+    const codes = await reserveClientCodes(ctx, tenantId, rows.length);
     const ids: Id<"clients">[] = [];
     const now = Date.now();
-    for (let i = 0; i < args.rows.length; i++) {
-      const r = args.rows[i];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
       const id = await ctx.db.insert("clients", {
         tenantId: r.tenantId,
         name: r.name,
@@ -540,7 +671,7 @@ export const insertClientBatch = internalMutation({
         building: r.building,
         street: r.street,
         phone: r.phone,
-        code: `CL-${String(args.startSeq + i).padStart(6, "0")}`,
+        code: codes[i]!,
         status: "active",
         balanceDue: 0,
         createdAt: now,

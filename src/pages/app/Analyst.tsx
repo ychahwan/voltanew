@@ -8,9 +8,11 @@ import { useLanguage } from "@/lib/i18n";
 import { Bot } from "lucide-react";
 import { AnalystHistorySection, type AnalystRun } from "@/components/analyst/AnalysisHistory";
 import { AnalystComposer } from "@/components/analyst/AnalystComposer";
+import { resolveAnalystAutoExpand } from "@/lib/analyst-auto-expand";
 
 export type { AnalystRun };
 
+const EMPTY_RUNS: AnalystRun[] = [];
 
 export default function AnalystPage() {
   const { t } = useLanguage();
@@ -30,13 +32,16 @@ export default function AnalystPage() {
   // state alone (state updates lag behind event bursts).
   const askInFlight = useRef(false);
   const [pending, setPending] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
   // Whether we already auto-expanded the newest run in this session.
   const autoExpandedRef = useRef(false);
   // After ask() resolves, wait for listRuns to surface the new run so we can
   // auto-expand it, then stop.
-  const [awaitingNewRun, setAwaitingNewRun] = useState(false);
+  const awaitingNewRun = useRef(false);
+  const baselineRunId = useRef<string | null>(null);
 
-  const history = allRuns ?? [];
+  const history = allRuns ?? EMPTY_RUNS;
+  const newestRunId = history[0]?._id ?? null;
 
   // One reaping attempt per mount; failures are logged for diagnostics (the
   // sweep is a hygiene pass, not a user operation) but never toast.
@@ -60,18 +65,21 @@ export default function AnalystPage() {
       if (askInFlight.current) return; // dedupe submit bursts
       askInFlight.current = true;
       setPending(true);
-      setAwaitingNewRun(true);
+      awaitingNewRun.current = true;
+      baselineRunId.current = newestRunId;
       try {
         await askAction({ question: q, level: level === "auto" ? undefined : level });
         setQuestion("");
       } catch (e) {
+        awaitingNewRun.current = false;
+        baselineRunId.current = null;
         toast.error(friendlyError(e, t("Analysis failed")));
       } finally {
         askInFlight.current = false;
         setPending(false);
       }
     },
-    [askAction, level, t],
+    [askAction, level, newestRunId, t],
   );
 
   const ask = useCallback(() => void askPrompt(question), [askPrompt, question]);
@@ -79,24 +87,22 @@ export default function AnalystPage() {
   // Expand the newest run exactly once per page-load (and once per new
   // submission) — never after the user deliberately collapses it.
   useEffect(() => {
-    if (openRun !== null) return;
-    if (history.length === 0) {
-      setAwaitingNewRun(false);
-      return;
+    const result = resolveAnalystAutoExpand({
+      newestRunId,
+      baselineRunId: baselineRunId.current,
+      awaitingNewRun: awaitingNewRun.current,
+      openRunId: openRun,
+      hasAutoExpanded: autoExpandedRef.current,
+    });
+    if (awaitingNewRun.current && !result.awaitingNewRun) {
+      awaitingNewRun.current = false;
+      baselineRunId.current = null;
     }
-    if (awaitingNewRun) {
-      // A new run landed — expand it and stop watching.
-      setAwaitingNewRun(false);
+    if (result.runIdToOpen) {
       autoExpandedRef.current = true;
-      setOpenRun(history[0]._id);
-      return;
+      setOpenRun(result.runIdToOpen);
     }
-    if (!autoExpandedRef.current) {
-      // First history arrival of the session.
-      autoExpandedRef.current = true;
-      setOpenRun(history[0]._id);
-    }
-  }, [history, openRun, awaitingNewRun]);
+  }, [newestRunId, openRun]);
 
   const retryRun = useCallback(
     (run: AnalystRun) => {
@@ -121,15 +127,38 @@ export default function AnalystPage() {
       return;
     }
     busyWork.current = true;
+    setClearingHistory(true);
+    let removed = 0;
     try {
-      await clearHistory({});
-      toast.success(t("History cleared"));
-      setOpenRun(null);
-      autoExpandedRef.current = true; // don't auto-open again after wipe
+      let cursor: string | undefined;
+      let hasMore = true;
+      // Bound one click to 2,000 records. If more remain, the operator can
+      // explicitly repeat the confirmed action; each backend call is atomic.
+      for (let batch = 0; batch < 20 && hasMore; batch += 1) {
+        const result = await clearHistory({ cursor });
+        removed += result.removed;
+        hasMore = result.hasMore;
+        cursor = result.cursor ?? undefined;
+        if (result.removed === 0 && hasMore) break;
+      }
+      if (hasMore && removed > 0) {
+        toast.info(t("Some history remains. Clear again to continue."));
+      } else if (!hasMore) {
+        toast.success(t("History cleared"));
+        setOpenRun(null);
+        autoExpandedRef.current = true; // don't auto-open again after wipe
+      } else {
+        toast.error(t("Clear failed"));
+      }
     } catch (e) {
-      toast.error(friendlyError(e, t("Clear failed")));
+      if (removed > 0) {
+        toast.info(t("History partially cleared. Clear again to continue."));
+      } else {
+        toast.error(friendlyError(e, t("Clear failed")));
+      }
     } finally {
       busyWork.current = false;
+      setClearingHistory(false);
     }
   }, [clearHistory, t]);
 
@@ -180,7 +209,7 @@ export default function AnalystPage() {
         onRetry={retryRun}
         onDeleteRun={deleteRunGuarded}
         onClearAll={clearAllHistory}
-        busy={pending}
+        busy={pending || clearingHistory}
       />
     </div>
   );

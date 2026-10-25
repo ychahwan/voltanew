@@ -128,6 +128,6 @@ export function tabsForRole(role: Role | undefined): TabDef[] {
     case ROLES.CUSTOMER:
       return [{ href: "/(app)/bills", label: "My bills", icon: "receipt" }];
     default:
-      return [{ href: "/(app)/tasks", label: "Tasks", icon: "clipboard" }];
+      return [];
   }
 }

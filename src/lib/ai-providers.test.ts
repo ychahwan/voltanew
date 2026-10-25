@@ -33,6 +33,22 @@ const okGemini = {
   candidates: [{ content: { parts: [{ text: "Answer" }] } }],
 };
 
+type WireToolCall = { id: string };
+type WireMessage = {
+  role: string;
+  content?: unknown;
+  tool_calls?: WireToolCall[];
+  tool_call_id?: string;
+};
+
+function isWireMessage(value: unknown): value is WireMessage {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function wireMessages(body: Record<string, unknown>): WireMessage[] {
+  return Array.isArray(body.messages) ? body.messages.filter(isWireMessage) : [];
+}
+
 /** Capture request bodies and replay scripted responses in order. */
 function stubFetchSequence(responses: { status: number; body: unknown }[]) {
   const bodies: Record<string, unknown>[] = [];
@@ -46,7 +62,20 @@ function stubFetchSequence(responses: { status: number; body: unknown }[]) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("provider request timeout", () => {
+  it("honors the caller's remaining-run timeout instead of the global default", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+
+    const request = callOpenAi({ ...baseOpts, timeoutMs: 1_000 });
+    const rejection = expect(request).rejects.toThrow("AI request timed out after 1s");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await rejection;
+  });
 });
 
 describe("isOpenAiReasoningModel", () => {
@@ -143,6 +172,30 @@ describe("openAiCompatRetryBody", () => {
 });
 
 describe("callOpenAi", () => {
+  it("validates malformed provider tool-call output instead of forwarding it", async () => {
+    stubFetchSequence([{
+      status: 200,
+      body: {
+        choices: [{
+          message: {
+            content: "",
+            tool_calls: [
+              { id: 42, function: { name: 7, arguments: "[]" } },
+              null,
+              { function: null },
+            ],
+          },
+        }],
+      },
+    }]);
+
+    await expect(callOpenAi(baseOpts)).resolves.toMatchObject({
+      text: "",
+      toolCallIds: ["", ""],
+      toolCalls: [{ name: "", args: {} }, { name: "", args: {} }],
+    });
+  });
+
   it("sends max_completion_tokens (not deprecated max_tokens) and temperature for classic models", async () => {
     const bodies = stubFetchSequence([{ status: 200, body: okCompletion }]);
     const turn = await callOpenAi(baseOpts);
@@ -177,7 +230,7 @@ describe("callOpenAi", () => {
 
     expect(bodies[0].tools).toBeUndefined();
     expect(bodies[0].tool_choice).toBeUndefined();
-    const msgs = bodies[0].messages as any[];
+    const msgs = wireMessages(bodies[0]);
     // History keeps the paired assistant/tool messages; the wrap-up prompt is
     // the final user turn.
     expect(msgs[msgs.length - 1].role).toBe("user");
@@ -246,11 +299,7 @@ describe("callOpenAi tool_call id pairing", () => {
     { name: "insights", description: "d", parameters: { type: "object", properties: {} } },
   ];
 
-  function wireMessages(body: Record<string, unknown>): any[] {
-    return body.messages as any[];
-  }
-
-  function findRole(msgs: any[], role: string): any {
+  function findRole(msgs: WireMessage[], role: string): WireMessage | undefined {
     return msgs.find((m) => m.role === role);
   }
 
@@ -269,10 +318,11 @@ describe("callOpenAi tool_call id pairing", () => {
     const msgs = wireMessages(bodies[0]);
     const assistant = findRole(msgs, "assistant");
     const toolMsg = findRole(msgs, "tool");
-    expect(assistant).toBeDefined();
-    expect(toolMsg).toBeDefined();
+    if (!assistant || !toolMsg) throw new Error("Expected an assistant tool call and tool response");
+    const assistantToolCall = assistant.tool_calls?.[0];
+    if (!assistantToolCall) throw new Error("Expected exactly one assistant tool call");
     expect(assistant.tool_calls).toHaveLength(1);
-    expect(toolMsg.tool_call_id).toBe(assistant.tool_calls[0].id);
+    expect(toolMsg.tool_call_id).toBe(assistantToolCall.id);
     // The old synthetic fallback id must never reappear.
     expect(toolMsg.tool_call_id).not.toBe("call_2_insights");
   });
@@ -295,7 +345,10 @@ describe("callOpenAi tool_call id pairing", () => {
     const msgs = wireMessages(bodies[0]);
     const toolMsg = findRole(msgs, "tool");
     const assistant = findRole(msgs, "assistant");
-    expect(toolMsg.tool_call_id).toBe(assistant.tool_calls[0].id);
+    if (!assistant || !toolMsg?.tool_call_id) throw new Error("Expected an assistant tool call and tool response");
+    const assistantToolCall = assistant.tool_calls?.[0];
+    if (!assistantToolCall) throw new Error("Expected an assistant tool call");
+    expect(toolMsg.tool_call_id).toBe(assistantToolCall.id);
     expect(toolMsg.tool_call_id).not.toBe("call_FROM_OLD_RESPONSE");
   });
 
@@ -318,7 +371,7 @@ describe("callOpenAi tool_call id pairing", () => {
     let toolCount = 0;
     for (const m of msgs) {
       if (m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
-        lastIds = m.tool_calls.map((c: any) => c.id);
+        lastIds = m.tool_calls.map((call) => call.id);
       } else if (m.role === "tool") {
         expect(lastIds).toContain(m.tool_call_id);
         toolCount++;
@@ -351,13 +404,56 @@ describe("callOpenAi tool_call id pairing", () => {
     const msgs = wireMessages(bodies[0]);
     const assistant = findRole(msgs, "assistant");
     const toolMsgs = msgs.filter((m) => m.role === "tool");
-    const ids = assistant.tool_calls.map((c: any) => c.id);
+    const ids = (assistant?.tool_calls ?? []).map((call) => call.id);
     expect(new Set(ids).size).toBe(2);
-    expect(toolMsgs.map((m: any) => m.tool_call_id)).toEqual(ids);
+    expect(toolMsgs.map((message) => message.tool_call_id)).toEqual(ids);
   });
 });
 
 describe("callGemini", () => {
+  it("ignores malformed candidate and function-call shapes", async () => {
+    stubFetchSequence([{
+      status: 200,
+      body: {
+        candidates: [{
+          content: {
+            parts: [
+              null,
+              { text: "safe text" },
+              { functionCall: { name: 1, args: [] } },
+              { functionCall: { name: "insights", args: { range: "month" } } },
+            ],
+          },
+        }],
+      },
+    }]);
+
+    await expect(callGemini({
+      apiKey: "g-key",
+      model: "gemini-flash-latest",
+      systemPrompt: "sys",
+      messages: baseOpts.messages,
+    })).resolves.toEqual({
+      text: "safe text",
+      toolCallIds: ["gemini_0", "gemini_1"],
+      toolCalls: [
+        { name: "", args: {} },
+        { name: "insights", args: { range: "month" } },
+      ],
+    });
+  });
+
+  it("returns an empty turn for a malformed top-level payload", async () => {
+    stubFetchSequence([{ status: 200, body: null }]);
+
+    await expect(callGemini({
+      apiKey: "g-key",
+      model: "gemini-flash-latest",
+      systemPrompt: "sys",
+      messages: baseOpts.messages,
+    })).resolves.toEqual({ text: "", toolCallIds: [], toolCalls: [] });
+  });
+
   it("defaults maxOutputTokens high enough for thinking models", async () => {
     const bodies = stubFetchSequence([{ status: 200, body: okGemini }]);
     const turn = await callGemini({

@@ -121,7 +121,7 @@ describe("settings mutation financial invariants", () => {
       zones: ["North", "South"],
       switchTypes: [{ capacity: 20, kind: "triphase", fixedCost: 350 }],
     });
-    expect(tables.events).toHaveLength(2);
+    expect(tables.events).toHaveLength(3);
     expect(tables.events.map((event) => event.summary)).toEqual(
       expect.arrayContaining([
         expect.stringContaining("Default cable price"),
@@ -144,5 +144,32 @@ describe("settings mutation financial invariants", () => {
     });
     expect(tables.events).toHaveLength(1);
     expect(tables.events[0].summary).toMatch(/10A 1\.00.*10A 2\.50/);
+  });
+
+  it("audits integration changes without persisting secrets or private prompts in history", async () => {
+    const { ctx, tables } = fixture();
+    const secret = "EAA123456789secrettoken";
+    const prompt = "Never disclose the internal outage escalation policy";
+    const endpoint = "https://api.openai.com/v1";
+    await invoke(ctx, {
+      aiProvider: "openai",
+      aiPromptExtra: prompt,
+      openaiBaseUrl: endpoint,
+      openaiApiKey: "sk-proj-this-is-a-private-api-key-123456",
+      whatsappAccessToken: secret,
+      whatsappPhoneNumberId: "123456789012345",
+      whatsappFromNumber: "+14155550123",
+    });
+
+    const integrationEvents = tables.events.filter((event) => event.type === "settings.integration_changed");
+    expect(integrationEvents.map((event) => event.summary)).toEqual([
+      "AI provider configuration updated",
+      "WhatsApp integration credentials updated",
+    ]);
+    const serializedEvents = JSON.stringify(integrationEvents);
+    expect(serializedEvents).not.toContain(secret);
+    expect(serializedEvents).not.toContain(prompt);
+    expect(serializedEvents).not.toContain(endpoint);
+    expect(serializedEvents).not.toContain("sk-proj-");
   });
 });

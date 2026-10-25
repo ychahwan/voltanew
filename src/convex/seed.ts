@@ -1,8 +1,8 @@
-import { v } from "convex/values";
-import { mutation } from "./_generated/server";
+import { mutation } from "./overviewAggregates";
 import { requireTenantAdmin } from "./roles";
-import { ROLES } from "./schema";
 import { seedSwitchTypeCatalog } from "../lib/switch-types";
+import { reserveClientCodes } from "./clients";
+import type { Id } from "./_generated/dataModel";
 
 export const demoData = mutation({
   args: {},
@@ -75,14 +75,9 @@ export const demoData = mutation({
       { name: "Maria Karam", family: "Karam", address: "Bldg 5, ground floor", building: "5", street: "Cedar Ave" },
       { name: "John Adams", family: "Adams", address: "Bldg 8, 2nd floor", building: "8", street: "Main St" },
     ];
-    const clientIds: any[] = [];
-    const allClients = await ctx.db
-      .query("clients")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
-    let counter = allClients.length;
-    for (const c of clients) {
-      counter++;
+    const clientIds: Id<"clients">[] = [];
+    const clientCodes = await reserveClientCodes(ctx, tenantId, clients.length);
+    for (const [index, c] of clients.entries()) {
       const id = await ctx.db.insert("clients", {
         tenantId,
         name: c.name,
@@ -90,7 +85,7 @@ export const demoData = mutation({
         address: c.address,
         building: c.building,
         street: c.street,
-        code: `CL-${String(counter).padStart(6, "0")}`,
+        code: clientCodes[index]!,
         status: "active",
         balanceDue: 0,
         createdAt: now,
@@ -99,7 +94,7 @@ export const demoData = mutation({
     }
 
     // TV cables
-    const cable0 = await ctx.db.insert("tvCables", {
+    await ctx.db.insert("tvCables", {
       tenantId,
       cabinetId: tvCab,
       clientId: clientIds[0],
@@ -172,7 +167,9 @@ export const demoData = mutation({
 
     // Generate bills for this month via the same core path used by the app
     const { generateBillsForPeriodCore } = await import("./bills");
-    await generateBillsForPeriodCore(ctx, tenantId, year, month);
+    // Seed only the sample accounts created above. Never sweep existing tenant
+    // clients when the tenant happens to have no cabinets yet.
+    await generateBillsForPeriodCore(ctx, tenantId, year, month, clientIds);
 
     // Seed the expense template + sample expenses
     const { seedExpensesCore } = await import("./expenses");

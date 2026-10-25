@@ -19,17 +19,14 @@ export default function MyBills() {
   const { t } = useTheme();
   const [view, setView] = useState<"current" | "history">("current");
 
-  // Resolve the client account linked to this user (server returns only the
-  // caller's own client when role=customer).
-  const clients = useQuery(api.clients.list, {});
-  const clientId = clients?.[0]?._id;
+  const profile = useQuery(api.clients.myProfile, {});
+  const clientId = profile?.client._id;
   const bills = useQuery(
     api.bills.listForClientWithState,
     clientId ? { clientId } : "skip",
   );
-  const profile = useQuery(api.clients.myProfile, {});
 
-  const billList = bills?.available ? bills.bills : [];
+  const billList = useMemo(() => bills?.available ? bills.bills : [], [bills]);
 
   // "This month" re-evaluates the calendar each time the bills data
   // refetches, so a long-open session picks up a month rollover too.
@@ -52,9 +49,12 @@ export default function MyBills() {
 
   // Client-facing balance: bills whose total is reserved (paid, or pending
   // approval covering the full total) read as settled — see lib/billStatus.
-  const balanceDue = useMemo(() => formatBillBalance(customerOutstanding(billList)), [billList]);
+  const balanceDue = useMemo(
+    () => bills?.available ? formatBillBalance(customerOutstanding(billList)) : null,
+    [billList, bills?.available],
+  );
 
-  if (clients === undefined || (clientId && bills === undefined)) {
+  if (profile === undefined || (clientId && bills === undefined)) {
     return <Loading label="Loading your bills…" />;
   }
 
@@ -67,10 +67,21 @@ export default function MyBills() {
       ListHeaderComponent={
         <View style={{ gap: 12, marginBottom: 6 }}>
           <ScreenHeader title="My bills" />
-          {profile ? <ClientProfileCard profile={profile} /> : null}
+          {profile ? (
+            "unavailable" in profile ? (
+              <Card>
+                <Text style={{ color: t.textMuted }}>Service status is unavailable for this account. Your bills remain available below.</Text>
+              </Card>
+            ) : (
+              <ClientProfileCard profile={profile} />
+            )
+          ) : null}
           <Card style={{ backgroundColor: t.primarySoft, borderColor: t.primary }}>
             <Text style={[s.balanceLabel, { color: t.textMuted }]}>Outstanding balance</Text>
-            <Text style={[s.balance, { color: t.primary }]}>{balanceDue}</Text>
+            <Text style={[s.balance, { color: t.primary }]}>{clientId ? balanceDue ?? "Unavailable" : "—"}</Text>
+            {bills?.available === false ? (
+              <Text style={[s.muted, { color: t.textMuted }]}>This bill history exceeds the safe summary limit. No balance is shown.</Text>
+            ) : null}
           </Card>
           <View style={s.tabs}>
             <TabBtn label="This month" active={view === "current"} onPress={() => setView("current")} />
@@ -79,7 +90,9 @@ export default function MyBills() {
         </View>
       }
       ListEmptyComponent={
-        clientId ? (
+        clientId && bills?.available === false ? (
+          <Empty icon="alert-circle-outline" text="Bill history exceeds the safe display limit. Contact your utility office for an account statement." />
+        ) : clientId ? (
           <Empty
             icon="receipt-outline"
             text={view === "current" ? "No bill for this month yet." : "No bills on file."}

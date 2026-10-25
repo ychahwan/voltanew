@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { detail } from "../clients";
+import { detail, readingsPage } from "../clients";
 
 type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
@@ -24,6 +24,17 @@ function fixture(
     bills: [],
     payments: [],
     uploads: [{ _id: "upload-a", tenantId: foreignUpload ? "tenant-b" : "tenant-a", cabinetId: "cabinet-a", year: 2026, month: 6, storageId: "storage-a", proposals: [{ switchId: "switch-a", status: proposalStatus, readingId: "reading-ai" }] }],
+    uploadIntents: [{
+      _id: "intent-a",
+      tenantId: foreignUpload ? "tenant-b" : "tenant-a",
+      userId: "operator-a",
+      kind: "meterPhoto",
+      storageId: "storage-a",
+      createdAt: 1,
+      expiresAt: 100,
+      consumedAt: 2,
+      state: "consumed",
+    }],
     cabinets: [{ _id: "cabinet-a", tenantId: foreignCabinet ? "tenant-b" : "tenant-a" }],
   };
   const ctx = {
@@ -44,7 +55,13 @@ function fixture(
             select(q);
             return cursor;
           },
-          collect: async () => selected,
+          order: () => cursor,
+          paginate: async ({ numItems }: { numItems: number }) => ({
+            page: selected.slice(0, numItems),
+            isDone: selected.length <= numItems,
+            continueCursor: "next",
+          }),
+          take: async (numItems: number) => selected.slice(0, numItems),
         };
         return cursor;
       },
@@ -55,14 +72,17 @@ function fixture(
 }
 
 async function invoke(ctx: unknown) {
-  return (detail as unknown as Handler)._handler(ctx, { id: "client-a" });
+  return (readingsPage as unknown as Handler)._handler(ctx, {
+    clientId: "client-a",
+    paginationOpts: { numItems: 25, cursor: null },
+  });
 }
 
 describe("client detail AI reading source photos", () => {
   it("includes a source image only for an approved AI reading from the same tenant", async () => {
     const { ctx } = fixture();
-    const result = await invoke(ctx) as { readings: Array<{ _id: string; via: string; imageUrl: string | null }> };
-    expect(result.readings).toEqual([
+    const result = await invoke(ctx) as { page: Array<{ _id: string; via: string; imageUrl: string | null }> };
+    expect(result.page).toEqual([
       expect.objectContaining({ _id: "reading-ai", via: "ai", imageUrl: "https://storage.example/storage-a" }),
       expect.objectContaining({ _id: "reading-manual", via: "manual", imageUrl: null }),
     ]);
@@ -70,28 +90,28 @@ describe("client detail AI reading source photos", () => {
 
   it("does not expose cabinet source photos to customer portal users", async () => {
     const { ctx } = fixture("customer");
-    const result = await invoke(ctx) as { readings: Array<{ _id: string; imageUrl: string | null }> };
-    expect(result.readings.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
+    const result = await invoke(ctx) as { page: Array<{ _id: string; imageUrl: string | null }> };
+    expect(result.page.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
   });
 
   it("rejects a cross-tenant upload association without resolving its storage URL", async () => {
     const { ctx } = fixture("office_operator", true);
-    const result = await invoke(ctx) as { readings: Array<{ _id: string; imageUrl: string | null }> };
-    expect(result.readings.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
+    const result = await invoke(ctx) as { page: Array<{ _id: string; imageUrl: string | null }> };
+    expect(result.page.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
     expect(ctx.storage.getUrl).not.toHaveBeenCalled();
   });
 
   it("does not expose the photo for a proposal that is still under review", async () => {
     const { ctx } = fixture("office_operator", false, false, "review");
-    const result = await invoke(ctx) as { readings: Array<{ _id: string; imageUrl: string | null }> };
-    expect(result.readings.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
+    const result = await invoke(ctx) as { page: Array<{ _id: string; imageUrl: string | null }> };
+    expect(result.page.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
     expect(ctx.storage.getUrl).not.toHaveBeenCalled();
   });
 
   it("rejects an upload whose cabinet belongs to another tenant", async () => {
     const { ctx } = fixture("office_operator", false, true);
-    const result = await invoke(ctx) as { readings: Array<{ _id: string; imageUrl: string | null }> };
-    expect(result.readings.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
+    const result = await invoke(ctx) as { page: Array<{ _id: string; imageUrl: string | null }> };
+    expect(result.page.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
     expect(ctx.storage.getUrl).not.toHaveBeenCalled();
   });
 

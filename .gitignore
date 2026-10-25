@@ -18,3 +18,4 @@ docs/
 .pnpm-store/
 e2e/
 tasks/
+convex/__tests__

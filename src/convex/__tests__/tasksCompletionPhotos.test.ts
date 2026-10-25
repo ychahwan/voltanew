@@ -5,7 +5,11 @@ type Handler = { _handler: (ctx: unknown, args: Record<string, unknown>) => Prom
 const invoke = (fn: unknown, ctx: unknown, args: Record<string, unknown>) =>
   (fn as Handler)._handler(ctx, args);
 
-function fixture(role = "field_operator", taskTenant = "tenant-a") {
+function fixture(
+  role = "field_operator",
+  taskTenant = "tenant-a",
+  initialCompletionPhotos: Record<string, unknown>[] = [],
+) {
   const now = Date.now();
   const rows = new Map<string, Record<string, unknown>>([
     ["user-a", { _id: "user-a", role, tenantId: "tenant-a", name: "Field tech" }],
@@ -14,7 +18,7 @@ function fixture(role = "field_operator", taskTenant = "tenant-a") {
     ["intent-a", { _id: "intent-a", tenantId: "tenant-a", userId: "user-a", kind: "taskImage", createdAt: now - 1000, expiresAt: now + 60_000 }],
   ]);
   const inserted: Array<{ table: string; value: Record<string, unknown> }> = [];
-  const completionPhotos: Record<string, unknown>[] = [];
+  const completionPhotos: Record<string, unknown>[] = initialCompletionPhotos;
   const patch = vi.fn(async (id: string, value: Record<string, unknown>) => {
     rows.set(id, { ...rows.get(id), ...value });
   });
@@ -43,7 +47,8 @@ function fixture(role = "field_operator", taskTenant = "tenant-a") {
               lt: () => q,
             };
             callback(q);
-            cursor.collect = async () => completionPhotos.filter((photo) => filters.every(([field, value]) => photo[field] === value));
+            const tableRows = table === "taskCompletionPhotos" ? completionPhotos : [];
+            cursor.collect = async () => tableRows.filter((photo) => filters.every(([field, value]) => photo[field] === value));
             cursor.take = async () => (await cursor.collect()).slice(0, 6);
             return cursor;
           },
@@ -51,7 +56,14 @@ function fixture(role = "field_operator", taskTenant = "tenant-a") {
           take: async (): Promise<Record<string, unknown>[]> => [],
           collect: async (): Promise<Record<string, unknown>[]> => [],
         };
-        if (table !== "taskCompletionPhotos" && table !== "uploadIntents") throw new Error(`Unexpected query: ${table}`);
+        if (![
+          "taskCompletionPhotos",
+          "uploadIntents",
+          "cabinets",
+          "uploads",
+          "tasks",
+          "expenses",
+        ].includes(table)) throw new Error(`Unexpected query: ${table}`);
         return cursor;
       },
     },
@@ -107,6 +119,43 @@ describe("mobile task completion photos", () => {
     await invoke(updateStatus, ctx, args);
     expect(inserted.filter((row) => row.table === "taskCompletionPhotos")).toHaveLength(1);
     expect(patch).toHaveBeenCalledTimes(2); // first status update + upload-intent consumption
+  });
+
+  it("fails closed on an oversized legacy photo set without reading unbounded history", async () => {
+    const photos = Array.from({ length: 6 }, (_, index) => ({
+      _id: `photo-${index}`,
+      taskId: "task-a",
+      tenantId: "tenant-a",
+      storageId: `storage-${index}`,
+      createdBy: "user-a",
+    }));
+    const { ctx, patch, inserted, rows } = fixture("field_operator", "tenant-a", photos);
+    rows.set("task-a", { ...rows.get("task-a"), status: "done" });
+    await expect(invoke(updateStatus, ctx, {
+      id: "task-a",
+      status: "done",
+      completionImages: [{ storageId: "storage-a", uploadIntentId: "intent-a" }],
+    })).rejects.toThrow(/more than 5 completion photos/);
+    expect(patch).not.toHaveBeenCalled();
+    expect(inserted).toHaveLength(0);
+  });
+
+  it("rejects a foreign-tenant completion-photo association on retry", async () => {
+    const { ctx, patch, inserted, rows } = fixture("field_operator", "tenant-a", [{
+      _id: "photo-foreign",
+      taskId: "task-a",
+      tenantId: "tenant-b",
+      storageId: "storage-a",
+      createdBy: "user-a",
+    }]);
+    rows.set("task-a", { ...rows.get("task-a"), status: "done" });
+    await expect(invoke(updateStatus, ctx, {
+      id: "task-a",
+      status: "done",
+      completionImages: [{ storageId: "storage-a", uploadIntentId: "intent-a" }],
+    })).rejects.toThrow(/another tenant/);
+    expect(patch).not.toHaveBeenCalled();
+    expect(inserted).toHaveLength(0);
   });
 
   it("rejects unapproved storage references and photos on non-done status", async () => {

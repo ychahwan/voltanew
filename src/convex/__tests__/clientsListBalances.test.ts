@@ -150,7 +150,7 @@ describe("client directory balance integrity", () => {
 
   it("denies customer access to the staff batch endpoint before reading balances", async () => {
     const { ctx, historyReads } = fixture({ role: "customer" });
-    await expect(invoke(balancesForPage, ctx, { clientIds: ["client-a"] })).rejects.toThrow(/recognized staff role/);
+    await expect(invoke(balancesForPage, ctx, { clientIds: ["client-a"] })).rejects.toThrow(/Forbidden/);
     expect(historyReads.count).toBe(0);
   });
 });

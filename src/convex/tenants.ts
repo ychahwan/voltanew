@@ -1,8 +1,13 @@
 import { v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
-import { requireTenantId } from "./roles";
+import { assertPasswordReady, requireTenantId } from "./roles";
 import { ROLES } from "./schema";
+import { audit } from "./events";
+
+const MAX_TENANT_LIST_ROWS = 500;
+const TENANT_PAGE_SIZE = 50;
 
 /**
  * List tenants for admin UIs. Platform admins see every tenant (they have no
@@ -15,7 +20,45 @@ export const list = query({
   handler: async (ctx) => {
     const { user } = await requireTenantId(ctx);
     if (user.role !== ROLES.PLATFORM_ADMIN) return [];
-    return await ctx.db.query("tenants").collect();
+    const tenants = await ctx.db.query("tenants")
+      .withIndex("by_name")
+      .order("asc")
+      .take(MAX_TENANT_LIST_ROWS + 1);
+    if (tenants.length > MAX_TENANT_LIST_ROWS) {
+      throw new Error("Tenant directory exceeds the one-shot limit; use the paginated tenant feed");
+    }
+    return tenants;
+  },
+});
+
+/** Platform-admin tenant directory, loaded in bounded name-ordered pages. */
+export const listPage = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const { user } = await requireTenantId(ctx);
+    if (user.role !== ROLES.PLATFORM_ADMIN) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    return await ctx.db.query("tenants")
+      .withIndex("by_name")
+      .order("asc")
+      .paginate({
+        ...args.paginationOpts,
+        numItems: Math.max(1, Math.min(args.paginationOpts.numItems, TENANT_PAGE_SIZE)),
+      });
+  },
+});
+
+/** Fetch the active workspace label without loading the full platform directory. */
+export const getForPlatform = query({
+  args: { tenantId: v.id("tenants") },
+  handler: async (ctx, args) => {
+    const { user } = await requireTenantId(ctx);
+    if (user.role !== ROLES.PLATFORM_ADMIN) {
+      throw new Error("Forbidden: platform admins only");
+    }
+    const tenant = await ctx.db.get(args.tenantId);
+    return tenant ? { _id: tenant._id, name: tenant.name } : null;
   },
 });
 
@@ -36,7 +79,32 @@ export const myTenantArchived = query({
     const user = await ctx.db.get(userId);
     if (!user?.tenantId || user.role === ROLES.PLATFORM_ADMIN) return false;
     const tenant = await ctx.db.get(user.tenantId);
-    return tenant?.archived ?? false;
+    return (tenant?.archived ?? false) || tenant?.deletionStartedAt !== undefined;
+  },
+});
+
+/**
+ * The caller's own workspace (id + name) for the header tenant badge.
+ * Tenant staff and customers see exactly their own workspace; platform
+ * admins and tenant-less accounts get null (the workspace switcher already
+ * covers platform admins). Deliberately does NOT call requireTenantId —
+ * same rationale as myTenantArchived: an archived-workspace probe must
+ * stay answerable instead of throwing.
+ */
+export const myTenant = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    const user = await ctx.db.get(userId);
+    if (!user?.tenantId || user.role === ROLES.PLATFORM_ADMIN) return null;
+    const tenant = await ctx.db.get(user.tenantId);
+    if (!tenant) return null;
+    return {
+      _id: tenant._id,
+      name: tenant.name,
+      archived: (tenant.archived ?? false) || tenant.deletionStartedAt !== undefined,
+    };
   },
 });
 
@@ -70,19 +138,33 @@ export const createInternal = internalMutation({
  * created admin account to a workspace that was already present.
  */
 export const createForAdminInternal = internalMutation({
-  args: { name: v.string() },
+  args: { name: v.string(), actorId: v.id("users") },
   handler: async (ctx, args) => {
     const name = args.name.trim();
     if (!name) throw new Error("Workspace name is required");
+    const actor = await ctx.db.get(args.actorId);
+    if (!actor || actor.role !== ROLES.PLATFORM_ADMIN) {
+      throw new Error("Forbidden: only platform admins can create tenants");
+    }
+    assertPasswordReady(actor);
     const existing = await ctx.db
       .query("tenants")
       .withIndex("by_name", (q) => q.eq("name", name))
       .unique();
     if (existing) throw new Error("A workspace with this name already exists");
-    return await ctx.db.insert("tenants", {
+    const tenantId = await ctx.db.insert("tenants", {
       name,
       createdAt: Date.now(),
     });
+    await audit(ctx, {
+      tenantId,
+      type: "tenant.created",
+      entity: "tenants",
+      entityId: tenantId,
+      actorId: actor._id,
+      summary: "Workspace created by platform administrator",
+    });
+    return tenantId;
   },
 });
 
@@ -90,7 +172,11 @@ export const createForAdminInternal = internalMutation({
 export const listInternal = internalQuery({
   args: {},
   handler: async (ctx) => {
-    return await ctx.db.query("tenants").collect();
+    const tenants = await ctx.db.query("tenants").take(MAX_TENANT_LIST_ROWS + 1);
+    if (tenants.length > MAX_TENANT_LIST_ROWS) {
+      throw new Error("Internal tenant directory exceeds the one-shot limit; use a paginated workflow");
+    }
+    return tenants;
   },
 });
 
@@ -103,6 +189,6 @@ export const isArchivedInternal = internalQuery({
   args: { tenantId: v.id("tenants") },
   handler: async (ctx, args) => {
     const tenant = await ctx.db.get(args.tenantId);
-    return tenant?.archived ?? false;
+    return (tenant?.archived ?? false) || tenant?.deletionStartedAt !== undefined;
   },
 });

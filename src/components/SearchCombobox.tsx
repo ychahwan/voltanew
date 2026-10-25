@@ -31,6 +31,9 @@ interface SearchComboboxProps {
   placeholder?: string;
   searchPlaceholder?: string;
   emptyText?: string;
+  /** Optional controlled search input, used by bounded server-side pickers. */
+  searchValue?: string;
+  onSearchValueChange?: (value: string) => void;
   disabled?: boolean;
   className?: string;
   /** show a clear (×) action when a value is selected */
@@ -52,6 +55,8 @@ export function SearchCombobox({
   placeholder,
   searchPlaceholder,
   emptyText,
+  searchValue,
+  onSearchValueChange,
   disabled,
   className,
   clearable = true,
@@ -107,10 +112,20 @@ export function SearchCombobox({
           </span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+      <PopoverContent
+        align="start"
+        side="bottom"
+        sideOffset={4}
+        collisionPadding={8}
+        className="w-[var(--radix-popover-trigger-width)] p-0"
+      >
         <Command>
-          <CommandInput placeholder={searchPlaceholder ?? t("Search…")} />
-          <CommandList>
+          <CommandInput
+            placeholder={searchPlaceholder ?? t("Search…")}
+            value={searchValue}
+            onValueChange={onSearchValueChange}
+          />
+          <CommandList className="max-h-64 min-h-12 overflow-y-auto">
             <CommandEmpty>{emptyText ?? t("No matches found")}</CommandEmpty>
             <CommandGroup>
               {options.map((o) => (

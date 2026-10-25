@@ -91,4 +91,11 @@ describe("bounded expenses-by-category analytics", () => {
     const ctx = fixture([], [], "customer");
     await expect(invoke(ctx)).resolves.toEqual({ available: true, categories: [] });
   });
+
+  it.each(["collector", "field_operator"])(
+    "denies %s access to expense-derived dashboard analytics",
+    async (role) => {
+      await expect(invoke(fixture([], [], role))).rejects.toThrow(/Forbidden/);
+    },
+  );
 });

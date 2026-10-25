@@ -1,7 +1,8 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useEffect, useState } from "react";
+import type { FunctionReturnType } from "convex/server";
+import { useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
@@ -29,49 +30,46 @@ import { DEV_ANDROID_APK_URL } from "@/lib/mobile-download";
 import { useLanguage } from "@/lib/i18n";
 import { BalanceReconciliationCard } from "@/components/BalanceReconciliationCard";
 
-type Settings = {
-  _id?: string;
-  tenantId?: Id<"tenants">;
-  currency: "USD" | "LBP";
-  defaultCablePrice: number;
-  kwhRate?: number;
-  switchFixedCost?: number;
-  usdToLbpRate?: number;
-  stationStatus: "operational" | "maintenance" | "offline";
-  billDueDays?: number;
-  switchTypes?: SwitchTypeDef[];
-  aiProvider?: "gemini" | "openai";
-  aiModel?: string;
-  aiPromptExtra?: string;
-  zones?: string[];
-  vatEnabled?: boolean;
-  vatRatePercent?: number;
-  /** never the key itself — only whether one is stored */
-  hasGeminiKey?: boolean;
-  /** never the key itself — only whether one is stored */
-  hasOpenaiKey?: boolean;
-  /** OpenAI-compatible base URL override ("" = official API) */
-  openaiBaseUrl?: string;
-  /** never the WhatsApp credentials themselves — only whether all three are stored */
-  hasWhatsappCredentials?: boolean;
-  /** appearance theme id (see src/lib/themes.ts) */
-  theme?: string;
-};
+type Settings = Extract<
+  NonNullable<FunctionReturnType<typeof api.settings.get>>,
+  { aiProvider?: "gemini" | "openai" }
+>;
 
 type SwitchKind = "mono" | "triphase";
 
-type ZoneStaffQuery = {
-  assignments: {
-    _id: string;
-    zone: string;
-    userId: string;
-    userName: string;
-    kind: "collector" | "field";
-  }[];
-  staff: { _id: string; name: string; role: string }[];
-};
+type ZoneStaffQuery = FunctionReturnType<typeof api.settings.zoneStaff>;
+
+function isEditableSettings(
+  settings: NonNullable<FunctionReturnType<typeof api.settings.get>>,
+): settings is Settings {
+  return "aiProvider" in settings;
+}
 
 export default function SettingsPage() {
+  const settingsResult = useQuery(api.settings.get, {});
+  const zoneStaffData = useQuery(api.settings.zoneStaff, {});
+  const settings = settingsResult === undefined
+    ? undefined
+    : settingsResult && isEditableSettings(settingsResult)
+      ? settingsResult
+      : null;
+
+  return (
+    <SettingsForm
+      key={settings?._id ?? (settings === undefined ? "loading" : "empty")}
+      settings={settings}
+      zoneStaffData={zoneStaffData}
+    />
+  );
+}
+
+function SettingsForm({
+  settings,
+  zoneStaffData,
+}: {
+  settings: Settings | null | undefined;
+  zoneStaffData: ZoneStaffQuery | undefined;
+}) {
   const { user: me } = useAuth();
   const { t } = useLanguage();
   const isPlatformAdmin = me?.role === "platform_admin";
@@ -79,93 +77,53 @@ export default function SettingsPage() {
   // Tenant context comes from the platform admin's ACTIVE WORKSPACE
   // (header switcher) — every page re-scopes automatically, no per-page
   // picker needed.
-  const settings = useQuery(api.settings.get, {}) as Settings | null | undefined;
   const update = useMutation(api.settings.update);
-  const zoneStaffData = useQuery(api.settings.zoneStaff, {}) as ZoneStaffQuery | undefined;
   const assignZoneStaff = useMutation(api.settings.assignZoneStaff);
   const unassignZoneStaff = useMutation(api.settings.unassignZoneStaff);
 
-  const [currency, setCurrency] = useState<"USD" | "LBP">("USD");
-  const [cablePrice, setCablePrice] = useState("5.00");
-  const [kwhRate, setKwhRate] = useState("0.10");
-  const [fixedCostPerSwitch, setFixedCostPerSwitch] = useState("1.00");
-  const [usdLbpRate, setUsdLbpRate] = useState("");
-  const [billDueDays, setBillDueDays] = useState("20");
-  const [stationStatus, setStationStatus] = useState<"operational" | "maintenance" | "offline">("operational");
+  const [currency, setCurrency] = useState<"USD" | "LBP">(settings?.currency ?? "USD");
+  const [cablePrice, setCablePrice] = useState(((settings?.defaultCablePrice ?? 500) / 100).toFixed(2));
+  const [kwhRate, setKwhRate] = useState(((settings?.kwhRate ?? 0) / 100).toFixed(2));
+  const [fixedCostPerSwitch, setFixedCostPerSwitch] = useState(((settings?.switchFixedCost ?? 0) / 100).toFixed(2));
+  const [usdLbpRate, setUsdLbpRate] = useState(settings?.usdToLbpRate !== undefined ? String(settings.usdToLbpRate) : "");
+  const [billDueDays, setBillDueDays] = useState(String(settings?.billDueDays ?? 20));
+  const [stationStatus, setStationStatus] = useState<"operational" | "maintenance" | "offline">(settings?.stationStatus ?? "operational");
   // Dynamic switch-type catalog draft rows (Settings → Electricity). The
   // admin can add unlimited types: each has a capacity (amperes), a wiring
   // kind (mono/triphase) and an optional fixed cost used for fixed-mode bills.
-  const [typeRows, setTypeRows] = useState<Array<{ capacity: string; kind: SwitchKind; fixedCost: string }>>([]);
-  const [aiModel, setAiModel] = useState<string>("gemini-flash-latest");
-  const [aiProvider, setAiProvider] = useState<"gemini" | "openai">("gemini");
-  const [aiPromptExtra, setAiPromptExtra] = useState("");
+  const [typeRows, setTypeRows] = useState<Array<{ capacity: string; kind: SwitchKind; fixedCost: string }>>(
+    (settings?.switchTypes ?? []).map((definition) => ({
+      capacity: String(definition.capacity),
+      kind: definition.kind,
+      fixedCost: definition.fixedCost !== undefined ? (definition.fixedCost / 100).toFixed(2) : "",
+    })),
+  );
+  const [aiModel, setAiModel] = useState<string>(settings?.aiModel ?? "gemini-flash-latest");
+  const [aiProvider, setAiProvider] = useState<"gemini" | "openai">(settings?.aiProvider === "openai" ? "openai" : "gemini");
+  const [aiPromptExtra, setAiPromptExtra] = useState(settings?.aiPromptExtra ?? "");
   const [geminiKey, setGeminiKey] = useState("");
-  const [hasGeminiKey, setHasGeminiKey] = useState(false);
+  const [hasGeminiKey, setHasGeminiKey] = useState(settings?.hasGeminiKey ?? false);
   const [clearGeminiKey, setClearGeminiKey] = useState(false);
   // OpenAI-compatible provider (OpenAI, Azure, OpenRouter, local gateways).
   // Key is write-only/masked like the Gemini key; the base URL is echoed back.
   const [openaiKey, setOpenaiKey] = useState("");
-  const [hasOpenaiKey, setHasOpenaiKey] = useState(false);
+  const [hasOpenaiKey, setHasOpenaiKey] = useState(settings?.hasOpenaiKey ?? false);
   const [clearOpenaiKey, setClearOpenaiKey] = useState(false);
-  const [openaiBaseUrl, setOpenaiBaseUrl] = useState("");
+  const [openaiBaseUrl, setOpenaiBaseUrl] = useState(settings?.openaiBaseUrl ?? "");
   // Per-tenant WhatsApp Cloud API credentials — write-only, masked like the
   // Gemini key. All three fields are saved together (atomic: any partial
   // set is ignored by the dispatcher, which needs all three).
   const [waPhoneId, setWaPhoneId] = useState("");
   const [waToken, setWaToken] = useState("");
   const [waFrom, setWaFrom] = useState("");
-  const [hasWhatsappCredentials, setHasWhatsappCredentials] = useState(false);
+  const [hasWhatsappCredentials, setHasWhatsappCredentials] = useState(settings?.hasWhatsappCredentials ?? false);
   const [clearWhatsapp, setClearWhatsapp] = useState(false);
-  const [theme, setTheme] = useState("perpetuity");
+  const [theme, setTheme] = useState<string>(normalizeTheme(settings?.theme));
   const [saving, setSaving] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [zones, setZones] = useState<string[]>([]);
+  const [zones, setZones] = useState<string[]>(settings?.zones ?? []);
   const [newZone, setNewZone] = useState("");
-  const [vatEnabled, setVatEnabled] = useState(false);
-  const [vatRate, setVatRate] = useState("0");
-
-  // When the active workspace switches, the settings row identity changes —
-  // reload the form with the new tenant's values.
-  useEffect(() => {
-    setLoaded(false);
-  }, [settings?._id]);
-
-  useEffect(() => {
-    if (settings && !loaded) {
-      setCurrency(settings.currency);
-      setCablePrice((settings.defaultCablePrice / 100).toFixed(2));
-      setKwhRate(((settings.kwhRate ?? 0) / 100).toFixed(2));
-      setFixedCostPerSwitch(((settings.switchFixedCost ?? 0) / 100).toFixed(2));
-      setUsdLbpRate(settings.usdToLbpRate !== undefined ? String(settings.usdToLbpRate) : "");
-      setBillDueDays(String(settings.billDueDays ?? 20));
-      setStationStatus(settings.stationStatus);
-      setTypeRows(
-        (settings.switchTypes ?? []).map((d) => ({
-          capacity: String(d.capacity),
-          kind: d.kind,
-          fixedCost: d.fixedCost !== undefined ? (d.fixedCost / 100).toFixed(2) : "",
-        })),
-      );
-      setAiModel(settings.aiModel ?? "gemini-flash-latest");
-      setAiProvider(settings.aiProvider === "openai" ? "openai" : "gemini");
-      setAiPromptExtra(settings.aiPromptExtra ?? "");
-      setHasGeminiKey(settings.hasGeminiKey ?? false);
-      setHasOpenaiKey(settings.hasOpenaiKey ?? false);
-      setOpenaiBaseUrl(settings.openaiBaseUrl ?? "");
-      setOpenaiKey("");
-      setClearOpenaiKey(false);
-      setHasWhatsappCredentials(settings.hasWhatsappCredentials ?? false);
-      setWaPhoneId("");
-      setWaToken("");
-      setWaFrom("");
-      setClearWhatsapp(false);
-      setTheme(normalizeTheme(settings.theme));
-      setZones(settings.zones ?? []);
-      setVatEnabled(settings.vatEnabled ?? false);
-      setVatRate(String(settings.vatRatePercent ?? 0));
-      setLoaded(true);
-    }
-  }, [settings, loaded]);
+  const [vatEnabled, setVatEnabled] = useState(settings?.vatEnabled ?? false);
+  const [vatRate, setVatRate] = useState(String(settings?.vatRatePercent ?? 0));
 
   /** Persist the zones list immediately (the mutation's zones arg is optional). */
   const saveZones = async (next: string[]): Promise<boolean> => {
@@ -299,6 +257,14 @@ export default function SettingsPage() {
       if (clearGeminiKey) {
         setHasGeminiKey(false);
         setClearGeminiKey(false);
+      }
+      if (openaiKey.trim() !== "") {
+        setHasOpenaiKey(true);
+        setOpenaiKey("");
+      }
+      if (clearOpenaiKey) {
+        setHasOpenaiKey(false);
+        setClearOpenaiKey(false);
       }
       if (clearWhatsapp) {
         setHasWhatsappCredentials(false);

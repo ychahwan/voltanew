@@ -11,7 +11,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import * as ImagePicker from "expo-image-picker";
 import {
   Button,
@@ -37,41 +37,39 @@ import { prepareMeterImage, uploadTaskImage, type PreparedImage } from "@/lib/up
 type TaskStatus = "todo" | "in_progress" | "done";
 type Filter = "open" | "done";
 type Priority = "low" | "medium" | "high" | "urgent";
-type Staff = { _id: string; name: string };
 
 /**
- * Row shape of `tasks.list` (server injects display names + image URL).
+ * Row shape of the paginated task feed (server injects display names + image URL).
  */
-type TaskRow = {
-  _id: string;
-  title: string;
-  description?: string | undefined;
-  status: TaskStatus;
-  priority: Priority;
-  assigneeId?: string | undefined;
-  assigneeName: string | null;
-  creatorId: string;
-  creatorName: string;
-  dueDate?: string | undefined;
-  createdAt: number;
-  imageUrl: string | null;
-  completionPhotoUrls: string[];
-};
+type TaskRow = import("convex/server").FunctionReturnType<typeof api.tasks.listPage>["page"][number];
 
 const PRIORITIES: Priority[] = ["low", "medium", "high", "urgent"];
 
 /**
- * Task queue. Data comes from the SAME `tasks.list` query the web app uses —
- * the server already scopes it to (assignee, creator, admins) and injects
- * assignee/creator display names. Creators + admins can edit task details
- * (title, description, priority, assignee, due date) and attach a photo.
+ * Task queue. The server pages admin tenant feeds and the caller's assigned /
+ * created feeds separately, enforcing the role and tenant scope.
  */
 export default function Tasks() {
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
   const { user } = useCurrentUser();
-  const tasks = useQuery(api.tasks.list, {});
-  const staff = useQuery(api.tasks.staffDirectory, {}) as Staff[] | undefined;
+  const isAdmin = user?.role === "tenant_admin" || user?.role === "platform_admin";
+  const tenantTaskPage = usePaginatedQuery(
+    api.tasks.listPage,
+    isAdmin ? { kind: "tenant" } : "skip",
+    { initialNumItems: 50 },
+  );
+  const assignedTaskPage = usePaginatedQuery(
+    api.tasks.listPage,
+    isAdmin ? "skip" : { kind: "assigned" },
+    { initialNumItems: 25 },
+  );
+  const createdTaskPage = usePaginatedQuery(
+    api.tasks.listPage,
+    isAdmin ? "skip" : { kind: "created" },
+    { initialNumItems: 25 },
+  );
+  const staff = useQuery(api.tasks.staffDirectory, {});
   const setStatus = useMutation(api.tasks.updateStatus);
 
   const [filter, setFilter] = useState<Filter>("open");
@@ -81,7 +79,6 @@ export default function Tasks() {
   const [editTask, setEditTask] = useState<TaskRow | null>(null);
   const [completionTask, setCompletionTask] = useState<TaskRow | null>(null);
 
-  const isAdmin = user?.role === "tenant_admin" || user?.role === "platform_admin";
   // Server rule (tasks.updateDetails): only the creator or an admin can edit
   // details; anyone involved may move status.
   const canEdit = (task: TaskRow) => isAdmin || task.creatorId === user?._id;
@@ -94,25 +91,54 @@ export default function Tasks() {
   const filterRoster = useMemo(() => {
     const roster = [...(staff ?? [])];
     if (user?.role === "tenant_admin" && !roster.some((p) => p._id === user._id)) {
-      roster.unshift({ _id: user._id, name: user.name || user.phone || "Tenant admin" });
+      roster.unshift({
+        _id: user._id,
+        name: user.name || user.phone || "Tenant admin",
+        phone: user.phone,
+        role: user.role,
+      });
     }
     return roster;
   }, [staff, user]);
 
+  const tasksLoading = isAdmin
+    ? tenantTaskPage.status === "LoadingFirstPage"
+    : assignedTaskPage.status === "LoadingFirstPage" || createdTaskPage.status === "LoadingFirstPage";
+  const taskRows = useMemo(() => {
+    const rows = isAdmin
+      ? tenantTaskPage.results
+      : [...assignedTaskPage.results, ...createdTaskPage.results];
+    return [...new Map(rows.map((task) => [task._id, task])).values()]
+      .sort((left, right) => right.createdAt - left.createdAt);
+  }, [isAdmin, tenantTaskPage.results, assignedTaskPage.results, createdTaskPage.results]);
   const visible = useMemo(() => {
-    if (!tasks) return [];
-    return tasks
+    return taskRows
       .filter((task) => filter === "open" ? task.status !== "done" : task.status === "done")
       .filter((task) => assigneeFilter === "all" || (assigneeFilter === "unassigned" ? !task.assigneeId : task.assigneeId === assigneeFilter));
-  }, [tasks, filter, assigneeFilter]);
+  }, [taskRows, filter, assigneeFilter]);
 
-  if (tasks === undefined) return <Loading label="Loading tasks…" />;
+  if (tasksLoading) return <Loading label="Loading tasks…" />;
 
-  const move = async (id: string, status: TaskStatus) => {
+  const tasksLoadingMore = isAdmin
+    ? tenantTaskPage.status === "LoadingMore"
+    : assignedTaskPage.status === "LoadingMore" || createdTaskPage.status === "LoadingMore";
+  const tasksCanLoadMore = isAdmin
+    ? tenantTaskPage.status === "CanLoadMore"
+    : assignedTaskPage.status === "CanLoadMore" || createdTaskPage.status === "CanLoadMore";
+  const loadMoreTasks = () => {
+    if (isAdmin) {
+      if (tenantTaskPage.status === "CanLoadMore") tenantTaskPage.loadMore(50);
+      return;
+    }
+    if (assignedTaskPage.status === "CanLoadMore") assignedTaskPage.loadMore(25);
+    if (createdTaskPage.status === "CanLoadMore") createdTaskPage.loadMore(25);
+  };
+
+  const move = async (id: Id<"tasks">, status: TaskStatus) => {
     setBusyId(id);
     setError(null);
     try {
-      await setStatus({ id: id as never, status });
+      await setStatus({ id, status });
     } catch (err) {
       // Tie the message to the row so it stays visible AFTER the busy
       // spinner clears — a transient `busyId === id` gate would hide it.
@@ -139,6 +165,18 @@ export default function Tasks() {
         ListEmptyComponent={
           <Empty text={filter === "open" ? "No open tasks. 🎉" : "Nothing completed yet."} />
         }
+        ListFooterComponent={tasksCanLoadMore || tasksLoadingMore ? (
+          <View style={s.footer}>
+            <Text style={[s.footerText, { color: t.textMuted }]}>Showing loaded tasks; older tasks may be available.</Text>
+            <Button
+              title={tasksLoadingMore ? "Loading…" : "Load more tasks"}
+              variant="outline"
+              loading={tasksLoadingMore}
+              disabled={tasksLoadingMore}
+              onPress={loadMoreTasks}
+            />
+          </View>
+        ) : null}
         renderItem={({ item: task }) => (
           <Card>
             {task.imageUrl ? (
@@ -227,10 +265,18 @@ export default function Tasks() {
 function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => void }) {
   const { t } = useTheme();
   const setStatus = useMutation(api.tasks.updateStatus);
+  const abandonUpload = useMutation(api.storageUploads.abandon);
   const [photos, setPhotos] = useState<PreparedImage[]>([]);
   const [uploadedByUri, setUploadedByUri] = useState<Record<string, Awaited<ReturnType<typeof uploadTaskImage>>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const close = () => {
+    for (const upload of Object.values(uploadedByUri)) {
+      void abandonUpload({ intentId: upload.uploadIntentId, storageId: upload.storageId }).catch(() => {});
+    }
+    onClose();
+  };
 
   const pickPhoto = async (camera: boolean) => {
     if (busy || photos.length >= 5) return;
@@ -260,18 +306,18 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
         for (const photo of photos) {
           let uploaded = uploadedByUri[photo.uri];
           if (!uploaded) {
-            uploaded = await uploadTaskImage(photo.uri, photo.mimeType, task._id as Id<"tasks">);
+            uploaded = await uploadTaskImage(photo.uri, photo.mimeType, task._id);
             setUploadedByUri((current) => ({ ...current, [photo.uri]: uploaded }));
           }
           completionImages.push(uploaded);
         }
       }
       await setStatus({
-        id: task._id as Id<"tasks">,
+        id: task._id,
         status: "done",
         ...(completionImages.length ? { completionImages } : {}),
       });
-      onClose();
+      close();
     } catch (err) {
       setError(friendlyError(err));
     } finally {
@@ -280,7 +326,7 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={busy ? undefined : onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={busy ? undefined : close}>
       <View style={[s.modalBackdrop, { backgroundColor: t.modalBackdrop }]}>
         <View style={[s.modalSheet, { backgroundColor: t.surface, borderColor: t.border }]}>
           <Text style={[s.modalTitle, { color: t.text }]}>Complete task</Text>
@@ -319,7 +365,7 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
             <Button title={`Done with ${photos.length} photo${photos.length === 1 ? "" : "s"}`} loading={busy} onPress={() => void complete(true)} />
           ) : null}
           <View style={s.completionActions}>
-            <Button title="Cancel" variant="outline" disabled={busy} onPress={onClose} style={{ flex: 1 }} />
+            <Button title="Cancel" variant="outline" disabled={busy} onPress={close} style={{ flex: 1 }} />
             <Button title="Done without photo" disabled={busy} onPress={() => void complete(false)} style={{ flex: 1 }} />
           </View>
         </View>
@@ -343,7 +389,9 @@ function EditTaskModal({
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description ?? "");
   const [priority, setPriority] = useState<Priority>(task.priority);
-  const [assigneeId, setAssigneeId] = useState<string>(task.assigneeId ?? "");
+  const [assigneeId, setAssigneeId] = useState<Id<"users"> | "">(
+    task.assigneeId ?? "",
+  );
   const [dueDate, setDueDate] = useState(task.dueDate ?? "");
   const [newImage, setNewImage] = useState<PreparedImage | null>(null);
   const [removeImage, setRemoveImage] = useState(false);
@@ -352,6 +400,7 @@ function EditTaskModal({
 
   const staff = useQuery(api.tasks.staffDirectory, {});
   const updateDetails = useMutation(api.tasks.updateDetails);
+  const abandonUpload = useMutation(api.storageUploads.abandon);
 
   const existingImageUri = removeImage || newImage ? null : task.imageUrl;
   const canSubmit = title.trim().length > 0 && !busy;
@@ -389,20 +438,20 @@ function EditTaskModal({
     }
     setBusy(true);
     setError(null);
+    let uploadedImage: Awaited<ReturnType<typeof uploadTaskImage>> | undefined;
     try {
       // A newly picked photo is uploaded first, then attached by storage id.
-      let uploadedImage: Awaited<ReturnType<typeof uploadTaskImage>> | undefined;
       if (newImage) {
         uploadedImage = await uploadTaskImage(newImage.uri, newImage.mimeType);
       }
       await updateDetails({
-        id: task._id as Id<"tasks">,
+        id: task._id,
         title: title.trim(),
         // "" clears the description / due date; only assigning a real staff
         // id changes the assignee (clearAssignee removes it entirely).
         description,
         priority,
-        assigneeId: (assigneeId || undefined) as Id<"users"> | undefined,
+        assigneeId: assigneeId || undefined,
         clearAssignee: task.assigneeId && !assigneeId ? true : undefined,
         dueDate: trimmedDue,
         ...(uploadedImage
@@ -415,6 +464,16 @@ function EditTaskModal({
       });
       onClose();
     } catch (err) {
+      if (uploadedImage) {
+        try {
+          await abandonUpload({
+            intentId: uploadedImage.uploadIntentId,
+            storageId: uploadedImage.storageId,
+          });
+        } catch {
+          // Preserve the update error; consumed or referenced files cannot be deleted.
+        }
+      }
       setError(friendlyError(err));
     } finally {
       setBusy(false);
@@ -593,6 +652,8 @@ function PickChip({
 
 const s = StyleSheet.create({
   filters: { flexDirection: "row", gap: 8 },
+  footer: { gap: 8, paddingTop: 6, paddingBottom: 16 },
+  footerText: { fontSize: typeScale.xs, textAlign: "center" },
   assigneeFilters: { gap: 8, paddingBottom: 14, paddingRight: 16 },
   filterBtn: {
     fontSize: typeScale.sm,

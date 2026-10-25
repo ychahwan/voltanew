@@ -1,4 +1,5 @@
-import { useQuery } from "convex/react";
+import { usePaginatedQuery, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -15,41 +16,32 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CabinetTree } from "@/components/CabinetTree";
 import { CabinetNetworkSheet } from "@/components/CabinetNetworkSheet";
+import {
+  CursorNextButton,
+  CursorPaginationSummary,
+} from "@/components/CursorNextButton";
 import { CABINET_STATUS_STYLE } from "@/lib/format";
 import { useLanguage } from "@/lib/i18n";
 import { parseSwitchTypeLabel, switchTypeLabels } from "@/lib/switch-types";
-import { Cable, MapPin, Navigation, Radio, Tv, Zap, Boxes, LocateFixed, ArrowUpRight, GitFork } from "lucide-react";
+import {
+  Cable,
+  MapPin,
+  Navigation,
+  Radio,
+  Tv,
+  Zap,
+  Boxes,
+  LocateFixed,
+  ArrowUpRight,
+  GitFork,
+} from "lucide-react";
 
-type Cabinet = {
-  _id: string;
-  kind: "tv" | "electricity";
-  name: string;
-  code: string;
-  location: string;
-  zone?: string;
-  parentCabinetId?: string;
-  gpsLat?: number;
-  gpsLng?: number;
-  status: "operational" | "maintenance" | "offline";
-  alertSwitches?: number;
-};
-
-type Client = { _id: string; name: string; family?: string; code: string };
-
-type TvCable = { _id: string; clientId: string; cabinetId: string; code: string };
-
-type Switch = {
-  _id: string;
-  clientId: string;
-  cabinetId: string;
-  code: string;
-  type: string;
-  billingMode: "fixed" | "consumption";
-  status: string;
-};
+type Cabinet = FunctionReturnType<
+  typeof api.cabinets.topologyPage
+>["page"][number];
 
 const KIND_COLORS: Record<string, string> = {
   tv: "#0ea5e9", // sky
@@ -65,12 +57,24 @@ const STATUS_COLORS: Record<string, string> = {
 // Switch-type pin colors (shared by pins, legend, and list badges).
 // Common capacities get stable colors; anything else (custom catalog types)
 // rotates through the same palette deterministically.
-const TYPE_PALETTE = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#f43f5e", "#8b5cf6", "#14b8a6", "#ec4899"];
+const TYPE_PALETTE = [
+  "#6366f1",
+  "#0ea5e9",
+  "#10b981",
+  "#f59e0b",
+  "#f43f5e",
+  "#8b5cf6",
+  "#14b8a6",
+  "#ec4899",
+];
 function typeColor(type: string): string {
   const parsed = parseSwitchTypeLabel(type);
   if (parsed) {
     const mono = [5, 10, 15, 20];
-    const idx = parsed.kind === "mono" ? mono.indexOf(parsed.capacity) : 4 + (parsed.capacity % 3);
+    const idx =
+      parsed.kind === "mono"
+        ? mono.indexOf(parsed.capacity)
+        : 4 + (parsed.capacity % 3);
     if (idx >= 0) return TYPE_PALETTE[idx];
   }
   // Stable fallback: hash the label into the palette.
@@ -79,15 +83,18 @@ function typeColor(type: string): string {
   return TYPE_PALETTE[h % TYPE_PALETTE.length];
 }
 
-function cabinetPinIcon(kind: string, status: string, selected = false): L.DivIcon {
-  const ring =
-    selected
-      ? "#6366f1"
-      : status === "offline"
-        ? "#f43f5e"
-        : status === "maintenance"
-          ? "#f59e0b"
-          : "rgba(0,0,0,0.18)";
+function cabinetPinIcon(
+  kind: string,
+  status: string,
+  selected = false,
+): L.DivIcon {
+  const ring = selected
+    ? "#6366f1"
+    : status === "offline"
+      ? "#f43f5e"
+      : status === "maintenance"
+        ? "#f59e0b"
+        : "rgba(0,0,0,0.18)";
   const glyph = kind === "tv" ? "▶" : "⚡";
   const size = selected ? 38 : 30;
   return L.divIcon({
@@ -126,15 +133,29 @@ function switchPinIcon(type: string, selected = false): L.DivIcon {
 
 export default function NetworkMap() {
   const { t } = useLanguage();
-  const cabinets = useQuery(api.cabinets.list, {}) as Cabinet[] | undefined;
-  const clients = useQuery(api.clients.list, {}) as Client[] | undefined;
-  const cables = useQuery(api.network.listTvCables, {}) as TvCable[] | undefined;
-  const switches = useQuery(api.network.listSwitches, {}) as Switch[] | undefined;
-  const settings = useQuery(api.settings.get, {}) as
-    | { zones?: string[]; switchTypes?: Array<{ capacity: number; kind: "mono" | "triphase" }> }
-    | undefined;
+  const cabinetPages = usePaginatedQuery(
+    api.cabinets.topologyPage,
+    {},
+    { initialNumItems: 50 },
+  );
+  const cablePages = usePaginatedQuery(
+    api.network.tvCablePage,
+    {},
+    { initialNumItems: 50 },
+  );
+  const switchPages = usePaginatedQuery(
+    api.network.switchPage,
+    {},
+    { initialNumItems: 50 },
+  );
+  const cabinets = cabinetPages.results;
+  const cables = cablePages.results;
+  const switches = switchPages.results;
+  const settings = useQuery(api.settings.get, {});
 
-  const [view, setView] = useState<"cabinets" | "switches" | "topology">("cabinets");
+  const [view, setView] = useState<"cabinets" | "switches" | "topology">(
+    "cabinets",
+  );
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [zoneFilter, setZoneFilter] = useState<string>("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
@@ -166,7 +187,10 @@ export default function NetworkMap() {
   const navigate = useNavigate();
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<
-    Map<string, { marker: L.Marker; kind: string; status: string; type?: string }>
+    Map<
+      string,
+      { marker: L.Marker; kind: string; status: string; type?: string }
+    >
   >(new Map());
 
   // Zone options: configured zones first, then any zone seen on cabinets.
@@ -183,10 +207,6 @@ export default function NetworkMap() {
     return [...configured, ...extra].sort((a, b) => a.localeCompare(b));
   }, [settings, cabinets]);
 
-  const clientName = (id: string) => {
-    const c = clients?.find((cl) => cl._id === id);
-    return c ? `${c.name} ${c.family ?? ""}`.trim() : "";
-  };
   const cabinetById = useMemo(() => {
     const m = new Map<string, Cabinet>();
     for (const c of cabinets ?? []) m.set(c._id, c);
@@ -230,8 +250,7 @@ export default function NetworkMap() {
   }, [view, filteredCabinets, filteredSwitches, cabinetById]);
 
   const missing = useMemo(
-    () =>
-      filteredCabinets.filter((c) => c.gpsLat == null || c.gpsLng == null),
+    () => filteredCabinets.filter((c) => c.gpsLat == null || c.gpsLng == null),
     [filteredCabinets],
   );
 
@@ -277,6 +296,7 @@ export default function NetworkMap() {
 
   // ── Map rendering ──────────────────────────────────────────────────────────
   useEffect(() => {
+    const markerRegistry = markersRef.current;
     const container = containerRef.current;
     if (!container || !geo.length) return;
     let map: L.Map;
@@ -295,7 +315,8 @@ export default function NetworkMap() {
     // Flow lines first (under markers): parent cabinet feeds child cabinet.
     // Animated dashed stroke conveys direction of flow parent → child.
     for (const e of flowEdges) {
-      const broken = e.to.status !== "operational" || e.from.status !== "operational";
+      const broken =
+        e.to.status !== "operational" || e.from.status !== "operational";
       const line = L.polyline(
         [
           [e.from.gpsLat!, e.from.gpsLng!],
@@ -316,26 +337,15 @@ export default function NetworkMap() {
     }
 
     if (view === "cabinets") {
-      const counts = (cabinetId: string) => ({
-        cables: (cables ?? []).filter((c) => c.cabinetId === cabinetId).length,
-        switches: (switches ?? []).filter((s) => s.cabinetId === cabinetId).length,
-        clients: new Set(
-          [
-            ...(cables ?? []).filter((c) => c.cabinetId === cabinetId).map((c) => c.clientId),
-            ...(switches ?? []).filter((s) => s.cabinetId === cabinetId).map((s) => s.clientId),
-          ].values(),
-        ).size,
-      });
       for (const c of filteredCabinets) {
         if (c.gpsLat == null || c.gpsLng == null) continue;
-        const n = counts(c._id);
         const marker = L.marker([c.gpsLat, c.gpsLng], {
           icon: cabinetPinIcon(c.kind, c.status, selectedRef.current === c._id),
         }).addTo(map);
         // Single click = locate/select; double click = open details.
         marker.on("click", () => selectCabinet(c._id));
         marker.on("dblclick", () => navigate(`/app/cabinets/${c._id}`));
-        markersRef.current.set(c._id, {
+        markerRegistry.set(c._id, {
           marker,
           kind: c.kind,
           status: c.status,
@@ -356,7 +366,7 @@ export default function NetworkMap() {
         // Locate the switch's cabinet; double-click opens it.
         marker.on("click", () => selectCabinet(cab._id));
         marker.on("dblclick", () => navigate(`/app/cabinets/${cab._id}`));
-        markersRef.current.set(cab._id, {
+        markerRegistry.set(cab._id, {
           marker,
           kind: cab.kind,
           status: cab.status,
@@ -372,10 +382,18 @@ export default function NetworkMap() {
     return () => {
       map.remove();
       mapRef.current = null;
-      markersRef.current.clear();
+      markerRegistry.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geo, view, filteredCabinets, filteredSwitches, cables, cabinetById, flowEdges]);
+  }, [
+    geo,
+    view,
+    filteredCabinets,
+    filteredSwitches,
+    cables,
+    cabinetById,
+    flowEdges,
+  ]);
 
   // Selection highlight: re-icon the affected markers without rebuilding the
   // whole map (click-to-locate must never reinitialize Leaflet).
@@ -413,9 +431,13 @@ export default function NetworkMap() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           {view === "cabinets"
-            ? t("Every cabinet with GPS coordinates, color-coded by kind and status.")
-            : t("Every switch plotted at its cabinet's location, color-coded by type.")}
-          {" "}{t("Click a pin to locate it · double-click to open details.")}
+            ? t(
+                "Every cabinet with GPS coordinates, color-coded by kind and status.",
+              )
+            : t(
+                "Every switch plotted at its cabinet's location, color-coded by type.",
+              )}{" "}
+          {t("Click a pin to locate it · double-click to open details.")}
         </p>
       </div>
 
@@ -437,31 +459,43 @@ export default function NetworkMap() {
 
         {view === "cabinets" ? (
           <Select value={kindFilter} onValueChange={setKindFilter}>
-            <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-40">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("All kinds")}</SelectItem>
               <SelectItem value="tv">{t("TV cabinets")}</SelectItem>
-              <SelectItem value="electricity">{t("Electricity cabinets")}</SelectItem>
+              <SelectItem value="electricity">
+                {t("Electricity cabinets")}
+              </SelectItem>
             </SelectContent>
           </Select>
         ) : view === "switches" ? (
           <Select value={typeFilter} onValueChange={setTypeFilter}>
-            <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-40">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("All types")}</SelectItem>
               {switchTypes.map((ty) => (
-                <SelectItem key={ty} value={ty}>{ty}</SelectItem>
+                <SelectItem key={ty} value={ty}>
+                  {ty}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
         ) : null}
 
         <Select value={zoneFilter} onValueChange={setZoneFilter}>
-          <SelectTrigger className="w-48"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="w-48">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{t("All zones")}</SelectItem>
             {zoneOptions.map((z) => (
-              <SelectItem key={z} value={z}>{z}</SelectItem>
+              <SelectItem key={z} value={z}>
+                {z}
+              </SelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -469,8 +503,77 @@ export default function NetworkMap() {
         {view !== "topology" && (
           <span className="text-xs text-muted-foreground">
             {view === "cabinets"
-              ? t("{n} of {total} cabinets", { n: filteredCabinets.length, total: (cabinets ?? []).length })
-              : t("{n} of {total} switches", { n: filteredSwitches.length, total: (switches ?? []).length })}
+              ? t("{count} cabinets loaded", { count: filteredCabinets.length })
+              : t("{count} switches loaded", {
+                  count: filteredSwitches.length,
+                })}
+          </span>
+        )}
+        {(view === "cabinets" || view === "topology") &&
+          cabinetPages.status !== "LoadingFirstPage" && (
+            <>
+              <CursorPaginationSummary
+                recordCount={cabinetPages.results.length}
+                pageSize={50}
+                hasMore={cabinetPages.status !== "Exhausted"}
+                label={t("Cabinets")}
+              />
+              {(cabinetPages.status === "CanLoadMore" ||
+                cabinetPages.status === "LoadingMore") && (
+                <CursorNextButton
+                  size="sm"
+                  loading={cabinetPages.status === "LoadingMore"}
+                  onClick={() => cabinetPages.loadMore(50)}
+                />
+              )}
+            </>
+          )}
+        {view === "topology" && cablePages.status !== "LoadingFirstPage" && (
+          <>
+            <CursorPaginationSummary
+              recordCount={cablePages.results.length}
+              pageSize={50}
+              hasMore={cablePages.status !== "Exhausted"}
+              label={t("TV cables")}
+            />
+            {(cablePages.status === "CanLoadMore" ||
+              cablePages.status === "LoadingMore") && (
+              <CursorNextButton
+                size="sm"
+                loading={cablePages.status === "LoadingMore"}
+                onClick={() => cablePages.loadMore(50)}
+              />
+            )}
+          </>
+        )}
+        {(view === "switches" || view === "topology") &&
+          switchPages.status !== "LoadingFirstPage" && (
+            <>
+              <CursorPaginationSummary
+                recordCount={switchPages.results.length}
+                pageSize={50}
+                hasMore={switchPages.status !== "Exhausted"}
+                label={t("Switches")}
+              />
+              {(switchPages.status === "CanLoadMore" ||
+                switchPages.status === "LoadingMore") && (
+                <CursorNextButton
+                  size="sm"
+                  loading={switchPages.status === "LoadingMore"}
+                  onClick={() => switchPages.loadMore(50)}
+                />
+              )}
+            </>
+          )}
+        {!(
+          cabinetPages.status === "Exhausted" &&
+          switchPages.status === "Exhausted" &&
+          cablePages.status === "Exhausted"
+        ) && (
+          <span className="text-xs text-muted-foreground">
+            {t(
+              "Map and tree data are limited to the loaded pages until more are loaded.",
+            )}
           </span>
         )}
       </div>
@@ -489,258 +592,352 @@ export default function NetworkMap() {
         </Card>
       ) : (
         <>
-      {/* ── Legend ── */}
-      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-        {view === "cabinets" ? (
-          <>
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block size-3 rounded-full" style={{ background: KIND_COLORS.tv }} /> {t("TV cabinet")}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block size-3 rounded-full" style={{ background: KIND_COLORS.electricity }} /> {t("Electricity cabinet")}
-            </span>
-            <span className="ml-2">{t("Ring color = status:")}</span>
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block size-2.5 rounded-full" style={{ boxShadow: `0 0 0 2px ${STATUS_COLORS.operational}` }} /> {t("operational")}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block size-2.5 rounded-full" style={{ boxShadow: `0 0 0 2px ${STATUS_COLORS.maintenance}` }} /> {t("maintenance")}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block size-2.5 rounded-full" style={{ boxShadow: `0 0 0 2px ${STATUS_COLORS.offline}` }} /> {t("offline")}
-            </span>
-            <span className="ml-2 flex items-center gap-1.5">
-              <svg width="26" height="8" aria-hidden>
-                <line x1="0" y1="4" x2="26" y2="4" stroke="#6366f1" strokeWidth="2" strokeDasharray="5 5" />
-              </svg>
-              {t("feed: parent → child")}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <svg width="26" height="8" aria-hidden>
-                <line x1="0" y1="4" x2="26" y2="4" stroke="#f59e0b" strokeWidth="2" strokeDasharray="5 5" />
-              </svg>
-              {t("degraded feed")}
-            </span>
-          </>
-        ) : (
-          <>
-            {switchTypes.map((ty) => (
-              <span key={ty} className="flex items-center gap-1.5">
-                <span className="inline-block size-3 rounded-full" style={{ background: typeColor(ty) }} /> {ty}
-              </span>
-            ))}
-          </>
-        )}
-      </div>
-
-      <div className="relative">
-        {/* Always mounted — the map effect targets this node via ref. */}
-        <div
-          ref={containerRef}
-          id="cabinet-map"
-          className="z-0 h-[440px] w-full overflow-hidden rounded-2xl border shadow-sm"
-        />
-        {(!cabinets || !switches) && (
-          <div className="absolute inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm">
-            <Skeleton className="h-full w-full rounded-2xl" />
+          {/* ── Legend ── */}
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            {view === "cabinets" ? (
+              <>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block size-3 rounded-full"
+                    style={{ background: KIND_COLORS.tv }}
+                  />{" "}
+                  {t("TV cabinet")}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block size-3 rounded-full"
+                    style={{ background: KIND_COLORS.electricity }}
+                  />{" "}
+                  {t("Electricity cabinet")}
+                </span>
+                <span className="ml-2">{t("Ring color = status:")}</span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block size-2.5 rounded-full"
+                    style={{
+                      boxShadow: `0 0 0 2px ${STATUS_COLORS.operational}`,
+                    }}
+                  />{" "}
+                  {t("operational")}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block size-2.5 rounded-full"
+                    style={{
+                      boxShadow: `0 0 0 2px ${STATUS_COLORS.maintenance}`,
+                    }}
+                  />{" "}
+                  {t("maintenance")}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block size-2.5 rounded-full"
+                    style={{ boxShadow: `0 0 0 2px ${STATUS_COLORS.offline}` }}
+                  />{" "}
+                  {t("offline")}
+                </span>
+                <span className="ml-2 flex items-center gap-1.5">
+                  <svg width="26" height="8" aria-hidden>
+                    <line
+                      x1="0"
+                      y1="4"
+                      x2="26"
+                      y2="4"
+                      stroke="#6366f1"
+                      strokeWidth="2"
+                      strokeDasharray="5 5"
+                    />
+                  </svg>
+                  {t("feed: parent → child")}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <svg width="26" height="8" aria-hidden>
+                    <line
+                      x1="0"
+                      y1="4"
+                      x2="26"
+                      y2="4"
+                      stroke="#f59e0b"
+                      strokeWidth="2"
+                      strokeDasharray="5 5"
+                    />
+                  </svg>
+                  {t("degraded feed")}
+                </span>
+              </>
+            ) : (
+              <>
+                {switchTypes.map((ty) => (
+                  <span key={ty} className="flex items-center gap-1.5">
+                    <span
+                      className="inline-block size-3 rounded-full"
+                      style={{ background: typeColor(ty) }}
+                    />{" "}
+                    {ty}
+                  </span>
+                ))}
+              </>
+            )}
           </div>
-        )}
-        {cabinets && switches && geo.length === 0 && (
-          <div className="absolute inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm">
-            <Card className="card-layered max-w-md">
-              <CardContent className="flex flex-col items-center p-10 text-center">
-                <MapPin className="size-8 text-muted-foreground" />
-                <p className="mt-3 text-sm text-muted-foreground">
-                  {view === "cabinets"
-                    ? t("No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.")
-                    : t("No switches match the current filters, or their cabinets have no GPS coordinates yet.")}
+
+          <div className="relative">
+            {/* Always mounted — the map effect targets this node via ref. */}
+            <div
+              ref={containerRef}
+              id="cabinet-map"
+              className="z-0 h-[440px] w-full overflow-hidden rounded-2xl border shadow-sm"
+            />
+            {(cabinetPages.status === "LoadingFirstPage" ||
+              switchPages.status === "LoadingFirstPage") && (
+              <div className="absolute inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm">
+                <Skeleton className="h-full w-full rounded-2xl" />
+              </div>
+            )}
+            {cabinetPages.status !== "LoadingFirstPage" &&
+              switchPages.status !== "LoadingFirstPage" &&
+              geo.length === 0 && (
+                <div className="absolute inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm">
+                  <Card className="card-layered max-w-md">
+                    <CardContent className="flex flex-col items-center p-10 text-center">
+                      <MapPin className="size-8 text-muted-foreground" />
+                      <p className="mt-3 text-sm text-muted-foreground">
+                        {view === "cabinets"
+                          ? t(
+                              "No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.",
+                            )
+                          : t(
+                              "No switches match the current filters, or their cabinets have no GPS coordinates yet.",
+                            )}
+                      </p>
+                    </CardContent>
+                  </Card>
+                </div>
+              )}
+            {/* Selection card floats over the map so selecting never shifts the
+              page layout (a shift would break double-clicks mid-interaction). */}
+            {selected && cabinetById.get(selected) && (
+              <div className="absolute bottom-4 left-4 right-4 z-[500] flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-background/95 px-4 py-3 shadow-lg backdrop-blur sm:right-auto">
+                <div className="flex min-w-0 items-center gap-3">
+                  <LocateFixed className="size-4 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">
+                      {cabinetById.get(selected)!.name}{" "}
+                      <span className="font-mono text-xs text-muted-foreground">
+                        ({cabinetById.get(selected)!.code})
+                      </span>
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {cabinetById.get(selected)!.location}
+                      {cabinetById.get(selected)!.zone
+                        ? ` · ${cabinetById.get(selected)!.zone}`
+                        : ""}
+                    </p>
+                  </div>
+                  <Badge
+                    className={`shrink-0 border-0 ${CABINET_STATUS_STYLE[cabinetById.get(selected)!.status]}`}
+                  >
+                    {t(cabinetById.get(selected)!.status)}
+                  </Badge>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => navigate(`/app/cabinets/${selected}`)}
+                  >
+                    <ArrowUpRight className="mr-1 size-3.5" />{" "}
+                    {t("Open details")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelected(null)}
+                  >
+                    {t("Clear")}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Topology click-through sheet lives outside the map container */}
+          <CabinetNetworkSheet
+            cabinetId={sheetCabinetId}
+            open={sheetOpen}
+            onOpenChange={(o) => {
+              setSheetOpen(o);
+              if (!o) setSheetCabinetId(null);
+            }}
+          />
+
+          {/* ── Lists ── */}
+          {view === "switches" ? (
+            <Card className="card-layered">
+              <CardContent className="p-4">
+                <p className="mb-3 flex items-center gap-2 text-sm font-medium">
+                  <Zap className="size-4 text-primary" />
+                  {t("Switches")} ({filteredSwitches.length})
                 </p>
+                <div className="grid max-h-72 grid-cols-1 gap-2 overflow-auto pr-1 sm:grid-cols-2">
+                  {filteredSwitches.map((s) => {
+                    const cab = cabinetById.get(s.cabinetId);
+                    const isSel = selected === cab?._id;
+                    return (
+                      <button
+                        key={s._id}
+                        type="button"
+                        onClick={() => cab && selectCabinet(cab._id)}
+                        onDoubleClick={() =>
+                          cab && navigate(`/app/cabinets/${cab._id}`)
+                        }
+                        className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 ${
+                          isSel ? "border-primary bg-primary/5" : ""
+                        }`}
+                        title={t(
+                          "Click to locate on map · double-click to open details",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="inline-block size-2.5 shrink-0 rounded-full"
+                            style={{ background: typeColor(s.type) }}
+                          />
+                          <span className="truncate font-mono text-xs font-medium">
+                            {s.code}
+                          </span>
+                          <Badge
+                            variant="secondary"
+                            className="shrink-0 border-0 text-[10px]"
+                          >
+                            {s.type}
+                          </Badge>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {s.clientName} · {cab?.code ?? "—"}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-[10px] text-muted-foreground">
+                          {cab?.zone ?? t("no zone")}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {filteredSwitches.length === 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      {t("No switches match the filters.")}
+                    </p>
+                  )}
+                </div>
               </CardContent>
             </Card>
-          </div>
-        )}
-          {/* Selection card floats over the map so selecting never shifts the
-              page layout (a shift would break double-clicks mid-interaction). */}
-          {selected && cabinetById.get(selected) && (
-            <div className="absolute bottom-4 left-4 right-4 z-[500] flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-background/95 px-4 py-3 shadow-lg backdrop-blur sm:right-auto">
-              <div className="flex min-w-0 items-center gap-3">
-                <LocateFixed className="size-4 shrink-0 text-primary" />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">
-                    {cabinetById.get(selected)!.name}{" "}
-                    <span className="font-mono text-xs text-muted-foreground">
-                      ({cabinetById.get(selected)!.code})
-                    </span>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-3">
+              <Card className="card-layered md:col-span-2">
+                <CardContent className="p-4">
+                  <p className="mb-3 flex items-center gap-2 text-sm font-medium">
+                    <Boxes className="size-4 text-primary" />
+                    {t("Cabinets")} ({filteredCabinets.length})
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {cabinetById.get(selected)!.location}
-                    {cabinetById.get(selected)!.zone
-                      ? ` · ${cabinetById.get(selected)!.zone}`
-                      : ""}
+                  <div className="grid max-h-56 grid-cols-1 gap-2 overflow-auto pr-1 sm:grid-cols-2">
+                    {filteredCabinets.map((c) => {
+                      const isSel = selected === c._id;
+                      return (
+                        <button
+                          key={c._id}
+                          type="button"
+                          onClick={() => selectCabinet(c._id)}
+                          onDoubleClick={() =>
+                            navigate(`/app/cabinets/${c._id}`)
+                          }
+                          className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 ${
+                            isSel ? "border-primary bg-primary/5" : ""
+                          }`}
+                          title={t(
+                            "Click to locate on map · double-click to open details",
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            {c.kind === "tv" ? (
+                              <Tv className="size-3.5 shrink-0 text-sky-500" />
+                            ) : (
+                              <Zap className="size-3.5 shrink-0 text-amber-500" />
+                            )}
+                            <span className="truncate font-medium">
+                              {c.name}
+                            </span>
+                            <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                              {c.code}
+                            </span>
+                            {c.parentCabinetId &&
+                              cabinetById.get(c.parentCabinetId) && (
+                                <span className="shrink-0 text-[10px] text-muted-foreground">
+                                  ← {cabinetById.get(c.parentCabinetId)!.code}
+                                </span>
+                              )}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2">
+                            {c.zone && (
+                              <span className="max-w-24 truncate text-[10px] text-muted-foreground">
+                                {c.zone}
+                              </span>
+                            )}
+                            <Badge
+                              className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}
+                            >
+                              {t(c.status)}
+                            </Badge>
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {filteredCabinets.length === 0 && (
+                      <p className="text-sm text-muted-foreground">
+                        {t("No cabinets match the filters.")}
+                      </p>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="card-layered">
+                <CardContent className="p-4">
+                  <p className="mb-3 flex items-center gap-2 text-sm font-medium">
+                    <MapPin className="size-4 text-amber-500" />{" "}
+                    {t("Missing GPS")} ({missing.length})
                   </p>
-                </div>
-                <Badge className={`shrink-0 border-0 ${CABINET_STATUS_STYLE[cabinetById.get(selected)!.status]}`}>
-                  {t(cabinetById.get(selected)!.status)}
-                </Badge>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Button size="sm" onClick={() => navigate(`/app/cabinets/${selected}`)}>
-                  <ArrowUpRight className="mr-1 size-3.5" /> {t("Open details")}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setSelected(null)}>
-                  {t("Clear")}
-                </Button>
-              </div>
+                  {missing.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      {t("Every cabinet in this filter is mapped.")}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {missing.map((c) => (
+                        <Link
+                          key={c._id}
+                          to={`/app/cabinets/${c._id}`}
+                          className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-sm transition-colors hover:bg-accent/50"
+                        >
+                          <Radio className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate font-medium">{c.code}</span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {t("add coordinates")}
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                  <div className="mt-4 space-y-1 border-t pt-3 text-xs text-muted-foreground">
+                    <p className="flex items-center gap-1.5">
+                      <Cable className="size-3.5" />{" "}
+                      {t("{count} TV cables loaded", { count: cables.length })}
+                    </p>
+                    <p className="flex items-center gap-1.5">
+                      <Zap className="size-3.5" />{" "}
+                      {t("{count} switches loaded", { count: switches.length })}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
             </div>
           )}
-        </div>
-
-        {/* Topology click-through sheet lives outside the map container */}
-        <CabinetNetworkSheet
-          cabinetId={sheetCabinetId}
-          open={sheetOpen}
-          onOpenChange={(o) => {
-            setSheetOpen(o);
-            if (!o) setSheetCabinetId(null);
-          }}
-        />
-
-        {/* ── Lists ── */}
-        {view === "switches" ? (
-        <Card className="card-layered">
-          <CardContent className="p-4">
-            <p className="mb-3 flex items-center gap-2 text-sm font-medium">
-              <Zap className="size-4 text-primary" />
-              {t("Switches")} ({filteredSwitches.length})
-            </p>
-            <div className="grid max-h-72 grid-cols-1 gap-2 overflow-auto pr-1 sm:grid-cols-2">
-              {filteredSwitches.map((s) => {
-                const cab = cabinetById.get(s.cabinetId);
-                const isSel = selected === cab?._id;
-                return (
-                  <button
-                    key={s._id}
-                    type="button"
-                    onClick={() => cab && selectCabinet(cab._id)}
-                    onDoubleClick={() => cab && navigate(`/app/cabinets/${cab._id}`)}
-                    className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 ${
-                      isSel ? "border-primary bg-primary/5" : ""
-                    }`}
-                    title={t("Click to locate on map · double-click to open details")}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="inline-block size-2.5 shrink-0 rounded-full"
-                        style={{ background: typeColor(s.type) }}
-                      />
-                      <span className="truncate font-mono text-xs font-medium">{s.code}</span>
-                      <Badge variant="secondary" className="shrink-0 border-0 text-[10px]">{s.type}</Badge>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {clientName(s.clientId) || "—"} · {cab?.code ?? "—"}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground">
-                      {cab?.zone ?? t("no zone")}
-                    </span>
-                  </button>
-                );
-              })}
-              {filteredSwitches.length === 0 && (
-                <p className="text-sm text-muted-foreground">{t("No switches match the filters.")}</p>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-3">
-          <Card className="card-layered md:col-span-2">
-            <CardContent className="p-4">
-              <p className="mb-3 flex items-center gap-2 text-sm font-medium">
-                <Boxes className="size-4 text-primary" />
-                {t("Cabinets")} ({filteredCabinets.length})
-              </p>
-              <div className="grid max-h-56 grid-cols-1 gap-2 overflow-auto pr-1 sm:grid-cols-2">
-                {filteredCabinets.map((c) => {
-                  const isSel = selected === c._id;
-                  return (
-                    <button
-                      key={c._id}
-                      type="button"
-                      onClick={() => selectCabinet(c._id)}
-                      onDoubleClick={() => navigate(`/app/cabinets/${c._id}`)}
-                      className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 ${
-                        isSel ? "border-primary bg-primary/5" : ""
-                      }`}
-                      title={t("Click to locate on map · double-click to open details")}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        {c.kind === "tv" ? (
-                          <Tv className="size-3.5 shrink-0 text-sky-500" />
-                        ) : (
-                          <Zap className="size-3.5 shrink-0 text-amber-500" />
-                        )}
-                        <span className="truncate font-medium">{c.name}</span>
-                        <span className="shrink-0 font-mono text-xs text-muted-foreground">{c.code}</span>
-                        {c.parentCabinetId && cabinetById.get(c.parentCabinetId) && (
-                          <span className="shrink-0 text-[10px] text-muted-foreground">
-                            ← {cabinetById.get(c.parentCabinetId)!.code}
-                          </span>
-                        )}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-2">
-                        {c.zone && (
-                          <span className="max-w-24 truncate text-[10px] text-muted-foreground">{c.zone}</span>
-                        )}
-                        <Badge className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}>{t(c.status)}</Badge>
-                      </span>
-                    </button>
-                  );
-                })}
-                {filteredCabinets.length === 0 && (
-                  <p className="text-sm text-muted-foreground">{t("No cabinets match the filters.")}</p>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="card-layered">
-            <CardContent className="p-4">
-              <p className="mb-3 flex items-center gap-2 text-sm font-medium">
-                <MapPin className="size-4 text-amber-500" /> {t("Missing GPS")} ({missing.length})
-              </p>
-              {missing.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  {t("Every cabinet in this filter is mapped.")}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {missing.map((c) => (
-                    <Link
-                      key={c._id}
-                      to={`/app/cabinets/${c._id}`}
-                      className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-sm transition-colors hover:bg-accent/50"
-                    >
-                      <Radio className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-medium">{c.code}</span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {t("add coordinates")}
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-              )}
-              <div className="mt-4 space-y-1 border-t pt-3 text-xs text-muted-foreground">
-                <p className="flex items-center gap-1.5">
-                  <Cable className="size-3.5" /> {t("{count} TV cables tracked", { count: (cables ?? []).length })}
-                </p>
-                <p className="flex items-center gap-1.5">
-                  <Zap className="size-3.5" /> {t("{count} switches tracked", { count: (switches ?? []).length })}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-        )}
         </>
       )}
     </div>

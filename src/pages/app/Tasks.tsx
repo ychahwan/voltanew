@@ -1,8 +1,8 @@
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useEffect } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
@@ -41,11 +41,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DataTable, type Column } from "@/components/DataTable";
+import {
+  CursorNextButton,
+  CursorPaginationSummary,
+} from "@/components/CursorNextButton";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { TRIGGER_GROUPS, triggerMeta, triggerSummary } from "@/lib/triggers";
 import { LIMITS } from "@/lib/limits";
+import { isStorageIdResponse } from "@/lib/storage-upload";
 import { useAuth } from "@/hooks/use-auth";
 import { useLanguage } from "@/lib/i18n";
+import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
 import {
   TASK_STATUSES,
   TASK_PRIORITIES,
@@ -77,8 +83,10 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-type TaskRow = FunctionReturnType<typeof api.tasks.list>[number];
-type TemplateRow = FunctionReturnType<typeof api.tasks.templateDirectory>[number];
+type TaskRow = FunctionReturnType<typeof api.tasks.listPage>["page"][number];
+type TemplateRow = FunctionReturnType<
+  typeof api.tasks.templateDirectory
+>[number];
 
 const STATUS_ICON: Record<TaskStatus, LucideIcon> = {
   todo: ListTodo,
@@ -96,7 +104,10 @@ function Avatar({ name }: { name: string | null }) {
   const { t } = useLanguage();
   if (!name) {
     return (
-      <span className="inline-flex size-6 items-center justify-center rounded-full border border-dashed text-muted-foreground" title={t("Unassigned")}>
+      <span
+        className="inline-flex size-6 items-center justify-center rounded-full border border-dashed text-muted-foreground"
+        title={t("Unassigned")}
+      >
         <UserRound className="size-3.5" />
       </span>
     );
@@ -118,11 +129,16 @@ function DueChip({ due, status }: { due?: string; status: TaskStatus }) {
     <span
       className={cn(
         "inline-flex items-center gap-1 text-[11px]",
-        overdue ? "font-semibold text-rose-600 dark:text-rose-400" : "text-muted-foreground",
+        overdue
+          ? "font-semibold text-rose-600 dark:text-rose-400"
+          : "text-muted-foreground",
       )}
     >
       <CalendarClock className="size-3" />
-      {new Date(`${due}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+      {new Date(`${due}T00:00:00`).toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+      })}
     </span>
   );
 }
@@ -130,13 +146,120 @@ function DueChip({ due, status }: { due?: string; status: TaskStatus }) {
 export default function Tasks() {
   const { user } = useAuth();
   const { t: tr } = useLanguage();
-  const role = user?.role as string | undefined;
-  const uid = user?._id as string | undefined;
+  const role = user?.role;
+  const uid = user?._id;
 
   const mayCreate = canCreateTasks(role);
   const isAdmin = role === "tenant_admin" || role === "platform_admin";
-  const tasks = useQuery(api.tasks.list, {});
+  const [taskSearchInput, setTaskSearchInput] = useState("");
+  const [taskSearch, setTaskSearch] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("all");
+  const [priorityFilter, setPriorityFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [dueFilter, setDueFilter] = useState("");
   const staff = useQuery(api.tasks.staffDirectory, {});
+  const taskStatus = TASK_STATUSES.find((status) => status === statusFilter);
+  const taskPriority = TASK_PRIORITIES.find((priority) => priority === priorityFilter);
+  const taskAssigneeId = assigneeFilter === "me"
+    ? uid
+    : assigneeFilter === "all" || assigneeFilter === "unassigned"
+      ? undefined
+      : staff?.find((member) => member._id === assigneeFilter)?._id;
+  const taskUnassigned = assigneeFilter === "unassigned";
+  const taskFeedFilters = {
+    ...(taskStatus ? { status: taskStatus } : {}),
+    ...(taskPriority ? { priority: taskPriority } : {}),
+    ...(dueFilter ? { dueDate: dueFilter } : {}),
+    ...(taskAssigneeId ? { assigneeId: taskAssigneeId } : {}),
+    ...(taskUnassigned ? { unassigned: true } : {}),
+  };
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setTaskSearch(taskSearchInput.trim()),
+      250,
+    );
+    return () => window.clearTimeout(timer);
+  }, [taskSearchInput]);
+  const tenantTaskPage = usePaginatedQuery(
+    api.tasks.listPage,
+    isAdmin
+      ? {
+          kind: "tenant",
+          ...(taskSearch ? { search: taskSearch } : {}),
+          ...taskFeedFilters,
+        }
+      : "skip",
+    { initialNumItems: 50 },
+  );
+  const assignedTaskPage = usePaginatedQuery(
+    api.tasks.listPage,
+    isAdmin
+      ? "skip"
+      : {
+          kind: "assigned",
+          ...(taskSearch ? { search: taskSearch } : {}),
+          ...taskFeedFilters,
+        },
+    { initialNumItems: 25 },
+  );
+  const createdTaskPage = usePaginatedQuery(
+    api.tasks.listPage,
+    isAdmin
+      ? "skip"
+      : {
+          kind: "created",
+          ...(taskSearch ? { search: taskSearch } : {}),
+          ...taskFeedFilters,
+        },
+    { initialNumItems: 25 },
+  );
+  const taskDirectoryCount = useQuery(
+    api.tasks.directoryCount,
+    taskFeedFilters,
+  );
+  const taskExactCount = exactTotalForUnfilteredQuery(
+    taskDirectoryCount?.totalRecordCount,
+    taskDirectoryCount?.totalRecordCount !== undefined,
+    Boolean(taskSearchInput.trim()),
+  );
+  const taskRows = useMemo(() => {
+    const rows = isAdmin
+      ? tenantTaskPage.results
+      : [...assignedTaskPage.results, ...createdTaskPage.results];
+    return [...new Map(rows.map((task) => [task._id, task])).values()].sort(
+      (left, right) => right.createdAt - left.createdAt,
+    );
+  }, [
+    isAdmin,
+    tenantTaskPage.results,
+    assignedTaskPage.results,
+    createdTaskPage.results,
+  ]);
+  const tasksLoading = isAdmin
+    ? tenantTaskPage.status === "LoadingFirstPage"
+    : assignedTaskPage.status === "LoadingFirstPage" ||
+      createdTaskPage.status === "LoadingFirstPage";
+  // Keep the page mounted while search arguments refresh the cursor query.
+  // Replacing the whole page here unmounted the search input on every query,
+  // losing focus and making the screen jump during typing.
+  const tasks: TaskRow[] = taskRows;
+  const tasksLoadingMore = isAdmin
+    ? tenantTaskPage.status === "LoadingMore"
+    : assignedTaskPage.status === "LoadingMore" ||
+      createdTaskPage.status === "LoadingMore";
+  const tasksCanLoadMore = isAdmin
+    ? tenantTaskPage.status === "CanLoadMore"
+    : assignedTaskPage.status === "CanLoadMore" ||
+      createdTaskPage.status === "CanLoadMore";
+  const loadMoreTasks = () => {
+    if (isAdmin) {
+      if (tenantTaskPage.status === "CanLoadMore") tenantTaskPage.loadMore(50);
+      return;
+    }
+    if (assignedTaskPage.status === "CanLoadMore")
+      assignedTaskPage.loadMore(25);
+    if (createdTaskPage.status === "CanLoadMore") createdTaskPage.loadMore(25);
+  };
   const templates = useQuery(api.tasks.templateDirectory, {});
 
   const createTask = useMutation(api.tasks.create);
@@ -161,13 +284,18 @@ export default function Tasks() {
       }
       toast.success(
         hasMore
-          ? tr("Deleted {count} task(s). More remain; run again to continue.", { count: removed })
+          ? tr("Deleted {count} task(s). More remain; run again to continue.", {
+              count: removed,
+            })
           : tr("Deleted {count} task(s)", { count: removed }),
       );
     } catch (e) {
       toast.error(
         removed > 0
-          ? tr("Deleted {count} task(s) before deletion stopped. Run again to continue.", { count: removed })
+          ? tr(
+              "Deleted {count} task(s) before deletion stopped. Run again to continue.",
+              { count: removed },
+            )
           : friendlyError(e, tr("Failed to delete")),
       );
     } finally {
@@ -175,23 +303,24 @@ export default function Tasks() {
     }
   };
   const generateUploadUrl = useMutation(api.tasks.generateUploadUrl);
+  const abandonUpload = useMutation(api.storageUploads.abandon);
   const createTemplate = useMutation(api.tasks.createTemplate);
   const updateTemplateMut = useMutation(api.tasks.updateTemplate);
   const removeTemplateMut = useMutation(api.tasks.removeTemplate);
 
   const [view, setView] = useState<"board" | "list">("board");
-  const [assigneeFilter, setAssigneeFilter] = useState("all");
-  const [priorityFilter, setPriorityFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [dueFilter, setDueFilter] = useState("");
-
   const filtered = useMemo(() => {
     let rows = tasks ?? [];
-    if (assigneeFilter === "me") rows = rows.filter((t) => t.assigneeId === uid);
-    else if (assigneeFilter === "unassigned") rows = rows.filter((t) => !t.assigneeId);
-    else if (assigneeFilter !== "all") rows = rows.filter((t) => t.assigneeId === assigneeFilter);
-    if (priorityFilter !== "all") rows = rows.filter((t) => t.priority === priorityFilter);
-    if (statusFilter !== "all") rows = rows.filter((t) => t.status === statusFilter);
+    if (assigneeFilter === "me")
+      rows = rows.filter((t) => t.assigneeId === uid);
+    else if (assigneeFilter === "unassigned")
+      rows = rows.filter((t) => !t.assigneeId);
+    else if (assigneeFilter !== "all")
+      rows = rows.filter((t) => t.assigneeId === assigneeFilter);
+    if (priorityFilter !== "all")
+      rows = rows.filter((t) => t.priority === priorityFilter);
+    if (statusFilter !== "all")
+      rows = rows.filter((t) => t.status === statusFilter);
     if (dueFilter) rows = rows.filter((t) => t.dueDate === dueFilter);
     return rows;
   }, [tasks, assigneeFilter, priorityFilter, statusFilter, dueFilter, uid]);
@@ -220,7 +349,9 @@ export default function Tasks() {
 
   // Template picked in the create dialog (creates happen from templates too)
   const [templateId, setTemplateId] = useState("");
-  const activeTemplates = (templates ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const activeTemplates = (templates ?? [])
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const applyTemplate = (id: string) => {
     setTemplateId(id);
@@ -239,7 +370,13 @@ export default function Tasks() {
   const openCreate = () => {
     setEditing(null);
     setTemplateId("");
-    setForm({ title: "", description: "", priority: "medium", assigneeId: "", dueDate: "" });
+    setForm({
+      title: "",
+      description: "",
+      priority: "medium",
+      assigneeId: "",
+      dueDate: "",
+    });
     setImage(null);
     setImagePreview("");
     setRemoveImage(false);
@@ -297,6 +434,9 @@ export default function Tasks() {
       return;
     }
     setSaving(true);
+    let orphanedUpload:
+      | { intentId: Id<"uploadIntents">; storageId: string }
+      | undefined;
     try {
       // Upload the image first (if a new file was picked) so create can
       // reference its storage id — same pattern as expense attachments.
@@ -310,9 +450,14 @@ export default function Tasks() {
           body: image,
         });
         if (!res.ok) throw new Error(tr("Image upload failed"));
-        const { storageId } = (await res.json()) as { storageId: string };
+        const uploadResult: unknown = await res.json();
+        if (!isStorageIdResponse(uploadResult)) {
+          throw new Error(tr("Image upload failed"));
+        }
+        const { storageId } = uploadResult;
         imageStorageId = storageId;
         imageUploadIntentId = upload.intentId;
+        orphanedUpload = { intentId: upload.intentId, storageId };
       }
       if (editing) {
         // A newly picked file replaces the old one; the × removal clears it.
@@ -321,7 +466,9 @@ export default function Tasks() {
           title: form.title,
           description: form.description || undefined,
           priority: form.priority,
-          assigneeId: (staff ?? []).find((member) => member._id === form.assigneeId)?._id,
+          assigneeId: (staff ?? []).find(
+            (member) => member._id === form.assigneeId,
+          )?._id,
           ...(shouldClearTaskAssignee(editing.assigneeId, form.assigneeId)
             ? { clearAssignee: true }
             : {}),
@@ -329,7 +476,7 @@ export default function Tasks() {
           ...(removeImage && !image ? { removeImage: true } : {}),
           ...(imageStorageId && imageUploadIntentId
             ? {
-                imageStorageId: imageStorageId as Id<"_storage">,
+                imageStorageId,
                 imageUploadIntentId,
               }
             : {}),
@@ -340,19 +487,30 @@ export default function Tasks() {
           title: form.title,
           description: form.description || undefined,
           priority: form.priority,
-          assigneeId: (staff ?? []).find((member) => member._id === form.assigneeId)?._id,
+          assigneeId: (staff ?? []).find(
+            (member) => member._id === form.assigneeId,
+          )?._id,
           dueDate: form.dueDate || undefined,
           ...(imageStorageId && imageUploadIntentId
             ? {
-                imageStorageId: imageStorageId as Id<"_storage">,
+                imageStorageId,
                 imageUploadIntentId,
               }
             : {}),
         });
-        toast.success(tr("Task created") + (form.assigneeId ? tr(" and assigned") : ""));
+        toast.success(
+          tr("Task created") + (form.assigneeId ? tr(" and assigned") : ""),
+        );
       }
       setDialogOpen(false);
     } catch (e) {
+      if (orphanedUpload) {
+        try {
+          await abandonUpload(orphanedUpload);
+        } catch {
+          // Preserve the original task error; the pending intent will expire.
+        }
+      }
       toast.error(friendlyError(e, tr("Failed to save task")));
     } finally {
       setSaving(false);
@@ -441,7 +599,9 @@ export default function Tasks() {
           description: tplForm.description || undefined,
           priority: tplForm.priority,
           triggerStatus: tplForm.triggerStatus,
-          defaultAssigneeId: (staff ?? []).find((member) => member._id === tplForm.defaultAssigneeId)?._id,
+          defaultAssigneeId: (staff ?? []).find(
+            (member) => member._id === tplForm.defaultAssigneeId,
+          )?._id,
         });
         toast.success(tr("Template updated"));
       } else {
@@ -451,7 +611,9 @@ export default function Tasks() {
           description: tplForm.description || undefined,
           priority: tplForm.priority,
           triggerStatus: tplForm.triggerStatus,
-          defaultAssigneeId: (staff ?? []).find((member) => member._id === tplForm.defaultAssigneeId)?._id,
+          defaultAssigneeId: (staff ?? []).find(
+            (member) => member._id === tplForm.defaultAssigneeId,
+          )?._id,
         });
         toast.success(tr("Template created"));
       }
@@ -473,7 +635,9 @@ export default function Tasks() {
 
   // ── Board card ─────────────────────────────────────────────────────────────
   const TaskCard = ({ t }: { t: TaskRow }) => {
-    const perms = uid ? canEditTask(t, role, uid) : { status: false, details: false };
+    const perms = uid
+      ? canEditTask(t, role, uid)
+      : { status: false, details: false };
     const manage = uid ? canManageTask(t, role, uid) : false;
     return (
       <div
@@ -505,7 +669,9 @@ export default function Tasks() {
           </Badge>
         </div>
         {t.description && (
-          <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{t.description}</p>
+          <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+            {t.description}
+          </p>
         )}
         <div className="mt-3 flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5">
@@ -518,18 +684,25 @@ export default function Tasks() {
         </div>
         <div className="mt-2 flex items-center justify-between gap-1 border-t pt-2">
           {perms.status ? (
-            <Select value={t.status} onValueChange={(v) => move(t, v as TaskStatus)}>
+            <Select
+              value={t.status}
+              onValueChange={(v) => move(t, v as TaskStatus)}
+            >
               <SelectTrigger className="h-7 w-36 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {TASK_STATUSES.map((s) => (
-                  <SelectItem key={s} value={s}>{tr(STATUS_LABELS[s])}</SelectItem>
+                  <SelectItem key={s} value={s}>
+                    {tr(STATUS_LABELS[s])}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           ) : (
-            <Badge className={`border-0 ${STATUS_CHIP[t.status]}`}>{tr(STATUS_LABELS[t.status])}</Badge>
+            <Badge className={`border-0 ${STATUS_CHIP[t.status]}`}>
+              {tr(STATUS_LABELS[t.status])}
+            </Badge>
           )}
           <div className="flex gap-0.5">
             {perms.details && (
@@ -548,10 +721,10 @@ export default function Tasks() {
               <Button
                 size="icon"
                 variant="ghost"
-              className="size-7 text-destructive hover:text-destructive"
-              onClick={() => handleRemove(t)}
-              title={tr("Delete task")}
-              aria-label={tr("Delete task")}
+                className="size-7 text-destructive hover:text-destructive"
+                onClick={() => handleRemove(t)}
+                title={tr("Delete task")}
+                aria-label={tr("Delete task")}
               >
                 <Trash2 className="size-3.5" />
               </Button>
@@ -582,7 +755,9 @@ export default function Tasks() {
             </button>
           </p>
           {t.description && (
-            <p className="line-clamp-1 text-xs text-muted-foreground">{t.description}</p>
+            <p className="line-clamp-1 text-xs text-muted-foreground">
+              {t.description}
+            </p>
           )}
         </div>
       ),
@@ -594,7 +769,11 @@ export default function Tasks() {
       render: (t) => (
         <span className="flex items-center gap-1.5">
           <Avatar name={t.assigneeName} />
-          <span className="text-sm">{t.assigneeName ?? <span className="text-muted-foreground">Unassigned</span>}</span>
+          <span className="text-sm">
+            {t.assigneeName ?? (
+              <span className="text-muted-foreground">Unassigned</span>
+            )}
+          </span>
         </span>
       ),
     },
@@ -603,7 +782,9 @@ export default function Tasks() {
       header: tr("Priority"),
       value: (t) => TASK_PRIORITIES.indexOf(t.priority),
       render: (t) => (
-        <Badge className={`border-0 ${PRIORITY_STYLE[t.priority]}`}>{tr(PRIORITY_LABELS[t.priority])}</Badge>
+        <Badge className={`border-0 ${PRIORITY_STYLE[t.priority]}`}>
+          {tr(PRIORITY_LABELS[t.priority])}
+        </Badge>
       ),
     },
     {
@@ -611,7 +792,9 @@ export default function Tasks() {
       header: tr("Status"),
       value: (t) => t.status,
       render: (t) => (
-        <Badge className={`border-0 ${STATUS_CHIP[t.status]}`}>{tr(STATUS_LABELS[t.status])}</Badge>
+        <Badge className={`border-0 ${STATUS_CHIP[t.status]}`}>
+          {tr(STATUS_LABELS[t.status])}
+        </Badge>
       ),
     },
     {
@@ -624,7 +807,9 @@ export default function Tasks() {
       key: "creator",
       header: tr("Created by"),
       value: (t) => t.creatorName,
-      render: (t) => <span className="text-sm text-muted-foreground">{t.creatorName}</span>,
+      render: (t) => (
+        <span className="text-sm text-muted-foreground">{t.creatorName}</span>
+      ),
     },
     {
       key: "actions",
@@ -632,7 +817,9 @@ export default function Tasks() {
       sortable: false,
       align: "right",
       render: (t) => {
-        const perms = uid ? canEditTask(t, role, uid) : { status: false, details: false };
+        const perms = uid
+          ? canEditTask(t, role, uid)
+          : { status: false, details: false };
         const manage = uid ? canManageTask(t, role, uid) : false;
         return (
           <div className="flex justify-end gap-1">
@@ -721,7 +908,13 @@ export default function Tasks() {
             </Button>
           </div>
           {isAdmin && (
-            <Button variant="outline" onClick={() => { setTplOpen(true); openTplCreate(); }}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setTplOpen(true);
+                openTplCreate();
+              }}
+            >
               <LayoutTemplate className="size-4" /> {tr("Templates")}
             </Button>
           )}
@@ -746,8 +939,7 @@ export default function Tasks() {
                   <AlertDialogTitle>{tr("Delete ALL tasks?")}</AlertDialogTitle>
                   <AlertDialogDescription>
                     {tr(
-                      "This permanently removes every task ({count}) — including assigned ones. It cannot be undone.",
-                      { count: tasks.length },
+                      "This permanently removes every task in this workspace — including assigned ones. It cannot be undone.",
                     )}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
@@ -766,232 +958,294 @@ export default function Tasks() {
         </div>
       </div>
 
-      {!tasks ? (
-        <p className="text-sm text-muted-foreground">{tr("Loading…")}</p>
-      ) : (
-        <>
-          {/* Mini stats */}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Card className="border shadow-sm">
-              <CardContent className="flex items-center gap-3 p-4">
-                <div className="flex size-10 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300">
-                  <ListTodo className="size-5" />
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground">{tr("Open tasks")}</p>
-                  <p className="text-xl font-semibold tracking-tight">{openCount}</p>
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="border shadow-sm">
-              <CardContent className="flex items-center gap-3 p-4">
-                <div className="flex size-10 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
-                  <CalendarClock className="size-5" />
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground">{tr("Overdue")}</p>
-                  <p className="text-xl font-semibold tracking-tight">{overdueCount}</p>
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="border shadow-sm">
-              <CardContent className="flex items-center gap-3 p-4">
-                <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400">
-                  <CheckCircle2 className="size-5" />
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground">{tr("Completed")}</p>
-                  <p className="text-xl font-semibold tracking-tight">
-                    {(tasks ?? []).filter((t) => t.status === "done").length}
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+      {tasksLoading && view === "board" && (
+        <p className="sr-only" role="status" aria-live="polite">
+          {tr("Loading…")}
+        </p>
+      )}
+      <>
+        {/* Mini stats */}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Card className="border shadow-sm">
+            <CardContent className="flex items-center gap-3 p-4">
+              <div className="flex size-10 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+                <ListTodo className="size-5" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">
+                  {tr("Open tasks")}
+                </p>
+                <p className="text-xl font-semibold tracking-tight">
+                  {tasksLoading ? "—" : openCount}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="border shadow-sm">
+            <CardContent className="flex items-center gap-3 p-4">
+              <div className="flex size-10 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
+                <CalendarClock className="size-5" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">
+                  {tr("Overdue")}
+                </p>
+                <p className="text-xl font-semibold tracking-tight">
+                  {tasksLoading ? "—" : overdueCount}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="border shadow-sm">
+            <CardContent className="flex items-center gap-3 p-4">
+              <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400">
+                <CheckCircle2 className="size-5" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">
+                  {tr("Completed")}
+                </p>
+                <p className="text-xl font-semibold tracking-tight">
+                  {tasksLoading
+                    ? "—"
+                    : tasks.filter((t) => t.status === "done").length}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
 
-          {/* Filters */}
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-card/60 p-2.5">
-            <Select value={assigneeFilter} onValueChange={setAssigneeFilter}>
-              <SelectTrigger className="w-48" aria-label={tr("Filter tasks by assignee")}><SelectValue placeholder={tr("Assignee: everyone")} /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tr("Assignee: everyone")}</SelectItem>
-                <SelectItem value="me">{tr("My tasks")}</SelectItem>
-                <SelectItem value="unassigned">{tr("Unassigned")}</SelectItem>
-                {(staff ?? [])
-                  .filter((s) => s._id !== uid)
-                  .map((s) => (
-                    <SelectItem key={s._id} value={s._id}>{s.name}</SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-            <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-              <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tr("All priorities")}</SelectItem>
-                {TASK_PRIORITIES.map((p) => (
-                  <SelectItem key={p} value={p}>{tr(PRIORITY_LABELS[p])}</SelectItem>
+        {/* Filters */}
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-card/60 p-2.5">
+          <Select value={assigneeFilter} onValueChange={setAssigneeFilter}>
+            <SelectTrigger
+              className="w-48"
+              aria-label={tr("Filter tasks by assignee")}
+            >
+              <SelectValue placeholder={tr("Assignee: everyone")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{tr("Assignee: everyone")}</SelectItem>
+              <SelectItem value="me">{tr("My tasks")}</SelectItem>
+              <SelectItem value="unassigned">{tr("Unassigned")}</SelectItem>
+              {(staff ?? [])
+                .filter((s) => s._id !== uid)
+                .map((s) => (
+                  <SelectItem key={s._id} value={s._id}>
+                    {s.name}
+                  </SelectItem>
                 ))}
-              </SelectContent>
-            </Select>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-36" data-testid="task-status-filter">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tr("All statuses")}</SelectItem>
-                {TASK_STATUSES.map((s) => (
-                  <SelectItem key={s} value={s}>{tr(STATUS_LABELS[s])}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={dueFilter || "all"} onValueChange={(v) => setDueFilter(v === "all" ? "" : v)}>
-              <SelectTrigger className="w-44" data-testid="due-filter">
-                <SelectValue placeholder={tr("Due: all dates")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tr("Due: all dates")}</SelectItem>
-                {Array.from(
-                  new Set(
-                    (tasks ?? [])
-                      .filter((t) => t.dueDate)
-                      .map((t) => t.dueDate as string),
-                  ),
-                )
-                  .sort()
-                  .map((d) => (
-                    <SelectItem key={d} value={d}>
-                      Due {new Date(`${d}T00:00:00`).toLocaleDateString(undefined, {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-            {(assigneeFilter !== "all" || priorityFilter !== "all" || statusFilter !== "all" || dueFilter) && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => { setAssigneeFilter("all"); setPriorityFilter("all"); setStatusFilter("all"); setDueFilter(""); }}
-              >
-                {tr("Clear filters")}
-              </Button>
-            )}
+            </SelectContent>
+          </Select>
+          <Select value={priorityFilter} onValueChange={setPriorityFilter}>
+            <SelectTrigger className="w-36">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{tr("All priorities")}</SelectItem>
+              {TASK_PRIORITIES.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {tr(PRIORITY_LABELS[p])}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="w-36" data-testid="task-status-filter">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{tr("All statuses")}</SelectItem>
+              {TASK_STATUSES.map((s) => (
+                <SelectItem key={s} value={s}>
+                  {tr(STATUS_LABELS[s])}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <div className="w-44">
+            <Label className="sr-only" htmlFor="task-due-filter">
+              {tr("Filter tasks by due date")}
+            </Label>
+            <Input
+              id="task-due-filter"
+              type="date"
+              value={dueFilter}
+              onChange={(event) => setDueFilter(event.target.value)}
+              aria-label={tr("Filter tasks by due date")}
+              data-testid="due-filter"
+            />
           </div>
+          {(assigneeFilter !== "all" ||
+            priorityFilter !== "all" ||
+            statusFilter !== "all" ||
+            dueFilter) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setAssigneeFilter("all");
+                setPriorityFilter("all");
+                setStatusFilter("all");
+                setDueFilter("");
+              }}
+            >
+              {tr("Clear filters")}
+            </Button>
+          )}
+        </div>
 
-          {view === "board" ? (
-            <div className="grid gap-4 lg:grid-cols-3">
-              {TASK_STATUSES.map((status) => {
-                const Icon = STATUS_ICON[status];
-                return (
-                  <div
-                    key={status}
-                    onDragOver={(e) => {
-                      const dragged = draggingRef.current;
-                      if (!dragged || dragged.status === status) return;
-                      const ok = uid
-                        ? canEditTask(dragged, role, uid).status
-                        : false;
-                      if (!ok) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      e.currentTarget.dataset.dropActive = "true";
-                    }}
-                    onDragLeave={(e) => {
-                      delete e.currentTarget.dataset.dropActive;
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      delete e.currentTarget.dataset.dropActive;
-                      const dragged = draggingRef.current;
-                      if (!dragged || dragged.status === status) return;
-                      if (!uid) return;
-                      // Re-check permission at drop time (state may have
-                      // changed since drag started).
-                      if (!canEditTask(dragged, role, uid).status) {
-                        toast.error(tr("You can only move your own or assigned tasks"));
-                        return;
-                      }
-                      void move(dragged, status);
-                      draggingRef.current = null;
-                    }}
-                    data-testid={`board-col-${status}`}
-                    className="rounded-2xl border bg-muted/40 p-3 data-[drop-active=true]:border-primary data-[drop-active=true]:bg-primary/5"
-                  >
-                    <div className="mb-3 flex items-center justify-between px-1">
-                      <span className="flex items-center gap-2 text-sm font-semibold">
-                        <Icon className="size-4 text-muted-foreground" />
-                        {tr(STATUS_LABELS[status])}
-                      </span>
-                      <Badge variant="secondary">{board[status].length}</Badge>
-                    </div>
-                    <div className="min-h-16 space-y-2">
-                      {board[status].length === 0 ? (
-                        <p className="rounded-xl border border-dashed py-6 text-center text-xs text-muted-foreground">
-                          {tr("Nothing here — drag a task over")}
-                        </p>
-                      ) : (
-                        board[status].map((t) => <TaskCard key={t._id} t={t} />)
-                      )}
-                    </div>
+        {view === "board" ? (
+          <div className="grid gap-4 lg:grid-cols-3">
+            {TASK_STATUSES.map((status) => {
+              const Icon = STATUS_ICON[status];
+              return (
+                <div
+                  key={status}
+                  onDragOver={(e) => {
+                    const dragged = draggingRef.current;
+                    if (!dragged || dragged.status === status) return;
+                    const ok = uid
+                      ? canEditTask(dragged, role, uid).status
+                      : false;
+                    if (!ok) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    e.currentTarget.dataset.dropActive = "true";
+                  }}
+                  onDragLeave={(e) => {
+                    delete e.currentTarget.dataset.dropActive;
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    delete e.currentTarget.dataset.dropActive;
+                    const dragged = draggingRef.current;
+                    if (!dragged || dragged.status === status) return;
+                    if (!uid) return;
+                    // Re-check permission at drop time (state may have
+                    // changed since drag started).
+                    if (!canEditTask(dragged, role, uid).status) {
+                      toast.error(
+                        tr("You can only move your own or assigned tasks"),
+                      );
+                      return;
+                    }
+                    void move(dragged, status);
+                    draggingRef.current = null;
+                  }}
+                  data-testid={`board-col-${status}`}
+                  className="rounded-2xl border bg-muted/40 p-3 data-[drop-active=true]:border-primary data-[drop-active=true]:bg-primary/5"
+                >
+                  <div className="mb-3 flex items-center justify-between px-1">
+                    <span className="flex items-center gap-2 text-sm font-semibold">
+                      <Icon className="size-4 text-muted-foreground" />
+                      {tr(STATUS_LABELS[status])}
+                    </span>
+                    <Badge variant="secondary">{board[status].length}</Badge>
                   </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-2xl border bg-card p-4 shadow-sm">
-              <DataTable
-                columns={columns}
-                rows={filtered}
-                rowKey={(t) => t._id}
-                pageSize={10}
-                searchPlaceholder={tr("Search tasks…")}
-                filters={[
-                  {
-                    key: "status",
-                    label: tr("Status"),
-                    options: TASK_STATUSES.map((s) => ({ value: s, label: tr(STATUS_LABELS[s]) })),
-                    match: (t, v) => t.status === v,
-                  },
-                  {
-                    key: "priority",
-                    label: tr("Priority"),
-                    options: TASK_PRIORITIES.map((p) => ({ value: p, label: tr(PRIORITY_LABELS[p]) })),
-                    match: (t, v) => t.priority === v,
-                  },
-                  {
-                    key: "assignee",
-                    label: tr("Assignee"),
-                    options: [
-                      { value: "unassigned", label: tr("Unassigned") },
-                      ...(staff ?? []).map((s) => ({ value: s._id, label: s.name })),
-                    ],
-                    match: (t, v) => (v === "unassigned" ? !t.assigneeId : t.assigneeId === v),
-                  },
-                ]}
-                emptyState={
-                  <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
-                    <KanbanSquare className="size-6" />
-                    {tr("No tasks match this view.")}
-                  </span>
-                }
+                  <div className="min-h-16 space-y-2">
+                    {board[status].length === 0 ? (
+                      <p className="rounded-xl border border-dashed py-6 text-center text-xs text-muted-foreground">
+                        {tasksLoading
+                          ? tr("Loading…")
+                          : tr("Nothing here — drag a task over")}
+                      </p>
+                    ) : (
+                      board[status].map((t) => <TaskCard key={t._id} t={t} />)
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-2xl border bg-card p-4 shadow-sm">
+            <DataTable
+              columns={columns}
+              rows={filtered}
+              rowKey={(t) => t._id}
+              pageSize={50}
+              maxPageSize={50}
+              totalRecordCount={taskExactCount}
+              hasMoreRows={tasksCanLoadMore}
+              isLoadingMore={tasksLoadingMore}
+              isLoading={tasksLoading}
+              onLoadMore={loadMoreTasks}
+              serverSearch={taskSearch.length >= 2}
+              onSearchChange={setTaskSearchInput}
+              searchPlaceholder={tr("Search task titles…")}
+              emptyState={
+                <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+                  <KanbanSquare className="size-6" />
+                  {tr("No tasks match this view.")}
+                </span>
+              }
+            />
+          </div>
+        )}
+        {(tasksCanLoadMore || tasksLoadingMore) && view !== "board" && (
+          <div className="flex flex-col items-center gap-2 pt-3">
+            <p className="text-center text-xs text-muted-foreground">
+              {taskExactCount !== undefined
+                ? tr(
+                    "Showing {loaded} of {total} tasks. Use Next to load older tasks.",
+                    {
+                      loaded: tasks.length,
+                      total: taskExactCount,
+                    },
+                  )
+                : tr(
+                    "Showing {count} loaded tasks. Exact total is unavailable beyond the safe count limit.",
+                    { count: tasks.length },
+                  )}
+            </p>
+          </div>
+        )}
+        {(tasksCanLoadMore || tasksLoadingMore) && view === "board" && (
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-3">
+            <CursorPaginationSummary
+              recordCount={tasks.length}
+              pageSize={50}
+              hasMore
+              label={tr("Tasks")}
+            />
+            <CursorNextButton
+              onClick={loadMoreTasks}
+              loading={tasksLoadingMore}
+            />
+          </div>
+        )}
+        {!tasksCanLoadMore &&
+          !tasksLoadingMore &&
+          view === "board" &&
+          tasks.length > 0 && (
+            <div className="flex justify-center pt-3">
+              <CursorPaginationSummary
+                recordCount={tasks.length}
+                pageSize={50}
+                hasMore={false}
+                label={tr("Tasks")}
               />
             </div>
           )}
-        </>
-      )}
+      </>
 
       {/* Create / edit dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{editing ? tr("Edit task") : tr("New task")}</DialogTitle>
+            <DialogTitle>
+              {editing ? tr("Edit task") : tr("New task")}
+            </DialogTitle>
             <DialogDescription>
               {editing
-                ? tr("Update the details. Only you (the creator) and admins can edit them.")
-                : tr("Assign work to a team member. They'll see it on their board.")}
+                ? tr(
+                    "Update the details. Only you (the creator) and admins can edit them.",
+                  )
+                : tr(
+                    "Assign work to a team member. They'll see it on their board.",
+                  )}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -1000,12 +1254,18 @@ export default function Tasks() {
                 <Label>{tr("Start from a template")}</Label>
                 <Select value={templateId} onValueChange={applyTemplate}>
                   <SelectTrigger data-testid="task-template-select">
-                    <SelectValue placeholder={tr("Blank task — pick a template to pre-fill")} />
+                    <SelectValue
+                      placeholder={tr(
+                        "Blank task — pick a template to pre-fill",
+                      )}
+                    />
                   </SelectTrigger>
                   <SelectContent>
                     {/* Blank is the default: templates are optional pre-fill,
                         not a required starting point. */}
-                    <SelectItem value="blank">{tr("Blank task (no template)")}</SelectItem>
+                    <SelectItem value="blank">
+                      {tr("Blank task (no template)")}
+                    </SelectItem>
                     {activeTemplates.map((t) => (
                       <SelectItem key={t._id} value={t._id}>
                         {t.name}
@@ -1014,7 +1274,9 @@ export default function Tasks() {
                   </SelectContent>
                 </Select>
                 <p className="text-[11px] text-muted-foreground">
-                  {tr("Templates pre-fill title, description, priority and default assignee — you can still edit everything below.")}
+                  {tr(
+                    "Templates pre-fill title, description, priority and default assignee — you can still edit everything below.",
+                  )}
                 </p>
               </div>
             )}
@@ -1025,7 +1287,9 @@ export default function Tasks() {
                 maxLength={LIMITS.shortText}
                 placeholder={tr("e.g. Replace burnt switch SW-002")}
                 value={form.title}
-                onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, title: e.target.value }))
+                }
               />
             </div>
             <div className="space-y-1.5">
@@ -1036,7 +1300,9 @@ export default function Tasks() {
                 maxLength={LIMITS.description}
                 placeholder={tr("What needs to be done?")}
                 value={form.description}
-                onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, description: e.target.value }))
+                }
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1044,12 +1310,18 @@ export default function Tasks() {
                 <Label>{tr("Priority")}</Label>
                 <Select
                   value={form.priority}
-                  onValueChange={(v) => setForm((f) => ({ ...f, priority: v as TaskPriority }))}
+                  onValueChange={(v) =>
+                    setForm((f) => ({ ...f, priority: v as TaskPriority }))
+                  }
                 >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
                     {TASK_PRIORITIES.map((p) => (
-                      <SelectItem key={p} value={p}>{tr(PRIORITY_LABELS[p])}</SelectItem>
+                      <SelectItem key={p} value={p}>
+                        {tr(PRIORITY_LABELS[p])}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -1060,7 +1332,9 @@ export default function Tasks() {
                   id="task-due"
                   type="date"
                   value={form.dueDate}
-                  onChange={(e) => setForm((f) => ({ ...f, dueDate: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, dueDate: e.target.value }))
+                  }
                 />
               </div>
             </div>
@@ -1098,7 +1372,9 @@ export default function Tasks() {
                     type="button"
                     onClick={() => {
                       clearImage();
-                      const input = document.getElementById("task-image") as HTMLInputElement | null;
+                      const input = document.getElementById(
+                        "task-image",
+                      ) as HTMLInputElement | null;
                       if (input) input.value = "";
                     }}
                     className="absolute end-1.5 top-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-xs font-medium text-white transition-colors hover:bg-black/80"
@@ -1111,9 +1387,15 @@ export default function Tasks() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>{tr("Cancel")}</Button>
+            <Button variant="outline" onClick={() => setDialogOpen(false)}>
+              {tr("Cancel")}
+            </Button>
             <Button onClick={submit} disabled={saving}>
-              {saving ? tr("Saving…") : editing ? tr("Save changes") : tr("Create task")}
+              {saving
+                ? tr("Saving…")
+                : editing
+                  ? tr("Save changes")
+                  : tr("Create task")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1130,14 +1412,18 @@ export default function Tasks() {
           <DialogHeader>
             {/* Title on its own line so long titles wrap cleanly instead of
                 squeezing against the close button and status badge. */}
-            <DialogTitle className="pr-6 leading-snug">{viewing?.title}</DialogTitle>
+            <DialogTitle className="pr-6 leading-snug">
+              {viewing?.title}
+            </DialogTitle>
             <DialogDescription className="flex flex-wrap items-center gap-2">
               {viewing && (
                 <>
                   <Badge className={`border-0 ${STATUS_CHIP[viewing.status]}`}>
                     {STATUS_LABELS[viewing.status]}
                   </Badge>
-                  <span>{tr("Created by {name}", { name: viewing.creatorName })}</span>
+                  <span>
+                    {tr("Created by {name}", { name: viewing.creatorName })}
+                  </span>
                 </>
               )}
             </DialogDescription>
@@ -1150,7 +1436,12 @@ export default function Tasks() {
                 </p>
               )}
               {viewing.imageUrl && (
-                <a href={viewing.imageUrl} target="_blank" rel="noreferrer" data-testid="task-image-link">
+                <a
+                  href={viewing.imageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  data-testid="task-image-link"
+                >
                   <img
                     src={viewing.imageUrl}
                     alt={viewing.title}
@@ -1160,7 +1451,9 @@ export default function Tasks() {
               )}
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div>
-                  <p className="text-xs text-muted-foreground">{tr("Assignee")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {tr("Assignee")}
+                  </p>
                   <p className="mt-0.5 flex items-center gap-1.5">
                     <Avatar name={viewing.assigneeName} />
                     {viewing.assigneeName ?? (
@@ -1169,26 +1462,37 @@ export default function Tasks() {
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">{tr("Priority")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {tr("Priority")}
+                  </p>
                   <p className="mt-0.5">
-                    <Badge className={`border-0 ${PRIORITY_STYLE[viewing.priority]}`}>
+                    <Badge
+                      className={`border-0 ${PRIORITY_STYLE[viewing.priority]}`}
+                    >
                       {tr(PRIORITY_LABELS[viewing.priority])}
                     </Badge>
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">{tr("Due date")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {tr("Due date")}
+                  </p>
                   <p className="mt-0.5">
                     {viewing.dueDate
-                      ? new Date(`${viewing.dueDate}T00:00:00`).toLocaleDateString(
-                          undefined,
-                          { day: "numeric", month: "short", year: "numeric" },
-                        )
+                      ? new Date(
+                          `${viewing.dueDate}T00:00:00`,
+                        ).toLocaleDateString(undefined, {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })
                       : "—"}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">{tr("Created")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {tr("Created")}
+                  </p>
                   <p className="mt-0.5">
                     {new Date(viewing.createdAt).toLocaleDateString(undefined, {
                       day: "numeric",
@@ -1220,18 +1524,26 @@ export default function Tasks() {
       </Dialog>
 
       {/* Delete confirmation — deleting a task also deletes its image. */}
-      <Dialog open={!!confirmDelete} onOpenChange={(o) => !o && setConfirmDelete(null)}>
+      <Dialog
+        open={!!confirmDelete}
+        onOpenChange={(o) => !o && setConfirmDelete(null)}
+      >
         <DialogContent className="sm:max-w-md" data-testid="task-delete-dialog">
           <DialogHeader>
             <DialogTitle>{tr("Delete task")}</DialogTitle>
             <DialogDescription>
-              {tr("Delete \"{title}\"? This also removes its image. This cannot be undone.", {
-                title: confirmDelete?.title ?? "",
-              })}
+              {tr(
+                'Delete "{title}"? This also removes its image. This cannot be undone.',
+                {
+                  title: confirmDelete?.title ?? "",
+                },
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmDelete(null)}>{tr("Cancel")}</Button>
+            <Button variant="outline" onClick={() => setConfirmDelete(null)}>
+              {tr("Cancel")}
+            </Button>
             <Button
               variant="destructive"
               disabled={deleting}
@@ -1253,7 +1565,9 @@ export default function Tasks() {
           <DialogHeader>
             <DialogTitle>{tr("Task templates")}</DialogTitle>
             <DialogDescription>
-              {tr("Reusable blueprints for follow-up work. Each template is tied to a status change on one device family — cabinets use operational / maintenance / offline, while TV cables and switches use active / suspended / archived. When someone saves that status change, the app offers to create the template's task with a suggested assignee.")}
+              {tr(
+                "Reusable blueprints for follow-up work. Each template is tied to a status change on one device family — cabinets use operational / maintenance / offline, while TV cables and switches use active / suspended / archived. When someone saves that status change, the app offers to create the template's task with a suggested assignee.",
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
@@ -1263,7 +1577,10 @@ export default function Tasks() {
               </p>
             )}
             {activeTemplates.map((t) => (
-              <div key={t._id} className="flex items-center gap-3 rounded-lg border px-3 py-2">
+              <div
+                key={t._id}
+                className="flex items-center gap-3 rounded-lg border px-3 py-2"
+              >
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 text-sm font-medium">
                     <span className="truncate">{t.name}</span>
@@ -1275,11 +1592,15 @@ export default function Tasks() {
                     >
                       {triggerSummary(t.triggerStatus)}
                     </Badge>
-                    <Badge className={`shrink-0 border-0 ${PRIORITY_STYLE[t.priority]}`}>
+                    <Badge
+                      className={`shrink-0 border-0 ${PRIORITY_STYLE[t.priority]}`}
+                    >
                       {tr(PRIORITY_LABELS[t.priority])}
                     </Badge>
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">{t.title}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {t.title}
+                  </p>
                 </div>
                 <Button
                   size="icon"
@@ -1307,7 +1628,9 @@ export default function Tasks() {
           <Separator className="my-2" />
           <div className="space-y-3" data-testid="template-form">
             <p className="text-sm font-medium">
-              {tplEditing ? tr("Edit “{name}”", { name: tplEditing.name }) : tr("New template")}
+              {tplEditing
+                ? tr("Edit “{name}”", { name: tplEditing.name })
+                : tr("New template")}
             </p>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
@@ -1317,14 +1640,20 @@ export default function Tasks() {
                   maxLength={LIMITS.name}
                   placeholder={tr("e.g. Cabinet maintenance visit")}
                   value={tplForm.name}
-                  onChange={(e) => setTplForm((f) => ({ ...f, name: e.target.value }))}
+                  onChange={(e) =>
+                    setTplForm((f) => ({ ...f, name: e.target.value }))
+                  }
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="tpl-trigger">{tr("When to offer this task")}</Label>
+                <Label htmlFor="tpl-trigger">
+                  {tr("When to offer this task")}
+                </Label>
                 <Select
                   value={tplForm.triggerStatus}
-                  onValueChange={(v) => setTplForm((f) => ({ ...f, triggerStatus: v }))}
+                  onValueChange={(v) =>
+                    setTplForm((f) => ({ ...f, triggerStatus: v }))
+                  }
                 >
                   <SelectTrigger id="tpl-trigger" data-testid="tpl-trigger">
                     <SelectValue />
@@ -1348,7 +1677,8 @@ export default function Tasks() {
                   className="text-[11px] text-muted-foreground"
                   data-testid="tpl-trigger-hint"
                 >
-                  {tr("Fires when")} {triggerMeta(tplForm.triggerStatus).hint.toLowerCase()}
+                  {tr("Fires when")}{" "}
+                  {triggerMeta(tplForm.triggerStatus).hint.toLowerCase()}
                 </p>
               </div>
             </div>
@@ -1356,9 +1686,12 @@ export default function Tasks() {
               <Label htmlFor="tpl-title">{tr("Task title")}</Label>
               <Input
                 id="tpl-title"
-                placeholder={tr("e.g. Inspect cabinet after maintenance flag")}                  maxLength={LIMITS.shortText}
-                  value={tplForm.title}
-                  onChange={(e) => setTplForm((f) => ({ ...f, title: e.target.value }))}
+                placeholder={tr("e.g. Inspect cabinet after maintenance flag")}
+                maxLength={LIMITS.shortText}
+                value={tplForm.title}
+                onChange={(e) =>
+                  setTplForm((f) => ({ ...f, title: e.target.value }))
+                }
               />
             </div>
             <div className="space-y-1.5">
@@ -1366,9 +1699,12 @@ export default function Tasks() {
               <Textarea
                 id="tpl-desc"
                 rows={2}
-                placeholder={tr("What should the assignee check or do?")}                  maxLength={LIMITS.description}
-                  value={tplForm.description}
-                  onChange={(e) => setTplForm((f) => ({ ...f, description: e.target.value }))}
+                placeholder={tr("What should the assignee check or do?")}
+                maxLength={LIMITS.description}
+                value={tplForm.description}
+                onChange={(e) =>
+                  setTplForm((f) => ({ ...f, description: e.target.value }))
+                }
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1376,12 +1712,18 @@ export default function Tasks() {
                 <Label>{tr("Priority")}</Label>
                 <Select
                   value={tplForm.priority}
-                  onValueChange={(v) => setTplForm((f) => ({ ...f, priority: v as TaskPriority }))}
+                  onValueChange={(v) =>
+                    setTplForm((f) => ({ ...f, priority: v as TaskPriority }))
+                  }
                 >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
                     {TASK_PRIORITIES.map((p) => (
-                      <SelectItem key={p} value={p}>{tr(PRIORITY_LABELS[p])}</SelectItem>
+                      <SelectItem key={p} value={p}>
+                        {tr(PRIORITY_LABELS[p])}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -1390,7 +1732,9 @@ export default function Tasks() {
                 <Label>{tr("Default assignee")}</Label>
                 <SearchCombobox
                   value={tplForm.defaultAssigneeId}
-                  onValueChange={(v) => setTplForm((f) => ({ ...f, defaultAssigneeId: v }))}
+                  onValueChange={(v) =>
+                    setTplForm((f) => ({ ...f, defaultAssigneeId: v }))
+                  }
                   options={staffOptions}
                   placeholder={tr("No default — picked at creation")}
                   searchPlaceholder={tr("Search team members…")}
@@ -1400,7 +1744,9 @@ export default function Tasks() {
             </div>
             <div className="flex justify-end gap-2">
               {tplEditing && (
-                <Button variant="outline" onClick={openTplCreate}>{tr("New instead")}</Button>
+                <Button variant="outline" onClick={openTplCreate}>
+                  {tr("New instead")}
+                </Button>
               )}
               <Button
                 onClick={submitTemplate}

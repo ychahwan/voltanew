@@ -5,7 +5,7 @@ import { BarChart } from "react-native-gifted-charts";
 import { LinearGradient } from "expo-linear-gradient";
 import { Card, Empty, Icon, Loading, Screen, SectionTitle, Stat, statusTone, Chip } from "@/components/ui";
 import { QueryBoundary } from "@/components/QueryBoundary";
-import { api } from "@/lib/api";
+import { api, ROLES } from "@/lib/api";
 import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
 import { formatMoney, formatTotals, timeAgo, totalsByCurrency } from "@/lib/money";
@@ -43,6 +43,8 @@ export default function Home() {
 
 function HomeInner() {
   const { user } = useCurrentUser();
+  const canViewExpenses = user?.role === ROLES.TENANT_ADMIN ||
+    user?.role === ROLES.PLATFORM_ADMIN || user?.role === ROLES.OFFICE_OPERATOR;
   const { t } = useTheme();
   const [range, setRange] = useState<Range>("day");
   // Window start: today = local midnight; week = 7 days back; month = calendar month start.
@@ -58,21 +60,24 @@ function HomeInner() {
   const settings = useQuery(api.settings.get, {});
   const dashboardActivity = useQuery(api.payments.dashboardActivity, { since: rangeStart });
   const collectionTotals = useQuery(api.payments.totalsByCurrency, {});
-  const cabinets = useQuery(api.cabinets.list, {});
-  const tasks = useQuery(api.tasks.list, {});
+  const overviewSummary = useQuery(api.overview.summary, {});
+  const taskSummary = useQuery(api.tasks.dashboardSummary, {});
   const uploads = useQuery(api.aiReading.listUploads, {});
   const events = useQuery(api.events.recent, { limit: 8 });
-  const expensesSummary = useQuery(api.expenses.summary, {});
+  const expensesSummary = useQuery(
+    api.expenses.summary,
+    canViewExpenses ? {} : "skip",
+  );
 
   const loading =
     settings === undefined ||
     dashboardActivity === undefined ||
     collectionTotals === undefined ||
-    cabinets === undefined ||
-    tasks === undefined ||
+    overviewSummary === undefined ||
+    taskSummary === undefined ||
     uploads === undefined ||
     events === undefined ||
-    expensesSummary === undefined;
+    (canViewExpenses && expensesSummary === undefined);
 
   // The server returns exact per-collector/currency activity for the selected
   // date window, or an explicit tooMany state instead of a partial aggregate.
@@ -88,19 +93,9 @@ function HomeInner() {
 
   // ── Open tasks per field operator ────────────────────────────────────────
   const openByField = useMemo(() => {
-    if (loading) return [];
-    const map = new Map<string, { name: string; open: number; inProg: number; todo: number }>();
-    for (const task of tasks ?? []) {
-      if (task.status === "done") continue;
-      const name = task.assigneeName || "Unassigned";
-      const entry = map.get(name) ?? { name, open: 0, inProg: 0, todo: 0 };
-      entry.open += 1;
-      if (task.status === "in_progress") entry.inProg += 1;
-      else entry.todo += 1;
-      map.set(name, entry);
-    }
-    return [...map.values()].sort((a, b) => b.open - a.open).slice(0, 6);
-  }, [loading, tasks]);
+    if (loading || !taskSummary?.available) return [];
+    return taskSummary.byAssignee;
+  }, [loading, taskSummary]);
 
   // ── Alerts (period-agnostic) ─────────────────────────────────────────────
   const alerts = useMemo(() => {
@@ -114,11 +109,11 @@ function HomeInner() {
         route: "/(app)/approvals",
       });
     }
-    const offline = (cabinets ?? []).filter((c) => c.status === "offline").length;
+    const offline = overviewSummary?.available ? overviewSummary.offlineCabinetCount : 0;
     if (offline > 0) {
       out.push({ icon: "warning-outline", color: t.danger, text: `${offline} cabinet${offline > 1 ? "s" : ""} offline` });
     }
-    const maint = (cabinets ?? []).filter((c) => c.status === "maintenance").length;
+    const maint = overviewSummary?.available ? overviewSummary.maintenanceCabinetCount : 0;
     if (maint > 0) {
       out.push({ icon: "build-outline", color: t.warning, text: `${maint} cabinet${maint > 1 ? "s" : ""} in maintenance` });
     }
@@ -126,17 +121,12 @@ function HomeInner() {
     if (failed > 0) {
       out.push({ icon: "image-outline", color: t.danger, text: `${failed} meter upload${failed > 1 ? "s" : ""} failed` });
     }
-    const overdue = (tasks ?? []).filter(
-      (task) =>
-        task.status !== "done" &&
-        task.dueDate &&
-        task.dueDate < new Date().toISOString().slice(0, 10),
-    ).length;
+    const overdue = taskSummary?.available ? taskSummary.overdueCount : 0;
     if (overdue > 0) {
       out.push({ icon: "timer-outline", color: t.warning, text: `${overdue} task${overdue > 1 ? "s" : ""} past due` });
     }
     return out;
-  }, [loading, dashboardActivity, cabinets, uploads, tasks, t]);
+  }, [loading, dashboardActivity, overviewSummary, uploads, taskSummary, t]);
 
   // ── All-time money stats (period-independent) ────────────────────────────
   // Per-currency totals rendered as "$1,234 · £500,000" — never a single
@@ -157,7 +147,6 @@ function HomeInner() {
             .filter((total) => total.pending > 0)
             .map((total) => ({ currency: total.currency, total: total.pending })),
         );
-  const openTasks = (tasks ?? []).filter((task) => task.status !== "done").length;
   const station = settings?.stationStatus ?? "operational";
 
   // Range-scoped money (collected in range, any non-rejected status counted
@@ -171,13 +160,17 @@ function HomeInner() {
         })),
       ));
 
-  const expensesFor = (r: Range): number => {
+  const expensesFor = (r: Range): number | null => {
     const s = expensesSummary;
-    if (!s) return 0;
+    if (!s?.available) return null;
     if (r === "day") return s.day;
     if (r === "week") return s.week;
     return s.month;
   };
+  const expenseUsd = expensesFor(range);
+  const expenseLbp = expensesSummary?.available
+    ? expensesSummary[range === "day" ? "dayLbp" : range === "week" ? "weekLbp" : "monthLbp"]
+    : null;
 
   if (loading) return <Loading label="Loading dashboard…" />;
 
@@ -253,9 +246,21 @@ function HomeInner() {
         </Text>
       )}
       <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
-        <Stat label={`Expenses · ${rangeLabel(range)} · USD`} value={formatMoney(expensesFor(range), "USD")} icon="cart-outline" tone="danger" />
-        <Stat label="Open tasks" value={String(openTasks)} icon="clipboard" tone="info" />
+        {canViewExpenses && (
+          <Stat
+            label={`Expenses · ${rangeLabel(range)} · USD`}
+            value={expenseUsd === null ? "Unavailable" : formatMoney(expenseUsd, "USD")}
+            icon="cart-outline"
+            tone="danger"
+          />
+        )}
+        <Stat label="Open tasks" value={taskSummary?.available ? String(taskSummary.openCount) : "Unavailable"} icon="clipboard" tone="info" />
       </View>
+      {!taskSummary?.available && (
+        <Text style={{ color: t.textMuted, fontSize: 12, marginTop: 6 }}>
+          Task summary unavailable beyond the safe history limit.
+        </Text>
+      )}
 
       {/* Collections per collector */}
       <SectionTitle>Collections by collector · {rangeLabel(range)}</SectionTitle>
@@ -290,7 +295,9 @@ function HomeInner() {
 
       {/* Open tasks per field operator */}
       <SectionTitle>Open tasks · per field operator</SectionTitle>
-      {openByField.length === 0 ? (
+      {!taskSummary?.available ? (
+        <Empty icon="alert-circle-outline" text="Task summary unavailable beyond the safe history limit." />
+      ) : openByField.length === 0 ? (
         <Empty icon="checkmark-done-outline" text="No open tasks. All clear." />
       ) : (
         <Card>
@@ -325,19 +332,27 @@ function HomeInner() {
       )}
 
       {/* Expenses breakdown for range */}
+      {canViewExpenses && <>
       <SectionTitle>Expenses · {rangeLabel(range)}</SectionTitle>
       <Card>
         <View style={s.expenseRow}>
           <Text style={[s.expenseLabel, { color: t.textMuted }]}>USD</Text>
-          <Text style={[s.expenseValue, { color: t.text }]}>{formatMoney(expensesFor(range), "USD")}</Text>
+          <Text style={[s.expenseValue, { color: t.text }]}>
+            {expenseUsd === null
+              ? expensesSummary ? "Unavailable" : "—"
+              : formatMoney(expenseUsd, "USD")}
+          </Text>
         </View>
         <View style={s.expenseRow}>
           <Text style={[s.expenseLabel, { color: t.textMuted }]}>LBP</Text>
           <Text style={[s.expenseValue, { color: t.text }]}>
-            {expensesSummary ? formatMoney(expensesSummary[range === 'day' ? 'dayLbp' : range === 'week' ? 'weekLbp' : 'monthLbp'], "LBP") : "—"}
+            {expenseLbp === null
+              ? expensesSummary ? "Unavailable" : "—"
+              : formatMoney(expenseLbp, "LBP")}
           </Text>
         </View>
       </Card>
+      </>}
 
       {/* Alerts */}
       <SectionTitle right={<Text style={[s.alertCount, { color: t.textMuted }]}>{alerts.length}</Text>}>

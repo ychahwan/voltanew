@@ -1,12 +1,14 @@
 import { v } from "convex/values";
 import {
   query,
-  mutation,
-  internalMutation,
   type MutationCtx,
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantAdmin, requireTenantId, canManageSettings } from "./roles";
+import {
+  mutation,
+  internalMutation,
+} from "./overviewAggregates";
 
 export const billNumberCounterKey = (tenantId: Id<"tenants">) =>
   `${tenantId}:bill_number`;

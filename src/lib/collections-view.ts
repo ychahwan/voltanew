@@ -23,7 +23,7 @@ export interface PaymentRow {
   method: "cash" | "transfer";
   status: "pending" | "approved" | "rejected";
   createdAt: number;
-  // joined by payments.listWithBill
+  // joined by payments.listWithBillPage
   billYear?: number;
   billMonth?: number;
   billNumber?: number;
@@ -122,6 +122,21 @@ export function totalsWithFallback(
         approved: 0,
         total: 0,
       },
+  );
+}
+
+/** True when the collection grid's current query is narrower than the ledger. */
+export function isPaymentViewNarrowed(input: {
+  visibleReady: boolean;
+  visibleCount: number;
+  loadedCount: number;
+  search: string;
+  filters: Readonly<Record<string, string>>;
+}): boolean {
+  return (
+    input.search.trim() !== "" ||
+    Object.values(input.filters).some(Boolean) ||
+    (input.visibleReady && input.visibleCount < input.loadedCount)
   );
 }
 

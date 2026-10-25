@@ -3,12 +3,15 @@ import {
   MESSAGE_PLACEHOLDERS,
   REMINDER_BULK_CAP,
   assertValidTemplateBody,
+  claimReminderSend,
   fmtBalance,
   placeholdersIn,
   planBulkSend,
+  releaseReminderSend,
   reminderBalanceFields,
   reminderPreviewBalance,
   reminderPreviewFields,
+  reminderPreviewBody,
   renderTemplate,
   type RenderContext,
 } from "../messages";
@@ -185,5 +188,22 @@ describe("planBulkSend", () => {
       skippedNoPhone: 0,
       skippedOverCap: 0,
     });
+  });
+});
+
+describe("reminder send safety", () => {
+  it("allows only one in-flight send until the action releases the guard", () => {
+    const lock = { current: false };
+
+    expect(claimReminderSend(lock)).toBe(true);
+    expect(claimReminderSend(lock)).toBe(false);
+    releaseReminderSend(lock);
+    expect(claimReminderSend(lock)).toBe(true);
+  });
+
+  it("previews the selected saved body when sending and the draft while editing", () => {
+    expect(reminderPreviewBody("send", "Draft body", "Saved body")).toBe("Saved body");
+    expect(reminderPreviewBody("templates", "Draft body", "Saved body")).toBe("Draft body");
+    expect(reminderPreviewBody("send", "Draft body", undefined)).toBe("");
   });
 });

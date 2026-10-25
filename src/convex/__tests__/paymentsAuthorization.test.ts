@@ -1,5 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { list, listWithBill, pendingForBill, reject, totalsByCurrency } from "../payments";
+import {
+  approve,
+  approveAll,
+  approveMany,
+  dashboardActivity,
+  list,
+  listWithBill,
+  listWithBillPage,
+  pendingForBill,
+  reject,
+  totalsByCurrency,
+} from "../payments";
+import { LIMITS } from "../../lib/limits";
 
 type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
@@ -34,13 +46,16 @@ function fixture(role = "tenant_admin") {
     switches: [],
     events: [],
   };
-  const get = vi.fn(async (id: string) =>
-    Object.values(rows).flat().find((row) => row._id === id) ?? null,
+  const get = vi.fn(async (tableOrId: string, maybeId?: string) =>
+    Object.values(rows).flat().find((row) => row._id === (maybeId ?? tableOrId)) ?? null,
   );
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+    runMutation: async () => undefined,
     db: {
       get,
+      normalizeId: (table: string, id: string) =>
+        rows[table]?.some((row) => row._id === id) ? id : null,
       query: (table: string) => {
         let selected = [...(rows[table] ?? [])];
         const cursor = {
@@ -60,11 +75,20 @@ function fixture(role = "tenant_admin") {
           },
           collect: async () => selected,
           take: async (count: number) => selected.slice(0, count),
+          order: () => cursor,
+          paginate: async ({ numItems, cursor: offset }: { numItems: number; cursor: string | null }) => {
+            const start = Number(offset ?? 0);
+            const page = selected.slice(start, start + numItems);
+            const next = start + page.length;
+            return { page, isDone: next >= selected.length, continueCursor: String(next) };
+          },
           first: async () => selected[0] ?? null,
         };
         return cursor;
       },
-      patch: vi.fn(async (id: string, patch: Record<string, unknown>) => {
+      patch: vi.fn(async (tableOrId: string, idOrPatch: string | Record<string, unknown>, maybePatch?: Record<string, unknown>) => {
+        const id = typeof idOrPatch === "string" ? idOrPatch : tableOrId;
+        const patch = typeof idOrPatch === "string" ? maybePatch! : idOrPatch;
         const row = Object.values(rows).flat().find((item) => item._id === id);
         if (row) Object.assign(row, patch);
       }),
@@ -95,7 +119,7 @@ describe("payment query authorization and tenant isolation", () => {
   );
 
   it("limits staff payment results to the caller tenant", async () => {
-    const { ctx } = fixture("collector");
+    const { ctx } = fixture("tenant_admin");
     const paymentRows = await invoke(list, ctx) as Array<{ _id: string }>;
     const enrichedRows = await invoke(listWithBill, ctx) as Array<{ _id: string; billYear?: number }>;
     const totals = await invoke(totalsByCurrency, ctx) as {
@@ -106,10 +130,40 @@ describe("payment query authorization and tenant isolation", () => {
     expect(paymentRows.map((row) => row._id)).not.toContain("payment-b");
     expect(enrichedRows.map((row) => row._id)).not.toContain("payment-b");
     expect(enrichedRows.find((row) => row._id === "payment-a")?.billYear).toBe(2026);
-    expect(totals).toEqual({ available: true, totals: [
+    expect(totals).toEqual({ available: true, totalRecordCount: 4, totals: [
       { currency: "USD", approved: 100, pending: 50, total: 150 },
       { currency: "LBP", approved: 75, pending: 0, total: 75 },
     ] });
+  });
+
+  it("limits collectors to their own legacy payment rows and denies tenant-wide payment feeds and totals", async () => {
+    const { ctx, rows, indexedPaymentFilters } = fixture("collector");
+    const ownPayment = rows.payments.find((payment) => payment._id === "payment-pending");
+    if (!ownPayment) throw new Error("Missing pending payment fixture");
+    ownPayment.collectedBy = "user-a";
+
+    const ownRows = await invoke(list, ctx, { status: "pending" }) as Array<{ _id: string }>;
+    expect(ownRows.map((payment) => payment._id)).toEqual(["payment-pending"]);
+    await expect(invoke(listWithBill, ctx, { status: "pending" })).rejects.toThrow(/Forbidden/);
+    const ownPage = await invoke(listWithBillPage, ctx, {
+      status: "pending",
+      paginationOpts: { numItems: 25, cursor: null },
+    }) as { page: Array<{ _id: string }> };
+    expect(ownPage.page.map((payment) => payment._id)).toEqual(["payment-pending"]);
+    await expect(invoke(totalsByCurrency, ctx)).rejects.toThrow(/Forbidden/);
+    await expect(invoke(dashboardActivity, ctx, { since: 0 })).rejects.toThrow(/Forbidden/);
+    expect(indexedPaymentFilters).toEqual([[ ["tenantId", "tenant-a"], ["status", "pending"] ]]);
+  });
+
+  it("fails closed on oversized legacy payment list endpoints", async () => {
+    const { ctx, rows } = fixture("tenant_admin");
+    const payment = rows.payments[0]!;
+    for (let index = 0; index < 50; index += 1) {
+      rows.payments.push({ ...payment, _id: `legacy-overflow-${index}` });
+    }
+
+    await expect(invoke(list, ctx)).rejects.toThrow(/safe 50-row limit/);
+    await expect(invoke(listWithBill, ctx)).rejects.toThrow(/safe 50-row limit/);
   });
 
   it("returns only the selected bill's pending rows to an approving admin through the composite index", async () => {
@@ -173,11 +227,15 @@ describe("payment query authorization and tenant isolation", () => {
     expect((await invoke(list, ctx, { status: "pending" }) as Array<{ _id: string }>).map((row) => row._id)).toEqual(["payment-pending"]);
     expect((await invoke(listWithBill, ctx, { status: "pending" }) as Array<{ _id: string }>).map((row) => row._id)).toEqual(["payment-pending"]);
     await expect(invoke(list, ctx, { status: "rejected" })).resolves.toEqual([]);
-    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({ available: true, totals: [] });
+    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({
+      available: true,
+      totalRecordCount: 0,
+      totals: [],
+    });
   });
 
   it("pushes staff status filters into the tenant/status index before enrichment", async () => {
-    const { ctx, indexedPaymentFilters } = fixture("collector");
+    const { ctx, indexedPaymentFilters } = fixture("tenant_admin");
     const plain = await invoke(list, ctx, { status: "pending" }) as Array<{ _id: string }>;
     const enriched = await invoke(listWithBill, ctx, { status: "pending" }) as Array<{ _id: string }>;
     expect(plain.map((row) => row._id)).toEqual(["payment-pending"]);
@@ -193,14 +251,11 @@ describe("payment query authorization and tenant isolation", () => {
     const rejected = rows.payments.find((row) => row._id === "payment-rejected");
     if (!rejected) throw new Error("Missing test payment");
     rejected.amount = Number.NaN;
-    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({ available: true, totals: [
+    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({ available: true, totalRecordCount: 4, totals: [
       { currency: "USD", approved: 100, pending: 50, total: 150 },
       { currency: "LBP", approved: 75, pending: 0, total: 75 },
     ] });
-    expect(indexedPaymentFilters).toEqual([
-      [["tenantId", "tenant-a"], ["status", "pending"]],
-      [["tenantId", "tenant-a"], ["status", "approved"]],
-    ]);
+    expect(indexedPaymentFilters).toEqual([]);
 
     const approved = rows.payments.find((row) => row._id === "payment-a");
     if (!approved) throw new Error("Missing test payment");
@@ -228,18 +283,24 @@ describe("payment query authorization and tenant isolation", () => {
         createdAt: index,
       });
     }
-    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({ available: false, totals: [] });
-    expect(indexedPaymentFilters).toEqual([
-      [["tenantId", "tenant-a"], ["status", "pending"]],
-      [["tenantId", "tenant-a"], ["status", "approved"]],
-    ]);
+    await expect(invoke(totalsByCurrency, ctx)).resolves.toEqual({
+      available: false,
+      totalRecordCount: null,
+      totals: [],
+    });
+    expect(indexedPaymentFilters).toEqual([]);
   });
 
-  it("denies collectors and foreign-tenant admins from rejecting a payment", async () => {
-    const collector = fixture("collector");
-    await expect(invoke(reject, collector.ctx, { id: "payment-a" })).rejects.toThrow(/Forbidden/);
-    expect(collector.get).not.toHaveBeenCalledWith("payment-a");
+  it.each(["collector", "office_operator", "field_operator", "customer", "unknown_role"])(
+    "denies %s before reading a payment for rejection",
+    async (role) => {
+      const unauthorized = fixture(role);
+      await expect(invoke(reject, unauthorized.ctx, { id: "payment-a" })).rejects.toThrow(/Forbidden/);
+      expect(unauthorized.get).not.toHaveBeenCalledWith("payment-a");
+    },
+  );
 
+  it("denies a foreign-tenant admin from rejecting a payment", async () => {
     const admin = fixture("tenant_admin");
     await expect(invoke(reject, admin.ctx, { id: "payment-b" })).rejects.toThrow(/wrong tenant/);
     expect(admin.rows.payments.find((row) => row._id === "payment-b")?.status).toBe("approved");
@@ -259,4 +320,38 @@ describe("payment query authorization and tenant isolation", () => {
     await expect(invoke(reject, ctx, { id: "payment-pending" })).rejects.toThrow(/already rejected/);
     expect(rows.events).toHaveLength(1);
   });
+
+  it("rejects an overlong rejection reason before changing payment or audit history", async () => {
+    const { ctx, rows } = fixture();
+    await expect(invoke(reject, ctx, {
+      id: "payment-pending",
+      reason: "x".repeat(LIMITS.shortText + 1),
+    })).rejects.toThrow(/Rejection reason must be/);
+
+    expect(rows.payments.find((payment) => payment._id === "payment-pending")?.status).toBe("pending");
+    expect(rows.events).toHaveLength(0);
+  });
+});
+
+describe("payment approval mutation authorization", () => {
+  it.each(["office_operator", "field_operator", "collector", "customer", "unknown_role"])(
+    "denies %s before all public approval handlers read or mutate financial rows",
+    async (role) => {
+      const { ctx, rows, get, indexedPaymentFilters } = fixture(role);
+      const bill = rows.bills.find((row) => row._id === "bill-a");
+      if (!bill) throw new Error("Missing bill fixture");
+      const billBefore = { ...bill };
+
+      await expect(invoke(approve, ctx, { id: "payment-pending" })).rejects.toThrow(/Forbidden/);
+      await expect(invoke(approveAll, ctx)).rejects.toThrow(/Forbidden/);
+      await expect(invoke(approveMany, ctx, { ids: ["payment-pending"] })).rejects.toThrow(/Forbidden/);
+
+      expect(get).not.toHaveBeenCalledWith("payment-pending");
+      expect(get).not.toHaveBeenCalledWith("bill-a");
+      expect(indexedPaymentFilters).toEqual([]);
+      expect(rows.payments.find((payment) => payment._id === "payment-pending")?.status).toBe("pending");
+      expect(rows.bills.find((bill) => bill._id === "bill-a")).toEqual(billBefore);
+      expect(rows.events).toHaveLength(0);
+    },
+  );
 });

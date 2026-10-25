@@ -5,7 +5,6 @@ import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
 import {
   ArrowRight,
-  Cable,
   Gauge,
   HandCoins,
   ReceiptText,

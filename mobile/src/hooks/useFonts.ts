@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { useFonts } from "expo-font";
 
 /**
@@ -9,8 +8,5 @@ export function useFont(): boolean {
     // Map template icon font expectations to system fonts; RN text falls
     // back gracefully when a glyph is missing.
   });
-  useEffect(() => {
-    // no-op — hook exists so screens share one font-loading surface
-  }, []);
   return loaded;
 }

@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { NAV_ITEMS } from "../nav";
+import { hasDistinctRoleLabel, NAV_ITEMS, navSectionsForRole, shouldShowRoleBadge } from "../nav";
+import { ROLES } from "@/convex/schema";
 import { ICONS } from "@/components/AppShell";
 
 const MAIN_TSX = readFileSync("src/main.tsx", "utf-8");
@@ -19,6 +20,23 @@ function routerPaths(): Set<string> {
 }
 
 describe("nav ↔ router consistency", () => {
+  it("hides a role badge that would duplicate the header identity", () => {
+    expect(hasDistinctRoleLabel("Platform Admin", "Platform Admin")).toBe(false);
+    expect(hasDistinctRoleLabel("  platform admin ", "Platform Admin")).toBe(false);
+    expect(
+      hasDistinctRoleLabel("Platform Admin", "مدير المنصة", "Platform Admin"),
+    ).toBe(false);
+    expect(hasDistinctRoleLabel("Dora", "Platform Admin")).toBe(true);
+  });
+
+  it("shows distinct role context once beside the account controls", () => {
+    expect(shouldShowRoleBadge(ROLES.PLATFORM_ADMIN, "Dora", "Platform Admin")).toBe(true);
+    expect(shouldShowRoleBadge(ROLES.PLATFORM_ADMIN, "Platform Admin", "Platform Admin")).toBe(false);
+    expect(shouldShowRoleBadge(ROLES.TENANT_ADMIN, "Dora", "Tenant Admin")).toBe(true);
+    expect(shouldShowRoleBadge(ROLES.TENANT_ADMIN, "Tenant Admin", "Tenant Admin")).toBe(false);
+    expect(shouldShowRoleBadge(undefined, "Dora", "Unassigned")).toBe(false);
+  });
+
   it("every nav item points at a registered route", () => {
     const paths = routerPaths();
     const missing = NAV_ITEMS.filter((i) => !paths.has(i.to));
@@ -41,5 +59,21 @@ describe("nav ↔ router consistency", () => {
     expect(new Set(paths).size).toBe(paths.length);
     const labels = NAV_ITEMS.map((i) => i.label);
     expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it("groups only role-authorized items and omits empty sections", () => {
+    const sections = navSectionsForRole(ROLES.COLLECTOR);
+    const visibleItems = sections.flatMap((section) => section.items);
+
+    expect(sections.every((section) => section.items.length > 0)).toBe(true);
+    expect(visibleItems.map((item) => item.label)).toEqual([
+      "Overview",
+      "Bills",
+      "Collections",
+      "Tasks",
+    ]);
+    expect(
+      visibleItems.every((item) => item.roles.includes(ROLES.COLLECTOR)),
+    ).toBe(true);
   });
 });

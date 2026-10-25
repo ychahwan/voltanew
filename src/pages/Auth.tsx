@@ -57,10 +57,6 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
     isAuthenticated && (user?.mustChangePassword || searchParams.get("changePassword") === "1")
       ? "changePassword"
       : "signIn";
-  const setStep = (_s: Step) => {
-    // Compatibility no-op: step transitions are state-driven now.
-    // Clearing the changePassword param keeps the UI in sync.
-  };
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);

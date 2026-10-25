@@ -9,22 +9,22 @@
  */
 export type TaskNotificationAction = "created" | "assigned" | "status";
 
-export interface NotificationDraft {
-  userId: string;
+export interface NotificationDraft<UserId extends string = string> {
+  userId: UserId;
   type: string;
   title: string;
   body: string;
   link: string;
 }
 
-export interface TaskNotificationInput {
+export interface TaskNotificationInput<UserId extends string = string> {
   action: TaskNotificationAction;
   taskId: string;
   taskTitle: string;
-  actorId: string;
+  actorId: UserId;
   actorName: string;
-  assigneeId?: string | null;
-  creatorId?: string;
+  assigneeId?: UserId | null;
+  creatorId?: UserId;
   newStatus?: string; // for action === "status"
 }
 
@@ -34,13 +34,16 @@ const STATUS_LABELS: Record<string, string> = {
   done: "Done",
 };
 
-export function taskNotificationDrafts(
-  input: TaskNotificationInput,
-): NotificationDraft[] {
+export function taskNotificationDrafts<UserId extends string>(
+  input: TaskNotificationInput<UserId>,
+): NotificationDraft<UserId>[] {
   const { action, taskTitle, actorId, actorName, assigneeId, creatorId } = input;
-  const drafts: NotificationDraft[] = [];
-  const seen = new Set<string>();
-  const push = (userId: string | null | undefined, draft: Omit<NotificationDraft, "userId">) => {
+  const drafts: NotificationDraft<UserId>[] = [];
+  const seen = new Set<UserId>();
+  const push = (
+    userId: UserId | null | undefined,
+    draft: Omit<NotificationDraft<UserId>, "userId">,
+  ) => {
     if (!userId || userId === actorId || seen.has(userId)) return;
     seen.add(userId);
     drafts.push({ userId, ...draft });

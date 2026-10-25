@@ -1,5 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import { list, listCategories, summary } from "../expenses";
+import {
+  archiveCategory,
+  createCategory,
+  deleteCategory,
+  ensureTemplate,
+  list,
+  listCategories,
+  listPage,
+  restoreTemplate,
+  summary,
+  updateCategory,
+} from "../expenses";
 
 type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
@@ -13,10 +24,13 @@ function fixture(role: string) {
   );
   const cursor = {
     withIndex: (_name: string, select: (q: unknown) => unknown) => {
-      const q = { eq: () => q };
+      const q = { eq: () => q, gte: () => q };
       select(q);
       return cursor;
     },
+    order: () => cursor,
+    take: async () => [],
+    paginate: async () => ({ page: [], isDone: true, continueCursor: "" }),
     collect: async () => [],
   };
   const query = vi.fn(() => cursor);
@@ -36,7 +50,7 @@ describe("expense read authorization", () => {
     "denies %s from expense list, category, and summary endpoints before querying data",
     async (role) => {
       const { ctx, query } = fixture(role);
-      for (const fn of [list, listCategories, summary]) {
+      for (const fn of [list, listPage, listCategories, summary]) {
         await expect(invoke(fn, ctx)).rejects.toThrow(/Forbidden/);
       }
       expect(query).not.toHaveBeenCalled();
@@ -50,6 +64,7 @@ describe("expense read authorization", () => {
       await expect(invoke(list, ctx)).resolves.toEqual([]);
       await expect(invoke(listCategories, ctx)).resolves.toEqual([]);
       await expect(invoke(summary, ctx)).resolves.toEqual({
+        available: true,
         day: 0,
         week: 0,
         month: 0,
@@ -60,4 +75,43 @@ describe("expense read authorization", () => {
       });
     },
   );
+});
+
+describe("expense category mutation authorization", () => {
+  it.each(["field_operator", "collector", "customer"])(
+    "denies %s from category management and template mutations before querying category data",
+    async (role) => {
+      const { ctx, query } = fixture(role);
+      const settingsMutations = [
+        [createCategory, { name: "Fuel" }],
+        [updateCategory, { id: "category-a", name: "Fuel" }],
+        [archiveCategory, { id: "category-a" }],
+        [deleteCategory, { id: "category-a" }],
+        [restoreTemplate, {}],
+      ] as const;
+
+      for (const [fn, args] of settingsMutations) {
+        await expect(
+          (fn as unknown as Handler)._handler(ctx, args),
+        ).rejects.toThrow(/Forbidden/);
+      }
+      await expect(invoke(ensureTemplate, ctx)).rejects.toThrow(/Forbidden/);
+      expect(query).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps office operators out of settings-level category mutations", async () => {
+    const { ctx, query } = fixture("office_operator");
+
+    await expect(
+      (createCategory as unknown as Handler)._handler(ctx, { name: "Fuel" }),
+    ).rejects.toThrow(/Forbidden/);
+    await expect(
+      (restoreTemplate as unknown as Handler)._handler(ctx, {}),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Initial template seeding is intentionally available to the routed
+    // expense managers, including office operators, and is a separate policy.
+    expect(query).not.toHaveBeenCalled();
+  });
 });

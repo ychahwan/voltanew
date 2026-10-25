@@ -1,5 +1,6 @@
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { Link } from "react-router";
 import { Cable, ReceiptText, Tv } from "lucide-react";
 import {
@@ -14,11 +15,10 @@ import { Separator } from "@/components/ui/separator";
 import { fmtMoney } from "@/lib/format";
 import { useLanguage } from "@/lib/i18n";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type CableDoc = any;
+type CableId = Id<"tvCables">;
 
 interface CableDetailsDialogProps {
-  cableId: string | null;
+  cableId: CableId | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -32,20 +32,13 @@ export function CableDetailsDialog({
   const { t } = useLanguage();
   const cable = useQuery(
     api.network.getTvCable,
-    cableId ? { id: cableId as any } : "skip",
-  ) as CableDoc | null | undefined;
+    cableId ? { id: cableId } : "skip",
+  );
   const bills = useQuery(
     api.bills.listForClient,
     cable ? { clientId: cable.clientId } : "skip",
-  ) as { _id: string; year: number; month: number; status: string }[] | undefined;
-  const cabinets = useQuery(
-    api.cabinets.list,
-    cable ? {} : "skip",
-  ) as { _id: string; code: string; name: string }[] | undefined;
-  const cabinetCode = cable
-    ? (cabinets?.find((c) => c._id === cable.cabinetId)?.code ??
-      String(cable.cabinetId))
-    : null;
+  );
+  const cabinetCode = cable?.cabinetCode ?? (cable ? String(cable.cabinetId) : null);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

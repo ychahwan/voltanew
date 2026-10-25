@@ -253,6 +253,24 @@ describe("billServiceTypeFromLines", () => {
     ).toBe("electricity");
   });
 
+  it.each(["elec:fixed", "elec:consumption"])(
+    "classifies legacy aggregate electricity line %s as electricity",
+    (key) => {
+      expect(billServiceTypeFromLines([{ key }, { key: "vat" }])).toBe(
+        "electricity",
+      );
+    },
+  );
+
+  it("classifies legacy aggregate electricity plus TV as mixed", () => {
+    expect(
+      billServiceTypeFromLines([
+        { key: "elec:consumption" },
+        { key: "tv:TVC-1" },
+      ]),
+    ).toBe("mixed");
+  });
+
   it("ignores the vat line when classifying", () => {
     expect(
       billServiceTypeFromLines([{ key: "sw:5A:kwh" }, { key: "vat" }]),
@@ -260,7 +278,7 @@ describe("billServiceTypeFromLines", () => {
   });
 
   it("falls back to tv when no recognizable service lines exist", () => {
-    expect(billServiceTypeFromLines([{ key: "elec:fixed" }])).toBe("tv");
+    expect(billServiceTypeFromLines([{ key: "unknown:legacy" }])).toBe("tv");
     expect(billServiceTypeFromLines([])).toBe("tv");
   });
 });

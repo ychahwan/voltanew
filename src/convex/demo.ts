@@ -1,16 +1,24 @@
 import { v } from "convex/values";
 import { action } from "./_generated/server";
-import type { FunctionReference } from "convex/server";
-import { anyApi } from "convex/server";
+import { anyApi, type FunctionReference } from "convex/server";
 import { createAccount, getAuthUserId } from "@convex-dev/auth/server";
 import { normalizePhone } from "./auth/phonePassword";
-import { ROLES } from "./schema";
+import { ROLES, type Role } from "./schema";
+import type { Doc, Id } from "./_generated/dataModel";
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
 const api = anyApi;
 /** Narrowly-typed reference for the role-probe query (anyApi is untyped). */
-const usersApi = { currentUserRole: anyApi.users.currentUserRole } as unknown as {
-  currentUserRole: FunctionReference<"query", "public", {}, string | null>;
+const typedInternal = {
+  currentUserRole: anyApi.users.currentUserRole,
+  byPhone: anyApi.users.byPhone,
+  createTenant: anyApi.tenants.createInternal,
+  ensureSettings: anyApi.settings.ensure,
+} as unknown as {
+  currentUserRole: FunctionReference<"query", "public", Record<string, never>, Role | null>;
+  byPhone: FunctionReference<"query", "internal", { phone: string }, Doc<"users"> | null>;
+  createTenant: FunctionReference<"mutation", "internal", { name: string }, Id<"tenants">>;
+  ensureSettings: FunctionReference<"mutation", "internal", { tenantId: Id<"tenants"> }, Id<"settings">>;
 };
 
 /**
@@ -35,7 +43,7 @@ export const createDummyData = action({
   handler: async (ctx, args): Promise<{ tenantId: string; users: string[]; bills: { created: number; skipped: number }; paymentId: string | null }> => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
-    const caller = await ctx.runQuery(usersApi.currentUserRole, {});
+    const caller = await ctx.runQuery(typedInternal.currentUserRole, {});
     if (
       caller !== ROLES.PLATFORM_ADMIN
     ) {
@@ -46,10 +54,10 @@ export const createDummyData = action({
     const results: string[] = [];
 
     // 1. Tenant
-    const tenantId = await ctx.runMutation(api.tenants.createInternal, {
+    const tenantId = await ctx.runMutation(typedInternal.createTenant, {
       name: tenantName,
     });
-    await ctx.runMutation(api.settings.ensure, { tenantId });
+    await ctx.runMutation(typedInternal.ensureSettings, { tenantId });
 
     // 2. Demo users, one per role
     const demoUsers = [
@@ -60,11 +68,15 @@ export const createDummyData = action({
       { name: "Demo Customer", phone: "+9613111105", role: ROLES.CUSTOMER },
     ];
 
-    const created: Record<string, string> = {};
+    const created: Partial<Record<Role, Id<"users">>> = {};
     for (const u of demoUsers) {
       const phone = normalizePhone(u.phone);
-      const exists = await ctx.runQuery(api.users.byPhone, { phone });
+      const exists = await ctx.runQuery(typedInternal.byPhone, { phone });
       if (exists) {
+        if (exists.tenantId !== tenantId || exists.role !== u.role) {
+          throw new Error(`Demo account ${u.phone} exists with a different tenant or role`);
+        }
+        created[u.role] = exists._id;
         results.push(`${u.phone}: already exists, skipped`);
         continue;
       }
@@ -84,11 +96,11 @@ export const createDummyData = action({
         shouldLinkViaEmail: false,
         shouldLinkViaPhone: true,
       });
-      created[u.role] = user._id as string;
+      created[u.role] = user._id;
       results.push(`${u.role}: ${phone} / ${tempPassword}`);
     }
 
-    const tenantIdStr = tenantId as string;
+    const tenantIdStr = tenantId;
 
     // 3. Cabinets
     const tvCab = await ctx.runMutation(api.cabinets.createInternal, {
@@ -150,7 +162,7 @@ export const createDummyData = action({
     }
 
     // 6. Switches
-    const sw1 = await ctx.runMutation(api.network.createSwitchInternal, {
+    await ctx.runMutation(api.network.createSwitchInternal, {
       tenantId: tenantIdStr,
       cabinetId: elecCab,
       clientId: clientIds[0],
@@ -183,6 +195,8 @@ export const createDummyData = action({
 
     // 7. Reading for SW-002 (current month)
     const now = new Date();
+    const readingActorId = created[ROLES.FIELD_OPERATOR] ?? created[ROLES.TENANT_ADMIN];
+    if (!readingActorId) throw new Error("Demo reading actor account is unavailable");
     await ctx.runMutation(api.readings.recordInternal, {
       tenantId: tenantIdStr,
       switchId: sw2,
@@ -191,8 +205,7 @@ export const createDummyData = action({
       month: now.getMonth() + 1,
       prevValue: 10250,
       currValue: 10370,
-      recordedBy: (created[ROLES.FIELD_OPERATOR] ??
-        created[ROLES.TENANT_ADMIN]) as any,
+      recordedBy: readingActorId,
     });
 
     // 8. Bills for the current period
@@ -200,6 +213,7 @@ export const createDummyData = action({
       tenantId: tenantIdStr,
       year: now.getFullYear(),
       month: now.getMonth() + 1,
+      clientIds: clientIds,
     });
 
     // 9. A pending collection on the first open bill (if any)
@@ -212,6 +226,7 @@ export const createDummyData = action({
         billId: openBillId,
       });
       const collectorUserId = created[ROLES.COLLECTOR] ?? created[ROLES.TENANT_ADMIN];
+      if (!collectorUserId) throw new Error("Demo collection actor account is unavailable");
       paymentId = await ctx.runMutation(api.payments.recordInternal, {
         tenantId: tenantIdStr,
         billId: openBillId,

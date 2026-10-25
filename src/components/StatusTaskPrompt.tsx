@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import {
@@ -34,15 +36,7 @@ import {
 import { useLanguage } from "@/lib/i18n";
 import { KanbanSquare, ListTodo } from "lucide-react";
 
-type Template = {
-  _id: string;
-  name: string;
-  title: string;
-  description?: string;
-  priority: "low" | "medium" | "high" | "urgent";
-  triggerStatus: string;
-  defaultAssigneeId?: string;
-};
+type StaffMember = FunctionReturnType<typeof api.tasks.staffDirectory>[number];
 
 export type StatusTaskContext = {
   /** Device label, e.g. "Switch SW-000123" or "Cabinet EL-001 (Zone A — North)" */
@@ -51,7 +45,7 @@ export type StatusTaskContext = {
   status: string;
   /** Zone of the device, for the default field-operator assignee */
   zone?: string;
-  tenantId: string;
+  tenantId?: Id<"tenants">;
 };
 
 interface StatusTaskPromptProps {
@@ -65,21 +59,24 @@ interface StatusTaskPromptProps {
  * can skip (no task), keep or change the suggested assignee (defaults to the
  * zone's field operator), and tweak the title.
  */
-export function StatusTaskPrompt({ ctx, onOpenChange }: StatusTaskPromptProps) {
+export function StatusTaskPrompt(props: StatusTaskPromptProps) {
+  const key = props.ctx
+    ? `${props.ctx.tenantId}:${props.ctx.entityLabel}:${props.ctx.status}`
+    : "closed";
+  return <StatusTaskPromptForm key={key} {...props} />;
+}
+
+function StatusTaskPromptForm({ ctx, onOpenChange }: StatusTaskPromptProps) {
   const { t } = useLanguage();
   const open = ctx !== null;
-  const templates = useQuery(
-    api.tasks.templateDirectory,
-    open ? {} : "skip",
-  ) as Template[] | undefined;
-  const staff = useQuery(
-    api.tasks.staffDirectory,
-    open ? {} : "skip",
-  ) as { _id: string; name: string; role?: string }[] | undefined;
+  const templates = useQuery(api.tasks.templateDirectory, open ? {} : "skip");
+  const staff = useQuery(api.tasks.staffDirectory, open ? {} : "skip");
   const zoneOp = useQuery(
     api.tasks.zoneFieldOperator,
-    open && ctx?.zone ? { tenantId: ctx.tenantId as any, zone: ctx.zone } : "skip",
-  ) as { _id: string; name: string } | null | undefined;
+    open && ctx?.zone && ctx.tenantId
+      ? { tenantId: ctx.tenantId, zone: ctx.zone }
+      : "skip",
+  );
 
   const createFromTemplate = useMutation(api.tasks.createFromTemplate);
   const createBlank = useMutation(api.tasks.createFollowUp);
@@ -90,23 +87,12 @@ export function StatusTaskPrompt({ ctx, onOpenChange }: StatusTaskPromptProps) {
   );
 
   const [templateId, setTemplateId] = useState("");
-  const [assigneeId, setAssigneeId] = useState("");
+  const [assigneeChoice, setAssigneeChoice] = useState<{
+    id: Id<"users"> | undefined;
+  } | null>(null);
   const [titleOverride, setTitleOverride] = useState("");
   const [saving, setSaving] = useState(false);
-
-  // Reset the form whenever a new prompt opens; preselect the zone field
-  // operator once the query resolves.
-  useEffect(() => {
-    if (!open) return;
-    setTemplateId("");
-    setAssigneeId("");
-    setTitleOverride("");
-    setSaving(false);
-  }, [open, ctx?.entityLabel, ctx?.status]);
-
-  useEffect(() => {
-    if (open && zoneOp) setAssigneeId(zoneOp._id);
-  }, [open, zoneOp]);
+  const assigneeId = assigneeChoice === null ? zoneOp?._id : assigneeChoice.id;
 
   // A single matching template is preselected automatically; with several,
   // the user must pick one from the Select (which sets templateId).
@@ -134,7 +120,7 @@ export function StatusTaskPrompt({ ctx, onOpenChange }: StatusTaskPromptProps) {
             plainTaskDescriptionArgs(ctx.entityLabel, ctx.status, ctx.zone),
           ),
           priority: "high",
-          assigneeId: (assigneeId || undefined) as any,
+          assigneeId,
         });
         toast.success(t("Task created for {label}", { label: ctx.entityLabel }));
         onOpenChange(false);
@@ -148,8 +134,8 @@ export function StatusTaskPrompt({ ctx, onOpenChange }: StatusTaskPromptProps) {
     setSaving(true);
     try {
       await createFromTemplate({
-        templateId: selected._id as any,
-        assigneeId: (assigneeId || undefined) as any,
+        templateId: selected._id,
+        assigneeId,
         titleSuffix: titleOverride.trim() || undefined,
       });
       toast.success(t("Task created for {label}", { label: ctx.entityLabel }));
@@ -195,8 +181,10 @@ export function StatusTaskPrompt({ ctx, onOpenChange }: StatusTaskPromptProps) {
             <div className="space-y-1.5">
               <Label>{t("Assignee")}</Label>
               <SearchCombobox
-                value={assigneeId}
-                onValueChange={setAssigneeId}
+                value={assigneeId ?? ""}
+                onValueChange={(value) => setAssigneeChoice({
+                  id: staff?.find((member: StaffMember) => member._id === value)?._id,
+                })}
                 options={staffOptions}
                 placeholder={
                   zoneOp ? t("{name} (zone field operator)", { name: zoneOp.name }) : t("Unassigned")
@@ -257,8 +245,10 @@ export function StatusTaskPrompt({ ctx, onOpenChange }: StatusTaskPromptProps) {
             <div className="space-y-1.5">
               <Label>{t("Assignee")}</Label>
               <SearchCombobox
-                value={assigneeId}
-                onValueChange={setAssigneeId}
+                value={assigneeId ?? ""}
+                onValueChange={(value) => setAssigneeChoice({
+                  id: staff?.find((member: StaffMember) => member._id === value)?._id,
+                })}
                 options={staffOptions}
                 placeholder={
                   zoneOp ? t("{name} (zone field operator)", { name: zoneOp.name }) : t("Unassigned")

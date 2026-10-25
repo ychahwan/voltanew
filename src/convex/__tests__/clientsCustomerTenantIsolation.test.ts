@@ -38,12 +38,30 @@ function fixture(clientTenant: string, relatedTenant = clientTenant, role = "cus
     return null;
   });
   const query = vi.fn((table: string) => {
+    let filters: Record<string, unknown> = {};
     const cursor = {
-      withIndex: () => cursor,
+      withIndex: (_index: string, select?: (q: unknown) => unknown) => {
+        filters = {};
+        const q = {
+          eq: (field: string, value: unknown) => {
+            filters[field] = value;
+            return q;
+          },
+        };
+        select?.(q);
+        return cursor;
+      },
       order: () => cursor,
       first: async () => table === "clients" ? client : null,
       collect: async () => related[table] ?? [],
-      take: async () => [],
+      take: async (limit: number) => {
+        if (table === "clients") {
+          return client.tenantId === filters.tenantId && client.userId === filters.userId
+            ? [client].slice(0, limit)
+            : [];
+        }
+        return (related[table] ?? []).slice(0, limit);
+      },
     };
     return cursor;
   });
@@ -117,10 +135,10 @@ describe("customer client reads enforce the active tenant", () => {
     await expect(invoke(listTvCables, ctx, { clientId: "client-a" })).resolves.toEqual([]);
     await expect(invoke(listSwitches, ctx, { clientId: "client-a" })).resolves.toEqual([]);
     await expect(invoke(detail, ctx, { id: "client-a" })).resolves.toEqual(
-      expect.objectContaining({ cables: [], switches: [], readings: [], bills: [], payments: [] }),
+      expect.objectContaining({ cables: [], switches: [], counts: { cables: 0, switches: 0 } }),
     );
     await expect(invoke(myProfile, ctx, {})).resolves.toEqual(
-      expect.objectContaining({ services: { cable: false, electricity: false } }),
+      expect.objectContaining({ unavailable: true, client: expect.objectContaining({ _id: "client-a" }) }),
     );
   });
 

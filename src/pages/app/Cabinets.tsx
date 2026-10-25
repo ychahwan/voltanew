@@ -1,6 +1,8 @@
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { friendlyError } from "@/lib/auth-error";
@@ -27,17 +29,18 @@ import { CABINET_STATUS_STYLE } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { DataTable, type Column } from "@/components/DataTable";
-import { SearchCombobox } from "@/components/SearchCombobox";
-import { StatusTaskPrompt, type StatusTaskContext } from "@/components/StatusTaskPrompt";
 import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
+  CursorNextButton,
+  CursorPaginationSummary,
+} from "@/components/CursorNextButton";
+import { SearchCombobox } from "@/components/SearchCombobox";
+import {
+  StatusTaskPrompt,
+  type StatusTaskContext,
+} from "@/components/StatusTaskPrompt";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ArrowDownUp,
-  Banknote,
   MapPin,
   Pencil,
   PlugZap,
@@ -52,19 +55,25 @@ import {
 import { ROLES } from "@/convex/schema";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
+import {
+  exactTotalForUnfilteredQuery,
+  getCursorPageState,
+  getNextCursorPageState,
+  getPreviousCursorPageState,
+  type CursorPageState,
+} from "@/lib/data-table-pagination";
 
-type Cabinet = {
-  _id: any;
-  kind: "tv" | "electricity";
-  name: string;
-  code: string;
-  location: string;
-  zone?: string;
-  parentCabinetId?: string;
-  gpsLat?: number;
-  gpsLng?: number;
-  status: "operational" | "maintenance" | "offline";
-};
+type Cabinet = FunctionReturnType<
+  typeof api.cabinets.directoryPage
+>["page"][number];
+type TopologyCabinet = FunctionReturnType<
+  typeof api.cabinets.topologyPage
+>["page"][number];
+type CabinetOption = FunctionReturnType<
+  typeof api.network.searchCabinetOptions
+>[number];
+const CABINET_KINDS = ["tv", "electricity"] as const;
+const CABINET_STATES = ["operational", "maintenance", "offline"] as const;
 
 export default function Cabinets() {
   const { user } = useAuth();
@@ -75,26 +84,88 @@ export default function Cabinets() {
     role === ROLES.TENANT_ADMIN ||
     role === ROLES.PLATFORM_ADMIN ||
     role === ROLES.OFFICE_OPERATOR;
-  const cabinets = useQuery(api.cabinets.list, {}) as Cabinet[] | undefined;
-  const deviceCounts = useQuery(api.cabinets.deviceCounts, {}) as Record<string, number> | undefined;
-  const settings = useQuery(api.settings.get, {}) as { zones?: string[] } | undefined;
-  const configuredZones = settings?.zones ?? [];  const createCabinet = useMutation(api.cabinets.create);
+  const [directorySearch, setDirectorySearch] = useState("");
+  const [debouncedDirectorySearch, setDebouncedDirectorySearch] = useState("");
+  const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
+  const [directoryPageSize, setDirectoryPageSize] = useState(25);
+  const [directoryCursorState, setDirectoryCursorState] = useState<CursorPageState>({
+    queryKey: "",
+    cursors: [null],
+    pageIndex: 0,
+  });
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedDirectorySearch(directorySearch.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [directorySearch]);
+  const handleTableFilters = useCallback((filters: Record<string, string>) => {
+    setTableFilters((current) =>
+      current.kind === filters.kind && current.status === filters.status ? current : filters,
+    );
+  }, []);
+  const selectedKind = CABINET_KINDS.find((kind) => kind === tableFilters.kind);
+  const selectedStatus = CABINET_STATES.find((status) => status === tableFilters.status);
+  const directoryQueryKey = JSON.stringify([
+    debouncedDirectorySearch,
+    selectedKind ?? "",
+    selectedStatus ?? "",
+    directoryPageSize,
+  ]);
+  const activeDirectoryCursor = getCursorPageState(directoryCursorState, directoryQueryKey);
+  const cabinetPage = useQuery(api.cabinets.directoryPage, {
+    ...(debouncedDirectorySearch ? { search: debouncedDirectorySearch } : {}),
+    ...(selectedKind ? { kind: selectedKind } : {}),
+    ...(selectedStatus ? { status: selectedStatus } : {}),
+    paginationOpts: {
+      cursor: activeDirectoryCursor.cursors[activeDirectoryCursor.pageIndex] ?? null,
+      numItems: directoryPageSize,
+    },
+  });
+  const overviewCounts = useQuery(api.overview.summary, {});
+  const cabinets = cabinetPage?.page ?? [];
+  const settings = useQuery(api.settings.get, {});
+  const configuredZones = settings?.zones ?? [];
+  const createCabinet = useMutation(api.cabinets.create);
   const updateCabinet = useMutation(api.cabinets.update);
   const removeCabinet = useMutation(api.cabinets.remove);
 
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<Cabinet | null>(null);
   const [taskCtx, setTaskCtx] = useState<StatusTaskContext | null>(null);
+  const [parentCabinetSearch, setParentCabinetSearch] = useState("");
   const [form, setForm] = useState({
     kind: "tv" as "tv" | "electricity",
     name: "",
     code: "",
     location: "",
     zone: "",
-    parentCabinetId: "",
+    parentCabinetId: "" as Id<"cabinets"> | "",
     gpsLat: "",
     gpsLng: "",
   });
+  const tvCabinetOptions = useQuery(
+    api.network.searchCabinetOptions,
+    canManageNetwork
+      ? {
+          q: parentCabinetSearch,
+          kind: "tv",
+          selectedIds: form.parentCabinetId ? [form.parentCabinetId] : [],
+        }
+      : "skip",
+  );
+  const electricityCabinetOptions = useQuery(
+    api.network.searchCabinetOptions,
+    canManageNetwork
+      ? {
+          q: parentCabinetSearch,
+          kind: "electricity",
+          selectedIds: form.parentCabinetId ? [form.parentCabinetId] : [],
+        }
+      : "skip",
+  );
+  const parentCabinetOptions: CabinetOption[] = [
+    ...(tvCabinetOptions ?? []),
+    ...(electricityCabinetOptions ?? []),
+  ].filter((cabinet) => !edit || cabinet._id !== edit._id);
 
   const openEdit = (c: Cabinet) => {
     setEdit(c);
@@ -120,10 +191,9 @@ export default function Cabinets() {
           location: form.location,
           zone: form.zone,
           // Empty selection = explicitly clear the upstream link (grid-fed).
-          parentCabinetId: (form.parentCabinetId || null) as any,
+          parentCabinetId: form.parentCabinetId || null,
           gpsLat: form.gpsLat ? Number(form.gpsLat) : undefined,
           gpsLng: form.gpsLng ? Number(form.gpsLng) : undefined,
-          status: undefined as any,
         });
         toast.success(t("Cabinet updated"));
       } else {
@@ -133,7 +203,7 @@ export default function Cabinets() {
           code: form.code,
           location: form.location,
           zone: form.zone || undefined,
-          parentCabinetId: (form.parentCabinetId || undefined) as any,
+          parentCabinetId: form.parentCabinetId || undefined,
           gpsLat: form.gpsLat ? Number(form.gpsLat) : undefined,
           gpsLng: form.gpsLng ? Number(form.gpsLng) : undefined,
         });
@@ -141,7 +211,16 @@ export default function Cabinets() {
       }
       setOpen(false);
       setEdit(null);
-      setForm({ kind: "tv", name: "", code: "", location: "", zone: "", parentCabinetId: "", gpsLat: "", gpsLng: "" });
+      setForm({
+        kind: "tv",
+        name: "",
+        code: "",
+        location: "",
+        zone: "",
+        parentCabinetId: "",
+        gpsLat: "",
+        gpsLng: "",
+      });
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to save cabinet")));
     }
@@ -155,14 +234,14 @@ export default function Cabinets() {
           ? "offline"
           : "operational";
     try {
-      await updateCabinet({ id: c._id, status: next } as any);
+      await updateCabinet({ id: c._id, status: next });
       toast.success(t("Status → {status}", { status: t(next) }));
       if (user?.tenantId) {
         setTaskCtx({
           entityLabel: `${c.name} (${c.code})`,
           status: next,
           zone: c.zone,
-          tenantId: user.tenantId as string,
+          tenantId: user.tenantId,
         });
       }
     } catch (e) {
@@ -199,7 +278,11 @@ export default function Cabinets() {
           variant="outline"
           className={`gap-1 ${c.kind === "tv" ? "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300" : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"}`}
         >
-          {c.kind === "tv" ? <Tv className="size-3" /> : <Zap className="size-3" />}
+          {c.kind === "tv" ? (
+            <Tv className="size-3" />
+          ) : (
+            <Zap className="size-3" />
+          )}
           {c.kind === "tv" ? t("TV") : t("Electricity")}
         </Badge>
       ),
@@ -230,16 +313,28 @@ export default function Cabinets() {
     {
       key: "deviceCount",
       header: t("Devices"),
-      value: (c) => deviceCounts?.[c._id] ?? 0,
+      value: (c) => c.deviceCount ?? -1,
       render: (c) => {
-        const n = deviceCounts?.[c._id] ?? 0;
+        const n = c.deviceCount;
         return (
           <span
             className="inline-flex items-center gap-1.5 text-muted-foreground"
-            title={t(c.kind === "tv" ? "TV cables: {n}" : "Switches: {n}", { n })}
+            title={
+              c.deviceCountAvailable
+                ? t(c.kind === "tv" ? "TV cables: {n}" : "Switches: {n}", {
+                    n: n ?? 0,
+                  })
+                : t("Device count unavailable")
+            }
           >
-            {c.kind === "tv" ? <Tv className="size-3.5" /> : <Zap className="size-3.5" />}
-            {n}
+            {c.kind === "tv" ? (
+              <Tv className="size-3.5" />
+            ) : (
+              <Zap className="size-3.5" />
+            )}
+            {!c.deviceCountAvailable
+              ? "—"
+              : `${n ?? 0}${c.deviceCountExact ? "" : "+"}`}
           </span>
         );
       },
@@ -248,48 +343,60 @@ export default function Cabinets() {
       key: "status",
       header: t("Status"),
       value: (c) => c.status,
-      render: (c) => (
-        <button onClick={() => cycleStatus(c)} title={t("Click to change status")} className="cursor-pointer">
-          <Badge className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}>{t(c.status)}</Badge>
-        </button>
-      ),
+      render: (c) =>
+        canManageNetwork ? (
+          <button
+            onClick={() => cycleStatus(c)}
+            title={t("Click to change status")}
+            className="cursor-pointer"
+          >
+            <Badge className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}>
+              {t(c.status)}
+            </Badge>
+          </button>
+        ) : (
+          <Badge className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}>
+            {t(c.status)}
+          </Badge>
+        ),
     },
     {
       key: "actions",
       header: t("Actions"),
       sortable: false,
       align: "right",
-      render: (c) => (
-        <div className="flex justify-end gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 text-primary hover:text-primary/80"
-            onClick={() => openEdit(c)}
-            title={t("View & edit cabinet")}
-            aria-label={t("View & edit cabinet")}
-          >
-            <Pencil className="size-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 text-destructive hover:text-destructive"
-            onClick={async () => {
-              try {
-                await removeCabinet({ id: c._id as any });
-                toast.success(t("Cabinet removed"));
-              } catch (e) {
-                toast.error(friendlyError(e, t("Delete failed")));
-              }
-            }}
-            title={t("Delete cabinet")}
-            aria-label={t("Delete cabinet")}
-          >
-            <Trash2 className="size-4" />
-          </Button>
-        </div>
-      ),
+      render: (c) =>
+        canManageNetwork ? (
+          <div className="flex justify-end gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-primary hover:text-primary/80"
+              onClick={() => openEdit(c)}
+              title={t("View & edit cabinet")}
+              aria-label={t("View & edit cabinet")}
+            >
+              <Pencil className="size-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-destructive hover:text-destructive"
+              onClick={async () => {
+                try {
+                  await removeCabinet({ id: c._id });
+                  toast.success(t("Cabinet removed"));
+                } catch (e) {
+                  toast.error(friendlyError(e, t("Delete failed")));
+                }
+              }}
+              title={t("Delete cabinet")}
+              aria-label={t("Delete cabinet")}
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          </div>
+        ) : null,
     },
   ];
 
@@ -301,18 +408,33 @@ export default function Cabinets() {
             <Boxes className="size-6 text-primary" /> {t("Cabinets")}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {t("TV and electricity distribution cabinets — click a code for the full detail view.")}
+            {t(
+              "TV and electricity distribution cabinets — click a code for the full detail view.",
+            )}
           </p>
         </div>
-        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setEdit(null); }}>
-          <DialogTrigger asChild>
-            <Button>
-              <Plus className="size-4" /> {t("New cabinet")}
-            </Button>
-          </DialogTrigger>
+        <Dialog
+          open={open}
+          onOpenChange={(o) => {
+            setOpen(o);
+            if (!o) {
+              setEdit(null);
+              setParentCabinetSearch("");
+            }
+          }}
+        >
+          {canManageNetwork && (
+            <DialogTrigger asChild>
+              <Button>
+                <Plus className="size-4" /> {t("New cabinet")}
+              </Button>
+            </DialogTrigger>
+          )}
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>{edit ? t("Edit cabinet") : t("New cabinet")}</DialogTitle>
+              <DialogTitle>
+                {edit ? t("Edit cabinet") : t("New cabinet")}
+              </DialogTitle>
             </DialogHeader>
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
@@ -321,12 +443,18 @@ export default function Cabinets() {
                   <Select
                     value={form.kind}
                     disabled={!!edit}
-                    onValueChange={(v) => setForm({ ...form, kind: v as "tv" | "electricity" })}
+                    onValueChange={(v) =>
+                      setForm({ ...form, kind: v as "tv" | "electricity" })
+                    }
                   >
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="tv">{t("TV")}</SelectItem>
-                      <SelectItem value="electricity">{t("Electricity")}</SelectItem>
+                      <SelectItem value="electricity">
+                        {t("Electricity")}
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -341,7 +469,9 @@ export default function Cabinets() {
                   />
                 </div>
               </div>
-              <div className="space-y-1.5">                  <Label>{t("Name")}</Label>
+              <div className="space-y-1.5">
+                {" "}
+                <Label>{t("Name")}</Label>
                 <Input
                   maxLength={LIMITS.name}
                   value={form.name}
@@ -349,19 +479,27 @@ export default function Cabinets() {
                   placeholder="TV Cabinet A"
                 />
               </div>
-              <div className="space-y-1.5">                  <Label>{t("Location")}</Label>
+              <div className="space-y-1.5">
+                {" "}
+                <Label>{t("Location")}</Label>
                 <Input
                   maxLength={LIMITS.address}
                   value={form.location}
-                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, location: e.target.value })
+                  }
                   placeholder="Main street, bldg 12"
                 />
               </div>
-              <div className="space-y-1.5">                  <Label>{t("Zone")}</Label>
+              <div className="space-y-1.5">
+                {" "}
+                <Label>{t("Zone")}</Label>
                 {configuredZones.length > 0 ? (
                   <Select
                     value={form.zone || "__none__"}
-                    onValueChange={(v) => setForm({ ...form, zone: v === "__none__" ? "" : v })}
+                    onValueChange={(v) =>
+                      setForm({ ...form, zone: v === "__none__" ? "" : v })
+                    }
                   >
                     <SelectTrigger>
                       <SelectValue placeholder={t("No zone")} />
@@ -369,36 +507,55 @@ export default function Cabinets() {
                     <SelectContent>
                       <SelectItem value="__none__">{t("No zone")}</SelectItem>
                       {configuredZones.map((z) => (
-                        <SelectItem key={z} value={z}>{z}</SelectItem>
+                        <SelectItem key={z} value={z}>
+                          {z}
+                        </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 ) : (
                   <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-                    {t("No zones configured — define them in Settings → Zones.")}
+                    {t(
+                      "No zones configured — define them in Settings → Zones.",
+                    )}
                   </p>
                 )}
               </div>
               <div className="space-y-1.5">
                 <Label>
-                  {t("Connected from")} <span className="font-normal text-muted-foreground">({t("optional")})</span>
+                  {t("Connected from")}{" "}
+                  <span className="font-normal text-muted-foreground">
+                    ({t("optional")})
+                  </span>
                 </Label>
                 <SearchCombobox
                   value={form.parentCabinetId}
-                  onValueChange={(v) => setForm({ ...form, parentCabinetId: v })}
+                  onValueChange={(value) => {
+                    if (!value) {
+                      setForm({ ...form, parentCabinetId: "" });
+                      return;
+                    }
+                    const selected = parentCabinetOptions.find(
+                      (cabinet) => cabinet._id === value,
+                    );
+                    if (selected)
+                      setForm({ ...form, parentCabinetId: selected._id });
+                  }}
                   clearable
-                  options={(cabinets ?? [])
-                    .filter((c) => !edit || c._id !== edit._id)
-                    .map((c) => ({
-                      value: c._id,
-                      label: `${c.name} (${c.code})`,
-                      hint: c.kind,
-                    }))}
+                  options={parentCabinetOptions.map((cabinet) => ({
+                    value: cabinet._id,
+                    label: `${cabinet.name} (${cabinet.code})`,
+                    hint: cabinet.zone,
+                  }))}
                   placeholder={t("None — fed directly from the grid")}
-                  searchPlaceholder={t("Search cabinet…")}
+                  searchPlaceholder={t("Search cabinet code…")}
+                  searchValue={parentCabinetSearch}
+                  onSearchValueChange={setParentCabinetSearch}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {t("Leave empty for a grid-fed root cabinet. Pick the cabinet that feeds this one to build the distribution tree.")}
+                  {t(
+                    "Leave empty for a grid-fed root cabinet. Pick the cabinet that feeds this one to build the distribution tree.",
+                  )}
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -407,7 +564,9 @@ export default function Cabinets() {
                   <Input
                     maxLength={LIMITS.gps}
                     value={form.gpsLat}
-                    onChange={(e) => setForm({ ...form, gpsLat: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, gpsLat: e.target.value })
+                    }
                     placeholder="33.8938"
                   />
                 </div>
@@ -416,14 +575,19 @@ export default function Cabinets() {
                   <Input
                     maxLength={LIMITS.gps}
                     value={form.gpsLng}
-                    onChange={(e) => setForm({ ...form, gpsLng: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, gpsLng: e.target.value })
+                    }
                     placeholder="35.5018"
                   />
                 </div>
               </div>
             </div>
             <DialogFooter>
-              <Button onClick={submit} disabled={!form.name || !form.code || !form.location}>
+              <Button
+                onClick={submit}
+                disabled={!form.name || !form.code || !form.location}
+              >
                 {edit ? t("Save changes") : t("Create cabinet")}
               </Button>
             </DialogFooter>
@@ -442,42 +606,70 @@ export default function Cabinets() {
         </TabsList>
 
         <TabsContent value="list">
-      {!cabinets ? (
-        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
-      ) : (
-        <div className="rounded-2xl border bg-card p-4 shadow-sm">
-          <DataTable
-            columns={columns}
-            rows={cabinets}
-            rowKey={(c) => c._id}
-            pageSize={10}
-            searchPlaceholder={t("Search code, name, location…")}
-            filters={[
-              {
-                key: "kind",
-                label: t("Kind"),
-                options: [
-                  { value: "tv", label: t("TV") },
-                  { value: "electricity", label: t("Electricity") },
-                ],
-                match: (c, v) => c.kind === v,
-              },
-              {
-                key: "status",
-                label: t("Status"),
-                options: ["operational", "maintenance", "offline"].map((s) => ({ value: s, label: t(s) })),
-                match: (c, v) => c.status === v,
-              },
-            ]}
-            emptyState={
-              <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
-                <Boxes className="size-6" />
-                {t("No cabinets yet. Create your first TV or electricity cabinet.")}
-              </span>
-            }
-          />
-        </div>
-      )}
+            <div className="rounded-2xl border bg-card p-4 shadow-sm">
+              <p className="mb-3 text-xs text-muted-foreground">
+                {t("Search, kind, and status filters apply across all cabinets before pagination.")}
+              </p>
+              <DataTable
+                columns={columns}
+                rows={cabinets}
+                rowKey={(c) => c._id}
+                pageSize={25}
+                maxPageSize={25}
+                totalRecordCount={exactTotalForUnfilteredQuery(
+                  overviewCounts?.cabinetCount,
+                  overviewCounts?.available,
+                  Boolean(
+                    directorySearch.trim() || selectedKind || selectedStatus,
+                  ),
+                )}
+                isLoading={cabinetPage === undefined}
+                cursorNavigation={{
+                  pageNumber: activeDirectoryCursor.pageIndex + 1,
+                  canPrevious: activeDirectoryCursor.pageIndex > 0,
+                  canNext: Boolean(cabinetPage && !cabinetPage.isDone),
+                  onPrevious: () => setDirectoryCursorState((state) =>
+                    getPreviousCursorPageState(state, directoryQueryKey)),
+                  onNext: () => {
+                    if (!cabinetPage || cabinetPage.isDone) return;
+                    setDirectoryCursorState((state) =>
+                      getNextCursorPageState(state, directoryQueryKey, cabinetPage.continueCursor));
+                  },
+                  onPageSizeChange: setDirectoryPageSize,
+                }}
+                serverSearch={debouncedDirectorySearch.length >= 2}
+                onSearchChange={setDirectorySearch}
+                onFilteredChange={handleTableFilters}
+                searchPlaceholder={t("Search cabinet code or name…")}
+                filters={[
+                  {
+                    key: "kind",
+                    label: t("Kind"),
+                    options: CABINET_KINDS.map((kind) => ({
+                      value: kind,
+                      label: t(kind === "tv" ? "TV" : "Electricity"),
+                    })),
+                    match: (c, v) => c.kind === v,
+                  },
+                  {
+                    key: "status",
+                    label: t("Status"),
+                    options: CABINET_STATES.map(
+                      (s) => ({ value: s, label: t(s) }),
+                    ),
+                    match: (c, v) => c.status === v,
+                  },
+                ]}
+                emptyState={
+                  <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+                    <Boxes className="size-6" />
+                    {t(
+                      "No cabinets yet. Create your first TV or electricity cabinet.",
+                    )}
+                  </span>
+                }
+              />
+            </div>
         </TabsContent>
 
         <TabsContent value="connections">
@@ -503,24 +695,40 @@ export default function Cabinets() {
  */
 function CabinetConnections() {
   const { t } = useLanguage();
-  const connections = useQuery(api.cabinets.connections, {}) as
-    | {
-        _id: string;
-        code: string;
-        name: string;
-        kind: "tv" | "electricity";
-        zone?: string;
-        status: string;
-        parentId: string | null;
-        parentCode: string | null;
-        parentName: string | null;
-        childCount: number;
-        children: { _id: string; code: string; name: string; kind: string; status: string }[];
-      }[]
-    | undefined;
+  const cabinetPages = usePaginatedQuery(
+    api.cabinets.topologyPage,
+    {},
+    { initialNumItems: 50 },
+  );
+  const cabinets = cabinetPages.results;
+  const byId = new Map(cabinets.map((cabinet) => [cabinet._id, cabinet]));
+  const childrenByParent = new Map<Id<"cabinets">, TopologyCabinet[]>();
+  for (const cabinet of cabinets) {
+    if (!cabinet.parentCabinetId) continue;
+    const children = childrenByParent.get(cabinet.parentCabinetId) ?? [];
+    children.push(cabinet);
+    childrenByParent.set(cabinet.parentCabinetId, children);
+  }
+  const connections = cabinets.map((cabinet) => {
+    const parent = cabinet.parentCabinetId
+      ? byId.get(cabinet.parentCabinetId)
+      : undefined;
+    return {
+      ...cabinet,
+      parentId: cabinet.parentCabinetId ?? null,
+      parentCode: parent?.code ?? null,
+      parentName: parent?.name ?? null,
+      parentLoaded: !cabinet.parentCabinetId || Boolean(parent),
+      children: childrenByParent.get(cabinet._id) ?? [],
+    };
+  });
 
-  if (connections === undefined) {
-    return <p className="text-sm text-muted-foreground">{t("Loading connections…")}</p>;
+  if (cabinetPages.status === "LoadingFirstPage") {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("Loading connections…")}
+      </p>
+    );
   }
 
   const zones = [...new Set(connections.map((c) => c.zone ?? "—"))].sort();
@@ -529,17 +737,31 @@ function CabinetConnections() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        {t("Distribution tree — which cabinet feeds which. {count} root cabinet(s) fed directly from the grid.", { count: roots.length })}
+        {t(
+          "Distribution tree — which cabinet feeds which. {count} visible root cabinet(s) fed directly from the grid.",
+          { count: roots.length },
+        )}
       </p>
-      {connections.every((c) => !c.parentId && c.children.length === 0) && (
-        <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-          {t("No connections defined yet — edit a cabinet and pick “Connected from” to link it to its upstream cabinet.")}
+      {cabinetPages.status !== "Exhausted" && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          {t(
+            "This tree shows loaded cabinets only; upstream and downstream links may be incomplete until all pages are loaded.",
+          )}
         </p>
       )}
+      {cabinetPages.status === "Exhausted" &&
+        connections.every((c) => !c.parentId && c.children.length === 0) && (
+          <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+            {t(
+              "No connections defined yet — edit a cabinet and pick “Connected from” to link it to its upstream cabinet.",
+            )}
+          </p>
+        )}
       {zones.map((zone) => (
         <div key={zone} className="space-y-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
-            <MapPin className="size-4 text-primary" /> {zone === "—" ? t("No zone") : zone}
+            <MapPin className="size-4 text-primary" />{" "}
+            {zone === "—" ? t("No zone") : zone}
             <span className="font-normal text-muted-foreground">
               ({connections.filter((c) => (c.zone ?? "—") === zone).length})
             </span>
@@ -563,7 +785,9 @@ function CabinetConnections() {
                         )}
                         {c.name}
                       </p>
-                      <p className="font-mono text-xs text-muted-foreground">{c.code}</p>
+                      <p className="font-mono text-xs text-muted-foreground">
+                        {c.code}
+                      </p>
                     </div>
                     <Badge
                       className={cn(
@@ -586,9 +810,15 @@ function CabinetConnections() {
                           {c.parentName} ({c.parentCode})
                         </span>
                       </p>
+                    ) : !c.parentLoaded ? (
+                      <p className="flex items-center gap-1 text-muted-foreground">
+                        <ArrowDownUp className="size-3.5" />{" "}
+                        {t("Upstream cabinet is outside the loaded pages")}
+                      </p>
                     ) : (
                       <p className="flex items-center gap-1 text-muted-foreground">
-                        <PlugZap className="size-3.5" /> {t("grid-fed root cabinet")}
+                        <PlugZap className="size-3.5" />{" "}
+                        {t("grid-fed root cabinet")}
                       </p>
                     )}
                     {c.children.length > 0 && (
@@ -605,6 +835,30 @@ function CabinetConnections() {
           </div>
         </div>
       ))}
+      {cabinetPages.status !== "Exhausted" && (
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <CursorPaginationSummary
+            recordCount={connections.length}
+            pageSize={50}
+            hasMore
+            label={t("Cabinets")}
+          />
+          <CursorNextButton
+            onClick={() => cabinetPages.loadMore(50)}
+            loading={cabinetPages.status === "LoadingMore"}
+          />
+        </div>
+      )}
+      {cabinetPages.status === "Exhausted" && (
+        <div className="flex justify-center">
+          <CursorPaginationSummary
+            recordCount={connections.length}
+            pageSize={50}
+            hasMore={false}
+            label={t("Cabinets")}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -33,4 +33,5 @@ describe("attachment validation", () => {
       assertAllowedUpload("application/pdf", 1024, { kind: "expense" }),
     ).not.toThrow();
   });
+
 });

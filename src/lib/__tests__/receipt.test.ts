@@ -22,6 +22,37 @@ describe("financial print wording", () => {
     expect(html).not.toContain("PAID IN FULL");
   });
 
+  it("shows prior collections and the office adjustment separately on a settled bill", () => {
+    const html = receiptHtml({
+      ...bill,
+      total: 600,
+      paidAmount: 600,
+      dueAmount: 0,
+      paymentHistory: [
+        { createdAt: 1_760_000_000_000, amount: 300, currency: "USD", method: "Cash", source: "collection" },
+        { createdAt: 1_760_000_100_000, amount: 300, currency: "USD", method: "Cash", source: "office_adjustment" },
+      ],
+      approvedPaymentCount: 2,
+    }, "Tenant", "operational");
+
+    expect(html).toContain("Payment history");
+    expect(html).toContain("Collection");
+    expect(html).toContain("Office adjustment");
+    expect(html.match(/3\.00 USD/g)).toHaveLength(2);
+    expect(html).toContain("6.00 USD");
+    expect(html).toContain("PAID IN FULL");
+  });
+
+  it("labels a truncated payment history instead of implying it is complete", () => {
+    const html = receiptHtml({
+      ...bill,
+      paymentHistory: [{ createdAt: 1_760_000_000_000, amount: 1, currency: "USD", source: "collection" }],
+      approvedPaymentCount: 101,
+      paymentHistoryTruncated: true,
+    }, "Tenant", "operational");
+    expect(html).toContain("Showing the latest 1 of 101 approved payments.");
+  });
+
   it("identifies the actual pending collection on its acknowledgement", () => {
     const html = paymentReceiptHtml({
       paymentId: "payment-a", billId: bill._id, year: bill.year, month: bill.month,

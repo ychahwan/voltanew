@@ -1,17 +1,41 @@
 import { v } from "convex/values";
-import { query, mutation, internalMutation } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import { paginationOptsValidator } from "convex/server";
+import { query, mutation } from "./_generated/server";
+import {
+  mutation as aggregateMutation,
+  internalMutation as aggregateInternalMutation,
+} from "./overviewAggregates";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireTenantId, requireUser, canManageSettings, canManageExpenses, requireStaff, assertTenantActive } from "./roles";
-import { ROLES } from "./schema";
+import { ROLES, currencyValidator } from "./schema";
 import {
   EXPENSE_TEMPLATE,
   EXPENSE_CATEGORY_ICONS,
   EXPENSE_CATEGORY_COLORS,
 } from "../lib/expenses";
-import { createUploadIntent, consumeUploadIntent } from "./storageUploads";
+import { createUploadIntent, consumeUploadIntent, getVerifiedStorageUrl } from "./storageUploads";
 import { deleteStorageIfUnreferenced } from "./storageReferences";
+import { audit } from "./events";
 import { LIMITS } from "../lib/limits";
+import { countTenantExpenseRecords, queryTenantExpenseSummary } from "./financialAggregates";
+import { expenseAnalyticsRollupReady, expenseDirectoryCountRollupReady } from "./overviewRollups";
+
+const MAX_EXPENSE_CATEGORIES = 500;
+
+async function loadTenantExpenseCategories(
+  ctx: QueryCtx | MutationCtx,
+  tenantId: Id<"tenants">,
+) {
+  const rows = await ctx.db
+    .query("expenseCategories")
+    .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+    .take(MAX_EXPENSE_CATEGORIES + 1);
+  if (rows.length > MAX_EXPENSE_CATEGORIES) {
+    throw new Error("Expense category directory exceeds the safe limit of 500; contact support to review category history.");
+  }
+  return rows;
+}
 
 // ── Categories ───────────────────────────────────────────────────────────────
 
@@ -22,10 +46,7 @@ export const listCategories = query({
     const { tenantId, user } = await requireTenantId(ctx);
     canManageExpenses(user);
     if (!tenantId) return [];
-    return await ctx.db
-      .query("expenseCategories")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+    return await loadTenantExpenseCategories(ctx, tenantId);
   },
 });
 
@@ -54,10 +75,7 @@ export const ensureTemplate = mutation({
     // categories and would each insert the whole template).
     if (settings?.expenseTemplateSeeded) return { inserted: 0, alreadySeeded: true };
 
-    const existing = await ctx.db
-      .query("expenseCategories")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+    const existing = await loadTenantExpenseCategories(ctx, tenantId);
     const names = new Set(existing.map((c) => c.name));
 
     let inserted = 0;
@@ -246,6 +264,7 @@ export const restoreTemplate = mutation({
       .query("settings")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .unique();
+    const existing = await loadTenantExpenseCategories(ctx, tenantId);
     if (settings) {
       // Clearing the disabled flag re-arms the template; the seeded flag
       // must be cleared too or the inserts below would be skipped.
@@ -255,10 +274,6 @@ export const restoreTemplate = mutation({
       });
     }
 
-    const existing = await ctx.db
-      .query("expenseCategories")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
     const byName = new Map(existing.map((c) => [c.name, c]));
 
     // Missing categories are inserted; archived predefined ones are
@@ -308,6 +323,61 @@ function enrich(
 }
 
 /** List tenant expenses joined with category + recorder names + attachment URL. */
+const MAX_EXPENSE_PAGE_SIZE = 50;
+const LEGACY_EXPENSE_LIST_LIMIT = 1_000;
+const MAX_EXPENSE_SUMMARY_FALLBACK_ROWS = 1_500;
+
+function unavailableExpenseSummary() {
+  return {
+    available: false as const,
+    day: 0,
+    week: 0,
+    month: 0,
+    dayLbp: 0,
+    weekLbp: 0,
+    monthLbp: 0,
+    currency: "USD" as const,
+  };
+}
+
+async function enrichExpenseRows(
+  ctx: QueryCtx,
+  tenantId: Id<"tenants">,
+  rows: Doc<"expenses">[],
+) {
+  const categoryIds = [...new Set(rows.map((row) => row.categoryId))];
+  const recorderIds = [...new Set(rows.map((row) => row.recordedBy))];
+  const [categoryRows, recorderRows] = await Promise.all([
+    Promise.all(categoryIds.map((id) => ctx.db.get(id))),
+    Promise.all(recorderIds.map((id) => ctx.db.get(id))),
+  ]);
+  const categoriesById = new Map(categoryRows
+    .filter((row): row is Doc<"expenseCategories"> => row !== null && row.tenantId === tenantId)
+    .map((row) => [row._id, row]));
+  const recordersById = new Map(recorderRows
+    .filter((row): row is Doc<"users"> => row !== null && (row.tenantId === tenantId || row.role === ROLES.PLATFORM_ADMIN))
+    .map((row) => [row._id, row]));
+  return await Promise.all(rows.map(async (expense) => {
+    const attachmentUrl = expense.attachmentId
+      ? await getVerifiedStorageUrl(ctx, {
+          storageId: expense.attachmentId,
+          tenantId,
+          kind: "expenseAttachment",
+        })
+      : null;
+    const attachmentAvailable = attachmentUrl !== null;
+    return {
+      ...enrich(expense, categoriesById.get(expense.categoryId) ?? null, recordersById.get(expense.recordedBy) ?? null),
+      dueDate: expense.dueDate,
+      status: expense.status ?? "pending",
+      attachmentPresent: expense.attachmentId !== undefined,
+      attachmentAvailable,
+      attachmentUrl: attachmentUrl ?? undefined,
+    };
+  }));
+}
+
+/** Legacy compatibility read. New pages should use listPage. */
 export const list = query({
   args: {},
   handler: async (ctx) => {
@@ -315,31 +385,135 @@ export const list = query({
     canManageExpenses(user);
     if (!tenantId) return [];
 
-    const rows = await ctx.db
-      .query("expenses")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+    const rows = await ctx.db.query("expenses")
+      .withIndex("by_tenant_date", (q) => q.eq("tenantId", tenantId))
+      .order("desc")
+      .take(LEGACY_EXPENSE_LIST_LIMIT + 1);
+    if (rows.length > LEGACY_EXPENSE_LIST_LIMIT) {
+      throw new Error("Expense history exceeds the one-shot limit; use the paginated expense feed");
+    }
+    return await enrichExpenseRows(ctx, tenantId, rows);
+  },
+});
 
-    const categoryIds = [...new Set(rows.map((row) => row.categoryId))];
-    const recorderIds = [...new Set(rows.map((row) => row.recordedBy))];
-    const [categoryRows, recorderRows] = await Promise.all([
-      Promise.all(categoryIds.map((id) => ctx.db.get(id))),
-      Promise.all(recorderIds.map((id) => ctx.db.get(id))),
-    ]);
-    const categoriesById = new Map(categoryRows
-      .filter((row): row is Doc<"expenseCategories"> => row !== null && row.tenantId === tenantId)
-      .map((row) => [row._id, row]));
-    const recordersById = new Map(recorderRows
-      .filter((row): row is Doc<"users"> => row !== null && (row.tenantId === tenantId || row.role === ROLES.PLATFORM_ADMIN))
-      .map((row) => [row._id, row]));
-    const out = await Promise.all(rows.map(async (x) => ({
-      ...enrich(x, categoriesById.get(x.categoryId) ?? null, recordersById.get(x.recordedBy) ?? null),
-      dueDate: x.dueDate,
-      status: x.status ?? "pending",
-      attachmentUrl: x.attachmentId ? await ctx.storage.getUrl(x.attachmentId) : undefined,
-    })));
-    out.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
-    return out;
+/** Tenant-scoped expense feed; resolves labels and attachment URLs only per page. */
+export const listPage = query({
+  args: {
+    paginationOpts: paginationOptsValidator,
+    search: v.optional(v.string()),
+    year: v.optional(v.number()),
+    month: v.optional(v.number()),
+    currency: v.optional(currencyValidator),
+  },
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    canManageExpenses(user);
+    if (!tenantId) return { page: [], isDone: true, continueCursor: "" };
+
+    if (args.year !== undefined && (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999)) {
+      throw new Error("Invalid expense year");
+    }
+    if (args.month !== undefined && (!Number.isInteger(args.month) || args.month < 1 || args.month > 12)) {
+      throw new Error("Invalid expense month");
+    }
+    if (args.month !== undefined && args.year === undefined) {
+      throw new Error("Choose a year before filtering expenses by month");
+    }
+
+    const dateBounds = args.year === undefined ? undefined : args.month === undefined
+      ? { from: String(args.year) + "-01-01", to: String(args.year) + "-12-31" }
+      : {
+          from: String(args.year) + "-" + String(args.month).padStart(2, "0") + "-01",
+          to: String(args.year) + "-" + String(args.month).padStart(2, "0") + "-" +
+            String(new Date(Date.UTC(args.year, args.month, 0)).getUTCDate()).padStart(2, "0"),
+        };
+    const needle = args.search?.trim();
+    const currency = args.currency;
+    const pageSize = Math.max(1, Math.min(args.paginationOpts.numItems, MAX_EXPENSE_PAGE_SIZE));
+    let result;
+    if (needle && needle.length >= 2) {
+      let indexed = ctx.db.query("expenses").withSearchIndex("search_description", (q) => {
+        const search = q.search("description", needle).eq("tenantId", tenantId);
+        return currency ? search.eq("currency", currency) : search;
+      });
+      if (dateBounds) {
+        indexed = indexed.filter((q) => q.and(
+          q.gte(q.field("date"), dateBounds.from),
+          q.lte(q.field("date"), dateBounds.to),
+        ));
+      }
+      result = await indexed.paginate({ ...args.paginationOpts, numItems: pageSize });
+    } else {
+      const indexed = currency
+        ? ctx.db.query("expenses").withIndex("by_tenant_currency_date", (q) => {
+            const range = q.eq("tenantId", tenantId).eq("currency", currency);
+            return dateBounds
+              ? range.gte("date", dateBounds.from).lte("date", dateBounds.to)
+              : range;
+          })
+        : ctx.db.query("expenses").withIndex("by_tenant_date", (q) => {
+            const range = q.eq("tenantId", tenantId);
+            return dateBounds
+              ? range.gte("date", dateBounds.from).lte("date", dateBounds.to)
+              : range;
+          });
+      result = await indexed.order("desc").paginate({ ...args.paginationOpts, numItems: pageSize });
+    }
+    return {
+      ...result,
+      page: await enrichExpenseRows(ctx, tenantId, result.page),
+    };
+  },
+});
+
+const MAX_EXPENSE_DIRECTORY_COUNT = 5_000;
+const expenseStatusValidator = v.union(v.literal("pending"), v.literal("paid"));
+
+/** Exact count for the active directory filters, bounded until its rollup is ready. */
+export const directoryCount = query({
+  args: {
+    year: v.optional(v.number()),
+    month: v.optional(v.number()),
+    currency: v.optional(currencyValidator),
+    status: v.optional(expenseStatusValidator),
+  },
+  returns: v.union(
+    v.object({ available: v.literal(true), totalRecordCount: v.number() }),
+    v.object({ available: v.literal(false), totalRecordCount: v.null() }),
+  ),
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    canManageExpenses(user);
+    if (!tenantId) return { available: true as const, totalRecordCount: 0 };
+    if (args.year !== undefined && (!Number.isInteger(args.year) || args.year < 1900 || args.year > 9999)) {
+      throw new Error("Invalid expense year");
+    }
+    if (args.month !== undefined && (!Number.isInteger(args.month) || args.month < 1 || args.month > 12)) {
+      throw new Error("Invalid expense month");
+    }
+
+    if (await expenseDirectoryCountRollupReady(ctx)) {
+      return {
+        available: true as const,
+        totalRecordCount: await countTenantExpenseRecords(ctx, tenantId, args),
+      };
+    }
+
+    const rows = await ctx.db.query("expenses")
+      .withIndex("by_tenant_date", (q) => q.eq("tenantId", tenantId))
+      .take(MAX_EXPENSE_DIRECTORY_COUNT + 1);
+    if (rows.length > MAX_EXPENSE_DIRECTORY_COUNT) {
+      return { available: false as const, totalRecordCount: null };
+    }
+    return {
+      available: true as const,
+      totalRecordCount: rows.filter((expense) =>
+        (args.year === undefined || Number(expense.date.slice(0, 4)) === args.year) &&
+        (args.month === undefined || Number(expense.date.slice(5, 7)) === args.month) &&
+        (args.currency === undefined || expense.currency === args.currency) &&
+        (args.status === undefined || (expense.status ?? "pending") === args.status),
+      ).length,
+    };
   },
 });
 
@@ -395,7 +569,7 @@ export function requireExpenseDate(value: string, label = "Date"): void {
   }
 }
 
-export const create = mutation({
+export const create = aggregateMutation({
   args: {
     categoryId: v.id("expenseCategories"),
     amount: v.number(),
@@ -437,7 +611,8 @@ export const create = mutation({
       throw new Error("Upload intent has no attachment");
     }
 
-    return await ctx.db.insert("expenses", {
+    const status = args.status ?? "pending";
+    const expenseId = await ctx.db.insert("expenses", {
       tenantId,
       categoryId: args.categoryId,
       amount: args.amount,
@@ -446,15 +621,24 @@ export const create = mutation({
       description: args.description?.trim() || undefined,
       refCode: args.refCode?.trim() || undefined,
       dueDate: args.dueDate || undefined,
-      status: args.status ?? "pending",
+      status,
       attachmentId,
       recordedBy: user._id,
       createdAt: Date.now(),
     });
+    await audit(ctx, {
+      tenantId,
+      type: "expense.created",
+      entity: "expenses",
+      entityId: expenseId,
+      actorId: user._id,
+      summary: `Expense created: ${args.amount} ${args.currency} minor units, ${args.date}, ${status}`,
+    });
+    return expenseId;
   },
 });
 
-export const update = mutation({
+export const update = aggregateMutation({
   args: {
     id: v.id("expenses"),
     categoryId: v.optional(v.id("expenseCategories")),
@@ -477,6 +661,7 @@ export const update = mutation({
 
     const patch: Partial<typeof row> = { updatedAt: Date.now() };
     const previousAttachmentId = row.attachmentId;
+    const changes: string[] = [];
     requireExpenseTextLengths(args);
     if (args.categoryId !== undefined) {
       const cat = await ctx.db.get(args.categoryId);
@@ -485,23 +670,41 @@ export const update = mutation({
         throw new Error("Category is archived");
       }
       patch.categoryId = args.categoryId;
+      if (args.categoryId !== row.categoryId) changes.push("category changed");
     }
     if (args.amount !== undefined) {
       requireCents(args.amount);
       patch.amount = args.amount;
     }
     if (args.currency !== undefined) patch.currency = args.currency;
+    const nextAmount = args.amount ?? row.amount;
+    const nextCurrency = args.currency ?? row.currency;
+    if (nextAmount !== row.amount || nextCurrency !== row.currency) {
+      changes.push(`amount ${row.amount} ${row.currency} minor units → ${nextAmount} ${nextCurrency} minor units`);
+    }
     if (args.date !== undefined) {
       requireExpenseDate(args.date);
       patch.date = args.date;
+      if (args.date !== row.date) changes.push(`date ${row.date} → ${args.date}`);
     }
-    if (args.description !== undefined) patch.description = args.description.trim() || undefined;
-    if (args.refCode !== undefined) patch.refCode = args.refCode.trim() || undefined;
+    if (args.description !== undefined) {
+      patch.description = args.description.trim() || undefined;
+      if (patch.description !== row.description) changes.push("description changed");
+    }
+    if (args.refCode !== undefined) {
+      patch.refCode = args.refCode.trim() || undefined;
+      if (patch.refCode !== row.refCode) changes.push("reference changed");
+    }
     if (args.dueDate !== undefined) {
       if (args.dueDate) requireExpenseDate(args.dueDate, "Due date");
       patch.dueDate = args.dueDate || undefined;
+      const nextDueDate = args.dueDate || undefined;
+      if (nextDueDate !== row.dueDate) changes.push(`due date ${row.dueDate ?? "none"} → ${nextDueDate ?? "none"}`);
     }
-    if (args.status !== undefined) patch.status = args.status;
+    if (args.status !== undefined) {
+      patch.status = args.status;
+      if (args.status !== (row.status ?? "pending")) changes.push(`status ${row.status ?? "pending"} → ${args.status}`);
+    }
     if (args.attachmentId !== undefined) {
       const nextAttachmentId = ctx.db.system.normalizeId("_storage", args.attachmentId);
       if (!nextAttachmentId) throw new Error("Invalid expense attachment reference");
@@ -514,10 +717,21 @@ export const update = mutation({
         kind: "expenseAttachment",
       });
       patch.attachmentId = nextAttachmentId;
+      if (nextAttachmentId !== previousAttachmentId) changes.push("attachment replaced");
     } else if (args.attachmentIntentId) {
       throw new Error("Upload intent has no attachment");
     }
     await ctx.db.patch(args.id, patch);
+    if (changes.length > 0) {
+      await audit(ctx, {
+        tenantId: row.tenantId,
+        type: "expense.updated",
+        entity: "expenses",
+        entityId: row._id,
+        actorId: user._id,
+        summary: `Expense updated: ${changes.join("; ")}`,
+      });
+    }
     if (
       previousAttachmentId &&
       args.attachmentId !== undefined &&
@@ -544,7 +758,7 @@ export const generateUploadUrl = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = aggregateMutation({
   args: { id: v.id("expenses") },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -553,6 +767,14 @@ export const remove = mutation({
     if (!row) return;
     await requireStaff(ctx, row.tenantId);
     await ctx.db.delete(args.id);
+    await audit(ctx, {
+      tenantId: row.tenantId,
+      type: "expense.deleted",
+      entity: "expenses",
+      entityId: row._id,
+      actorId: user._id,
+      summary: `Expense deleted: ${row.amount} ${row.currency} minor units, ${row.date}, ${row.status ?? "pending"}`,
+    });
     if (row.attachmentId) {
       await deleteStorageIfUnreferenced(ctx, row.attachmentId);
     }
@@ -640,35 +862,63 @@ export const summary = query({
     const { tenantId, user } = await requireTenantId(ctx);
     canManageExpenses(user);
     if (!tenantId) {
-      return { day: 0, week: 0, month: 0, dayLbp: 0, weekLbp: 0, monthLbp: 0, currency: "USD" };
+      return { available: true as const, day: 0, week: 0, month: 0, dayLbp: 0, weekLbp: 0, monthLbp: 0, currency: "USD" as const };
     }
     const now = Date.now();
     const DAY = 86_400_000;
+    if (await expenseAnalyticsRollupReady(ctx)) {
+      return await queryTenantExpenseSummary(ctx, tenantId, now);
+    }
+
+    const cutoff = now - 31 * DAY;
+    const cutoffDate = new Date(cutoff);
+    const cutoffMidnight = Date.UTC(
+      cutoffDate.getUTCFullYear(), cutoffDate.getUTCMonth(), cutoffDate.getUTCDate(),
+    );
+    const earliestDate = new Date(cutoffMidnight < cutoff ? cutoffMidnight + DAY : cutoffMidnight)
+      .toISOString().slice(0, 10);
     const rows = await ctx.db
       .query("expenses")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .collect();
+      .withIndex("by_tenant_date", (q) => q.eq("tenantId", tenantId).gte("date", earliestDate))
+      .order("desc")
+      .take(MAX_EXPENSE_SUMMARY_FALLBACK_ROWS + 1);
+    if (rows.length > MAX_EXPENSE_SUMMARY_FALLBACK_ROWS) {
+      return unavailableExpenseSummary();
+    }
+    const today = new Date(now).toISOString().slice(0, 10);
     let day = 0, week = 0, month = 0, dayLbp = 0, weekLbp = 0, monthLbp = 0;
     for (const x of rows) {
+      if (!Number.isSafeInteger(x.amount) || x.amount <= 0) {
+        return unavailableExpenseSummary();
+      }
+      try {
+        requireExpenseDate(x.date);
+      } catch {
+        return unavailableExpenseSummary();
+      }
+      if (x.date > today) continue;
       const t = Date.parse(`${x.date}T00:00:00Z`);
-      if (Number.isNaN(t)) continue;
+      if (Number.isNaN(t)) return unavailableExpenseSummary();
       const age = now - t;
       if (age <= 1 * DAY) {
         if (x.currency === "LBP") dayLbp += x.amount; else day += x.amount;
+        if (!Number.isSafeInteger(x.currency === "LBP" ? dayLbp : day)) return unavailableExpenseSummary();
       }
       if (age <= 7 * DAY) {
         if (x.currency === "LBP") weekLbp += x.amount; else week += x.amount;
+        if (!Number.isSafeInteger(x.currency === "LBP" ? weekLbp : week)) return unavailableExpenseSummary();
       }
       if (age <= 31 * DAY) {
         if (x.currency === "LBP") monthLbp += x.amount; else month += x.amount;
+        if (!Number.isSafeInteger(x.currency === "LBP" ? monthLbp : month)) return unavailableExpenseSummary();
       }
     }
-    return { day, week, month, dayLbp, weekLbp, monthLbp, currency: "USD" };
+    return { available: true as const, day, week, month, dayLbp, weekLbp, monthLbp, currency: "USD" as const };
   },
 });
 
 /** Internal wrapper for the bulk demo seeder (CLI actions can't touch db). */
-export const seedExpensesInternal = internalMutation({
+export const seedExpensesInternal = aggregateInternalMutation({
   args: { tenantId: v.id("tenants") },
   handler: async (ctx, args) => {
     return await seedExpensesCore(ctx, args.tenantId);

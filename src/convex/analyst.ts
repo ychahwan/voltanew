@@ -3,7 +3,7 @@
  *
  * An action runs a tool-calling loop against the tenant-configured Gemini
  * model. The agent can call:
- *   • overview   — tenant snapshot (counts + money KPIs)
+ *   • overview   — bounded dashboard summaries with per-source availability
  *   • queryData  — validated, read-only, tenant-scoped queries over whitelisted
  *                  resources (src/lib/analyst-query.ts)
  *   • calculate  — safe arithmetic (src/lib/analyst-calculator.ts)
@@ -12,15 +12,19 @@
  * admin sees a history. There is deliberately NO mutation path here.
  */
 import { v } from "convex/values";
-import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { action, internalMutation, internalQuery, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
+import { api, internal } from "./_generated/api";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import {
   executeQuery,
+  LOOKUP_FIELDS,
   parseQuerySpec,
   summarizeQuery,
   type QueryResult,
   type QuerySpec,
+  type LookupMaps,
+  planAnalystQueryScope,
+  createAnalystQueryBudget,
 } from "../lib/analyst-query";
 import { calculate } from "../lib/analyst-calculator";
 import { buildSystemPrompt } from "../lib/analyst-semantic";
@@ -52,6 +56,9 @@ import {
 const MAX_STEPS = 12;
 const MAX_TOOL_LOG = 20;
 const MAX_CALLS_PER_ROUND = 6; // parallel tool calls executed per round
+const MAX_ANALYST_ACTION_MS = 7 * 60 * 1000;
+const ANALYST_FINALIZE_RESERVE_MS = 15 * 1000;
+const MAX_ANALYST_PROVIDER_CALL_MS = 120 * 1000;
 
 function requireAdminRole(role: string | undefined): void {
   if (role !== ROLES.TENANT_ADMIN && role !== ROLES.PLATFORM_ADMIN) {
@@ -78,10 +85,148 @@ const ANALYST_TABLES = [
 
 type AnalystTable = (typeof ANALYST_TABLES)[number];
 export type AnalystData = Record<AnalystTable, Record<string, unknown>[]>;
+type AnalystPage = {
+  docs: Record<string, unknown>[];
+  isDone: boolean;
+  continueCursor: string;
+  pageStatus?: "SplitRecommended" | "SplitRequired" | null;
+};
+type AnalystPageLoader = (
+  table: AnalystTable,
+  cursor: string | undefined,
+  numItems: number,
+) => Promise<AnalystPage>;
+
+const MAX_ANALYST_SNAPSHOT_DOCUMENTS = 10_000;
+const ANALYST_SNAPSHOT_PAGE_SIZE = 250;
+const MAX_ANALYST_PAGE_BYTES = 2 * 1024 * 1024;
+const MAX_ANALYST_QUERY_DOCUMENTS = 5_000;
+const MAX_ANALYST_QUERY_BYTES = 8 * 1024 * 1024;
+const MAX_ANALYST_QUERY_CALLS_PER_RUN = 20;
+const ANALYST_QUERY_PAGE_SIZE = 200;
+const MAX_ANALYST_LABEL_IDS = 500;
+const ANALYST_LOOKUP_TABLES = ["users", "clients", "cabinets", "switches", "bills", "expenseCategories"] as const;
+type AnalystLookupTable = (typeof ANALYST_LOOKUP_TABLES)[number];
+
+async function assertAnalystTenantAvailable(
+  ctx: Pick<QueryCtx, "db">,
+  tenantId: Id<"tenants">,
+): Promise<void> {
+  const tenant = await ctx.db.get(tenantId);
+  if (!tenant || tenant.archived || tenant.deletionStartedAt !== undefined) {
+    throw new Error("This workspace is archived or being permanently deleted. Analyst access is disabled.");
+  }
+}
+
+function isAnalystLookupTable(value: string): value is AnalystLookupTable {
+  return ANALYST_LOOKUP_TABLES.some((table) => table === value);
+}
+
+const ANALYST_SNAPSHOT_FIELDS = {
+  clients: ["_id", "tenantId", "code", "status", "waived", "createdAt"],
+  cabinets: ["_id", "tenantId", "kind", "code", "zone", "status"],
+  tvCables: ["_id", "tenantId", "cabinetId", "clientId", "code", "price", "status", "waived"],
+  switches: ["_id", "tenantId", "cabinetId", "clientId", "code", "cableCode", "type", "billingMode", "price", "status", "waived"],
+  readings: ["_id", "tenantId", "switchId", "clientId", "year", "month", "prevValue", "currValue", "kwh", "via", "createdAt"],
+  bills: ["_id", "tenantId", "clientId", "year", "month", "number", "currency", "lines", "total", "kwh", "status", "dueDate", "createdAt", "paidAmount", "pendingAmount"],
+  payments: ["_id", "tenantId", "billId", "clientId", "amount", "currency", "method", "status", "collectedBy", "createdAt", "reviewedAt"],
+  expenses: ["_id", "tenantId", "categoryId", "amount", "currency", "date", "status", "createdAt"],
+  expenseCategories: ["_id", "tenantId", "name", "status"],
+  users: ["_id", "tenantId", "role"],
+  tasks: ["_id", "tenantId", "status", "priority", "assigneeId", "creatorId", "dueDate", "createdAt", "completedAt"],
+  zoneStaffAssignments: ["_id", "tenantId", "zone", "userId", "kind"],
+} satisfies Record<AnalystTable, readonly string[]>;
+
+export function projectAnalystDocument(
+  table: AnalystTable,
+  document: object,
+): Record<string, unknown> {
+  const projected: Record<string, unknown> = {};
+  for (const field of ANALYST_SNAPSHOT_FIELDS[table]) {
+    if (field in document) projected[field] = Reflect.get(document, field);
+  }
+  return projected;
+}
 
 /**
- * One page of a table, tenant-scoped. The analyst action calls this in a
- * loop per table: a query return value caps arrays at 8,192 elements, and
+ * Keep the in-memory AI context bounded across all tenant tables. Cursor
+ * pagination bounds each Convex transaction, but by itself does not bound
+ * the action's total reads, memory, or provider context.
+ */
+export async function collectAnalystSnapshot(
+  loadPage: AnalystPageLoader,
+): Promise<AnalystData> {
+  const data = {} as AnalystData;
+  let totalDocuments = 0;
+
+  for (const table of ANALYST_TABLES) {
+    const docs: Record<string, unknown>[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const remainingIncludingOverflow = MAX_ANALYST_SNAPSHOT_DOCUMENTS - totalDocuments + 1;
+      const page = await loadPage(
+        table,
+        cursor,
+        Math.min(ANALYST_SNAPSHOT_PAGE_SIZE, remainingIncludingOverflow),
+      );
+      if (page.pageStatus === "SplitRequired") {
+        throw new Error(
+          "An AI analysis data page exceeds Convex's safe read size. Narrow the analysis or inspect the affected records in their module.",
+        );
+      }
+      if (totalDocuments + page.docs.length > MAX_ANALYST_SNAPSHOT_DOCUMENTS) {
+        throw new Error(
+          `AI analysis is limited to ${MAX_ANALYST_SNAPSHOT_DOCUMENTS.toLocaleString()} total tenant records per run. Use a narrower question or the paginated module views.`,
+        );
+      }
+      docs.push(...page.docs);
+      totalDocuments += page.docs.length;
+      if (page.isDone) break;
+      cursor = page.continueCursor;
+    }
+    data[table] = docs;
+  }
+  return data;
+}
+
+/**
+ * Load only summaries with their own bounded/history-safe contracts. Each
+ * source reports availability independently; the model must never interpret
+ * an unavailable aggregate as a zero.
+ */
+export async function loadScalableAnalystOverview(
+  ctx: Pick<ActionCtx, "runQuery">,
+): Promise<Record<string, unknown>> {
+  const [counts, collections, recentBilling, overdue, recentExpenses] = await Promise.allSettled([
+    ctx.runQuery(api.overview.summary, {}),
+    ctx.runQuery(api.payments.totalsByCurrency, {}),
+    ctx.runQuery(api.bills.analytics, {}),
+    ctx.runQuery(api.bills.overdueAgeingSummary, {}),
+    ctx.runQuery(api.expenses.summary, {}),
+  ]);
+  const sourceResult = <T>(result: PromiseSettledResult<T>) => result.status === "fulfilled"
+    ? result.value
+    : { available: false, reason: "source_query_failed" };
+  return {
+    exactMetricsBySource: {
+      clientsAndCabinets: sourceResult(counts),
+      collectionsByCurrency: sourceResult(collections),
+      recentBillPeriods: sourceResult(recentBilling),
+      overdueAgeing: sourceResult(overdue),
+      expensesRecentWindow: sourceResult(recentExpenses),
+    },
+    limitations: [
+      "Each source carries its own availability state; unavailable is not zero.",
+      "Bill analytics cover the six recent periods, not lifetime billed totals.",
+      "Expense summary covers its documented recent date window, not lifetime expenses.",
+      "This overview does not include switch, cable, reading, task, or staff totals.",
+    ],
+  };
+}
+
+/**
+ * One page of a table, tenant-scoped. Detailed full-dataset tools call this
+ * lazily: a query return value caps arrays at 8,192 elements, and
  * large tenants (10k+ bills) blew past it — which silently killed runs.
  */
 export const collectPage = internalQuery({
@@ -92,44 +237,166 @@ export const collectPage = internalQuery({
     numItems: v.number(),
   },
   handler: async (ctx, args) => {
+    await assertAnalystTenantAvailable(ctx, args.tenantId);
+    const table = ANALYST_TABLES.find((candidate) => candidate === args.table);
+    if (!table) throw new Error(`Unknown analyst table: ${args.table}`);
     const id = args.tenantId;
     const cursor = args.cursor ?? null;
-    const numItems = Math.max(1, Math.min(2000, Math.round(args.numItems)));
+    const numItems = Math.max(1, Math.min(ANALYST_SNAPSHOT_PAGE_SIZE, Math.round(args.numItems)));
+    const paginationOpts = {
+      cursor,
+      numItems,
+      maximumRowsRead: numItems,
+      maximumBytesRead: MAX_ANALYST_PAGE_BYTES,
+    };
     const page = await (async () => {
-      switch (args.table) {
+      switch (table) {
         case "clients":
-          return ctx.db.query("clients").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("clients").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "cabinets":
-          return ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("cabinets").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "tvCables":
-          return ctx.db.query("tvCables").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("tvCables").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "switches":
-          return ctx.db.query("switches").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("switches").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "readings":
-          return ctx.db.query("readings").withIndex("by_tenant_period", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("readings").withIndex("by_tenant_period", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "bills":
-          return ctx.db.query("bills").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("bills").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "payments":
-          return ctx.db.query("payments").withIndex("by_tenant_status", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("payments").withIndex("by_tenant_status", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "expenses":
-          return ctx.db.query("expenses").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("expenses").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "expenseCategories":
-          return ctx.db.query("expenseCategories").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("expenseCategories").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "tasks":
-          return ctx.db.query("tasks").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("tasks").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "zoneStaffAssignments":
-          return ctx.db.query("zoneStaffAssignments").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("zoneStaffAssignments").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         case "users":
-          return ctx.db.query("users").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate({ cursor, numItems });
+          return ctx.db.query("users").withIndex("by_tenant", (q) => q.eq("tenantId", id)).paginate(paginationOpts);
         default:
           throw new Error(`Unknown analyst table: ${args.table}`);
       }
     })();
     return {
-      docs: page.page as unknown as Record<string, unknown>[],
+      docs: page.page.map((document) => projectAnalystDocument(table, document)),
       isDone: page.isDone,
       continueCursor: page.continueCursor,
+      pageStatus: page.pageStatus,
     };
+  },
+});
+
+/**
+ * Read one page for a validated, exact scope backed by a tenant-leading index.
+ * Unlike collectPage, this endpoint cannot enumerate a tenant table: every
+ * accepted scope binds at least one indexed field after tenantId.
+ */
+export const queryPage = internalQuery({
+  args: {
+    tenantId: v.id("tenants"),
+    spec: v.any(),
+    cursor: v.optional(v.string()),
+    pageSize: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    await assertAnalystTenantAvailable(ctx, args.tenantId);
+    const parsed = parseQuerySpec(args.spec);
+    if (!parsed.ok) throw new Error(parsed.error);
+    const planned = planAnalystQueryScope(parsed.spec);
+    if (!planned.ok) throw new Error(planned.error);
+    const scope = planned.scope;
+    const pageSize = Math.max(1, Math.min(ANALYST_QUERY_PAGE_SIZE, Math.floor(args.pageSize ?? ANALYST_QUERY_PAGE_SIZE)));
+    const paginationOpts = {
+      cursor: args.cursor ?? null,
+      numItems: pageSize,
+      maximumRowsRead: pageSize,
+      maximumBytesRead: MAX_ANALYST_PAGE_BYTES,
+    };
+    const page = await (async () => {
+      switch (scope.resource) {
+        case "clients": {
+          const q = ctx.db.query("clients");
+          return scope.kind === "code"
+            ? q.withIndex("by_tenant_code", (i) => i.eq("tenantId", args.tenantId).eq("code", scope.value)).paginate(paginationOpts)
+            : q.withIndex("by_tenant_status", (i) => i.eq("tenantId", args.tenantId).eq("status", scope.value)).paginate(paginationOpts);
+        }
+        case "cabinets": {
+          const q = ctx.db.query("cabinets");
+          return scope.kind === "code"
+            ? q.withIndex("by_tenant_code", (i) => i.eq("tenantId", args.tenantId).eq("code", scope.value)).paginate(paginationOpts)
+            : q.withIndex("by_tenant_kind_code", (i) => i.eq("tenantId", args.tenantId).eq("kind", scope.value)).paginate(paginationOpts);
+        }
+        case "tvCables":
+          return ctx.db.query("tvCables").withIndex("by_tenant_code", (i) => i.eq("tenantId", args.tenantId).eq("code", scope.value)).paginate(paginationOpts);
+        case "switches": {
+          const q = ctx.db.query("switches");
+          return scope.kind === "code"
+            ? q.withIndex("by_tenant_code", (i) => i.eq("tenantId", args.tenantId).eq("code", scope.value)).paginate(paginationOpts)
+            : q.withIndex("by_tenant_status_code", (i) => i.eq("tenantId", args.tenantId).eq("status", scope.value)).paginate(paginationOpts);
+        }
+        case "readings":
+          return ctx.db.query("readings").withIndex("by_tenant_period", (i) => i.eq("tenantId", args.tenantId).eq("year", scope.year).eq("month", scope.month)).paginate(paginationOpts);
+        case "bills": {
+          const q = ctx.db.query("bills").withIndex("by_tenant_period_status", (i) => {
+            const period = i.eq("tenantId", args.tenantId).eq("year", scope.year).eq("month", scope.month);
+            return scope.status ? period.eq("status", scope.status) : period;
+          });
+          return q.paginate(paginationOpts);
+        }
+        case "payments":
+          return ctx.db.query("payments").withIndex("by_tenant_status", (i) => i.eq("tenantId", args.tenantId).eq("status", scope.value)).paginate(paginationOpts);
+        case "expenses":
+          return ctx.db.query("expenses").withIndex("by_tenant_date", (i) => i.eq("tenantId", args.tenantId).eq("date", scope.value)).paginate(paginationOpts);
+        case "expenseCategories":
+          return ctx.db.query("expenseCategories").withIndex("by_tenant_name", (i) => i.eq("tenantId", args.tenantId).eq("name", scope.value)).paginate(paginationOpts);
+        case "users":
+          return ctx.db.query("users").withIndex("by_tenant_role", (i) => i.eq("tenantId", args.tenantId).eq("role", scope.value)).paginate(paginationOpts);
+        case "tasks":
+          return ctx.db.query("tasks").withIndex("by_tenant_status", (i) => i.eq("tenantId", args.tenantId).eq("status", scope.value)).paginate(paginationOpts);
+        case "zoneStaffAssignments":
+          return ctx.db.query("zoneStaffAssignments").withIndex("by_tenant_zone", (i) => i.eq("tenantId", args.tenantId).eq("zone", scope.value)).paginate(paginationOpts);
+      }
+    })();
+    return {
+      docs: page.page.map((document) => projectAnalystDocument(scope.resource, document)),
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+      pageStatus: page.pageStatus,
+    };
+  },
+});
+
+/** Resolve only the small set of IDs that survived query shaping. */
+export const resolveQueryLabels = internalQuery({
+  args: {
+    tenantId: v.id("tenants"),
+    table: v.union(v.literal("users"), v.literal("clients"), v.literal("cabinets"), v.literal("switches"), v.literal("bills"), v.literal("expenseCategories")),
+    ids: v.array(v.string()),
+  },
+  handler: async (ctx, args) => {
+    await assertAnalystTenantAvailable(ctx, args.tenantId);
+    if (args.ids.length > MAX_ANALYST_LABEL_IDS) throw new Error("Too many result labels to resolve");
+    const labels: { id: string; label: string }[] = [];
+    for (const rawId of args.ids) {
+      const id = ctx.db.normalizeId(args.table, rawId);
+      if (!id) continue;
+      const document = await ctx.db.get(id);
+      if (!document || document.tenantId !== args.tenantId) continue;
+      const projected = projectAnalystDocument(args.table, document);
+      let label: string | undefined;
+      switch (args.table) {
+        case "users": label = String(projected.role ?? "staff"); break;
+        case "clients":
+        case "cabinets":
+        case "switches": label = String(projected.code ?? "—"); break;
+        case "bills": label = `${projected.year}-${String(projected.month).padStart(2, "0")}#${projected.number ?? ""}`; break;
+        case "expenseCategories": label = String(projected.name ?? "—"); break;
+      }
+      if (label) labels.push({ id: rawId, label });
+    }
+    return labels;
   },
 });
 
@@ -316,19 +583,38 @@ export function buildOverview(
 // ── Tool dispatch ────────────────────────────────────────────────────────────
 
 interface ToolContext {
-  data: AnalystData;
-  tenantId: string;
-  lookups: Record<string, Map<string, string>>;
+  loadData: () => Promise<{ data: AnalystData; lookups: Record<string, Map<string, string>> }>;
+  loadQuery: (spec: QuerySpec) => Promise<Record<string, unknown>[]>;
+  resolveLookups: (spec: QuerySpec, result: QueryResult) => Promise<LookupMaps>;
+  loadOverview: () => Promise<unknown>;
   settings: Record<string, unknown>;
   now: number;
 }
 
-function runTool(tool: string, args: unknown, tctx: ToolContext): { result: unknown; summary: string } {
+async function runTool(tool: string, args: unknown, tctx: ToolContext): Promise<{ result: unknown; summary: string }> {
   if (tool === "overview") {
-    return { result: buildOverview(tctx.data, tctx.settings, tctx.now, tctx.tenantId), summary: "tenant overview snapshot" };
+    try {
+      return { result: await tctx.loadOverview(), summary: "bounded, aggregate-backed tenant overview" };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Dashboard metrics are unavailable";
+      return {
+        result: { available: false, reason: message },
+        summary: "dashboard metrics unavailable; no partial values returned",
+      };
+    }
   }
   if (tool === "insights") {
-    const dataset = tctx.data as unknown as InsightsDataset;
+    let data: AnalystData;
+    try {
+      ({ data } = await tctx.loadData());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Tenant data is unavailable";
+      return {
+        result: { available: false, reason: message },
+        summary: "complete tenant dataset unavailable; no partial insights returned",
+      };
+    }
+    const dataset = data as unknown as InsightsDataset;
     // Insights need identity links to aggregate by staff, but provider-facing
     // output does not need employee names or cabinet street addresses.
     const privacySafeDataset = {
@@ -372,8 +658,30 @@ function runTool(tool: string, args: unknown, tctx: ToolContext): { result: unkn
       return { result, summary: `query failed: ${parsed.error}` };
     }
     const spec: QuerySpec = parsed.spec;
-    const rowsFor = tctx.data[spec.resource] ?? [];
-    const result: QueryResult = executeQuery(spec, rowsFor, tctx.lookups);
+    const scope = planAnalystQueryScope(spec);
+    if (!scope.ok) {
+      const result: QueryResult = { ok: false, error: scope.error };
+      return { result, summary: `query unavailable: ${scope.error}` };
+    }
+    let rows: Record<string, unknown>[];
+    try {
+      rows = await tctx.loadQuery(spec);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Tenant data is unavailable";
+      const result: QueryResult = { ok: false, error: message };
+      return { result, summary: `query unavailable: ${message}` };
+    }
+    let result: QueryResult = executeQuery(spec, rows);
+    if (result.ok) {
+      try {
+        const lookups = await tctx.resolveLookups(spec, result);
+        result = executeQuery(spec, rows, lookups);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Linked query labels are unavailable";
+        const unavailable: QueryResult = { ok: false, error: message };
+        return { result: unavailable, summary: `query unavailable: ${message}` };
+      }
+    }
     if (!result.ok) return { result, summary: `query failed: ${result.error}` };
     return { result, summary: summarizeQuery(spec, result) };
   }
@@ -401,6 +709,7 @@ function runTool(tool: string, args: unknown, tctx: ToolContext): { result: unkn
 export const hasActiveRunForUser = internalQuery({
   args: { tenantId: v.id("tenants"), userId: v.id("users"), maxAgeMs: v.number() },
   handler: async (ctx, args) => {
+    await assertAnalystTenantAvailable(ctx, args.tenantId);
     const rows = await ctx.db
       .query("analystRuns")
       .withIndex("by_tenant_recent", (q) => q.eq("tenantId", args.tenantId))
@@ -427,6 +736,7 @@ export const viewer = internalQuery({
 export const activeRunForTenant = internalQuery({
   args: { tenantId: v.id("tenants"), maxAgeMs: v.number() },
   handler: async (ctx, args) => {
+    await assertAnalystTenantAvailable(ctx, args.tenantId);
     const rows = await ctx.db
       .query("analystRuns")
       .withIndex("by_tenant_recent", (q) => q.eq("tenantId", args.tenantId))
@@ -441,6 +751,7 @@ export const activeRunForTenant = internalQuery({
 export const runContext = internalQuery({
   args: { tenantId: v.id("tenants") },
   handler: async (ctx, args) => {
+    await assertAnalystTenantAvailable(ctx, args.tenantId);
     const settingsRow = await ctx.db
       .query("settings")
       .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
@@ -474,20 +785,36 @@ export const listRuns = query({
 });
 
 export const clearHistory = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
     const user = await ctx.db.get(userId);
     if (!user) throw new Error("Not authenticated");
     requireAdminRole(user.role);
     await assertTenantActive(ctx, user);
-    if (!user.tenantId) return;
-    const runs = await ctx.db
+    if (!user.tenantId) return { removed: 0, hasMore: false, cursor: null };
+    const page = await ctx.db
       .query("analystRuns")
       .withIndex("by_tenant_recent", (q) => q.eq("tenantId", user.tenantId!))
-      .collect();
-    for (const run of runs) await ctx.db.delete(run._id);
+      .order("desc")
+      .paginate({
+        cursor: args.cursor ?? null,
+        numItems: 100,
+        // Allow the pagination layer a small probe beyond the returned page
+        // to determine whether another cursor page exists.
+        maximumRowsRead: 200,
+        maximumBytesRead: 4 * 1024 * 1024,
+      });
+    if (page.pageStatus === "SplitRequired") {
+      throw new Error("Analysis history entries exceed the safe deletion read limit");
+    }
+    for (const run of page.page) await ctx.db.delete(run._id);
+    return {
+      removed: page.page.length,
+      hasMore: !page.isDone,
+      cursor: page.isDone ? null : page.continueCursor,
+    };
   },
 });
 
@@ -536,6 +863,8 @@ export const updateRunStatus = internalMutation({
     // run) — completing into a deleted row would crash the action.
     const run = await ctx.db.get(args.runId);
     if (!run) return;
+    const tenant = await ctx.db.get(run.tenantId);
+    if (!tenant || tenant.archived || tenant.deletionStartedAt !== undefined) return;
     // Terminal-state safety: if the run was already reaped as "error" by the
     // stale sweep, a very late completion from the original action must not
     // resurrect it with stale content.
@@ -552,6 +881,17 @@ export const createRun = internalMutation({
     level: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const [tenant, user] = await Promise.all([
+      ctx.db.get(args.tenantId),
+      ctx.db.get(args.userId),
+    ]);
+    if (!tenant || tenant.archived || tenant.deletionStartedAt !== undefined) {
+      throw new Error("Cannot start an analysis for an archived or deleting workspace");
+    }
+    if (!user || user.tenantId !== args.tenantId ||
+      (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN)) {
+      throw new Error("Cannot start an analysis for this workspace account");
+    }
     return await ctx.db.insert("analystRuns", {
       tenantId: args.tenantId,
       question: args.question.trim().slice(0, 2000),
@@ -618,6 +958,10 @@ export const reapStaleRuns = mutation({
 export const heartbeat = internalMutation({
   args: { runId: v.id("analystRuns") },
   handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    if (!run) return;
+    const tenant = await ctx.db.get(run.tenantId);
+    if (!tenant || tenant.archived || tenant.deletionStartedAt !== undefined) return;
     await ctx.db.patch(args.runId, { updatedAt: Date.now() });
   },
 });
@@ -627,6 +971,14 @@ export const heartbeat = internalMutation({
 export const ask = action({
   args: { question: v.string(), level: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ answer: string; toolCalls: { tool: string; input: string; summary: string }[] }> => {
+    const actionDeadline = Date.now() + MAX_ANALYST_ACTION_MS;
+    const remainingRunMs = () => {
+      const remaining = actionDeadline - Date.now() - ANALYST_FINALIZE_RESERVE_MS;
+      if (remaining <= 0) {
+        throw new Error("This analysis reached its run-time limit. Retry with a narrower question.");
+      }
+      return remaining;
+    };
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
     const viewer = (await ctx.runQuery(internal.analyst.viewer, { userId })) as {
@@ -712,37 +1064,100 @@ export const ask = action({
       throw new Error(msg);
     }
 
-    // Collect the tenant dataset once per run (read-only, in-memory tools),
-    // page by page: single query results cap arrays at 8,192 documents.
-    // Wrapped so ANY failure here (timeout, memory) still closes the run —
-    // a run must never be left in "answering" forever.
-    let data: AnalystData;
-    try {
-      data = {} as AnalystData;
-      for (const table of ANALYST_TABLES) {
-        const docs: Record<string, unknown>[] = [];
-        let cursor: string | undefined;
-        for (;;) {
-          const page = (await ctx.runQuery(internal.analyst.collectPage, {
-            tenantId,
-            table,
-            cursor,
-            numItems: 2000,
-          })) as { docs: Record<string, unknown>[]; isDone: boolean; continueCursor: string };
-          docs.push(...page.docs);
-          if (page.isDone) break;
-          cursor = page.continueCursor;
-        }
-        data[table] = docs;
-      }
-    } catch (e) {
-      const msg = `Failed to load tenant data: ${e instanceof Error ? e.message : String(e)}`;
-      await ctx.runMutation(internal.analyst.updateRunStatus, { runId, error: msg.slice(0, 800) });
-      throw new Error(msg);
-    }
-    const lookups = buildLookups(data);
     const now = Date.now();
-    const tctx: ToolContext = { data, tenantId, lookups, settings, now };
+    // Most overview questions can use exact dashboard summaries and should
+    // not pay the memory/read cost of materializing every tenant table. The
+    // legacy full-data tools are loaded lazily only when the model requests
+    // detailed query/insight analysis, and still fail closed at their cap.
+    let dataPromise: Promise<AnalystData> | undefined;
+    const queryReadBudget = createAnalystQueryBudget(
+      MAX_ANALYST_QUERY_DOCUMENTS,
+      MAX_ANALYST_QUERY_BYTES,
+    );
+    let queryCalls = 0;
+    const loadData = async () => {
+      dataPromise ??= collectAnalystSnapshot((table, cursor, numItems) =>
+        {
+          remainingRunMs();
+          return ctx.runQuery(internal.analyst.collectPage, { tenantId, table, cursor, numItems });
+        },
+      );
+      const data = await dataPromise;
+      return { data, lookups: buildLookups(data) };
+    };
+    const loadQuery = async (spec: QuerySpec) => {
+      if (queryCalls >= MAX_ANALYST_QUERY_CALLS_PER_RUN) {
+        throw new Error(`This analysis is limited to ${MAX_ANALYST_QUERY_CALLS_PER_RUN} indexed queries. Start a narrower analysis.`);
+      }
+      queryCalls += 1;
+      const rows: Record<string, unknown>[] = [];
+      let responseBytes = 0;
+      let cursor: string | undefined;
+      for (;;) {
+        remainingRunMs();
+        const pageSize = queryReadBudget.reservePageSize(
+          Math.min(ANALYST_QUERY_PAGE_SIZE, MAX_ANALYST_QUERY_DOCUMENTS - rows.length + 1),
+        );
+        const page = await ctx.runQuery(internal.analyst.queryPage, {
+          tenantId,
+          spec,
+          ...(cursor ? { cursor } : {}),
+          pageSize,
+        });
+        if (page.pageStatus === "SplitRequired") {
+          throw new Error("This indexed query page exceeds Convex's safe read size. Narrow the filters and retry.");
+        }
+        const pageBytes = new TextEncoder().encode(JSON.stringify(page.docs)).byteLength;
+        queryReadBudget.recordPage(page.docs.length, pageBytes);
+        responseBytes += pageBytes;
+        if (responseBytes > MAX_ANALYST_QUERY_BYTES) {
+          throw new Error("This query exceeds the safe 8 MiB analysis payload limit. Narrow the filters; no partial result was returned.");
+        }
+        if (rows.length + page.docs.length > MAX_ANALYST_QUERY_DOCUMENTS) {
+          throw new Error(`This query matches more than ${MAX_ANALYST_QUERY_DOCUMENTS.toLocaleString()} records. Add a narrower filter; no partial result was returned.`);
+        }
+        rows.push(...page.docs);
+        if (page.isDone) return rows;
+        if (rows.length >= MAX_ANALYST_QUERY_DOCUMENTS) {
+          throw new Error(`This query exceeds the ${MAX_ANALYST_QUERY_DOCUMENTS.toLocaleString()}-record analysis limit. Add a narrower filter; no partial result was returned.`);
+        }
+        cursor = page.continueCursor;
+      }
+    };
+    const resolveLookups = async (spec: QuerySpec, result: QueryResult): Promise<LookupMaps> => {
+      const targets = [...new Set(Object.values(LOOKUP_FIELDS[spec.resource] ?? {}).filter(isAnalystLookupTable))];
+      const lookupFields = new Set(Object.keys(LOOKUP_FIELDS[spec.resource] ?? {}));
+      const groupField = spec.groupBy?.split(".");
+      if (groupField) lookupFields.add(groupField[groupField.length - 1] ?? spec.groupBy!);
+      const values = [
+        ...(result.rows ?? []).flatMap((row) => Object.entries(row)
+          .filter(([field]) => lookupFields.has(field)).map(([, value]) => value)),
+        ...((spec.groupBy && lookupFields.has(groupField?.[groupField.length - 1] ?? spec.groupBy))
+          ? (result.groups ?? []).map((group) => group.key)
+          : []),
+      ];
+      const lookupIds = [...new Set(values.filter((value): value is string => typeof value === "string"))];
+      if (lookupIds.length > MAX_ANALYST_LABEL_IDS) throw new Error("This query has too many linked labels to resolve safely; narrow the result.");
+      const maps: LookupMaps = {};
+      await Promise.all(targets.map(async (table) => {
+        remainingRunMs();
+        const labels = await ctx.runQuery(internal.analyst.resolveQueryLabels, {
+          tenantId,
+          table,
+          ids: lookupIds,
+        });
+        maps[table] = new Map(labels.map(({ id, label }) => [id, label]));
+      }));
+      return maps;
+    };
+    const tctx: ToolContext = {
+      loadData,
+      loadQuery,
+      resolveLookups,
+      loadOverview: () => loadScalableAnalystOverview(ctx),
+      settings,
+      now,
+    };
 
     const systemPrompt = buildSystemPrompt({
       today: new Date(now).toISOString().slice(0, 10),
@@ -759,7 +1174,7 @@ export const ask = action({
     const functionDeclarations: ToolDecl[] = [
       {
         name: "overview",
-        description: "Tenant snapshot: counts, money KPIs (billed/collected/outstanding/expenses), usage, period. Call first for general questions.",
+        description: "Read exact bounded dashboard summaries for client/cabinet counts, collections by currency, six recent bill periods, overdue ageing, and recent expenses. Each source may say unavailable; unavailable does not mean zero. This does not provide lifetime totals or switch/cable/reading/task counts. Call first for general questions.",
         parameters: { type: "object", properties: {} },
       },
       {
@@ -771,7 +1186,7 @@ export const ask = action({
       {
         name: "queryData",
         description:
-          "Read-only query over whitelisted resources: clients, cabinets, tvCables, switches, readings, bills, payments, expenses, expenseCategories, users, tasks, zoneStaffAssignments.",
+          `Read-only tenant-scoped query requiring an exact indexed filter: clients status/code; cabinets kind/code; cables/switches code (or switch status); readings/bills year+month; payments status; expenses date; category name; staff role; task status; or assignment zone. Each query reads at most 5,000 matching records and 8 MiB; one analysis is limited to ${MAX_ANALYST_QUERY_CALLS_PER_RUN} queries, 5,000 records, and 8 MiB combined across queryData calls. Limits fail closed; use overview for supported large-history aggregates.`,
         parameters: {
           type: "object",
           properties: {
@@ -820,8 +1235,14 @@ export const ask = action({
     // declarations entirely (ai-providers drops empty tool arrays from both
     // wire bodies) so the model must answer in plain text — used by the
     // forced wrap-up round.
-    const callTurn = (messages: AgentMessage[], withTools: boolean) =>
-      callAi(
+    const callTurn = async (messages: AgentMessage[], withTools: boolean) => {
+      remainingRunMs();
+      const tenantLocked = await ctx.runQuery(internal.tenants.isArchivedInternal, { tenantId });
+      if (tenantLocked) {
+        throw new Error("This workspace is archived or being permanently deleted. Analyst access is disabled.");
+      }
+      const timeoutMs = Math.min(MAX_ANALYST_PROVIDER_CALL_MS, remainingRunMs());
+      return await callAi(
         provider === "openai"
           ? {
               provider,
@@ -833,6 +1254,7 @@ export const ask = action({
               tools: withTools ? functionDeclarations : [],
               temperature: 0.2,
               maxOutputTokens: 16384,
+              timeoutMs,
             }
           : {
               provider,
@@ -843,8 +1265,10 @@ export const ask = action({
               tools: withTools ? functionDeclarations : [],
               temperature: 0.2,
               maxOutputTokens: 16384,
+              timeoutMs,
             },
       );
+    };
 
     let answer = "";
     let failure: string | undefined;
@@ -882,8 +1306,9 @@ export const ask = action({
 
         const resultParts: AgentPart[] = [];
         for (const call of executed) {
+          remainingRunMs();
           const name = String(call.name ?? "");
-          const { result, summary } = runTool(name, call.args ?? {}, tctx);
+          const { result, summary } = await runTool(name, call.args ?? {}, tctx);
           if (toolLog.length < MAX_TOOL_LOG) {
             toolLog.push({ tool: name, input: (JSON.stringify(call.args ?? {}) ?? "").slice(0, 200), summary });
           }

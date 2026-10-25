@@ -32,6 +32,17 @@ function fixture(
         createdAt: 2,
       },
     ],
+    uploadIntents: [{
+      _id: "intent-a",
+      tenantId: "tenant-a",
+      userId: "user-a",
+      kind: "meterPhoto",
+      storageId: "photo-a",
+      createdAt: 1,
+      expiresAt: 60_000,
+      consumedAt: 2,
+      state: "consumed",
+    }],
   };
   const ctx = {
     auth: {

@@ -10,6 +10,7 @@ function fixture(
   role = "tenant_admin",
 ) {
   const requestedLimits: number[] = [];
+  const usedIndexes: string[] = [];
   const records = [
     { _id: "user-a", role, tenantId: "tenant-a" },
     { _id: "tenant-a", archived: false },
@@ -24,7 +25,8 @@ function fixture(
       query: (table: string) => {
         let selected = [...(data[table] ?? [])];
         const cursor = {
-          withIndex: (_name: string, select: (q: unknown) => unknown) => {
+          withIndex: (name: string, select: (q: unknown) => unknown) => {
+            usedIndexes.push(`${table}.${name}`);
             const q = {
               eq: (field: string, value: unknown) => {
                 selected = selected.filter((row) => row[field] === value);
@@ -45,7 +47,7 @@ function fixture(
       },
     },
   };
-  return { ctx, requestedLimits };
+  return { ctx, requestedLimits, usedIndexes };
 }
 
 const invoke = (fn: unknown, ctx: unknown, args: Record<string, unknown>) =>
@@ -68,6 +70,29 @@ describe("audit history query bounds", () => {
     const { ctx, requestedLimits } = fixture();
     await invoke(forEntity, ctx, { entity: "bills", entityId: "bill-a", limit: 1_000_000 });
     expect(requestedLimits).toEqual([500]);
+  });
+
+  it("scopes direct entity history to the caller tenant in the index range", async () => {
+    const foreignEvent = {
+      _id: "event-foreign-switch",
+      tenantId: "tenant-b",
+      entity: "switches",
+      entityId: "switch-a",
+      type: "switch.updated",
+      at: 10,
+    };
+    const { ctx, requestedLimits, usedIndexes } = fixture({
+      switches: [{ _id: "switch-a", tenantId: "tenant-a" }],
+      events: [foreignEvent],
+    });
+    await expect(invoke(forEntity, ctx, {
+      entity: "switches",
+      entityId: "switch-a",
+    })).resolves.toEqual([]);
+    // The mock applies all index equalities before returning rows; tenant-a is
+    // part of the database range rather than a post-fetch-only check.
+    expect(requestedLimits).toEqual([100]);
+    expect(usedIndexes).toEqual(["events.by_tenant_entity_entityId"]);
   });
 
   it("rejects cabinet history expansion beyond the bounded asset page", async () => {

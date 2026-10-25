@@ -1,9 +1,12 @@
-import { useAction, useQuery } from "convex/react";
+import { useAction, usePaginatedQuery, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { useAuth } from "@/hooks/use-auth";
+import { useLanguage } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -22,10 +25,7 @@ import {
 } from "@/components/ui/command";
 import { Check, ChevronsUpDown, Building2, Globe } from "lucide-react";
 
-type TenantRow = {
-  _id: string;
-  name: string;
-};
+type TenantRow = FunctionReturnType<typeof api.tenants.listPage>["page"][number];
 
 /**
  * Platform-admin global workspace switcher (Stripe-style): the active tenant
@@ -35,13 +35,20 @@ type TenantRow = {
  */
 export function WorkspaceSwitcher() {
   const { user } = useAuth();
+  const { t } = useLanguage();
   const isPlatformAdmin = user?.role === "platform_admin";
-  const activeTenantId = (user?.tenantId as string | undefined) ?? "";
+  const activeTenantId = user?.tenantId ?? null;
 
-  const tenants = useQuery(
-    api.tenants.list,
+  const tenantPages = usePaginatedQuery(
+    api.tenants.listPage,
     isPlatformAdmin ? {} : "skip",
-  ) as TenantRow[] | undefined;
+    { initialNumItems: 50 },
+  );
+  const tenants: TenantRow[] = tenantPages.results;
+  const selectedTenant = useQuery(
+    api.tenants.getForPlatform,
+    isPlatformAdmin && activeTenantId ? { tenantId: activeTenantId } : "skip",
+  );
   const setActiveTenant = useAction(api.users.setActiveTenant);
 
   const [open, setOpen] = useState(false);
@@ -49,16 +56,16 @@ export function WorkspaceSwitcher() {
 
   if (!isPlatformAdmin) return null;
 
-  const activeTenant = (tenants ?? []).find((t) => t._id === activeTenantId);
+  const activeTenant = tenants.find((t) => t._id === activeTenantId) ?? selectedTenant;
 
-  const pick = async (tenantId: string) => {
+  const pick = async (tenantId: Id<"tenants"> | null) => {
     setBusy(true);
     try {
-      await setActiveTenant({ tenantId: tenantId === "" ? null : (tenantId as any) });
+      await setActiveTenant({ tenantId });
       toast.success(
-        tenantId === ""
+        tenantId === null
           ? "Switched to platform overview"
-          : `Now operating as ${(tenants ?? []).find((t) => t._id === tenantId)?.name ?? "tenant"}`,
+          : `Now operating as ${tenants.find((t) => t._id === tenantId)?.name ?? selectedTenant?.name ?? "tenant"}`,
       );
       setOpen(false);
     } catch (e) {
@@ -78,7 +85,7 @@ export function WorkspaceSwitcher() {
             role="combobox"
             aria-expanded={open}
             disabled={busy}
-            className="h-8 max-w-56 gap-1.5 font-normal"
+            className="h-8 max-w-28 gap-1.5 font-normal sm:max-w-40 lg:max-w-32 xl:max-w-56"
             data-testid="workspace-switcher"
           >
             {activeTenant ? (
@@ -100,17 +107,17 @@ export function WorkspaceSwitcher() {
               <CommandGroup>
                 <CommandItem
                   value="Platform overview"
-                  onSelect={() => void pick("")}
+                  onSelect={() => void pick(null)}
                   className="gap-2"
                   data-testid="workspace-option-platform"
                 >
                   <Globe className="size-4 shrink-0 text-muted-foreground" />
                   <span className="flex-1">Platform overview</span>
-                  {activeTenantId === "" && (
+                  {activeTenantId === null && (
                     <Check className="size-4 opacity-100" />
                   )}
                 </CommandItem>
-                {(tenants ?? []).map((t) => (
+                {tenants.map((t) => (
                   <CommandItem
                     key={t._id}
                     value={t.name}
@@ -128,6 +135,19 @@ export function WorkspaceSwitcher() {
               </CommandGroup>
             </CommandList>
           </Command>
+          {tenantPages.status !== "Exhausted" && (
+            <div className="border-t p-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full"
+                disabled={tenantPages.status !== "CanLoadMore"}
+                onClick={() => tenantPages.loadMore(50)}
+              >
+                {tenantPages.status === "LoadingMore" ? t("Loading…") : t("Load more tenants")}
+              </Button>
+            </div>
+          )}
         </PopoverContent>
       </Popover>
 

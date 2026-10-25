@@ -155,9 +155,14 @@ export default function Collections() {
   const collectingBill = collecting ? billRows.find((b) => b._id === collecting) ?? null : null;
   const collectingDue = collectingBill?.dueAmount ?? 0;
   const scopedZones = scope?.zones ?? [];
-  const totalInScope = scope?.available ? scope.total : null;
+  const totalInScope =
+    scope?.available && typeof scope.total === "number" ? scope.total : null;
   const worklistUnavailable = scope?.available === false || (
-    scope?.available === true && scope.total > 0 && bills.status === "Exhausted" && billRows.length === 0
+    scope?.available === true &&
+    typeof scope.total === "number" &&
+    scope.total > 0 &&
+    bills.status === "Exhausted" &&
+    billRows.length === 0
   );
 
   return (
@@ -227,7 +232,11 @@ export default function Collections() {
               </Text>
             ) : null}
             <SectionTitle right={<Text style={[s.count, { color: t.textMuted }]}>
-              {worklistUnavailable ? "Unavailable" : `${billRows.length} of ${totalInScope ?? 0} open`}
+              {worklistUnavailable
+                ? "Unavailable"
+                : totalInScope === null
+                  ? `${billRows.length} loaded`
+                  : `${billRows.length} of ${totalInScope} open`}
             </Text>}>
               Open bills
             </SectionTitle>
@@ -239,6 +248,8 @@ export default function Collections() {
               text={
                 worklistUnavailable
                   ? "This collection list exceeds the safe data limit. Narrow the billing period or contact an administrator."
+                  : (bills.status === "CanLoadMore" || bills.status === "LoadingMore")
+                  ? "No matching open bills in the loaded portion. Load more to continue."
                   : searchQuery
                   ? `No open bills match “${searchQuery}”.`
                   : "No open bills in this period."

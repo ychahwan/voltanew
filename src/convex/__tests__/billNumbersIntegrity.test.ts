@@ -14,7 +14,8 @@ type Row = Record<string, unknown> & { _id: string };
 function fixture(existingNumbers: Array<number | undefined>, counterValue?: number) {
   const bills: Row[] = existingNumbers.map((number, index) => ({
     _id: `bill-${index}`, tenantId: "tenant-a", number,
-    year: 2026, month: index + 1, createdAt: index + 1,
+    clientId: "client-a", year: 2026 + Math.floor(index / 12), month: index % 12 + 1,
+    currency: "USD", total: 100, status: "open", createdAt: index + 1,
     dueDate: 123,
   }));
   const counters: Row[] = counterValue === undefined ? [] : [{
@@ -23,6 +24,7 @@ function fixture(existingNumbers: Array<number | undefined>, counterValue?: numb
   const users: Row[] = [{ _id: "admin", tenantId: "tenant-a", role: "tenant_admin" }];
   const tables: Record<string, Row[]> = {
     bills, counters,
+    clients: [{ _id: "client-a", tenantId: "tenant-a", status: "active" }],
     users,
     tenants: [{ _id: "tenant-a", archived: false }],
     settings: [],
@@ -30,7 +32,12 @@ function fixture(existingNumbers: Array<number | undefined>, counterValue?: numb
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: "admin" }) },
     db: {
-      get: async (id: string) => Object.values(tables).flat().find((row) => row._id === id) ?? null,
+      get: async (tableOrId: string, maybeId?: string) => {
+        if (maybeId !== undefined) {
+          return (tables[tableOrId] ?? []).find((row) => row._id === maybeId) ?? null;
+        }
+        return Object.values(tables).flat().find((row) => row._id === tableOrId) ?? null;
+      },
       query: (table: string) => {
         let rows = [...(tables[table] ?? [])];
         const cursor = {
@@ -58,14 +65,22 @@ function fixture(existingNumbers: Array<number | undefined>, counterValue?: numb
         counters.push({ _id: "counter-a", ...row });
         return "counter-a";
       },
-      patch: async (id: string, patch: Record<string, unknown>) => {
+      patch: async (tableOrId: string, idOrPatch: string | Record<string, unknown>, maybePatch?: Record<string, unknown>) => {
+        const id = maybePatch ? idOrPatch as string : tableOrId;
+        const patch = maybePatch ?? idOrPatch as Record<string, unknown>;
         const row = Object.values(tables).flat().find((candidate) => candidate._id === id);
         if (!row) throw new Error("Row not found");
         Object.assign(row, patch);
       },
+      replace: async () => { throw new Error("Unexpected replace"); },
+      delete: async () => { throw new Error("Unexpected delete"); },
+      normalizeId: (table: string, id: string) =>
+        (tables[table] ?? []).some((row) => row._id === id) ? id : null,
+      system: undefined,
+      vars: undefined,
     },
   };
-  return { ctx: ctx as unknown as MutationCtx, bills, counters, users };
+  return { ctx: ctx as unknown as MutationCtx, bills, counters, users, tenants: tables.tenants };
 }
 
 const tenantId = "tenant-a" as Id<"tenants">;
@@ -130,8 +145,9 @@ describe("tenant bill number allocation", () => {
   });
 
   it("does not number another tenant's bills", async () => {
-    const { ctx, users, bills, counters } = fixture([undefined, 4]);
+    const { ctx, users, bills, counters, tenants } = fixture([undefined, 4]);
     users[0].tenantId = "tenant-b";
+    tenants.push({ _id: "tenant-b", archived: false });
     await expect((assignMissingNumbers as unknown as {
       _handler: (context: unknown, args: object) => Promise<unknown>;
     })._handler(ctx, {})).resolves.toEqual({ assigned: 0 });
@@ -216,6 +232,7 @@ describe("tenant bill number allocation", () => {
 
     const foreign = fixture([4, undefined]);
     foreign.users[0].tenantId = "tenant-b";
+    foreign.tenants.push({ _id: "tenant-b", archived: false });
     await expect(invokeStatus(foreign.ctx)).resolves.toMatchObject({ totalBills: 0, maxNumber: 0 });
   });
 });

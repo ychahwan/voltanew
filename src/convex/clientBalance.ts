@@ -4,6 +4,8 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { canManageSettings, requireTenantId } from "./roles";
 import { audit } from "./events";
+import { queryClientBalanceRollup } from "./financialAggregates";
+import { clientBalanceRollupReady } from "./overviewRollups";
 
 type BalanceBill = {
   _id: string;
@@ -182,32 +184,58 @@ async function loadBalanceHistory(
 
 /** Read the canonical balance for a tenant-owned client without using its cache. */
 export async function getAuthoritativeClientBalance(
-  ctx: Pick<QueryCtx, "db">,
+  ctx: QueryCtx,
   tenantId: Id<"tenants">,
   clientId: Id<"clients">,
   budget?: BalanceHistoryReadBudget,
 ): Promise<number> {
+  const client = await ctx.db.get(clientId);
+  if (!client || client.tenantId !== tenantId) {
+    throw new Error("Client not found in this tenant");
+  }
+  if (await clientBalanceRollupReady(ctx)) {
+    const breakdown = await queryClientBalanceRollup(ctx, tenantId, clientId);
+    return requireSafeBalance(breakdown.reduce((sum, row) => sum + row.amount, 0));
+  }
   const { bills, payments } = await loadAuthorizedBalanceHistory(ctx, tenantId, clientId, budget);
   return calculateClientBalance(tenantId, bills, payments);
 }
 
 /** Outstanding bill amounts grouped by their historical currency for display. */
 export async function getAuthoritativeClientBalanceBreakdown(
-  ctx: Pick<QueryCtx, "db">,
+  ctx: QueryCtx,
   tenantId: Id<"tenants">,
   clientId: Id<"clients">,
   budget?: BalanceHistoryReadBudget,
 ): Promise<{ currency: string; amount: number }[]> {
+  const client = await ctx.db.get(clientId);
+  if (!client || client.tenantId !== tenantId) {
+    throw new Error("Client not found in this tenant");
+  }
+  if (await clientBalanceRollupReady(ctx)) {
+    return await queryClientBalanceRollup(ctx, tenantId, clientId);
+  }
   const { bills, payments } = await loadAuthorizedBalanceHistory(ctx, tenantId, clientId, budget);
   return calculateClientBalanceBreakdown(tenantId, bills, payments);
 }
 
 /** Scalar compatibility value and safe per-currency display breakdown. */
 export async function getAuthoritativeClientBalanceSummary(
-  ctx: Pick<QueryCtx, "db">,
+  ctx: QueryCtx,
   tenantId: Id<"tenants">,
   clientId: Id<"clients">,
 ): Promise<{ amount: number; byCurrency: { currency: string; amount: number }[] }> {
+  const client = await ctx.db.get(clientId);
+  if (!client || client.tenantId !== tenantId) {
+    throw new Error("Client not found in this tenant");
+  }
+  if (await clientBalanceRollupReady(ctx)) {
+    const byCurrency = await queryClientBalanceRollup(ctx, tenantId, clientId);
+    return {
+      amount: requireSafeBalance(byCurrency.reduce((sum, row) => sum + row.amount, 0)),
+      byCurrency,
+    };
+  }
   const { bills, payments } = await loadAuthorizedBalanceHistory(ctx, tenantId, clientId);
   return {
     amount: calculateClientBalance(tenantId, bills, payments),
@@ -433,6 +461,15 @@ export async function recalculateClientBalanceWithBudget(
   const client = await ctx.db.get(clientId);
   if (!client || client.tenantId !== tenantId) {
     throw new Error("Client not found in this tenant");
+  }
+
+  if (await clientBalanceRollupReady(ctx)) {
+    const byCurrency = await queryClientBalanceRollup(ctx, tenantId, clientId);
+    const balanceDue = requireSafeBalance(
+      byCurrency.reduce((sum, row) => sum + row.amount, 0),
+    );
+    await ctx.db.patch(clientId, { balanceDue });
+    return balanceDue;
   }
 
   const { bills, payments, documentsRead } = await loadBalanceHistory(

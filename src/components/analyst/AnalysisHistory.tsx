@@ -1,5 +1,4 @@
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AnalystRunCard } from "@/components/analyst/AnalystRunCard";
 import { useLanguage } from "@/lib/i18n";

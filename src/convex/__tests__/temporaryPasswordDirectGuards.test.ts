@@ -12,8 +12,8 @@ type Handler = {
 const invoke = (handler: unknown, ctx: unknown, args: Record<string, unknown>) =>
   (handler as Handler)._handler(ctx, args);
 
-function context(role: string) {
-  const user = { _id: "user-a", role, tenantId: "tenant-a", mustChangePassword: true };
+function context(role: string, mustChangePassword = true) {
+  const user = { _id: "user-a", role, tenantId: "tenant-a", mustChangePassword };
   const patch = vi.fn();
   const query = vi.fn(() => {
     throw new Error("Protected data query must not run");
@@ -22,6 +22,8 @@ function context(role: string) {
     ctx: {
       auth: { getUserIdentity: async () => ({ subject: user._id }) },
       db: {
+        normalizeId: (table: string, id: string) =>
+          table === "users" && id === user._id ? id : null,
         get: async (id: string) => id === user._id ? user : { _id: "tenant-a", archived: false },
         patch,
         query,
@@ -47,6 +49,30 @@ describe("temporary-password server boundaries", () => {
 
     await expect(invoke(updateProfile, ctx, { name: "Changed" })).rejects.toThrow(/Password change required/);
     await expect(invoke(setArchived, ctx, { tenantId: "tenant-a", archived: true })).rejects.toThrow(/Password change required/);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("validates the caller's profile name before writing", async () => {
+    const { ctx, patch } = context("platform_admin", false);
+
+    await expect(invoke(updateProfile, ctx, { name: "  " })).rejects.toThrow(/Name is required/);
+    await expect(invoke(updateProfile, ctx, { name: "x".repeat(61) })).rejects.toThrow(/60 characters or fewer/);
+    expect(patch).not.toHaveBeenCalled();
+
+    await expect(invoke(updateProfile, ctx, { name: "  Operator Name  " })).resolves.toBeUndefined();
+    expect(patch).toHaveBeenCalledWith("user-a", { name: "Operator Name" });
+  });
+
+  it("rejects unauthenticated profile updates before reading or writing an account", async () => {
+    const get = vi.fn();
+    const patch = vi.fn();
+    const ctx = {
+      auth: { getUserIdentity: async () => null },
+      db: { get, patch },
+    };
+
+    await expect(invoke(updateProfile, ctx, { name: "Operator" })).rejects.toThrow(/Not authenticated/);
+    expect(get).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
   });
 

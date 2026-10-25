@@ -4,7 +4,6 @@ import {
   gotoApp,
   pickRadix,
   signIn,
-  signOutIfNeeded,
 } from "./utils";
 
 const admin = CREDENTIALS.tenantAdmin;

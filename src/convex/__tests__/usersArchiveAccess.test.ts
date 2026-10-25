@@ -19,7 +19,7 @@ type ActionHandler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
 };
 
-function fixture(archived: boolean) {
+function fixture(archived: boolean, auditWriteFails = false) {
   const user = {
     _id: "user-admin",
     role: "tenant_admin",
@@ -46,7 +46,13 @@ function fixture(archived: boolean) {
       if (name === "users:getUserForAdmin") return target;
       throw new Error(`Unexpected query ${name}`);
     },
-    runMutation: async () => undefined,
+    runMutation: async (ref: Parameters<typeof getFunctionName>[0]) => {
+      if (getFunctionName(ref) === "users:recordAdminAccountEventInternal") {
+        if (auditWriteFails) throw new Error("audit storage unavailable");
+        return true;
+      }
+      return undefined;
+    },
   };
   return { ctx, queried };
 }
@@ -71,13 +77,26 @@ describe("tenant admin account actions respect archive state", () => {
 
   it("preserves user creation for an active tenant", async () => {
     const { ctx } = fixture(false);
-    await (createUser as unknown as ActionHandler)._handler(ctx, {
+    const result = await (createUser as unknown as ActionHandler)._handler(ctx, {
       name: "New operator",
       phone: "+96170123456",
       role: "field_operator",
       tempPassword: "temporary-password",
     });
     expect(authMocks.createAccount).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ auditRecorded: true });
+  });
+
+  it("returns account-creation success with an explicit audit warning state on audit failure", async () => {
+    const { ctx } = fixture(false, true);
+    const result = await (createUser as unknown as ActionHandler)._handler(ctx, {
+      name: "New operator",
+      phone: "+96170123456",
+      role: "field_operator",
+      tempPassword: "temporary-password",
+    });
+    expect(authMocks.createAccount).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ userId: "new-user", auditRecorded: false });
   });
 
   it("blocks password reset for tenant admins in archived workspaces", async () => {

@@ -1,15 +1,8 @@
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
-import {
-  Cable,
-  Gauge,
-  Pencil,
-  ReceiptText,
-  X,
-  Zap,
-} from "lucide-react";
+import { Cable, Gauge, Pencil, ReceiptText, X, Zap } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -19,6 +12,10 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  CursorNextButton,
+  CursorPaginationSummary,
+} from "@/components/CursorNextButton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
@@ -34,7 +31,6 @@ import { friendlyError } from "@/lib/auth-error";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 
-
 interface SwitchDetailsDialogProps {
   switchId: string | null;
   open: boolean;
@@ -44,6 +40,8 @@ interface SwitchDetailsDialogProps {
   /** Client picker options for the type select (tenant catalog + legacy labels). */
   typeOptions?: string[];
   currency?: string;
+  /** Render an Edit switch button which opens the existing editor from a detail page. */
+  pageEditTrigger?: boolean;
 }
 
 type SwitchStatus = "active" | "suspended" | "archived";
@@ -70,20 +68,24 @@ export function SwitchDetailsDialog({
   canManage = false,
   typeOptions = [],
   currency = "USD",
+  pageEditTrigger = false,
 }: SwitchDetailsDialogProps) {
   const { t } = useLanguage();
   const sw = useQuery(
     api.network.getSwitch,
     switchId ? { id: switchId } : "skip",
   );
-  const readings = useQuery(
-    api.readings.forSwitch,
+  const readingPages = usePaginatedQuery(
+    api.readings.forSwitchPage,
     switchId ? { switchId } : "skip",
+    { initialNumItems: 25 },
   );
+  const readings = readingPages.results;
   const updateSwitch = useMutation(api.network.updateSwitch);
 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [pageDialogOpen, setPageDialogOpen] = useState(false);
   const [form, setForm] = useState({
     cableCode: "",
     type: "",
@@ -94,24 +96,21 @@ export function SwitchDetailsDialog({
     percentOf: "",
   });
 
-  // Re-seed the form from the live doc whenever it arrives or edit opens —
-  // keeps the form accurate if the reactive doc changed since it was opened.
-  useEffect(() => {
-    if (sw && open) {
-      setForm({
-        cableCode: sw.cableCode ?? "",
-        type: sw.type ?? "",
-        billingMode: sw.billingMode ?? "fixed",
-        status: sw.status ?? "active",
-        priceMode: sw.priceMode ?? "official",
-        price: sw.price !== undefined ? (sw.price / 100).toFixed(2) : "",
-        percentOf: sw.percentOf !== undefined ? String(sw.percentOf) : "",
-      });
-      setEditing(false);
-    }
-  }, [sw, open]);
-
   if (!switchId) return null;
+
+  const beginEditing = () => {
+    if (!sw) return;
+    setForm({
+      cableCode: sw.cableCode ?? "",
+      type: sw.type ?? "",
+      billingMode: sw.billingMode ?? "fixed",
+      status: sw.status ?? "active",
+      priceMode: sw.priceMode ?? "official",
+      price: sw.price !== undefined ? (sw.price / 100).toFixed(2) : "",
+      percentOf: sw.percentOf !== undefined ? String(sw.percentOf) : "",
+    });
+    setEditing(true);
+  };
 
   const save = async () => {
     if (!sw) return;
@@ -138,10 +137,17 @@ export function SwitchDetailsDialog({
         form.priceMode === "percent" && form.percentOf.trim() !== ""
           ? Number(form.percentOf)
           : undefined;
-      if (form.priceMode === "percent" && (!percentOf || !Number.isInteger(percentOf))) {
+      if (
+        form.priceMode === "percent" &&
+        (!percentOf || !Number.isInteger(percentOf))
+      ) {
         throw new Error(t("Percent must be a whole number"));
       }
-      if (form.priceMode === "percent" && percentOf !== undefined && (percentOf < 1 || percentOf > 1000)) {
+      if (
+        form.priceMode === "percent" &&
+        percentOf !== undefined &&
+        (percentOf < 1 || percentOf > 1000)
+      ) {
         throw new Error(t("Percent must be a whole number between 1 and 1000"));
       }
       await updateSwitch({
@@ -164,7 +170,27 @@ export function SwitchDetailsDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+      {pageEditTrigger && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            beginEditing();
+            setPageDialogOpen(true);
+          }}
+        >
+          <Pencil className="mr-1.5 size-3.5" /> {t("Edit switch")}
+        </Button>
+      )}
+      <Dialog
+      open={pageEditTrigger ? pageDialogOpen : open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) setEditing(false);
+        if (pageEditTrigger) setPageDialogOpen(nextOpen);
+        else onOpenChange(nextOpen);
+      }}
+    >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -173,12 +199,16 @@ export function SwitchDetailsDialog({
           </DialogTitle>
           <DialogDescription>
             {editing
-              ? t("Change the billing configuration, wiring or status of this switch.")
+              ? t(
+                  "Change the billing configuration, wiring or status of this switch.",
+                )
               : t("Full details, billing configuration and reading history.")}
           </DialogDescription>
         </DialogHeader>
         {sw === undefined ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">{t("Loading…")}</p>
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            {t("Loading…")}
+          </p>
         ) : sw === null ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {t("Switch not found.")}
@@ -191,7 +221,9 @@ export function SwitchDetailsDialog({
                 <Input
                   maxLength={LIMITS.code}
                   value={form.cableCode}
-                  onChange={(e) => setForm({ ...form, cableCode: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, cableCode: e.target.value })
+                  }
                   placeholder={t("e.g. CB-101")}
                 />
               </div>
@@ -203,7 +235,9 @@ export function SwitchDetailsDialog({
                     if (isSwitchStatus(v)) setForm({ ...form, status: v });
                   }}
                 >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="active">{t("Active")}</SelectItem>
                     <SelectItem value="suspended">{t("Suspended")}</SelectItem>
@@ -223,9 +257,13 @@ export function SwitchDetailsDialog({
                     <SelectValue placeholder={t("Select type…")} />
                   </SelectTrigger>
                   <SelectContent>
-                    {(typeOptions.length > 0 ? typeOptions : [form.type]).map((ty) => (
-                      <SelectItem key={ty} value={ty}>{ty}</SelectItem>
-                    ))}
+                    {(typeOptions.length > 0 ? typeOptions : [form.type]).map(
+                      (ty) => (
+                        <SelectItem key={ty} value={ty}>
+                          {ty}
+                        </SelectItem>
+                      ),
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -237,10 +275,14 @@ export function SwitchDetailsDialog({
                     isBillingMode(v) && setForm({ ...form, billingMode: v })
                   }
                 >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="fixed">{t("Fixed sum")}</SelectItem>
-                    <SelectItem value="consumption">{t("By consumption")}</SelectItem>
+                    <SelectItem value="consumption">
+                      {t("By consumption")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -250,23 +292,27 @@ export function SwitchDetailsDialog({
                 <Label>{t("Pricing")}</Label>
                 <Select
                   value={form.priceMode}
-                  onValueChange={(v) =>
-                    {
-                      if (!isPricingMode(v)) return;
-                      setForm({
-                        ...form,
-                        priceMode: v,
-                        price: v === "fixed" ? form.price : "",
-                        percentOf: v === "percent" ? form.percentOf : "",
-                      });
-                    }
-                  }
+                  onValueChange={(v) => {
+                    if (!isPricingMode(v)) return;
+                    setForm({
+                      ...form,
+                      priceMode: v,
+                      price: v === "fixed" ? form.price : "",
+                      percentOf: v === "percent" ? form.percentOf : "",
+                    });
+                  }}
                 >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="official">{t("Official price")}</SelectItem>
+                    <SelectItem value="official">
+                      {t("Official price")}
+                    </SelectItem>
                     <SelectItem value="fixed">{t("Fixed override")}</SelectItem>
-                    <SelectItem value="percent">{t("% of official")}</SelectItem>
+                    <SelectItem value="percent">
+                      {t("% of official")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -276,7 +322,9 @@ export function SwitchDetailsDialog({
                   <Input
                     maxLength={LIMITS.numeric}
                     value={form.price}
-                    onChange={(e) => setForm({ ...form, price: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, price: e.target.value })
+                    }
                     placeholder={t("e.g. 3.00")}
                     inputMode="decimal"
                   />
@@ -288,7 +336,9 @@ export function SwitchDetailsDialog({
                   <Input
                     maxLength={5}
                     value={form.percentOf}
-                    onChange={(e) => setForm({ ...form, percentOf: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, percentOf: e.target.value })
+                    }
                     placeholder={t("e.g. 50")}
                     inputMode="numeric"
                   />
@@ -317,9 +367,12 @@ export function SwitchDetailsDialog({
                 <p className="font-mono font-medium">{sw.code}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground">{t("Cable code")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t("Cable code")}
+                </p>
                 <p className="flex items-center gap-1 font-mono font-medium">
-                  <Cable className="size-3.5 text-sky-600 dark:text-sky-300" /> {sw.cableCode}
+                  <Cable className="size-3.5 text-sky-600 dark:text-sky-300" />{" "}
+                  {sw.cableCode}
                 </p>
               </div>
               <div>
@@ -330,10 +383,16 @@ export function SwitchDetailsDialog({
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t("Billing")}</p>
-                <p>{sw.billingMode === "consumption" ? t("Per kWh") : t("Fixed sum")}</p>
+                <p>
+                  {sw.billingMode === "consumption"
+                    ? t("Per kWh")
+                    : t("Fixed sum")}
+                </p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground">{t("Price override")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t("Price override")}
+                </p>
                 <p>
                   {sw.priceMode === "fixed" && sw.price !== undefined
                     ? fmtMoney(sw.price, currency)
@@ -347,7 +406,7 @@ export function SwitchDetailsDialog({
             </div>
             {canManage && (
               <div className="flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+                <Button variant="outline" size="sm" onClick={beginEditing}>
                   <Pencil className="mr-1.5 size-3.5" /> {t("Edit switch")}
                 </Button>
               </div>
@@ -357,33 +416,72 @@ export function SwitchDetailsDialog({
               <p className="mb-2 flex items-center gap-1.5 text-sm font-medium">
                 <Gauge className="size-4 text-primary" /> {t("Reading history")}
               </p>
-              {readings === undefined ? (
+              {readingPages.status === "LoadingFirstPage" ? (
                 <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
               ) : readings.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{t("No readings yet.")}</p>
+                <p className="text-sm text-muted-foreground">
+                  {t("No readings yet.")}
+                </p>
               ) : (
                 <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border p-2">
                   {readings.map((r) => (
-                    <div key={r._id} className="flex items-center justify-between text-sm">
+                    <div
+                      key={r._id}
+                      className="flex items-center justify-between text-sm"
+                    >
                       <span className="flex items-center gap-1.5">
                         <ReceiptText className="size-3.5 text-muted-foreground" />
                         {MONTH_NAMES[r.month - 1]} {r.year}
                       </span>
                       <span className="flex items-center gap-2 text-xs text-muted-foreground">
                         {r.currValue.toLocaleString()}
-                        <span className="font-medium text-foreground">{r.kwh} kWh</span>
+                        <span className="font-medium text-foreground">
+                          {r.kwh} kWh
+                        </span>
                         {r.via === "ai" && (
-                          <Badge variant="outline" className="h-4 px-1 text-[10px]">AI</Badge>
+                          <Badge
+                            variant="outline"
+                            className="h-4 px-1 text-[10px]"
+                          >
+                            AI
+                          </Badge>
                         )}
                       </span>
                     </div>
                   ))}
                 </div>
               )}
+              {(readingPages.status === "CanLoadMore" ||
+                readingPages.status === "LoadingMore") && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <CursorPaginationSummary
+                    recordCount={readings.length}
+                    pageSize={25}
+                    hasMore
+                    label={t("Readings")}
+                  />
+                  <CursorNextButton
+                    size="sm"
+                    loading={readingPages.status === "LoadingMore"}
+                    onClick={() => readingPages.loadMore(25)}
+                  />
+                </div>
+              )}
+              {readingPages.status === "Exhausted" && readings.length > 0 && (
+                <div className="mt-2 flex justify-center">
+                  <CursorPaginationSummary
+                    recordCount={readings.length}
+                    pageSize={25}
+                    hasMore={false}
+                    label={t("Readings")}
+                  />
+                </div>
+              )}
             </div>
           </div>
         )}
       </DialogContent>
-    </Dialog>
+      </Dialog>
+    </>
   );
 }

@@ -157,6 +157,31 @@ describe("reconcileOverridePayments", () => {
     expect(plan.insertAdjustment).toBe(0);
   });
 
+  it("fails closed when adjustment history exceeds safe integer cents", () => {
+    expect(() =>
+      reconcileOverridePayments({
+        target: 100,
+        realApproved: [],
+        adjustments: [
+          p("adj1", Number.MAX_SAFE_INTEGER),
+          p("adj2", Number.MAX_SAFE_INTEGER),
+        ],
+        pendings: [],
+      }),
+    ).toThrow(/Office adjustment history exceeds safe integer cents/);
+  });
+
+  it("fails closed for invalid payment amounts before planning transitions", () => {
+    expect(() =>
+      reconcileOverridePayments({
+        target: 100,
+        realApproved: [],
+        adjustments: [],
+        pendings: [p("pending", Number.POSITIVE_INFINITY)],
+      }),
+    ).toThrow(/Pending payment history contains an invalid amount/);
+  });
+
   it("treats an adjustment-like note without the exact marker as real money", () => {
     // A collector writing "office adjustment (partial)" themselves must NOT
     // have their real payment confiscated by the machinery — only the exact

@@ -5,7 +5,7 @@ type Handler = {
   _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
 };
 
-function fixture({ crossTenant = false, tooManyBills = false, mixedCurrency = false } = {}) {
+function fixture({ crossTenant = false, tooManyBills = false, mixedCurrency = false, deleting = false } = {}) {
   const log = {
     _id: "log-1",
     tenantId: "tenant-a",
@@ -49,7 +49,13 @@ function fixture({ crossTenant = false, tooManyBills = false, mixedCurrency = fa
   };
   const ctx = {
     db: {
-      get: vi.fn(async (id: string) => id === "log-1" ? log : id === "client-a" ? client : null),
+      get: vi.fn(async (id: string) => id === "log-1"
+        ? log
+        : id === "client-a"
+          ? client
+          : id === "tenant-a"
+            ? { _id: "tenant-a", deletionStartedAt: deleting ? 1 : undefined }
+            : null),
       query: (table: string) => {
         let selected = [...(rows[table] ?? [])];
         const cursor = {
@@ -93,6 +99,10 @@ describe("WhatsApp balance reminders", () => {
 
   it("fails closed when authoritative history exceeds the safe read limit", async () => {
     await expect(invoke(fixture({ tooManyBills: true }).ctx)).rejects.toThrow(/safe reconciliation limit/);
+  });
+
+  it("does not render queued reminders after tenant deletion starts", async () => {
+    await expect(invoke(fixture({ deleting: true }).ctx)).resolves.toBeNull();
   });
 
   it("renders mixed historical currencies with explicit per-amount labels", async () => {

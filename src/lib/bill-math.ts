@@ -51,6 +51,8 @@ export type BillServiceType = "tv" | "electricity" | "mixed";
  * keys used at generation time:
  * - `tv:` prefixed lines are cable TV fees
  * - `sw:` prefixed lines are electricity switch fees (fixed or consumption)
+ * - `elec:` lines are legacy aggregate electricity fees emitted by
+ *   `computeBillLines` when callers supply a tenant-level kWh/fixed fee
  *
  * Powers the Bills screen type filter (cable / electricity / mixed).
  */
@@ -62,7 +64,7 @@ export function billServiceTypeFromLines(
   for (const l of lines) {
     if (l.key === "vat") continue;
     if (l.key.startsWith("tv:")) hasTv = true;
-    else if (l.key.startsWith("sw:")) hasElec = true;
+    else if (l.key.startsWith("sw:") || l.key.startsWith("elec:")) hasElec = true;
   }
   if (hasTv && hasElec) return "mixed";
   if (hasElec) return "electricity";

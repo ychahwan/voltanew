@@ -5,6 +5,7 @@ import type { FunctionReturnType } from "convex/server";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
+import { isStorageIdResponse } from "@/lib/storage-upload";
 import {
   Camera,
   Loader2,
@@ -76,8 +77,8 @@ export default function Uploads() {
   const { t } = useLanguage();
   const period = usePeriod();
   const uploads = useQuery(api.aiReading.listUploads, {});
-  const cabinets = useQuery(api.cabinets.list, {});
   const generateUploadUrl = useMutation(api.aiReading.generateUploadUrl);
+  const abandonUpload = useMutation(api.storageUploads.abandon);
   const createUpload = useMutation(api.aiReading.createUpload);
   const processNow = useAction(api.aiReading.processNow);
   const removeUpload = useMutation(api.aiReading.removeUpload);
@@ -88,7 +89,13 @@ export default function Uploads() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
-  const [cabinetId, setCabinetId] = useState("");
+  const [cabinetId, setCabinetId] = useState<Id<"cabinets"> | "">("");
+  const [cabinetSearch, setCabinetSearch] = useState("");
+  const cabinetSearchResults = useQuery(api.cabinets.searchOptions, {
+    q: cabinetSearch,
+    kind: "electricity",
+    selectedId: cabinetId || undefined,
+  });
   const [year, setYear] = useState(period.year);
   const [month, setMonth] = useState(period.month);
   const [busy, setBusy] = useState(false);
@@ -102,7 +109,11 @@ export default function Uploads() {
   const [deleting, setDeleting] = useState(false);
   const [reviewingKey, setReviewingKey] = useState<string | null>(null);
 
-  const elecCabinets = (cabinets ?? []).filter((c) => c.kind === "electricity");
+  const cabinetOptions = (cabinetSearchResults ?? []).map((cabinet) => ({
+    value: cabinet._id,
+    label: `${cabinet.code} — ${cabinet.name}`,
+    hint: cabinet.zone,
+  }));
 
   const submit = async () => {
     if (!file || !cabinetId) {
@@ -114,6 +125,7 @@ export default function Uploads() {
       return;
     }
     setBusy(true);
+    let orphanedUpload: { intentId: Id<"uploadIntents">; storageId: string } | undefined;
     try {
       const { uploadUrl, intentId } = await generateUploadUrl({ kind: "meterPhoto" });
       const res = await fetch(uploadUrl, {
@@ -123,14 +135,10 @@ export default function Uploads() {
       });
       if (!res.ok) throw new Error(t("Image upload failed"));
       const payload: unknown = await res.json();
-      if (
-        typeof payload !== "object" ||
-        payload === null ||
-        !("storageId" in payload) ||
-        typeof payload.storageId !== "string"
-      ) {
+      if (!isStorageIdResponse(payload)) {
         throw new Error(t("Upload response was invalid"));
       }
+      orphanedUpload = { intentId, storageId: payload.storageId };
       await createUpload({
         storageId: payload.storageId,
         uploadIntentId: intentId,
@@ -146,6 +154,13 @@ export default function Uploads() {
       setFile(null);
       if (fileInput.current) fileInput.current.value = "";
     } catch (e) {
+      if (orphanedUpload) {
+        try {
+          await abandonUpload(orphanedUpload);
+        } catch {
+          // Preserve the original upload error; expired pending intents are cleaned later.
+        }
+      }
       toast.error(friendlyError(e, t("Upload failed")));
     } finally {
       setBusy(false);
@@ -246,15 +261,14 @@ export default function Uploads() {
     {
       key: "cabinet",
       header: t("Cabinet"),
-      value: (u) => cabinets?.find((c) => c._id === u.cabinetId)?.code ?? "",
+      value: (u) => u.cabinetCode ?? "",
       render: (u) => {
-        const cab = cabinets?.find((c) => c._id === u.cabinetId);
-        return cab ? (
+        return u.cabinetCode ? (
           <Link
-            to={`/app/cabinets/${cab._id}`}
+            to={`/app/cabinets/${u.cabinetId}`}
             className="inline-flex items-center gap-1.5 text-primary hover:underline"
           >
-            <Radio className="size-3.5" /> {cab.code} · {cab.name}
+            <Radio className="size-3.5" /> {u.cabinetCode} · {u.cabinetName}
           </Link>
         ) : (
           "—"
@@ -419,13 +433,14 @@ export default function Uploads() {
                   <Label>{t("Cabinet (electricity)")}</Label>
                   <SearchCombobox
                     value={cabinetId}
-                    onValueChange={setCabinetId}
-                    options={elecCabinets.map((c) => ({
-                      value: c._id,
-                      label: `${c.code} — ${c.name}`,
-                    }))}
+                    onValueChange={(value) => setCabinetId(
+                      cabinetSearchResults?.find((cabinet) => cabinet._id === value)?._id ?? "",
+                    )}
+                    options={cabinetOptions}
                     placeholder={t("Select cabinet…")}
                     searchPlaceholder={t("Search cabinet…")}
+                    searchValue={cabinetSearch}
+                    onSearchValueChange={setCabinetSearch}
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">

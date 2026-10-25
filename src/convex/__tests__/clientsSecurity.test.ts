@@ -12,13 +12,25 @@ function fixture(
   const tables: Record<string, Row[]> = {
     users: [
       { _id: "operator", role: callerRole, tenantId: "tenant-a" },
-      { _id: "portal-user", role: targetRole, tenantId: targetTenantId, phone: "+96131234567" },
+      {
+        _id: "portal-user",
+        role: targetRole,
+        tenantId: targetTenantId,
+        phone: "+96131234567",
+      },
     ],
     tenants: [{ _id: "tenant-a", archived: false }],
     clients: [
       { _id: "client-target", tenantId: "tenant-a", code: "CL-2" },
       ...(linkedClientId
-        ? [{ _id: linkedClientId, tenantId: "tenant-a", userId: "portal-user", code: "CL-1" }]
+        ? [
+            {
+              _id: linkedClientId,
+              tenantId: "tenant-a",
+              userId: "portal-user",
+              code: "CL-1",
+            },
+          ]
         : []),
     ],
     events: [],
@@ -28,7 +40,9 @@ function fixture(
     auth: { getUserIdentity: async () => ({ subject: "operator" }) },
     db: {
       get: async (id: string) =>
-        Object.values(tables).flat().find((row) => row._id === id) ?? null,
+        Object.values(tables)
+          .flat()
+          .find((row) => row._id === id) ?? null,
       query: (table: string) => {
         let rows = [...(tables[table] ?? [])];
         const cursor = {
@@ -44,11 +58,14 @@ function fixture(
           },
           unique: async () => rows[0] ?? null,
           first: async () => rows[0] ?? null,
+          take: async (limit: number) => rows.slice(0, limit),
         };
         return cursor;
       },
       patch: async (id: string, patch: Record<string, unknown>) => {
-        const row = Object.values(tables).flat().find((item) => item._id === id);
+        const row = Object.values(tables)
+          .flat()
+          .find((item) => item._id === id);
         if (!row) throw new Error("not found");
         Object.assign(row, patch);
       },
@@ -64,9 +81,15 @@ function fixture(
 
 async function invoke(ctx: unknown) {
   const handler = linkUser as unknown as {
-    _handler: (context: unknown, args: { id: "client-target"; phone: string }) => Promise<void>;
+    _handler: (
+      context: unknown,
+      args: { id: "client-target"; phone: string },
+    ) => Promise<void>;
   };
-  await handler._handler(ctx, { id: "client-target", phone: "+961 3 123 4567" });
+  await handler._handler(ctx, {
+    id: "client-target",
+    phone: "+961 3 123 4567",
+  });
 }
 
 describe("client portal linking authorization", () => {
@@ -82,20 +105,71 @@ describe("client portal linking authorization", () => {
 
   it("does not link a customer account already associated with another client", async () => {
     const { ctx, tables } = fixture("customer", "client-existing");
-    await expect(invoke(ctx)).rejects.toThrow(/already linked to another client/);
-    expect(tables.clients.find((client) => client._id === "client-target")?.userId).toBeUndefined();
-    expect(tables.clients.find((client) => client._id === "client-existing")?.userId).toBe("portal-user");
+    await expect(invoke(ctx)).rejects.toThrow(
+      /already linked to another client/,
+    );
+    expect(
+      tables.clients.find((client) => client._id === "client-target")?.userId,
+    ).toBeUndefined();
+    expect(
+      tables.clients.find((client) => client._id === "client-existing")?.userId,
+    ).toBe("portal-user");
+  });
+
+  it("detects duplicate legacy links even when the current client is the first index row", async () => {
+    const { ctx, tables } = fixture();
+    tables.clients[0].userId = "portal-user";
+    tables.clients.push({
+      _id: "client-legacy-duplicate",
+      tenantId: "tenant-a",
+      userId: "portal-user",
+      code: "CL-1",
+    });
+
+    await expect(invoke(ctx)).rejects.toThrow(
+      /already linked to another client/,
+    );
+    expect(tables.clients[0].userId).toBe("portal-user");
+    expect(tables.clients[1].userId).toBe("portal-user");
   });
 
   it("does not move a portal account from another tenant", async () => {
     const { ctx, tables } = fixture("customer", undefined, "tenant-b");
-    await expect(invoke(ctx)).rejects.toThrow(/another workspace/);
+    await expect(invoke(ctx)).rejects.toThrow(/No eligible customer account/);
     expect(tables.users[1].tenantId).toBe("tenant-b");
     expect(tables.clients[0].userId).toBeUndefined();
   });
 
+  it("does not distinguish a foreign account from an unregistered phone", async () => {
+    const foreign = fixture("customer", undefined, "tenant-b");
+    let foreignError = "";
+    try {
+      await invoke(foreign.ctx);
+    } catch (error) {
+      foreignError = error instanceof Error ? error.message : String(error);
+    }
+
+    const missing = fixture();
+    missing.tables.users.splice(1, 1);
+    let missingError = "";
+    try {
+      await invoke(missing.ctx);
+    } catch (error) {
+      missingError = error instanceof Error ? error.message : String(error);
+    }
+
+    expect(foreignError).toBe(missingError);
+    expect(foreignError).toMatch(/No eligible customer account/);
+    expect(foreignError).not.toContain("+96131234567");
+  });
+
   it("does not let a field operator link portal accounts", async () => {
-    const { ctx, tables } = fixture("customer", undefined, "tenant-a", "field_operator");
+    const { ctx, tables } = fixture(
+      "customer",
+      undefined,
+      "tenant-a",
+      "field_operator",
+    );
     await expect(invoke(ctx)).rejects.toThrow(/Forbidden/);
     expect(tables.clients[0].userId).toBeUndefined();
   });
@@ -106,5 +180,7 @@ describe("client portal linking authorization", () => {
     expect(tables.users[1].role).toBe("customer");
     expect(tables.clients[0].userId).toBe("portal-user");
     expect(tables.events).toHaveLength(1);
+    expect(tables.events[0]?.summary).toBe("Portal account linked");
+    expect(tables.events[0]?.summary).not.toContain("+96131234567");
   });
 });

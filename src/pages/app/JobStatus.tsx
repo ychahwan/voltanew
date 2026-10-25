@@ -83,7 +83,9 @@ export default function JobStatus() {
 
   const jobs: JobView[] = data?.jobs ?? [];
   const logs: LogView[] = data?.logs ?? [];
-  const now = data?.now ?? Date.now();
+  // The query supplies the authoritative render timestamp. While it is still
+  // loading there are no rows to format, so keep the render deterministic.
+  const now = data?.now ?? 0;
 
   const filtered = logs.filter((l) => {
     if (jobFilter !== "all" && l.job !== jobFilter) return false;
@@ -382,27 +384,29 @@ export default function JobStatus() {
                       {l.durationMs !== undefined ? fmtDuration(l.durationMs) : "—"}
                     </TableCell>
                     <TableCell>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 text-muted-foreground hover:text-destructive"
-                        aria-label={t("Delete this log")}
-                        title={t("Delete this log")}
-                        disabled={deletingId === l._id}
-                        onClick={async () => {
-                          setDeletingId(l._id);
-                          try {
-                            await deleteLog({ id: l._id });
-                            toast.success(t("Log deleted"));
-                          } catch (e) {
-                            toast.error(friendlyError(e, t("Delete failed")));
-                          } finally {
-                            setDeletingId(null);
-                          }
-                        }}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
+                      {l.canDelete && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-7 text-muted-foreground hover:text-destructive"
+                          aria-label={t("Delete this log")}
+                          title={t("Delete this log")}
+                          disabled={deletingId === l._id}
+                          onClick={async () => {
+                            setDeletingId(l._id);
+                            try {
+                              await deleteLog({ id: l._id });
+                              toast.success(t("Log deleted"));
+                            } catch (e) {
+                              toast.error(friendlyError(e, t("Delete failed")));
+                            } finally {
+                              setDeletingId(null);
+                            }
+                          }}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

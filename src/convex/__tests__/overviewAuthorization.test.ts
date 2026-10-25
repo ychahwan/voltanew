@@ -1,27 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { summary } from "../overview";
+import { cabinetStatuses, clientStatuses } from "../overview";
 
 type Handler = {
-  _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
+  _handler: (ctx: unknown, args: { paginationOpts: { numItems: number; cursor: string | null } }) => Promise<{
+    page: { status: string }[];
+    isDone: boolean;
+    continueCursor: string;
+  }>;
 };
 
 function fixture(
   role: string,
-  clients?: Record<string, unknown>[],
-  cabinets?: Record<string, unknown>[],
+  clients: Record<string, unknown>[] = [],
+  cabinets: Record<string, unknown>[] = [],
 ) {
   const users = [{ _id: "user-a", role, tenantId: "tenant-a" }];
-  const tables: Record<string, Record<string, unknown>[]> = {
-    clients: clients ?? [
-      { _id: "client-a", tenantId: "tenant-a", status: "active", name: "Private Name", phone: "+96100000000" },
-      { _id: "client-b", tenantId: "tenant-a", status: "suspended", name: "Other Name" },
-    ],
-    cabinets: cabinets ?? [
-      { _id: "cabinet-a", tenantId: "tenant-a", status: "offline", code: "CAB-PRIVATE" },
-      { _id: "cabinet-b", tenantId: "tenant-a", status: "operational", code: "CAB-2" },
-    ],
-  };
-  const ctx = {
+  const tables: Record<string, Record<string, unknown>[]> = { clients, cabinets };
+  return {
     auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
     db: {
       get: async (id: string) =>
@@ -37,47 +32,94 @@ function fixture(
             select(q);
             return cursor;
           },
-          take: async (count: number) => rows.slice(0, count),
+          paginate: async ({ numItems, cursor: pageCursor }: { numItems: number; cursor: string | null }) => {
+            const start = pageCursor ? Number(pageCursor) : 0;
+            const end = Math.min(start + numItems, rows.length);
+            return {
+              page: rows.slice(start, end),
+              isDone: end >= rows.length,
+              continueCursor: String(end),
+            };
+          },
         };
         return cursor;
       },
     },
   };
-  return ctx;
 }
 
-async function invoke(ctx: unknown) {
-  return (summary as unknown as Handler)._handler(ctx, {});
+async function readAll(handler: Handler, ctx: unknown) {
+  const rows: { status: string }[] = [];
+  let cursor: string | null = null;
+  let isDone = false;
+  while (!isDone) {
+    const page = await handler._handler(ctx, { paginationOpts: { numItems: 200, cursor } });
+    rows.push(...page.page);
+    cursor = page.continueCursor;
+    isDone = page.isDone;
+  }
+  return rows;
 }
 
-describe("overview summary privacy", () => {
-  it("returns only aggregate counts to an authorized collector", async () => {
-    const result = await invoke(fixture("collector"));
-    expect(result).toEqual({ available: true, activeClients: 1, cabinetCount: 2, attentionCabinets: 1 });
+describe("overview status summaries", () => {
+  it("counts tenant client statuses across multiple pages without returning PII", async () => {
+    const clients = Array.from({ length: 1_301 }, (_, index) => ({
+      _id: `client-${index}`,
+      tenantId: "tenant-a",
+      status: index % 2 === 0 ? "active" : "suspended",
+      name: `Private Name ${index}`,
+      phone: "+96100000000",
+    }));
+    const result = await readAll(clientStatuses as unknown as Handler, fixture("collector", clients));
+    expect(result).toHaveLength(1_301);
+    expect(result.filter(({ status }) => status === "active")).toHaveLength(651);
     expect(JSON.stringify(result)).not.toContain("Private Name");
-    expect(JSON.stringify(result)).not.toContain("CAB-PRIVATE");
+    expect(JSON.stringify(result)).not.toContain("+961");
   });
 
-  it("returns zeroed internal counts to a customer", async () => {
-    await expect(invoke(fixture("customer"))).resolves.toEqual({
-      available: true,
-      activeClients: 0,
-      cabinetCount: 0,
-      attentionCabinets: 0,
-    });
-  });
-
-  it("returns an explicit unavailable state when tenant client history exceeds the bound", async () => {
-    const clients = Array.from({ length: 1_001 }, (_, index) => ({
-      _id: `client-${index}`, tenantId: "tenant-a", status: "active",
+  it("counts all cabinets and attention states past the old cap", async () => {
+    const cabinets = Array.from({ length: 1_205 }, (_, index) => ({
+      _id: `cabinet-${index}`,
+      tenantId: "tenant-a",
+      status: index % 3 === 0 ? "offline" : "operational",
+      code: `CAB-${index}`,
     }));
-    await expect(invoke(fixture("collector", clients))).resolves.toEqual({ available: false });
+    const result = await readAll(cabinetStatuses as unknown as Handler, fixture("collector", [], cabinets));
+    expect(result).toHaveLength(1_205);
+    expect(result.filter(({ status }) => status !== "operational")).toHaveLength(402);
+    expect(JSON.stringify(result)).not.toContain("CAB-");
   });
 
-  it("returns an explicit unavailable state when tenant cabinet history exceeds the bound", async () => {
-    const cabinets = Array.from({ length: 1_001 }, (_, index) => ({
-      _id: `cabinet-${index}`, tenantId: "tenant-a", status: "operational",
+  it("does not expose staff summary rows to customer accounts", async () => {
+    const ctx = fixture("customer", [{ tenantId: "tenant-a", status: "active" }]);
+    await expect((clientStatuses as unknown as Handler)._handler(ctx, {
+      paginationOpts: { numItems: 200, cursor: null },
+    })).resolves.toEqual({ page: [], isDone: true, continueCursor: "" });
+  });
+
+  it("caps caller-requested client and cabinet pages on the server", async () => {
+    const clients = Array.from({ length: 300 }, (_, index) => ({
+      tenantId: "tenant-a",
+      status: "active",
+      name: `Private ${index}`,
     }));
-    await expect(invoke(fixture("collector", undefined, cabinets))).resolves.toEqual({ available: false });
+    const cabinets = Array.from({ length: 300 }, (_, index) => ({
+      tenantId: "tenant-a",
+      status: "operational",
+      code: `CAB-${index}`,
+    }));
+    const opts = { numItems: 5_000, cursor: null };
+    const clientPage = await (clientStatuses as unknown as Handler)._handler(
+      fixture("tenant_admin", clients), { paginationOpts: opts },
+    );
+    const cabinetPage = await (cabinetStatuses as unknown as Handler)._handler(
+      fixture("tenant_admin", [], cabinets), { paginationOpts: opts },
+    );
+    expect(clientPage.page).toHaveLength(250);
+    expect(cabinetPage.page).toHaveLength(250);
+    expect(clientPage.continueCursor).toBe("250");
+    expect(cabinetPage.continueCursor).toBe("250");
+    expect(clientPage.isDone).toBe(false);
+    expect(cabinetPage.isDone).toBe(false);
   });
 });

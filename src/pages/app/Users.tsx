@@ -1,8 +1,8 @@
-import { useQuery, useAction } from "convex/react";
+import { useAction, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
@@ -28,20 +28,27 @@ import {
 } from "@/components/ui/select";
 import { DataTable, type Column } from "@/components/DataTable";
 import { useAuth } from "@/hooks/use-auth";
-import { ROLES } from "@/convex/schema";
+import { ROLES, type Role } from "@/convex/schema";
 import { ROLE_LABELS } from "@/lib/nav";
-import { KeyRound, Phone, Plus, UserCog, Users as UsersIcon } from "lucide-react";
+import { KeyRound, Phone, Plus, Trash2, UserCog, Users as UsersIcon } from "lucide-react";
 import { LIMITS } from "@/lib/limits";
 import { generateTemporaryPassword } from "@/lib/temporary-password";
 import { useLanguage } from "@/lib/i18n";
+import {
+  getCursorPageState,
+  getNextCursorPageState,
+  getPreviousCursorPageState,
+  type CursorPageState,
+} from "@/lib/data-table-pagination";
 
-type AppUser = FunctionReturnType<typeof api.users.list>[number];
+type AppUser = FunctionReturnType<typeof api.users.listPage>["page"][number];
 const ASSIGNABLE_ROLES = [
   ROLES.OFFICE_OPERATOR,
   ROLES.FIELD_OPERATOR,
   ROLES.COLLECTOR,
   ROLES.CUSTOMER,
 ] as const;
+const DIRECTORY_FILTER_ROLES = [ROLES.TENANT_ADMIN, ...ASSIGNABLE_ROLES] as const satisfies readonly Role[];
 type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
 
 export default function Users() {
@@ -50,20 +57,70 @@ export default function Users() {
   const isPlatformAdmin = me?.role === ROLES.PLATFORM_ADMIN;
   const isAdmin =
     me?.role === ROLES.TENANT_ADMIN || isPlatformAdmin;
+  const [directorySearchInput, setDirectorySearchInput] = useState("");
+  const [directorySearch, setDirectorySearch] = useState("");
+  const [directoryFilters, setDirectoryFilters] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDirectorySearch(directorySearchInput.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [directorySearchInput]);
+  const selectedRole = DIRECTORY_FILTER_ROLES.find((role) => role === directoryFilters.role);
+  const [userPageSize, setUserPageSize] = useState(50);
+  const [userCursorState, setUserCursorState] = useState<CursorPageState>({
+    queryKey: "",
+    cursors: [null],
+    pageIndex: 0,
+  });
+  const handleDirectoryFilters = useCallback((filters: Record<string, string>) => {
+    setDirectoryFilters((current) => current.role === filters.role ? current : filters);
+  }, []);
 
-  const tenants = useQuery(api.tenants.list, {});
+  const tenantPages = usePaginatedQuery(
+    api.tenants.listPage,
+    isPlatformAdmin && !me?.tenantId ? {} : "skip",
+    { initialNumItems: 50 },
+  );
+  const tenants = tenantPages.results;
   // The backend follows the ACTIVE WORKSPACE: operating as a tenant lists
   // that tenant's users; platform-overview mode lists everyone.
-  const users = useQuery(api.users.list, {});
+  const inOverviewMode = isPlatformAdmin && !me?.tenantId;
+  const directoryQueryKey = JSON.stringify([
+    directorySearch.length >= 2 ? directorySearch : "",
+    selectedRole ?? "",
+    me?.tenantId ?? "",
+    inOverviewMode,
+    userPageSize,
+  ]);
+  const activeUserCursorState = getCursorPageState(userCursorState, directoryQueryKey);
+  const userPage = useQuery(
+    api.users.listPage,
+    isAdmin
+      ? {
+          ...(directorySearch.length >= 2 ? { search: directorySearch } : {}),
+          ...(selectedRole ? { role: selectedRole } : {}),
+          paginationOpts: {
+            cursor: activeUserCursorState.cursors[activeUserCursorState.pageIndex] ?? null,
+            numItems: userPageSize,
+          },
+        }
+      : "skip",
+  );
+  const userCount = useQuery(api.users.directoryCount, isAdmin ? {} : "skip");
+  const users = userPage?.page ?? [];
 
   const createUser = useAction(api.users.createUser);
   const resetPassword = useAction(api.users.resetPassword);
+  const deleteUser = useAction(api.users.deleteUser);
 
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   const [resetting, setResetting] = useState(false);
   const resettingRef = useRef(false);
+  const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
+  const [deleteTarget, setDeleteTarget] = useState<AppUser | null>(null);
+  const [archiveLinkedCustomer, setArchiveLinkedCustomer] = useState(false);
   const [form, setForm] = useState<{
     name: string;
     phone: string;
@@ -80,14 +137,11 @@ export default function Users() {
   const [resetTarget, setResetTarget] = useState<AppUser | null>(null);
   const [resetPasswordValue, setResetPasswordValue] = useState("");
 
-  const tenantName = (id?: string | null) =>
-    (tenants ?? []).find((t) => t._id === id)?.name ?? "—";
+  const tenantName = (user: AppUser) => user.tenantName ?? "—";
 
   // Platform-overview mode (no active workspace): users from all tenants are
   // listed, so a Tenant column helps — and "New user" needs an explicit
   // target. While operating as a tenant both are redundant.
-  const inOverviewMode = isPlatformAdmin && !me?.tenantId;
-
   // While operating as a tenant, "New user" targets the active workspace
   // by default; in platform-overview mode the admin picks one explicitly.
   const effectiveTenantId =
@@ -109,10 +163,10 @@ export default function Users() {
           {
             key: "tenant",
             header: t("Tenant"),
-            value: (u: AppUser) => tenantName(u.tenantId),
+            value: (u: AppUser) => tenantName(u),
             render: (u: AppUser) => (
               <Badge variant="secondary" className="max-w-40 truncate">
-                {tenantName(u.tenantId)}
+                {tenantName(u)}
               </Badge>
             ),
           } satisfies Column<AppUser>,
@@ -165,16 +219,34 @@ export default function Users() {
       sortable: false,
       align: "right",
       render: (u) => (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8 text-amber-600 hover:text-amber-700 dark:text-amber-300"
-          onClick={() => setResetTarget(u)}
-          title={t("Reset password")}
-          aria-label={t("Reset password")}
-        >
-          <KeyRound className="size-4" />
-        </Button>
+        <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-amber-600 hover:text-amber-700 dark:text-amber-300"
+            onClick={() => setResetTarget(u)}
+            title={t("Reset password")}
+            aria-label={t("Reset password")}
+          >
+            <KeyRound className="size-4" />
+          </Button>
+          {u._id !== me?._id && u.role !== ROLES.PLATFORM_ADMIN &&
+            (u.role !== ROLES.TENANT_ADMIN || isPlatformAdmin) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 text-destructive hover:text-destructive"
+                onClick={() => {
+                  setDeleteTarget(u);
+                  setArchiveLinkedCustomer(false);
+                }}
+                title={t("Delete user")}
+                aria-label={t("Delete user {name}", { name: u.name ?? u.phone ?? "" })}
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            )}
+        </div>
       ),
     },
   ];
@@ -247,7 +319,11 @@ export default function Users() {
                       <Select
                         value={effectiveTenantId}
                         onValueChange={(value) => {
-                          const tenant = tenants?.find((candidate) => candidate._id === value);
+                          if (value === "__load_more_tenants__") {
+                            tenantPages.loadMore(50);
+                            return;
+                          }
+                          const tenant = tenants.find((candidate) => candidate._id === value);
                           if (tenant) setForm((current) => ({ ...current, tenantId: tenant._id }));
                         }}
                       >
@@ -255,11 +331,19 @@ export default function Users() {
                           <SelectValue placeholder={t("Choose a tenant…")} />
                         </SelectTrigger>
                         <SelectContent>
-                          {(tenants ?? []).map((t) => (
+                          {tenants.map((t) => (
                             <SelectItem key={t._id} value={t._id}>
                               {t.name}
                             </SelectItem>
                           ))}
+                          {tenantPages.status !== "Exhausted" && (
+                            <SelectItem
+                              value="__load_more_tenants__"
+                              disabled={tenantPages.status !== "CanLoadMore"}
+                            >
+                              {tenantPages.status === "LoadingMore" ? t("Loading…") : t("Load more tenants")}
+                            </SelectItem>
+                          )}
                         </SelectContent>
                       </Select>
                     </div>
@@ -310,13 +394,17 @@ export default function Users() {
                           ? { tenantId: effectiveTenantId }
                           : {}),
                       };
-                      await createUser(payload);
-                      toast.success(
-                        t("User created — share {phone} / {password} securely", {
-                          phone: form.phone,
-                          password: form.tempPassword,
-                        }),
-                      );
+                      const created = await createUser(payload);
+                      if (created.auditRecorded) {
+                        toast.success(
+                          t("User created — share {phone} / {password} securely", {
+                            phone: form.phone,
+                            password: form.tempPassword,
+                          }),
+                        );
+                      } else {
+                        toast.warning(t("User was created, but its audit event could not be saved. Do not retry account creation; contact an administrator."));
+                      }
                       setOpen(false);
                       setForm({ name: "", phone: "", role: ROLES.OFFICE_OPERATOR, tempPassword: "", tenantId: "" });
                     } catch (e) {
@@ -369,11 +457,15 @@ export default function Users() {
                 resettingRef.current = true;
                 setResetting(true);
                 try {
-                  await resetPassword({
+                  const result = await resetPassword({
                     userId: resetTarget._id,
                     tempPassword: resetPasswordValue,
                   });
-                  toast.success(t("Password reset"));
+                  if (result.auditRecorded) {
+                    toast.success(t("Password reset"));
+                  } else {
+                    toast.warning(t("Password reset succeeded, but its audit event could not be saved. Do not retry; contact an administrator."));
+                  }
                   setResetTarget(null);
                   setResetPasswordValue("");
                 } catch (e) {
@@ -390,16 +482,99 @@ export default function Users() {
         </DialogContent>
       </Dialog>
 
-      {!users ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      ) : (
+      <Dialog open={!!deleteTarget} onOpenChange={(next) => {
+        if (!next && !deletingRef.current) setDeleteTarget(null);
+      }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("Delete user account?")}</DialogTitle>
+            <DialogDescription>
+              {t("This permanently removes {name}'s sign-in account. Bills, payments, readings, tasks, and audit history are retained.", { name: deleteTarget?.name ?? deleteTarget?.phone ?? "" })}
+            </DialogDescription>
+          </DialogHeader>
+          {deleteTarget?.role === ROLES.CUSTOMER && (
+            <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={archiveLinkedCustomer}
+                onChange={(event) => setArchiveLinkedCustomer(event.target.checked)}
+                disabled={deleting}
+              />
+              <span>{t("Also archive the linked customer record, if one exists. Existing bills and payment history remain available to staff.")}</span>
+            </label>
+          )}
+          <DialogFooter>
+            <Button variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleting || !deleteTarget}
+              onClick={async () => {
+                if (!deleteTarget || deletingRef.current) return;
+                deletingRef.current = true;
+                setDeleting(true);
+                try {
+                  const result = await deleteUser({
+                    userId: deleteTarget._id,
+                    archiveCustomer: archiveLinkedCustomer,
+                  });
+                  toast.success(result.customerArchived
+                    ? t("User deleted and linked customer archived; financial history was kept.")
+                    : t("User deleted; related records were kept."));
+                  setDeleteTarget(null);
+                } catch (error) {
+                  toast.error(friendlyError(error, t("Failed to delete user")));
+                } finally {
+                  deletingRef.current = false;
+                  setDeleting(false);
+                }
+              }}
+            >
+              {deleting ? t("Deleting…") : t("Delete user")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
         <div className="rounded-2xl border bg-card p-4 shadow-sm">
+          {(directorySearchInput.trim().length === 1 || directoryFilters.mustChangePassword) && (
+            <p className="mb-3 text-xs text-muted-foreground" role="status">
+              {directorySearchInput.trim().length === 1
+                ? t("Enter at least 2 characters to search the full directory.")
+                : t("Password status filtering applies to the current page only.")}
+            </p>
+          )}
           <DataTable
             columns={columns}
             rows={users}
             rowKey={(u) => u._id}
-            pageSize={10}
-            searchPlaceholder={t("Search name or phone…")}
+            pageSize={userPageSize}
+            maxPageSize={50}
+            totalRecordCount={
+              userCount?.available && !directorySearch && !selectedRole && !directoryFilters.mustChangePassword
+                ? userCount.totalRecordCount
+                : undefined
+            }
+            isLoading={userPage === undefined}
+            cursorNavigation={{
+              pageNumber: activeUserCursorState.pageIndex + 1,
+              canPrevious: activeUserCursorState.pageIndex > 0,
+              canNext: Boolean(userPage && !userPage.isDone),
+              onPrevious: () => setUserCursorState((state) =>
+                getPreviousCursorPageState(state, directoryQueryKey)),
+              onNext: () => {
+                if (!userPage || userPage.isDone) return;
+                setUserCursorState((state) =>
+                  getNextCursorPageState(state, directoryQueryKey, userPage.continueCursor));
+              },
+              onPageSizeChange: setUserPageSize,
+            }}
+            serverSearch={directorySearch.length >= 2}
+            onSearchChange={setDirectorySearchInput}
+            searchPlaceholder={t("Search name, phone or email…")}
+            onFilteredChange={handleDirectoryFilters}
             filters={[
               {
                 key: "role",
@@ -430,7 +605,6 @@ export default function Users() {
             }
           />
         </div>
-      )}
     </div>
   );
 }

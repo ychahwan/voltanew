@@ -1,7 +1,13 @@
 import { v } from "convex/values";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { query, mutation, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { requireTenantId, requireRole } from "./roles";
+import {
+  canManageClients,
+  canViewNetwork,
+  requireTenantId,
+  requireRole,
+} from "./roles";
 import { ROLES } from "./schema";
 
 const MAX_HISTORY_QUERY_LIMIT = 500;
@@ -9,6 +15,7 @@ const MAX_HISTORY_ASSETS = 200;
 const MAX_EXPANDED_HISTORY_EVENTS = 5_000;
 const MAX_HISTORY_DELETE_BATCH = 5_000;
 const MAX_HISTORY_DELETE_IDS = 500;
+const SETTINGS_HISTORY_PAGE_SIZE = 50;
 
 function historyLimit(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
@@ -20,9 +27,12 @@ export const recent = query({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
-    // SECURITY: the activity feed contains internal billing/collection
-    // summaries — staff only, never customers.
-    if (user.role === ROLES.CUSTOMER) return [];
+    // Activity can contain customer identities, collection details and account
+    // administration summaries. Match the admin-only History route instead of
+    // treating every authenticated staff role as an audit-log reader.
+    if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) {
+      return [];
+    }
     if (!tenantId) return [];
     const limit = historyLimit(args.limit, 25);
     const events = await ctx.db
@@ -62,10 +72,73 @@ export const settingsChanges = query({
           _id: e._id,
           at: e.at,
           summary: e.summary ?? "",
-          actorName: actor?.name ?? actor?.phone ?? null,
+        // The event is tenant-scoped, but a stale/corrupt actor reference
+        // must not turn this feed into a cross-tenant identity lookup.
+        actorName:
+          actor?.tenantId === tenantId
+            ? actor.name ?? actor.phone ?? null
+            : null,
         };
       }),
     );
+  },
+});
+
+const settingsChangePageItemValidator = v.object({
+  _id: v.id("events"),
+  _creationTime: v.number(),
+  at: v.number(),
+  summary: v.string(),
+  actorName: v.union(v.string(), v.null()),
+});
+
+/** Cursor-paginated settings audit history for large tenants. */
+export const settingsChangesPage = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(settingsChangePageItemValidator),
+  handler: async (ctx, { paginationOpts }) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    if (!tenantId) return { page: [], isDone: true, continueCursor: "" };
+    const page = await ctx.db
+      .query("events")
+      .withIndex("by_tenant_type", (q) =>
+        q.eq("tenantId", tenantId).eq("type", "settings.price_changed"),
+      )
+      .order("desc")
+      .paginate({
+        ...paginationOpts,
+        numItems: Math.max(1, Math.min(paginationOpts.numItems, SETTINGS_HISTORY_PAGE_SIZE)),
+      });
+    const rows = await Promise.all(page.page.map(async (event) => {
+      const actor = event.actorId ? await ctx.db.get(event.actorId) : null;
+      return {
+        _id: event._id,
+        _creationTime: event._creationTime,
+        at: event.at,
+        summary: event.summary ?? "",
+        actorName: actor?.tenantId === tenantId ? actor.name ?? actor.phone ?? null : null,
+      };
+    }));
+    return { ...page, page: rows };
+  },
+});
+
+/** Exact total for the History page's settings-price-change feed when bounded. */
+export const settingsChangesCount = query({
+  args: {},
+  handler: async (ctx) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN) return null;
+    if (!tenantId) return null;
+    const events = await ctx.db.query("events")
+      .withIndex("by_tenant_type", (q) =>
+        q.eq("tenantId", tenantId).eq("type", "settings.price_changed"),
+      )
+      .take(5_001);
+    return events.length <= 5_000 ? { totalRecordCount: events.length } : null;
   },
 });
 
@@ -132,7 +205,12 @@ export const removeAll = mutation({
 /** Audit-log entry for one entity (cabinet, client, switch, cable, bill…). */
 export const forEntity = query({
   args: {
-    entity: v.string(),
+    entity: v.union(
+      v.literal("cabinets"),
+      v.literal("clients"),
+      v.literal("switches"),
+      v.literal("tvCables"),
+    ),
     entityId: v.string(),
     limit: v.optional(v.number()),
   },
@@ -140,6 +218,8 @@ export const forEntity = query({
     const { tenantId, user } = await requireTenantId(ctx);
     if (user.role === ROLES.CUSTOMER) return [];
     if (!tenantId) return [];
+    if (args.entity === "clients") canManageClients(user);
+    else canViewNetwork(user);
     const limit = historyLimit(args.limit, 100);
 
     // Verify ownership before any entity or related-asset history query. The
@@ -155,11 +235,23 @@ export const forEntity = query({
       const client = clientId ? await ctx.db.get(clientId) : null;
       if (!client || client.tenantId !== tenantId) return [];
     }
+    if (args.entity === "switches") {
+      const switchId = ctx.db.normalizeId("switches", args.entityId);
+      const device = switchId ? await ctx.db.get(switchId) : null;
+      if (!device || device.tenantId !== tenantId) return [];
+    }
+    if (args.entity === "tvCables") {
+      const cableId = ctx.db.normalizeId("tvCables", args.entityId);
+      const cable = cableId ? await ctx.db.get(cableId) : null;
+      if (!cable || cable.tenantId !== tenantId) return [];
+    }
 
     const collect = async (entity: string, entityId: string, rowLimit = limit) =>
       await ctx.db
         .query("events")
-        .withIndex("by_entity", (q) => q.eq("entity", entity).eq("entityId", entityId))
+        .withIndex("by_tenant_entity_entityId", (q) =>
+          q.eq("tenantId", tenantId).eq("entity", entity).eq("entityId", entityId),
+        )
         .order("desc")
         .take(rowLimit);
 
@@ -214,11 +306,15 @@ export const forEntity = query({
       if (clientId) {
         const [cableEvents, switchEvents] = await Promise.all([
           ctx.db.query("events")
-            .withIndex("by_client_entity", (q) => q.eq("clientId", clientId).eq("entity", "tvCables"))
+            .withIndex("by_tenant_client_entity", (q) =>
+              q.eq("tenantId", tenantId).eq("clientId", clientId).eq("entity", "tvCables"),
+            )
             .order("desc")
             .take(limit),
           ctx.db.query("events")
-            .withIndex("by_client_entity", (q) => q.eq("clientId", clientId).eq("entity", "switches"))
+            .withIndex("by_tenant_client_entity", (q) =>
+              q.eq("tenantId", tenantId).eq("clientId", clientId).eq("entity", "switches"),
+            )
             .order("desc")
             .take(limit),
         ]);
@@ -226,10 +322,8 @@ export const forEntity = query({
       }
     }
 
-    // SECURITY: events are fetched by (entity, entityId) with no tenant in
-    // the index key, and the cabinet/client expansion branches also read
-    // items by bare id — a guessed foreign id could surface another tenant's
-    // audit trail. Filter every collected event to the caller's tenant.
+    // Defense in depth: every event range is tenant-indexed before this
+    // response filter, which also protects against inconsistent legacy rows.
     raw = raw.filter((e) => e.tenantId === tenantId);
     raw.sort((a, b) => b.at - a.at);
     const events = raw.slice(0, limit);
@@ -240,7 +334,10 @@ export const forEntity = query({
         const actor = e.actorId ? await ctx.db.get(e.actorId) : null;
         return {
           ...e,
-          actorName: actor?.name ?? actor?.phone ?? null,
+          actorName:
+            actor?.tenantId === tenantId
+              ? actor.name ?? actor.phone ?? null
+              : null,
         };
       }),
     );
@@ -248,8 +345,9 @@ export const forEntity = query({
 });
 
 /**
- * Audit helper — call inside any mutation right after the change. Never
- * throws: history recording must not break the user's operation.
+ * Insert an audit event in the same Convex transaction as the domain change.
+ * If the event cannot be stored, the mutation fails atomically rather than
+ * committing a financial change without its audit record.
  */
 export async function audit(
   ctx: MutationCtx,

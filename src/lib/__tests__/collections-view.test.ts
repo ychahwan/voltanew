@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import {
+  isPaymentViewNarrowed,
   buildClientIndex,
   clientLabelFromIndex,
   clientCodeFromIndex,
@@ -101,6 +102,28 @@ describe("totalsWithFallback", () => {
       "LBP",
       "USD",
     ]);
+  });
+});
+
+describe("payment view scope", () => {
+  const base = {
+    visibleReady: true,
+    visibleCount: 50,
+    loadedCount: 50,
+    search: "",
+    filters: {},
+  };
+
+  it("treats server search and server filters as narrowed even when every loaded row is visible", () => {
+    expect(isPaymentViewNarrowed({ ...base, search: "CL-00012" })).toBe(true);
+    expect(isPaymentViewNarrowed({ ...base, filters: { status: "approved" } })).toBe(true);
+    expect(isPaymentViewNarrowed({ ...base, filters: { collector: "user-a" } })).toBe(true);
+  });
+
+  it("treats local filtering as narrowed and an unfiltered visible page as unfiltered", () => {
+    expect(isPaymentViewNarrowed({ ...base, visibleCount: 12 })).toBe(true);
+    expect(isPaymentViewNarrowed({ ...base, visibleReady: false })).toBe(false);
+    expect(isPaymentViewNarrowed(base)).toBe(false);
   });
 });
 

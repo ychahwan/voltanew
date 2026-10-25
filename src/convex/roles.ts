@@ -61,13 +61,18 @@ export async function requireTenantId(
   if (!user.role || (!isStaffRole(user.role) && user.role !== ROLES.CUSTOMER)) {
     throw new Error("Forbidden: account has no recognized role");
   }
-  if (overrideTenantId && user.role === ROLES.PLATFORM_ADMIN) {
-    return { user, tenantId: overrideTenantId };
-  }
-  const tenantId = user.tenantId ?? null;
-  if (tenantId && user.role !== ROLES.PLATFORM_ADMIN) {
+  const tenantId = user.role === ROLES.PLATFORM_ADMIN && overrideTenantId
+    ? overrideTenantId
+    : user.tenantId ?? null;
+  if (tenantId) {
     const tenant = await ctx.db.get(tenantId);
-    if (tenant?.archived) {
+    if (!tenant) {
+      throw new Error("Workspace not found");
+    }
+    if (tenant.deletionStartedAt !== undefined) {
+      throw new Error("This workspace is being permanently deleted. Access is disabled.");
+    }
+    if (tenant.archived && user.role !== ROLES.PLATFORM_ADMIN) {
       throw new Error(
         "This workspace has been archived by the platform administrator. Access is disabled.",
       );
@@ -84,9 +89,16 @@ export async function requireTenantId(
  */
 export async function assertTenantActive(ctx: QueryCtx | MutationCtx, user: AppUser): Promise<void> {
   assertPasswordReady(user);
-  if (user.role === ROLES.PLATFORM_ADMIN || !user.tenantId) return;
+  if (!user.tenantId) return;
   const tenant = await ctx.db.get(user.tenantId);
-  if (tenant?.archived) {
+  if (!tenant) {
+    throw new Error("Workspace not found");
+  }
+  if (tenant.deletionStartedAt !== undefined) {
+    throw new Error("This workspace is being permanently deleted. Access is disabled.");
+  }
+  if (user.role === ROLES.PLATFORM_ADMIN) return;
+  if (tenant.archived) {
     throw new Error(
       "This workspace has been archived by the platform administrator. Access is disabled.",
     );
@@ -137,6 +149,16 @@ export function canManageExpenses(user: AppUser): void {
 /** Throws unless the user is a field operator or administrator. */
 export function canRecordReadings(user: AppUser): void {
   requireRole(user, [ROLES.FIELD_OPERATOR, ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
+}
+
+/** Staff roles routed to the Readings, worksheet, and switch-history screens. */
+export function canViewReadings(user: AppUser): void {
+  requireRole(user, [
+    ROLES.OFFICE_OPERATOR,
+    ROLES.FIELD_OPERATOR,
+    ROLES.TENANT_ADMIN,
+    ROLES.PLATFORM_ADMIN,
+  ]);
 }
 
 /** Throws unless the user is a collector or administrator. */

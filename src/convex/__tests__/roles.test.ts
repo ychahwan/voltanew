@@ -7,6 +7,7 @@ import {
   canManageNetwork,
   canManageSettings,
   canRecordReadings,
+  assertTenantActive,
   requireTenantId,
   type AppUser,
 } from "../roles";
@@ -103,5 +104,72 @@ describe("tenant scope requires an assigned role", () => {
 
     await expect(requireTenantId(ctx as never)).rejects.toThrow(/Password change required/);
     expect(dbGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks platform-admin workspace context while that tenant is being deleted", async () => {
+    const user = { _id: "user-a", role: ROLES.PLATFORM_ADMIN, tenantId: "tenant-a" };
+    const dbGet = vi.fn(async (id: string) => id === "user-a"
+      ? user
+      : { _id: "tenant-a", archived: true, deletionStartedAt: 123 });
+    const ctx = {
+      auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+      db: { get: dbGet },
+    };
+
+    await expect(requireTenantId(ctx as never)).rejects.toThrow(/permanently deleted/);
+  });
+
+  it("blocks an explicit platform-admin tenant override while that tenant is being deleted", async () => {
+    const user = { _id: "user-a", role: ROLES.PLATFORM_ADMIN };
+    const dbGet = vi.fn(async (id: string) => id === "user-a"
+      ? user
+      : { _id: "tenant-a", archived: true, deletionStartedAt: 123 });
+    const ctx = {
+      auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+      db: { get: dbGet },
+    };
+
+    await expect(requireTenantId(ctx as never, "tenant-a" as never)).rejects.toThrow(/permanently deleted/);
+  });
+
+  it("fails closed when a user's assigned workspace row is missing", async () => {
+    const user = { _id: "user-a", role: ROLES.TENANT_ADMIN, tenantId: "tenant-missing" };
+    const dbGet = vi.fn(async (id: string) => id === "user-a" ? user : null);
+    const ctx = {
+      auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+      db: { get: dbGet },
+    };
+
+    await expect(requireTenantId(ctx as never)).rejects.toThrow(/Workspace not found/);
+    expect(dbGet).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed for a missing explicit platform-admin workspace override", async () => {
+    const user = { _id: "user-a", role: ROLES.PLATFORM_ADMIN };
+    const dbGet = vi.fn(async (id: string) => id === "user-a" ? user : null);
+    const ctx = {
+      auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+      db: { get: dbGet },
+    };
+
+    await expect(requireTenantId(ctx as never, "tenant-missing" as never))
+      .rejects.toThrow(/Workspace not found/);
+  });
+
+  it("fails closed when admin actions resolve an orphaned tenant assignment", async () => {
+    const user = { _id: "user-a", role: ROLES.TENANT_ADMIN, tenantId: "tenant-missing" } as AppUser;
+    const ctx = { db: { get: vi.fn(async () => null) } };
+
+    await expect(assertTenantActive(ctx as never, user)).rejects.toThrow(/Workspace not found/);
+  });
+
+  it("preserves tenantless platform-admin overview scope", async () => {
+    const user = { _id: "user-a", role: ROLES.PLATFORM_ADMIN };
+    const ctx = {
+      auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+      db: { get: vi.fn(async () => user) },
+    };
+
+    await expect(requireTenantId(ctx as never)).resolves.toMatchObject({ tenantId: null });
   });
 });

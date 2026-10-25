@@ -107,14 +107,27 @@ export async function uploadMeterPhoto(
   }
 
   // 4. Register the upload (server re-validates role + tenant + cabinet).
-  const uploadId: string = await convex.mutation(api.aiReading.createUpload, {
-    storageId,
-    uploadIntentId: upload.intentId,
-    mimeType,
-    cabinetId: target.cabinetId,
-    year: target.year,
-    month: target.month,
-  });
+  let uploadId: string;
+  try {
+    uploadId = await convex.mutation(api.aiReading.createUpload, {
+      storageId,
+      uploadIntentId: upload.intentId,
+      mimeType,
+      cabinetId: target.cabinetId,
+      year: target.year,
+      month: target.month,
+    });
+  } catch (error) {
+    try {
+      await convex.mutation(api.storageUploads.abandon, {
+        intentId: upload.intentId,
+        storageId,
+      });
+    } catch {
+      // Preserve the registration error; the upload intent is short-lived.
+    }
+    throw error;
+  }
 
   return { uploadId };
 }

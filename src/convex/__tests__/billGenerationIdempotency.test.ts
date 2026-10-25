@@ -45,8 +45,14 @@ function fixture(role = "tenant_admin") {
 
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: "admin" }) },
+    runQuery: async () => ({ sum: 0 }),
+    runMutation: async () => undefined,
     db: {
-      get: async (id: string) => Object.values(tables).flat().find((row) => row._id === id) ?? null,
+      system: {},
+      vars: {},
+      get: async (tableOrId: string, maybeId?: string) =>
+        Object.values(tables).flat().find((row) => row._id === (maybeId ?? tableOrId)) ?? null,
+      normalizeId: (table: string, id: string) => tables[table]?.some((row) => row._id === id) ? id : null,
       query: (table: string) => {
         let selected = [...(tables[table] ?? [])];
         const cursor = {
@@ -67,6 +73,7 @@ function fixture(role = "tenant_admin") {
             return cursor;
           },
           first: async () => selected[0] ?? null,
+          take: async (count: number) => selected.slice(0, count),
           unique: async () => {
             if (selected.length > 1) throw new Error("Expected unique row");
             return selected[0] ?? null;
@@ -79,7 +86,13 @@ function fixture(role = "tenant_admin") {
         tables[table].push({ ...value, _id: id });
         return id;
       },
-      patch: async (id: string, value: Record<string, unknown>) => {
+      patch: async (
+        tableOrId: string,
+        idOrValue: string | Record<string, unknown>,
+        maybeValue?: Record<string, unknown>,
+      ) => {
+        const id = typeof idOrValue === "string" ? idOrValue : tableOrId;
+        const value = maybeValue ?? idOrValue as Record<string, unknown>;
         const row = Object.values(tables).flat().find((item) => item._id === id);
         if (!row) throw new Error(`Missing row ${id}`);
         Object.assign(row, value);
@@ -111,6 +124,32 @@ describe("bill generation idempotency", () => {
     });
     expect(tables.clients[0]?.balanceDue).toBe(500);
     expect(tables.events.filter((event) => event.type === "bill.created")).toHaveLength(1);
+    expect(tables.events.find((event) => event.type === "bill.created")?.actorId).toBe("admin");
+  });
+
+  it("generates only for the explicit client subset instead of scanning the tenant", async () => {
+    const { ctx, tables } = fixture();
+    tables.clients.push({
+      _id: "client-b",
+      tenantId: "tenant-a",
+      code: "CL-002",
+      name: "Grace",
+      status: "active",
+      waived: false,
+      balanceDue: 0,
+    });
+    tables.tvCables.push({
+      _id: "cable-b",
+      tenantId: "tenant-a",
+      clientId: "client-b",
+      code: "TVC-002",
+      status: "active",
+    });
+
+    await expect(invoke(ctx, 2026, 9, ["client-a"])).resolves.toEqual({ created: 1, skipped: 0 });
+
+    expect(tables.bills.map((bill) => bill.clientId)).toEqual(["client-a"]);
+    expect(tables.clients.find((client) => client._id === "client-b")?.balanceDue).toBe(0);
   });
 
   it("bills the period reading at the configured kWh rate and updates the cached balance once", async () => {
@@ -159,8 +198,8 @@ describe("bill generation idempotency", () => {
 
   it("rejects an oversized public batch before generating any bills", async () => {
     const { ctx, tables } = fixture();
-    await expect(invoke(ctx, 2026, 9, Array.from({ length: 201 }, () => "client-a")))
-      .rejects.toThrow(/at most 200 clients/);
+    await expect(invoke(ctx, 2026, 9, Array.from({ length: 11 }, () => "client-a")))
+      .rejects.toThrow(/at most 10 clients/);
     expect(tables.bills).toHaveLength(0);
     expect(tables.clients[0]?.balanceDue).toBe(0);
   });

@@ -129,6 +129,8 @@ export interface AiCallOptions {
   tools?: ToolDecl[];
   temperature?: number;
   maxOutputTokens?: number;
+  /** Per-call timeout; multi-step callers should pass their remaining run budget. */
+  timeoutMs?: number;
 }
 
 function partsToGeminiContents(messages: AgentMessage[]): unknown[] {
@@ -143,6 +145,22 @@ function partsToGeminiContents(messages: AgentMessage[]): unknown[] {
       return { functionResponse: { name: p.toolResult.name, response: { result: p.toolResult.result } } };
     }),
   }));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function recordField(value: unknown, key: string): Record<string, unknown> | undefined {
+  if (!isRecord(value)) return undefined;
+  const field = value[key];
+  return isRecord(field) ? field : undefined;
+}
+
+function arrayField(value: unknown, key: string): unknown[] {
+  if (!isRecord(value)) return [];
+  const field = value[key];
+  return Array.isArray(field) ? field : [];
 }
 
 /**
@@ -165,7 +183,7 @@ export async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs
   // unhandled rejection.
   p.catch(() => {});
   try {
-    return (await Promise.race([p, timeout])) as Response;
+    return await Promise.race([p, timeout]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -202,21 +220,24 @@ export async function callGemini(
         maxOutputTokens: opts.maxOutputTokens ?? 8192,
       },
     }),
-  });
+  }, opts.timeoutMs);
   if (!res.ok) {
     const body = await res.text();
     throw new Error(`Gemini error ${res.status}: ${body.slice(0, 300)}`);
   }
-  const payload: any = await res.json();
-  const parts: any[] = payload?.candidates?.[0]?.content?.parts ?? [];
-  const toolCalls = parts
-    .filter((p) => p.functionCall)
-    .map((p) => ({ name: String(p.functionCall.name ?? ""), args: p.functionCall.args ?? {} }));
+  const payload: unknown = await res.json();
+  const candidate = arrayField(payload, "candidates")[0];
+  const parts = arrayField(recordField(candidate, "content"), "parts").filter(isRecord);
+  const toolCalls = parts.flatMap((part) => {
+    const call = recordField(part, "functionCall");
+    if (!call) return [];
+    return [{
+      name: typeof call.name === "string" ? call.name : "",
+      args: isRecord(call.args) ? call.args : {},
+    }];
+  });
   return {
-    text: parts
-      .filter((p) => typeof p.text === "string")
-      .map((p) => p.text)
-      .join(""),
+    text: parts.flatMap((part) => typeof part.text === "string" ? [part.text] : []).join(""),
     toolCallIds: toolCalls.map((_, i) => `gemini_${i}`),
     toolCalls,
   };
@@ -270,7 +291,9 @@ function openAiRequestBody(opts: OpenAiOptions): Record<string, unknown> {
 
 function parseOpenAiErrorMessage(raw: string): string {
   try {
-    return String(JSON.parse(raw)?.error?.message ?? "");
+    const payload: unknown = JSON.parse(raw);
+    const error = recordField(payload, "error");
+    return typeof error?.message === "string" ? error.message : "";
   } catch {
     return "";
   }
@@ -408,6 +431,7 @@ function partsToOpenAiMessages(opts: OpenAiOptions): unknown[] {
  */
 export async function callOpenAi(opts: OpenAiOptions): Promise<AgentTurnResult> {
   const url = `${normalizeBaseUrl(opts.baseUrl)}/chat/completions`;
+  const requestDeadline = Date.now() + (opts.timeoutMs ?? 120_000);
   const post = (body: Record<string, unknown>) =>
     fetchWithTimeout(url, {
       method: "POST",
@@ -416,7 +440,7 @@ export async function callOpenAi(opts: OpenAiOptions): Promise<AgentTurnResult> 
         Authorization: `Bearer ${opts.apiKey}`,
       },
       body: JSON.stringify(body),
-    });
+    }, Math.max(1, requestDeadline - Date.now()));
 
   let res = await post(openAiRequestBody(opts));
   if (!res.ok) {
@@ -435,17 +459,24 @@ export async function callOpenAi(opts: OpenAiOptions): Promise<AgentTurnResult> 
       throw new Error(`OpenAI error ${res.status}: ${msg2 || raw2.slice(0, 300)}`);
     }
   }
-  const payload: any = await res.json();
-  const msg = payload?.choices?.[0]?.message ?? {};
-  const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-  const toolCalls = rawCalls.map((c: any) => {
+  const payload: unknown = await res.json();
+  const choice = arrayField(payload, "choices")[0];
+  const msg = recordField(choice, "message") ?? {};
+  const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls.filter(isRecord) : [];
+  const toolCalls = rawCalls.map((call) => {
     let args: Record<string, unknown> = {};
+    const fn = recordField(call, "function");
     try {
-      args = JSON.parse(c.function?.arguments ?? "{}") as Record<string, unknown>;
+      const parsed: unknown = JSON.parse(typeof fn?.arguments === "string" ? fn.arguments : "{}");
+      args = isRecord(parsed) ? parsed : {};
     } catch {
       args = {};
     }
-    return { name: String(c.function?.name ?? ""), args, id: String(c.id ?? "") };
+    return {
+      name: typeof fn?.name === "string" ? fn.name : "",
+      args,
+      id: typeof call.id === "string" ? call.id : "",
+    };
   });
   return {
     text: typeof msg.content === "string" ? msg.content : "",
@@ -463,9 +494,26 @@ export type CallAiOptions =
 /** One provider-dispatched LLM round-trip. */
 export async function callAi(opts: CallAiOptions): Promise<AgentTurnResult> {
   if (opts.provider === "openai") {
-    const { provider: _p, ...rest } = opts;
-    return callOpenAi(rest);
+    return callOpenAi({
+      systemPrompt: opts.systemPrompt,
+      messages: opts.messages,
+      tools: opts.tools,
+      temperature: opts.temperature,
+      maxOutputTokens: opts.maxOutputTokens,
+      timeoutMs: opts.timeoutMs,
+      apiKey: opts.apiKey,
+      model: opts.model,
+      baseUrl: opts.baseUrl,
+    });
   }
-  const { provider: _p, ...rest } = opts;
-  return callGemini(rest);
+  return callGemini({
+    systemPrompt: opts.systemPrompt,
+    messages: opts.messages,
+    tools: opts.tools,
+    temperature: opts.temperature,
+    maxOutputTokens: opts.maxOutputTokens,
+    timeoutMs: opts.timeoutMs,
+    apiKey: opts.apiKey,
+    model: opts.model,
+  });
 }

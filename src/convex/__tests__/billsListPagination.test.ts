@@ -11,6 +11,10 @@ function fixture(options?: {
   bills?: Row[];
   payments?: Row[];
   userId?: string;
+  zoneStaffAssignments?: Row[];
+  cabinets?: Row[];
+  tvCables?: Row[];
+  switches?: Row[];
 }) {
   const role = options?.role ?? "tenant_admin";
   const rows: Record<string, Row[]> = {
@@ -18,6 +22,7 @@ function fixture(options?: {
     tenants: [{ _id: "tenant-a", archived: false }],
     clients: [
       { _id: "client-a", tenantId: "tenant-a", userId: role === "customer" ? options?.userId ?? "user-a" : undefined },
+      { _id: "client-c", tenantId: "tenant-a" },
     ],
     bills: options?.bills ?? [
       { _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "partial", total: 1_000, currency: "USD", createdAt: 1, updatedAt: 1, lines: [] },
@@ -28,9 +33,15 @@ function fixture(options?: {
       { _id: "pending", tenantId: "tenant-a", billId: "bill-a", clientId: "client-a", amount: 200, currency: "USD", status: "pending" },
       { _id: "rejected", tenantId: "tenant-a", billId: "bill-a", clientId: "client-a", amount: 900, currency: "USD", status: "rejected" },
     ],
+    zoneStaffAssignments: options?.zoneStaffAssignments ?? [],
+    cabinets: options?.cabinets ?? [],
+    tvCables: options?.tvCables ?? [],
+    switches: options?.switches ?? [],
   };
   const paginateSizes: number[] = [];
+  const paginationOptionsSeen: Record<string, unknown>[] = [];
   const takeSizes: number[] = [];
+  const indexNames: string[] = [];
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: options?.userId ?? "user-a" }) },
     db: {
@@ -38,7 +49,8 @@ function fixture(options?: {
       query: (table: string) => {
         let selected = [...(rows[table] ?? [])];
         const cursor = {
-          withIndex: (_name: string, select: (q: unknown) => unknown) => {
+          withIndex: (name: string, select: (q: unknown) => unknown) => {
+            indexNames.push(name);
             const q = {
               eq: (field: string, value: unknown) => {
                 selected = selected.filter((row) => row[field] === value);
@@ -60,8 +72,9 @@ function fixture(options?: {
               : row[condition.field] !== condition.value);
             return cursor;
           },
-          paginate: async ({ numItems, cursor: offset }: { numItems: number; cursor: string | null }) => {
+          paginate: async ({ numItems, cursor: offset, ...limits }: { numItems: number; cursor: string | null; [key: string]: unknown }) => {
             paginateSizes.push(numItems);
+            paginationOptionsSeen.push(limits);
             const start = Number(offset ?? 0);
             const page = selected.slice(start, start + numItems);
             const next = start + page.length;
@@ -77,7 +90,7 @@ function fixture(options?: {
       },
     },
   };
-  return { ctx, paginateSizes, takeSizes };
+  return { ctx, paginateSizes, paginationOptionsSeen, takeSizes, indexNames };
 }
 
 async function invoke(ctx: unknown, args: Record<string, unknown> = {}) {
@@ -91,7 +104,7 @@ async function invoke(ctx: unknown, args: Record<string, unknown> = {}) {
 
 describe("bills.list pagination and financial enrichment", () => {
   it("scopes bills to the active tenant and keeps approved/pending totals separate", async () => {
-    const { ctx } = fixture();
+    const { ctx, paginationOptionsSeen } = fixture();
     const result = await invoke(ctx) as { page: Array<Record<string, unknown>>; isDone: boolean };
     expect(result.isDone).toBe(true);
     expect(result.page).toHaveLength(1);
@@ -101,6 +114,10 @@ describe("bills.list pagination and financial enrichment", () => {
       paidAmount: 300,
       pendingAmount: 200,
       dueAmount: 700,
+    });
+    expect(paginationOptionsSeen[0]).toMatchObject({
+      maximumRowsRead: 500,
+      maximumBytesRead: 2 * 1024 * 1024,
     });
   });
 
@@ -135,6 +152,54 @@ describe("bills.list pagination and financial enrichment", () => {
     expect(second.page).toHaveLength(5);
     expect(second.isDone).toBe(true);
     expect(paginateSizes).toEqual([25, 25]);
+  });
+
+  it("uses tenant-period-status index bounds for explicit status filters", async () => {
+    const bills = [
+      { _id: "open", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "open", total: 100, currency: "USD", createdAt: 1, updatedAt: 1, lines: [] },
+      { _id: "partial", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "partial", total: 100, currency: "USD", createdAt: 2, updatedAt: 2, lines: [] },
+      { _id: "void", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "void", total: 100, currency: "USD", createdAt: 3, updatedAt: 3, lines: [] },
+    ];
+    const { ctx, indexNames } = fixture({ bills, payments: [] });
+    const result = await invoke(ctx, { status: "open" }) as { page: Array<{ _id: string }> };
+    expect(result.page.map((bill) => bill._id)).toEqual(["open"]);
+    expect(indexNames).toContain("by_tenant_period_status");
+  });
+
+  it("keeps zone-assigned collector bill pages inside their assigned zone", async () => {
+    const bills = [
+      { _id: "bill-north", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "open", total: 100, currency: "USD", createdAt: 1, updatedAt: 1, lines: [] },
+      { _id: "bill-south", tenantId: "tenant-a", clientId: "client-c", year: 2026, month: 5, status: "open", total: 100, currency: "USD", createdAt: 2, updatedAt: 2, lines: [] },
+    ];
+    const { ctx } = fixture({
+      role: "collector",
+      bills,
+      payments: [],
+      zoneStaffAssignments: [
+        { _id: "assignment-north", tenantId: "tenant-a", userId: "user-a", kind: "collector", zone: "North" },
+      ],
+      cabinets: [
+        { _id: "cabinet-north", tenantId: "tenant-a", zone: "North" },
+        { _id: "cabinet-south", tenantId: "tenant-a", zone: "South" },
+      ],
+      tvCables: [
+        { _id: "cable-north", tenantId: "tenant-a", clientId: "client-a", cabinetId: "cabinet-north" },
+        { _id: "cable-south", tenantId: "tenant-a", clientId: "client-c", cabinetId: "cabinet-south" },
+      ],
+    });
+    const result = await invoke(ctx) as { page: Array<{ _id: string }> };
+    expect(result.page.map((bill) => bill._id)).toEqual(["bill-north"]);
+  });
+
+  it("uses client-period-status index bounds for customer status filters", async () => {
+    const bills = [
+      { _id: "open", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "open", total: 100, currency: "USD", createdAt: 1, updatedAt: 1, lines: [] },
+      { _id: "partial", tenantId: "tenant-a", clientId: "client-a", year: 2026, month: 5, status: "partial", total: 100, currency: "USD", createdAt: 2, updatedAt: 2, lines: [] },
+    ];
+    const { ctx, indexNames } = fixture({ role: "customer", bills, payments: [] });
+    const result = await invoke(ctx, { status: "partial" }) as { page: Array<{ _id: string }> };
+    expect(result.page.map((bill) => bill._id)).toEqual(["partial"]);
+    expect(indexNames).toContain("by_client_period_status");
   });
 
   it("fails closed rather than returning partial payment totals over the page budget", async () => {

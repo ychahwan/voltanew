@@ -14,6 +14,7 @@ function fixture(options: {
   billTenantId?: string;
   existingCollectorId?: string;
   paymentCreatedAt?: number;
+  clientStatus?: string;
 } = {}) {
   const tables: Record<string, Row[]> = {
     users: [{ _id: "user-a", role: options.role ?? "tenant_admin", tenantId: options.userTenantId ?? "tenant-a" }],
@@ -21,9 +22,13 @@ function fixture(options: {
       { _id: "tenant-a", archived: false },
       { _id: "tenant-b", archived: false },
     ],
-    clients: [{ _id: "client-a", tenantId: "tenant-a", balanceDue: options.billTotal ?? 1000 }],
+    clients: [{ _id: "client-a", tenantId: "tenant-a", status: options.clientStatus ?? "active", balanceDue: options.billTotal ?? 1000 }],
+    cabinets: [{ _id: "cab-a", tenantId: "tenant-a", zone: "North" }],
+    tvCables: [{ _id: "cable-a", tenantId: "tenant-a", clientId: "client-a", cabinetId: "cab-a" }],
+    switches: [],
+    zoneStaffAssignments: [],
     bills: [{
-      _id: "bill-a", tenantId: options.billTenantId ?? "tenant-a", clientId: "client-a", currency: "USD",
+      _id: "bill-a", tenantId: options.billTenantId ?? "tenant-a", clientId: "client-a", year: 2026, month: 10, currency: "USD",
       total: options.billTotal ?? 1000, status: "open",
     }],
     payments: [
@@ -42,8 +47,12 @@ function fixture(options: {
 
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+    runMutation: async () => undefined,
     db: {
-      get: async (id: string) => Object.values(tables).flat().find((row) => row._id === id) ?? null,
+      get: async (tableOrId: string, maybeId?: string) =>
+        Object.values(tables).flat().find((row) => row._id === (maybeId ?? tableOrId)) ?? null,
+      normalizeId: (table: string, id: string) =>
+        tables[table]?.some((row) => row._id === id) ? id : null,
       query: (table: string) => {
         let rows = [...(tables[table] ?? [])];
         const cursor = {
@@ -63,7 +72,9 @@ function fixture(options: {
         };
         return cursor;
       },
-      patch: async (id: string, patch: Record<string, unknown>) => {
+      patch: async (tableOrId: string, idOrPatch: string | Record<string, unknown>, maybePatch?: Record<string, unknown>) => {
+        const id = typeof idOrPatch === "string" ? idOrPatch : tableOrId;
+        const patch = typeof idOrPatch === "string" ? maybePatch! : idOrPatch;
         const row = Object.values(tables).flat().find((item) => item._id === id);
         if (!row) throw new Error("not found");
         Object.assign(row, patch);
@@ -93,6 +104,15 @@ async function invokeRecord(ctx: unknown, amount: number) {
 }
 
 describe("payment approval financial invariants", () => {
+  it("blocks recording and approving collections for archived clients", async () => {
+    const recorded = fixture({ clientStatus: "archived" });
+    await expect(invokeRecord(recorded.ctx, 100)).rejects.toThrow(/archived clients/i);
+
+    const approval = fixture({ clientStatus: "archived" });
+    await expect(invoke(approval.ctx)).rejects.toThrow(/archived clients/i);
+    expect(approval.tables.payments.find((payment) => payment._id === "payment-a")?.status).toBe("pending");
+    expect(approval.tables.bills[0].status).toBe("open");
+  });
   it("does not expose a legacy cross-tenant linked client's collections to a customer", async () => {
     const { ctx, tables } = fixture({ role: "customer" });
     tables.clients[0].userId = "user-a";
@@ -115,6 +135,13 @@ describe("payment approval financial invariants", () => {
 
   it("records a pending collection using bill-owned tenant, client, and currency data", async () => {
     const { ctx, tables } = fixture({ role: "collector" });
+    tables.zoneStaffAssignments.push({
+      _id: "assignment-a",
+      tenantId: "tenant-a",
+      userId: "user-a",
+      zone: "North",
+      kind: "collector",
+    });
     const id = await invokeRecord(ctx, 300);
     expect(tables.payments.find((payment) => payment._id === id)).toMatchObject({
       tenantId: "tenant-a",
@@ -125,7 +152,54 @@ describe("payment approval financial invariants", () => {
       status: "pending",
       collectedBy: "user-a",
     });
-    expect(tables.events[tables.events.length - 1]).toMatchObject({ type: "payment.created", clientId: "client-a" });
+    expect(tables.events[tables.events.length - 1]).toMatchObject({
+      type: "payment.created",
+      clientId: "client-a",
+      actorId: "user-a",
+    });
+  });
+
+  it("rejects a collector payment for a client outside the collector's assigned zone", async () => {
+    const { ctx, tables } = fixture({ role: "collector" });
+    tables.zoneStaffAssignments.push({
+      _id: "assignment-a",
+      tenantId: "tenant-a",
+      userId: "user-a",
+      zone: "North",
+      kind: "collector",
+    });
+    tables.cabinets[0]!.zone = "South";
+    const beforePayments = tables.payments.length;
+
+    await expect(invokeRecord(ctx, 300)).rejects.toThrow(/outside your assigned collection zones/);
+
+    expect(tables.payments).toHaveLength(beforePayments);
+    expect(tables.events).toHaveLength(0);
+  });
+
+  it("fails closed when collector zone verification exceeds the client topology bound", async () => {
+    const { ctx, tables } = fixture({ role: "collector" });
+    tables.zoneStaffAssignments.push({
+      _id: "assignment-a",
+      tenantId: "tenant-a",
+      userId: "user-a",
+      zone: "North",
+      kind: "collector",
+    });
+    for (let index = 0; index < 100; index += 1) {
+      tables.tvCables.push({
+        _id: `cable-${index}`,
+        tenantId: "tenant-a",
+        clientId: "client-a",
+        cabinetId: "cab-a",
+      });
+    }
+    const beforePayments = tables.payments.length;
+
+    await expect(invokeRecord(ctx, 300)).rejects.toThrow(/topology exceeds the safe/);
+
+    expect(tables.payments).toHaveLength(beforePayments);
+    expect(tables.events).toHaveLength(0);
   });
 
   it("rejects a caller-supplied note that impersonates an office adjustment", async () => {
@@ -184,6 +258,11 @@ describe("payment approval financial invariants", () => {
     expect(tables.payments.find((p) => p._id === "payment-a")?.status).toBe("approved");
     expect(tables.bills[0].status).toBe("partial");
     expect(tables.clients[0].balanceDue).toBe(800);
+    expect(tables.events).toContainEqual(expect.objectContaining({
+      type: "payment.approved",
+      entityId: "payment-a",
+      actorId: "user-a",
+    }));
   });
 
   it("rejects an approval that would over-collect the bill", async () => {
@@ -197,6 +276,50 @@ describe("payment approval financial invariants", () => {
     const { ctx, tables } = fixture({ paymentClientId: "client-foreign" });
     await expect(invoke(ctx)).rejects.toThrow(/relationship is inconsistent/);
     expect(tables.payments.find((p) => p._id === "payment-a")?.status).toBe("pending");
+  });
+
+  it("fails closed when existing bill history has a mismatched tenant, client, or currency", async () => {
+    for (const mismatch of [
+      { tenantId: "tenant-b" },
+      { clientId: "client-foreign" },
+      { currency: "EUR" },
+    ]) {
+      const { ctx, tables } = fixture({ role: "collector" });
+      tables.payments.push({
+        _id: "inconsistent-history",
+        tenantId: "tenant-a",
+        clientId: "client-a",
+        billId: "bill-a",
+        currency: "USD",
+        amount: 50,
+        status: "rejected",
+        collectedBy: "collector-a",
+        createdAt: 2,
+        ...mismatch,
+      });
+      const beforeCount = tables.payments.length;
+
+      await expect(invokeRecord(ctx, 100)).rejects.toThrow(/history contains a record inconsistent/i);
+      expect(tables.payments).toHaveLength(beforeCount);
+      expect(tables.events).toHaveLength(0);
+    }
+  });
+
+  it("does not approve a payment when prior approved bill history has inconsistent ownership metadata", async () => {
+    for (const mismatch of [
+      { tenantId: "tenant-b" },
+      { clientId: "client-foreign" },
+      { currency: "EUR" },
+    ]) {
+      const { ctx, tables } = fixture({ amount: 100, approved: 100 });
+      Object.assign(tables.payments[0], mismatch);
+
+      await expect(invoke(ctx)).rejects.toThrow(/history contains a record inconsistent/i);
+      expect(tables.payments.find((payment) => payment._id === "payment-a")?.status).toBe("pending");
+      expect(tables.bills[0].status).toBe("open");
+      expect(tables.clients[0].balanceDue).toBe(1000);
+      expect(tables.events).toHaveLength(0);
+    }
   });
 
   it("denies non-admin approval and cross-tenant payment access", async () => {
@@ -223,7 +346,97 @@ describe("payment approval financial invariants", () => {
     };
     await fn._handler(ctx, { ids: ["payment-a", "payment-a"] });
     expect(tables.events).toHaveLength(1);
+    expect(tables.events[0]).toMatchObject({
+      type: "payment.approved",
+      entityId: "payment-a",
+      actorId: "user-a",
+    });
     expect(tables.payments.filter((p) => p.status === "approved")).toHaveLength(1);
+  });
+
+  it.each(["void", "missing"] as const)(
+    "audits bulk rejection when the linked bill is %s",
+    async (billState) => {
+      const { ctx, tables } = fixture();
+      if (billState === "void") tables.bills[0].status = "void";
+      else tables.bills.splice(0, 1);
+
+      const fn = approveMany as unknown as {
+        _handler: (context: unknown, args: { ids: ["payment-a"] }) => Promise<unknown>;
+      };
+      await fn._handler(ctx, { ids: ["payment-a"] });
+
+      expect(tables.payments.find((payment) => payment._id === "payment-a")).toMatchObject({
+        status: "rejected",
+        reviewedBy: "user-a",
+      });
+      expect(tables.events).toContainEqual(expect.objectContaining({
+        tenantId: "tenant-a",
+        type: "payment.rejected",
+        entityId: "payment-a",
+        actorId: "user-a",
+        clientId: "client-a",
+        summary: "Bulk approve: rejected — bill missing or void",
+      }));
+    },
+  );
+
+  it.each(["void", "missing"] as const)(
+    "fails before writes when bulk rejection sees a %s bill with an inconsistent payment link",
+    async (billState) => {
+      const { ctx, tables } = fixture();
+      tables.clients.push({ _id: "client-foreign", tenantId: "tenant-b" });
+      tables.payments.find((payment) => payment._id === "payment-a")!.clientId =
+        "client-foreign";
+      if (billState === "void") tables.bills[0].status = "void";
+      else tables.bills.splice(0, 1);
+
+      const fn = approveMany as unknown as {
+        _handler: (context: unknown, args: { ids: ["payment-a"] }) => Promise<unknown>;
+      };
+      await expect(fn._handler(ctx, { ids: ["payment-a"] })).rejects.toThrow(
+        /relationship is inconsistent/i,
+      );
+
+      expect(tables.payments.find((payment) => payment._id === "payment-a")?.status).toBe(
+        "pending",
+      );
+      expect(tables.events).toHaveLength(0);
+    },
+  );
+
+  it("fails before writes when bulk rejection sees a missing bill and invalid amount", async () => {
+    const { ctx, tables } = fixture();
+    tables.bills.splice(0, 1);
+    tables.payments.find((payment) => payment._id === "payment-a")!.amount =
+      Number.NaN;
+    const fn = approveMany as unknown as {
+      _handler: (context: unknown, args: { ids: ["payment-a"] }) => Promise<unknown>;
+    };
+
+    await expect(fn._handler(ctx, { ids: ["payment-a"] })).rejects.toThrow(
+      /relationship is inconsistent/i,
+    );
+    expect(tables.payments.find((payment) => payment._id === "payment-a")?.status).toBe(
+      "pending",
+    );
+    expect(tables.events).toHaveLength(0);
+  });
+
+  it("fails before writes when bulk rejection sees a missing bill for an archived client", async () => {
+    const { ctx, tables } = fixture({ clientStatus: "archived" });
+    tables.bills.splice(0, 1);
+    const fn = approveMany as unknown as {
+      _handler: (context: unknown, args: { ids: ["payment-a"] }) => Promise<unknown>;
+    };
+
+    await expect(fn._handler(ctx, { ids: ["payment-a"] })).rejects.toThrow(
+      /archived clients/i,
+    );
+    expect(tables.payments.find((payment) => payment._id === "payment-a")?.status).toBe(
+      "pending",
+    );
+    expect(tables.events).toHaveLength(0);
   });
 
   it("fails before writes when the bulk approved total exceeds safe integer cents", async () => {
