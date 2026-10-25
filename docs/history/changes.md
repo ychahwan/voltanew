@@ -1,6 +1,12 @@
 # Engineering changes
 
 
+## 2026-10-25 — Verify uploaded content before attaching tenant files
+
+- Added an authenticated `storageUploads.verifyContent` action that reads the stored Blob, validates JPEG/PNG/WebP/PDF signatures against the declared MIME type, applies the existing upload type/size policy, and binds the resulting storage ID to the caller's active-tenant upload intent. Attachment mutations now require this verified binding. Web cabinet photos, AI meter photos, expense attachments, task images, and mobile meter/task uploads all verify before attachment; failures continue through the existing intent-abandon path.
+- Added tests for supported signatures, unknown/mismatched content, owner binding, wrong-user rejection, and bypass prevention. Focused suites passed (7 files / 56 tests); full Vitest passed (197 files / 1,474 tests), root typecheck and mobile `tsc --noEmit` passed, build passed, root lint reported 0 errors / 24 warnings, mobile lint reported 0 errors / 5 warnings, and `git diff --check` passed. Native upload URL provenance and orphan cleanup remain documented limitations; no blobs are deleted.
+
+
 ## 2026-10-25 — Move all Tasks directory filters before pagination
 
 - Status, priority, due-date, and assignee/unassigned filters now flow from the shared toolbar to `tasks.listPage`; indexed tenant/scope ranges apply them before cursor pagination, and title search uses search-index filter fields. The due-date control accepts an arbitrary calendar date instead of offering dates only from loaded pages. The `directoryCount` query uses the same filter set and a bounded indexed candidate read; it returns unavailable when candidate ranges exceed 5,000. Non-search filtered pages cap source rows at 2,000. Convex search queries do not enforce `maximumRowsRead`.

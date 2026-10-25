@@ -1,4 +1,4 @@
-import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
+import { usePaginatedQuery, useQuery, useMutation, useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -342,6 +342,7 @@ export default function Expenses() {
   const [attachment, setAttachment] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const generateUploadUrl = useMutation(api.expenses.generateUploadUrl);
+  const verifyUploadContent = useAction(api.storageUploads.verifyContent);
   const abandonUpload = useMutation(api.storageUploads.abandon);
   const handleAttachmentChange = (file: File | null) => {
     if (!file) {
@@ -435,6 +436,7 @@ export default function Expenses() {
         attachmentId = body.storageId;
         attachmentIntentId = upload.intentId;
         orphanedUpload = { intentId: upload.intentId, storageId: body.storageId };
+        await verifyUploadContent({ intentId: upload.intentId, storageId: body.storageId });
       }
       const payload = {
         categoryId: form.categoryId,

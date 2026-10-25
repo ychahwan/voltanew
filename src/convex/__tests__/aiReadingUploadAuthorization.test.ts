@@ -35,6 +35,7 @@ function fixture(options: {
     createdAt: now - 1_000,
     expiresAt: now + 60_000,
     state: "pending",
+    storageId: "storage-a",
   };
   const cabinet = {
     _id: "cabinet-a",
@@ -138,7 +139,7 @@ describe("AI meter upload authorization and ownership", () => {
       month: 10,
     })).rejects.toThrow(/Cabinet not found in your tenant/);
 
-    expect(intent.storageId).toBeUndefined();
+    expect(intent.storageId).toBe("storage-a");
     expect(insert).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
   });

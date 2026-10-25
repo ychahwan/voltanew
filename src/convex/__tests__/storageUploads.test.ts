@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Id } from "../_generated/dataModel";
-import { consumeUploadIntent, createUploadIntent } from "../storageUploads";
+import { consumeUploadIntent, createUploadIntent, sniffUploadContentType } from "../storageUploads";
+import { convexTest } from "convex-test";
+import { api } from "../_generated/api";
+import schema from "../schema";
+import { modules } from "../test.setup";
 
 const now = 1_800_000_000_000;
 const intentId = "intent-1" as Id<"uploadIntents">;
@@ -21,6 +25,7 @@ function fixture(overrides: {
         createdAt: now - 1_000,
         expiresAt: now + 60_000,
         state: "pending",
+        storageId,
       }
     : overrides.intent;
   const file = overrides.file === undefined
@@ -51,6 +56,127 @@ function fixture(overrides: {
 }
 
 describe("storage upload ownership intents", () => {
+  it.each([
+    ["jpeg", [0xff, 0xd8, 0xff], "image/jpeg"],
+    ["png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "image/png"],
+    ["webp", [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], "image/webp"],
+    ["pdf", [0x25, 0x50, 0x44, 0x46, 0x2d], "application/pdf"],
+  ])("identifies %s from its file signature", (_name, data, expected) => {
+    expect(sniffUploadContentType(new Uint8Array(data))).toBe(expected);
+  });
+
+  it("rejects unknown file signatures", () => {
+    expect(sniffUploadContentType(new TextEncoder().encode("not really an image"))).toBeNull();
+  });
+
+  it("requires the intent to be bound by content verification before attachment", async () => {
+    const { ctx, patched } = fixture({ intent: {
+      _id: intentId,
+      tenantId: "tenant-a",
+      userId: "user-a",
+      kind: "meterPhoto",
+      createdAt: now - 1_000,
+      expiresAt: now + 60_000,
+      state: "pending",
+    } });
+    const originalNow = Date.now;
+    Date.now = () => now;
+    try {
+      await expect(consumeUploadIntent(ctx as never, {
+        intentId,
+        storageId,
+        tenantId: "tenant-a" as Id<"tenants">,
+        userId: "user-a" as Id<"users">,
+        kind: "meterPhoto",
+      })).rejects.toThrow(/content verification is required/);
+      expect(patched).toHaveLength(0);
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
+  it("binds valid object bytes to the authenticated user's upload intent", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await t.run(async (ctx) => {
+      const createdAt = Date.now();
+      const tenantId = await ctx.db.insert("tenants", { name: "Upload tenant", createdAt });
+      const userId = await ctx.db.insert("users", { tenantId, role: "field_operator" });
+      const intentId = await ctx.db.insert("uploadIntents", {
+        tenantId, userId, kind: "meterPhoto", createdAt: createdAt - 1_000, expiresAt: createdAt + 60_000, state: "pending",
+      });
+      const uploadedStorageId = await ctx.storage.store(
+        new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0x01])], { type: "image/jpeg" }),
+      );
+      const metadata = await ctx.db.system.get("_storage", uploadedStorageId);
+      return { tenantId, userId, intentId, uploadedStorageId, metadata };
+    });
+    expect(ids.metadata).toMatchObject({ size: 4 });
+    const caller = t.withIdentity({ subject: ids.userId });
+
+    await expect(caller.action(api.storageUploads.verifyContent, {
+      intentId: ids.intentId,
+      storageId: ids.uploadedStorageId,
+    })).resolves.toEqual({ verified: true });
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(ids.intentId)).toMatchObject({
+        userId: ids.userId,
+        tenantId: ids.tenantId,
+        storageId: ids.uploadedStorageId,
+        state: "pending",
+      });
+    });
+  });
+
+  it("rejects bytes whose signature disagrees with the claimed MIME type", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await t.run(async (ctx) => {
+      const createdAt = Date.now();
+      const tenantId = await ctx.db.insert("tenants", { name: "Upload tenant", createdAt });
+      const userId = await ctx.db.insert("users", { tenantId, role: "field_operator" });
+      const intentId = await ctx.db.insert("uploadIntents", {
+        tenantId, userId, kind: "meterPhoto", createdAt: createdAt - 1_000, expiresAt: createdAt + 60_000, state: "pending",
+      });
+      const uploadedStorageId = await ctx.storage.store(
+        new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0x01])], { type: "image/png" }),
+      );
+      return { userId, intentId, uploadedStorageId };
+    });
+
+    await expect(t.withIdentity({ subject: ids.userId }).action(api.storageUploads.verifyContent, {
+      intentId: ids.intentId,
+      storageId: ids.uploadedStorageId,
+    })).rejects.toThrow(/do not match/);
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(ids.intentId))?.storageId).toBeUndefined();
+    });
+  });
+
+  it("does not let another authenticated user verify an intent", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await t.run(async (ctx) => {
+      const createdAt = Date.now();
+      const tenantId = await ctx.db.insert("tenants", { name: "Upload tenant", createdAt });
+      const ownerId = await ctx.db.insert("users", { tenantId, role: "field_operator" });
+      const otherId = await ctx.db.insert("users", { tenantId, role: "field_operator" });
+      const intentId = await ctx.db.insert("uploadIntents", {
+        tenantId, userId: ownerId, kind: "meterPhoto", createdAt: createdAt - 1_000,
+        expiresAt: createdAt + 60_000, state: "pending",
+      });
+      const uploadedStorageId = await ctx.storage.store(
+        new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0x01])], { type: "image/jpeg" }),
+      );
+      return { ownerId, otherId, intentId, uploadedStorageId };
+    });
+
+    await expect(t.withIdentity({ subject: ids.otherId }).action(api.storageUploads.verifyContent, {
+      intentId: ids.intentId,
+      storageId: ids.uploadedStorageId,
+    })).rejects.toThrow(/does not match this account/);
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(ids.intentId))?.storageId).toBeUndefined();
+    });
+  });
+
   it("expires only pending intents and marks new intents as pending", async () => {
     const expiredPending = { _id: "expired-pending", state: "pending" };
     const deleted: string[] = [];

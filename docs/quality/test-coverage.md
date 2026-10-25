@@ -1,6 +1,11 @@
 # Verification and test coverage
 
 
+## Storage upload content verification (2026-10-25)
+
+- `storageUploads.test.ts` checks JPEG/PNG/WebP/PDF signatures, rejects unknown and MIME-mismatched content, requires verification before attachment, binds the file to the authenticated intent owner, and rejects verification by another authenticated user. Upload-path suites cover AI meter photos, cabinet photos, task images/completion photos, expense attachments, abandonment, and authorized storage URLs. Focused verification passed (7 files / 56 tests); complete local verification passed (197 files / 1,474 tests), root typecheck, mobile `tsc --noEmit`, production build, root lint (0 errors / 24 warnings), mobile lint (0 errors / 5 warnings), and `git diff --check`. Hosted Convex storage-ID-to-minted-URL cryptographic binding and orphan cleanup remain unresolved as documented in `../history/known-issues.md`.
+
+
 ## Bill generation cache repair after client-balance rollup readiness (2026-10-25)
 
 - `billGenerationJobsRuntime.test.ts` completes the required bill/payment/client-balance migrations, seeds an intentionally stale cache with a partial USD bill and an LBP bill, and verifies generation recomputes the existing USD+LBP scalar from the rollup before adding the new bill. The generation job and idempotency suites passed (2 files / 14 tests); full Vitest passed (196 files / 1,457 tests), along with root typecheck, targeted ESLint, production build, and `git diff --check`. Hosted migration/OCC behavior remains unverified.

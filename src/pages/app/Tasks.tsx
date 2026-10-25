@@ -1,4 +1,4 @@
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
+import { useQuery, useMutation, usePaginatedQuery, useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -303,6 +303,7 @@ export default function Tasks() {
     }
   };
   const generateUploadUrl = useMutation(api.tasks.generateUploadUrl);
+  const verifyUploadContent = useAction(api.storageUploads.verifyContent);
   const abandonUpload = useMutation(api.storageUploads.abandon);
   const createTemplate = useMutation(api.tasks.createTemplate);
   const updateTemplateMut = useMutation(api.tasks.updateTemplate);
@@ -458,6 +459,7 @@ export default function Tasks() {
         imageStorageId = storageId;
         imageUploadIntentId = upload.intentId;
         orphanedUpload = { intentId: upload.intentId, storageId };
+        await verifyUploadContent({ intentId: upload.intentId, storageId });
       }
       if (editing) {
         // A newly picked file replaces the old one; the × removal clears it.

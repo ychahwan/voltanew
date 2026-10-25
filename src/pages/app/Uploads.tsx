@@ -78,6 +78,7 @@ export default function Uploads() {
   const period = usePeriod();
   const uploads = useQuery(api.aiReading.listUploads, {});
   const generateUploadUrl = useMutation(api.aiReading.generateUploadUrl);
+  const verifyUploadContent = useAction(api.storageUploads.verifyContent);
   const abandonUpload = useMutation(api.storageUploads.abandon);
   const createUpload = useMutation(api.aiReading.createUpload);
   const processNow = useAction(api.aiReading.processNow);
@@ -139,6 +140,7 @@ export default function Uploads() {
         throw new Error(t("Upload response was invalid"));
       }
       orphanedUpload = { intentId, storageId: payload.storageId };
+      await verifyUploadContent({ intentId, storageId: payload.storageId });
       await createUpload({
         storageId: payload.storageId,
         uploadIntentId: intentId,

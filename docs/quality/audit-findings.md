@@ -1,11 +1,12 @@
 # Audit findings
 
-## P2 — Storage upload MIME labels cannot be verified against object bytes in mutations (open)
+## P2 — Storage upload MIME labels could not be verified against object bytes in mutations (fixed in source, 2026-10-25)
 
 - Evidence: `storageUploads.consumeUploadIntent` validates Convex storage metadata (`contentType` and `size`) inside a mutation. The installed Convex `StorageWriter` API exposes metadata and URL methods but not object bytes; byte reads are available in action context.
 - Risk: uploaders control the MIME label sent with the upload. A caller could label content as an allowed image/PDF type without the mutation proving the file's actual signature.
-- Safe follow-up: if content-signature validation is required, introduce a mandatory authenticated action verification step that reads the immutable storage object, records a storage-ID-bound verification on the intent, and make every attach mutation require it. Update web and mobile callers before enforcing; a check only in the UI or an optional action would be bypassable.
-- Existing protections still enforce MIME allowlists, size limits, tenant/user/purpose-bound one-use intents, and same-purpose URL claims. No changes were made because partial signature checking would either fail to compile in mutations or leave direct mutation calls unprotected.
+- Fix: every web and mobile upload path now calls the authenticated `storageUploads.verifyContent` action before attachment. It reads the stored blob, checks JPEG/PNG/WebP/PDF signatures and size/content-type consistency, then an internal mutation binds the storage ID to the caller's pending tenant/user/purpose intent. `consumeUploadIntent` rejects an unbound file ID, so direct attach-mutation calls cannot bypass verification.
+- Tests: `storageUploads.test.ts` covers supported signatures, unknown/mismatched bytes, authenticated owner binding, and direct unverified-attachment rejection. The AI photo, cabinet photo, task image/completion photo, and expense attachment paths have focused regression coverage.
+- Remaining: native Convex upload URLs still do not provide cryptographic proof that the resulting object originated from that exact URL. The intent now ties verification to a specific storage ID and caller, while the existing creation-window check remains; a discovered foreign storage ID created during the same window is not mechanically distinguishable without changing the upload transport. Failed pre-attachment files can still remain orphaned; bounded cleanup policy is separate.
 
 ## P2 — Tenant onboarding could leave an unaudited workspace after partial failure (fixed in source, 2026-10-25)
 

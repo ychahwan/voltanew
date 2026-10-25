@@ -45,6 +45,7 @@ async function addUpload(
       tenantId: ids.tenantA,
       userId: options.intentUserId ?? ids.userId,
       kind: options.kind ?? "cabinetPhoto",
+      storageId,
       createdAt: now - 1_000,
       expiresAt: now + 60_000,
       state: "pending",
@@ -74,7 +75,7 @@ describe("cabinet photo mutation authorization", () => {
       ]));
       expect(cabinet?.photoStorageId).toBeUndefined();
       expect(intent?.state).toBe("pending");
-      expect(intent?.storageId).toBeUndefined();
+      expect(intent?.storageId).toBe(upload.storageId);
     },
   );
 
@@ -93,7 +94,7 @@ describe("cabinet photo mutation authorization", () => {
     })).rejects.toThrow(/wrong tenant/);
     const intent = await t.run((ctx) => ctx.db.get(upload.uploadIntentId));
     expect(intent?.state).toBe("pending");
-    expect(intent?.storageId).toBeUndefined();
+    expect(intent?.storageId).toBe(upload.storageId);
   });
 
   it.each([

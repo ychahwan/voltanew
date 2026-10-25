@@ -109,6 +109,10 @@ export async function uploadMeterPhoto(
   // 4. Register the upload (server re-validates role + tenant + cabinet).
   let uploadId: string;
   try {
+    await convex.action(api.storageUploads.verifyContent, {
+      intentId: upload.intentId,
+      storageId,
+    });
     uploadId = await convex.mutation(api.aiReading.createUpload, {
       storageId,
       uploadIntentId: upload.intentId,
@@ -158,18 +162,31 @@ export async function uploadTaskImage(
   }
 
   // 3. Parse the storage id from Convex's JSON response.
+  let storageId: string;
   try {
     const parsed: unknown = JSON.parse(result.body);
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      !("storageId" in parsed) ||
-      typeof parsed.storageId !== "string"
-    ) {
-      throw new Error("missing storageId");
-    }
-    return { storageId: parsed.storageId, uploadIntentId: upload.intentId };
+    if (typeof parsed !== "object" || parsed === null || !(
+      "storageId" in parsed
+    ) || typeof parsed.storageId !== "string") throw new Error("missing storageId");
+    storageId = parsed.storageId;
   } catch {
     throw new Error("Upload response was invalid. Try again.");
+  }
+  try {
+    await convex.action(api.storageUploads.verifyContent, {
+      intentId: upload.intentId,
+      storageId,
+    });
+    return { storageId, uploadIntentId: upload.intentId };
+  } catch (error) {
+    try {
+      await convex.mutation(api.storageUploads.abandon, {
+        intentId: upload.intentId,
+        storageId,
+      });
+    } catch {
+      // Keep the verification error; abandoned intents expire automatically.
+    }
+    throw error;
   }
 }

@@ -1,4 +1,4 @@
-import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
+import { usePaginatedQuery, useQuery, useMutation, useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -209,6 +209,7 @@ export default function CabinetDetail() {
   const setPhoto = useMutation(api.cabinets.setPhoto);
   const clearPhotoMut = useMutation(api.cabinets.clearPhoto);
   const generateUploadUrl = useMutation(api.aiReading.generateUploadUrl);
+  const verifyUploadContent = useAction(api.storageUploads.verifyContent);
   const abandonUpload = useMutation(api.storageUploads.abandon);
   const addCabinetNote = useMutation(api.notes.addCabinet);
   const updateCabinetNote = useMutation(api.notes.updateCabinet);
@@ -297,6 +298,7 @@ export default function CabinetDetail() {
         throw new Error(t("Image upload failed"));
       const { storageId } = uploadResult;
       orphanedUpload = { intentId, storageId };
+      await verifyUploadContent({ intentId, storageId });
       const cabinetId = data?.cabinet._id;
       if (!cabinetId) throw new Error(t("Cabinet not found."));
       await setPhoto({ id: cabinetId, storageId, uploadIntentId: intentId });

@@ -15,7 +15,7 @@ function fixture(
     ["user-a", { _id: "user-a", role, tenantId: "tenant-a", name: "Field tech" }],
     ["tenant-a", { _id: "tenant-a", archived: false }],
     ["task-a", { _id: "task-a", tenantId: taskTenant, assigneeId: "user-a", creatorId: "user-a", title: "Repair", status: "in_progress" }],
-    ["intent-a", { _id: "intent-a", tenantId: "tenant-a", userId: "user-a", kind: "taskImage", createdAt: now - 1000, expiresAt: now + 60_000 }],
+    ["intent-a", { _id: "intent-a", tenantId: "tenant-a", userId: "user-a", kind: "taskImage", storageId: "storage-a", createdAt: now - 1000, expiresAt: now + 60_000 }],
   ]);
   const inserted: Array<{ table: string; value: Record<string, unknown> }> = [];
   const completionPhotos: Record<string, unknown>[] = initialCompletionPhotos;
