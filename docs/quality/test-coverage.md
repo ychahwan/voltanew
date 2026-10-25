@@ -1,6 +1,11 @@
 # Verification and test coverage
 
 
+## Mobile task completion photo gate (2026-10-25)
+
+- The mobile completion sheet keeps status unchanged when camera/library selection is cancelled and only exposes the completion action after photo selection. Removing a photo revokes its pending upload intent. Mobile `tsc --noEmit` and focused ESLint passed. No React Native UI test harness is configured for this flow; emulator behavior and native upload failure/retry remain unverified. The web status workflow and backend optional-photo policy were not changed.
+
+
 ## Storage upload content verification (2026-10-25)
 
 - `storageUploads.test.ts` checks JPEG/PNG/WebP/PDF signatures, rejects unknown and MIME-mismatched content, requires verification before attachment, binds the file to the authenticated intent owner, and rejects verification by another authenticated user. Upload-path suites cover AI meter photos, cabinet photos, task images/completion photos, expense attachments, abandonment, and authorized storage URLs. Focused verification passed (7 files / 56 tests); complete local verification passed (197 files / 1,474 tests), root typecheck, mobile `tsc --noEmit`, production build, root lint (0 errors / 24 warnings), mobile lint (0 errors / 5 warnings), and `git diff --check`. Hosted Convex storage-ID-to-minted-URL cryptographic binding and orphan cleanup remain unresolved as documented in `../history/known-issues.md`.

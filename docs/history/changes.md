@@ -1,6 +1,12 @@
 # Engineering changes
 
 
+## 2026-10-25 — Require a photo before mobile task completion
+
+- The mobile task completion prompt no longer offers a photo-free completion path. Cancelling the prompt or the system camera/library picker leaves the task unchanged; the completion action is available after a photo is selected. Removing a photo that has already been uploaded also revokes its pending upload intent. Web task-status behavior is unchanged.
+- Mobile TypeScript and focused ESLint passed. Device/emulator interaction and upload-failure behavior remain to be verified; no backend completion policy was changed.
+
+
 ## 2026-10-25 — Verify uploaded content before attaching tenant files
 
 - Added an authenticated `storageUploads.verifyContent` action that reads the stored Blob, validates JPEG/PNG/WebP/PDF signatures against the declared MIME type, applies the existing upload type/size policy, and binds the resulting storage ID to the caller's active-tenant upload intent. Attachment mutations now require this verified binding. Web cabinet photos, AI meter photos, expense attachments, task images, and mobile meter/task uploads all verify before attachment; failures continue through the existing intent-abandon path.

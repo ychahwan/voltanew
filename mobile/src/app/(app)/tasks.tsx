@@ -296,26 +296,28 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
     }
   };
 
-  const complete = async (withPhotos: boolean) => {
+  const complete = async () => {
     if (busy) return;
+    if (photos.length === 0) {
+      setError("Add at least one photo before completing this task.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const completionImages: Awaited<ReturnType<typeof uploadTaskImage>>[] = [];
-      if (withPhotos) {
-        for (const photo of photos) {
-          let uploaded = uploadedByUri[photo.uri];
-          if (!uploaded) {
-            uploaded = await uploadTaskImage(photo.uri, photo.mimeType, task._id);
-            setUploadedByUri((current) => ({ ...current, [photo.uri]: uploaded }));
-          }
-          completionImages.push(uploaded);
+      for (const photo of photos) {
+        let uploaded = uploadedByUri[photo.uri];
+        if (!uploaded) {
+          uploaded = await uploadTaskImage(photo.uri, photo.mimeType, task._id);
+          setUploadedByUri((current) => ({ ...current, [photo.uri]: uploaded }));
         }
+        completionImages.push(uploaded);
       }
       await setStatus({
         id: task._id,
         status: "done",
-        ...(completionImages.length ? { completionImages } : {}),
+        completionImages,
       });
       close();
     } catch (err) {
@@ -331,7 +333,7 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
         <View style={[s.modalSheet, { backgroundColor: t.surface, borderColor: t.border }]}>
           <Text style={[s.modalTitle, { color: t.text }]}>Complete task</Text>
           <Text style={[s.completionHint, { color: t.textMuted }]}>
-            Take photos of the completed work, or mark this task done without photos.
+            Add at least one photo of the completed work. Cancel this prompt to leave the task open.
           </Text>
           {photos.length > 0 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.completionPhotos}>
@@ -342,6 +344,13 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
                   accessibilityRole="button"
                   accessibilityLabel={`Remove photo ${index + 1}`}
                   onPress={() => {
+                    const upload = uploadedByUri[photo.uri];
+                    if (upload) {
+                      void abandonUpload({
+                        intentId: upload.uploadIntentId,
+                        storageId: upload.storageId,
+                      }).catch(() => {});
+                    }
                     setPhotos((current) => current.filter((_, photoIndex) => photoIndex !== index));
                     setUploadedByUri((current) => {
                       const next = { ...current };
@@ -362,11 +371,10 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
           </View>
           {error ? <ErrorText>{error}</ErrorText> : null}
           {photos.length > 0 ? (
-            <Button title={`Done with ${photos.length} photo${photos.length === 1 ? "" : "s"}`} loading={busy} onPress={() => void complete(true)} />
+            <Button title={`Done with ${photos.length} photo${photos.length === 1 ? "" : "s"}`} loading={busy} onPress={() => void complete()} />
           ) : null}
           <View style={s.completionActions}>
             <Button title="Cancel" variant="outline" disabled={busy} onPress={close} style={{ flex: 1 }} />
-            <Button title="Done without photo" disabled={busy} onPress={() => void complete(false)} style={{ flex: 1 }} />
           </View>
         </View>
       </View>
