@@ -17,8 +17,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
-  Pie,
-  PieChart,
+  Line,
   Tooltip,
   XAxis,
   YAxis,
@@ -34,7 +33,6 @@ import {
   Zap,
   Activity,
   TrendingUp,
-  PieChart as PieIcon,
   CheckCircle2,
   CircleDashed,
   CircleDot,
@@ -54,6 +52,10 @@ function fmtShortMoney(cents: number): string {
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(v);
+}
+
+function formatCount(value: number): string {
+  return new Intl.NumberFormat().format(value);
 }
 
 type TooltipPayloadItem = {
@@ -170,13 +172,13 @@ export default function Overview() {
     analytics?.available === false && analytics.reason === "history_limit";
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
             {isCustomer ? tr("My account") : tr("Overview")}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {isCustomer
               ? tr("Your bills, payments, and services at a glance.")
               : `${periodLabel(year, month)} · ${tr("live utility metrics")}`}
@@ -202,14 +204,14 @@ export default function Overview() {
 
       {!isCustomer && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <MetricCard
               icon={ReceiptText}
               label={tr("Billed ({period})", { period: label })}
               value={billedPeriod}
               sub={
                 totals?.available
-                  ? `${totals.totals.reduce((sum, row) => sum + row.count, 0)} ${tr("bills")}`
+                  ? `${formatCount(totals.totals.reduce((sum, row) => sum + row.count, 0))} ${tr("bills")}`
                   : undefined
               }
             />
@@ -226,15 +228,8 @@ export default function Overview() {
                 overviewSummary === undefined
                   ? "…"
                   : summaryAvailable
-                    ? String(overviewSummary.activeClients)
+                    ? formatCount(overviewSummary.activeClients)
                     : tr("Unavailable")
-              }
-              sub={
-                overviewSummary?.available === false
-                  ? tr(
-                      "Complete client and cabinet summary rollups to show exact counts for the full workspace.",
-                    )
-                  : undefined
               }
             />
             <MetricCard
@@ -244,17 +239,13 @@ export default function Overview() {
                 overviewSummary === undefined
                   ? "…"
                   : summaryAvailable
-                    ? String(overviewSummary.cabinetCount)
+                    ? formatCount(overviewSummary.cabinetCount)
                     : tr("Unavailable")
               }
               sub={
                 summaryAvailable
-                  ? `${overviewSummary.attentionCabinets} ${tr("need attention")}`
-                  : overviewSummary?.available === false
-                    ? tr(
-                        "Complete client and cabinet summary rollups to show exact counts for the full workspace.",
-                      )
-                    : undefined
+                  ? `${formatCount(overviewSummary.attentionCabinets)} ${tr("need attention")}`
+                  : undefined
               }
             />
           </div>
@@ -272,8 +263,8 @@ export default function Overview() {
           )}
 
           {/* ── Charts row 1: revenue trend + payment methods ── */}
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Card className="card-layered rounded-2xl lg:col-span-2">
+          <div className="grid min-w-0 gap-4 xl:grid-cols-3">
+            <Card className="card-layered min-w-0 rounded-2xl xl:col-span-2">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center justify-between text-base">
                   <span className="flex items-center gap-2">
@@ -336,26 +327,13 @@ export default function Overview() {
                             stopOpacity={0.02}
                           />
                         </linearGradient>
-                        <linearGradient
-                          id="fillCollected"
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="1"
-                        >
-                          <stop
-                            offset="5%"
-                            stopColor="var(--chart-5)"
-                            stopOpacity={0.3}
-                          />
-                          <stop
-                            offset="95%"
-                            stopColor="var(--chart-5)"
-                            stopOpacity={0.02}
-                          />
-                        </linearGradient>
                       </defs>
-                      <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                      <CartesianGrid
+                        vertical={false}
+                        strokeDasharray="3 3"
+                        stroke="var(--border)"
+                        opacity={0.65}
+                      />
                       <XAxis
                         dataKey="label"
                         tickLine={false}
@@ -364,11 +342,24 @@ export default function Overview() {
                         fontSize={12}
                       />
                       <YAxis
+                        yAxisId="billed"
                         tickLine={false}
                         axisLine={false}
                         width={52}
                         fontSize={11}
                         tickFormatter={(v: number) => fmtShortMoney(v)}
+                        tickCount={4}
+                      />
+                      <YAxis
+                        yAxisId="collected"
+                        orientation="right"
+                        tickLine={false}
+                        axisLine={false}
+                        width={48}
+                        fontSize={11}
+                        tick={{ fill: "var(--chart-5)" }}
+                        tickFormatter={(v: number) => fmtShortMoney(v)}
+                        tickCount={4}
                       />
                       <Tooltip
                         cursor={{ stroke: "var(--border)" }}
@@ -377,18 +368,21 @@ export default function Overview() {
                       <Area
                         dataKey="billed"
                         name={tr("Billed")}
+                        yAxisId="billed"
                         type="monotone"
                         stroke="var(--chart-1)"
                         strokeWidth={2}
                         fill="url(#fillBilled)"
                       />
-                      <Area
+                      <Line
                         dataKey="collected"
                         name={tr("Collected")}
+                        yAxisId="collected"
                         type="monotone"
                         stroke="var(--chart-5)"
-                        strokeWidth={2}
-                        fill="url(#fillCollected)"
+                        strokeWidth={2.5}
+                        dot={{ r: 2.5, fill: "var(--chart-5)" }}
+                        activeDot={{ r: 4 }}
                       />
                     </AreaChart>
                   </ChartContainer>
@@ -404,7 +398,7 @@ export default function Overview() {
                     />
                     <ChartDot
                       color="var(--chart-5)"
-                      label={`${tr("Collected")} ${fmtMoney(
+                      label={`${tr("Collected")} · ${tr("right axis")} ${fmtMoney(
                         analytics.trend.reduce((s, t) => s + t.collected, 0),
                         currency,
                       )}`}
@@ -417,10 +411,10 @@ export default function Overview() {
                 )}
               </CardContent>
             </Card>
-            <Card className="card-layered rounded-2xl">
+            <Card className="card-layered min-w-0 rounded-2xl">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <PieIcon className="size-4 text-primary" />
+                  <HandCoins className="size-4 text-primary" />
                   {tr("Payments this month")}
                 </CardTitle>
               </CardHeader>
@@ -428,73 +422,31 @@ export default function Overview() {
                 {analytics === undefined ? (
                   <ChartSkeleton />
                 ) : !analytics || !analytics.available ? (
-                  <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+                  <div className="flex min-h-52 items-center justify-center rounded-xl border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
                     {analyticsUnavailableMessage}
                   </div>
                 ) : analytics.methodTotals.cash +
                     analytics.methodTotals.transfer ===
                   0 ? (
-                  <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-border text-center text-sm text-muted-foreground">
+                  <div className="flex min-h-52 items-center justify-center rounded-xl border border-dashed border-border text-center text-sm text-muted-foreground">
                     {tr("No approved payments yet this month.")}
                   </div>
                 ) : (
-                  <>
-                    <ChartContainer
-                      config={{
-                        cash: { label: tr("Cash"), color: "var(--chart-1)" },
-                        transfer: {
-                          label: tr("Transfer"),
-                          color: "var(--chart-2)",
-                        },
-                      }}
-                      className="aspect-auto h-[160px] w-full"
-                    >
-                      <PieChart>
-                        <Tooltip
-                          content={<MoneyTooltip currency={currency} />}
-                        />
-                        <Pie
-                          data={[
-                            {
-                              name: tr("cash"),
-                              value: analytics.methodTotals.cash,
-                            },
-                            {
-                              name: tr("transfer"),
-                              value: analytics.methodTotals.transfer,
-                            },
-                          ]}
-                          dataKey="value"
-                          nameKey="name"
-                          innerRadius={42}
-                          outerRadius={70}
-                          paddingAngle={3}
-                          strokeWidth={0}
-                        >
-                          <Cell fill="var(--chart-1)" />
-                          <Cell fill="var(--chart-2)" />
-                        </Pie>
-                      </PieChart>
-                    </ChartContainer>
-                    <div className="mt-2 space-y-1.5">
-                      <ChartDot
-                        color="var(--chart-1)"
-                        label={`${tr("Cash")} · ${fmtMoney(analytics.methodTotals.cash, currency)}`}
-                      />
-                      <ChartDot
-                        color="var(--chart-2)"
-                        label={`${tr("Transfer")} · ${fmtMoney(analytics.methodTotals.transfer, currency)}`}
-                      />
-                    </div>
-                  </>
+                  <PaymentMethodBreakdown
+                    totals={analytics.methodTotals}
+                    currency={currency}
+                    labels={{ cash: tr("Cash"), transfer: tr("Transfer") }}
+                  />
                 )}
               </CardContent>
             </Card>
           </div>
 
           {/* ── Charts row 2: collection health + expenses ── */}
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Card className="card-layered rounded-2xl">
+          <div
+            className={`grid min-w-0 gap-4 sm:grid-cols-2 ${canViewExpenses ? "xl:grid-cols-12" : "xl:grid-cols-6"}`}
+          >
+            <Card className="card-layered min-w-0 rounded-2xl xl:col-span-3">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <BarChart3 className="size-4 text-primary" />
@@ -563,7 +515,7 @@ export default function Overview() {
             </Card>
 
             <Card
-              className="card-layered rounded-2xl"
+              className="card-layered min-w-0 rounded-2xl xl:col-span-3"
               data-testid="overview-overdue-ageing"
             >
               <CardHeader className="pb-3">
@@ -617,16 +569,18 @@ export default function Overview() {
                           </span>
                         </div>
                         <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
-                          {currencyAgeing.buckets.map((entry) => (
-                            <div
-                              key={entry.bucket}
-                              className={OVERDUE_AGE_BAR[entry.bucket]}
-                              style={{
-                                width: `${Math.max(4, (entry.amount / Math.max(1, currencyAgeing.amount)) * 100)}%`,
-                              }}
-                              title={`${tr(OVERDUE_AGE_LABEL[entry.bucket])} · ${fmtMoney(entry.amount, currencyAgeing.currency)}`}
-                            />
-                          ))}
+                          {currencyAgeing.buckets
+                            .filter((entry) => entry.amount > 0)
+                            .map((entry) => (
+                              <div
+                                key={entry.bucket}
+                                className={OVERDUE_AGE_BAR[entry.bucket]}
+                                style={{
+                                  width: `${(entry.amount / Math.max(1, currencyAgeing.amount)) * 100}%`,
+                                }}
+                                title={`${tr(OVERDUE_AGE_LABEL[entry.bucket])} · ${fmtMoney(entry.amount, currencyAgeing.currency)}`}
+                              />
+                            ))}
                         </div>
                         <div className="mt-2 space-y-2 text-sm">
                           {currencyAgeing.buckets.map((entry) => (
@@ -660,7 +614,7 @@ export default function Overview() {
             </Card>
 
             {canViewExpenses && (
-              <Card className="card-layered rounded-2xl lg:col-span-2">
+              <Card className="card-layered min-w-0 rounded-2xl xl:col-span-6">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center justify-between text-base">
                     <span className="flex items-center gap-2">
@@ -701,7 +655,7 @@ export default function Overview() {
                   ) : (
                     <ChartContainer
                       config={{ amount: { label: tr("Amount") } }}
-                      className="aspect-auto h-[200px] w-full"
+                      className="aspect-auto h-[184px] w-full"
                     >
                       <BarChart
                         layout="vertical"
@@ -921,6 +875,62 @@ function ChartDot({ color, label }: { color: string; label: string }) {
   );
 }
 
+function PaymentMethodBreakdown({
+  totals,
+  currency,
+  labels,
+}: {
+  totals: { cash: number; transfer: number };
+  currency: string;
+  labels: { cash: string; transfer: string };
+}) {
+  const total = totals.cash + totals.transfer;
+  const methods = [
+    { key: "cash", amount: totals.cash, color: "var(--chart-1)" },
+    { key: "transfer", amount: totals.transfer, color: "var(--chart-2)" },
+  ] as const;
+
+  return (
+    <ul
+      className="space-y-5 py-2"
+      aria-label={`${labels.cash}, ${labels.transfer}`}
+    >
+      {methods.filter((method) => method.amount > 0).map((method) => {
+        const percent = (method.amount / total) * 100;
+        return (
+          <li key={method.key} className="min-w-0 space-y-2">
+            <div className="flex min-w-0 items-center justify-between gap-3 text-sm">
+              <span className="flex min-w-0 items-center gap-2 font-medium">
+                <span
+                  className="size-2.5 shrink-0 rounded-full"
+                  style={{ background: method.color }}
+                />
+                <span className="truncate">{labels[method.key]}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {Math.round(percent)}%
+                </span>
+              </span>
+              <span className="shrink-0 text-right font-medium tabular-nums">
+                {fmtMoney(method.amount, currency)}
+              </span>
+            </div>
+            <div
+              className="h-2 overflow-hidden rounded-full bg-muted"
+              role="img"
+              aria-label={`${labels[method.key]} ${Math.round(percent)}%`}
+            >
+              <div
+                className="h-full rounded-full"
+                style={{ width: `${percent}%`, background: method.color }}
+              />
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function OutcomeRow({
   icon: Icon,
   tone,
@@ -971,14 +981,16 @@ function MetricCard({
   sub?: string;
 }) {
   return (
-    <Card className="card-layered rounded-2xl">
-      <CardContent className="p-5">
+    <Card className="card-layered min-h-[132px] rounded-2xl">
+      <CardContent className="p-4 sm:p-5">
         <div className="flex items-center justify-between">
-          <p className="text-sm font-medium text-muted-foreground">{label}</p>
+          <p className="text-sm font-medium leading-5 text-muted-foreground">{label}</p>
           <Icon className="size-4 text-muted-foreground" />
         </div>
-        <p className="mt-2 text-2xl font-semibold tracking-tight">{value}</p>
-        {sub && <p className="mt-1 text-xs text-muted-foreground">{sub}</p>}
+        <p className="mt-1.5 break-words text-xl font-semibold leading-tight tracking-tight tabular-nums sm:text-2xl">
+          {value}
+        </p>
+        {sub && <p className="mt-1 text-xs leading-4 text-muted-foreground">{sub}</p>}
       </CardContent>
     </Card>
   );

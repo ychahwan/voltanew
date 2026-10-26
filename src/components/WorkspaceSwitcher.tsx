@@ -25,7 +25,9 @@ import {
 } from "@/components/ui/command";
 import { Check, ChevronsUpDown, Building2, Globe } from "lucide-react";
 
-type TenantRow = FunctionReturnType<typeof api.tenants.listPage>["page"][number];
+type TenantRow = FunctionReturnType<
+  typeof api.tenants.listPage
+>["page"][number];
 
 /**
  * Platform-admin global workspace switcher (Stripe-style): the active tenant
@@ -56,7 +58,8 @@ export function WorkspaceSwitcher() {
 
   if (!isPlatformAdmin) return null;
 
-  const activeTenant = tenants.find((t) => t._id === activeTenantId) ?? selectedTenant;
+  const activeTenant =
+    tenants.find((t) => t._id === activeTenantId) ?? selectedTenant;
 
   const pick = async (tenantId: Id<"tenants"> | null) => {
     setBusy(true);
@@ -85,7 +88,7 @@ export function WorkspaceSwitcher() {
             role="combobox"
             aria-expanded={open}
             disabled={busy}
-            className="h-8 max-w-28 gap-1.5 font-normal sm:max-w-40 lg:max-w-32 xl:max-w-56"
+            className="h-9 min-w-0 max-w-28 gap-1.5 font-normal sm:max-w-40 lg:max-w-36 xl:max-w-56"
             data-testid="workspace-switcher"
           >
             {activeTenant ? (
@@ -144,7 +147,9 @@ export function WorkspaceSwitcher() {
                 disabled={tenantPages.status !== "CanLoadMore"}
                 onClick={() => tenantPages.loadMore(50)}
               >
-                {tenantPages.status === "LoadingMore" ? t("Loading…") : t("Load more tenants")}
+                {tenantPages.status === "LoadingMore"
+                  ? t("Loading…")
+                  : t("Load more tenants")}
               </Button>
             </div>
           )}
@@ -154,13 +159,24 @@ export function WorkspaceSwitcher() {
       {activeTenant && (
         <Badge
           variant="secondary"
+          title={t("Operating as tenant")}
+          aria-label={t("Operating as tenant")}
           className={cn(
-            "hidden border-amber-200 bg-amber-100 text-[11px] text-amber-800",
-            "dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300 xl:inline-flex",
+            "h-8 max-w-28 shrink-0 truncate border-amber-200 bg-amber-50 px-2 text-[10px] text-amber-900 min-[480px]:max-w-none sm:text-[11px]",
+            "dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200",
           )}
           data-testid="operating-as-badge"
         >
-          Operating as tenant
+          <span className="hidden min-[480px]:inline">
+            {t("Operating as tenant")}
+          </span>
+          <span className="hidden min-[360px]:inline min-[480px]:hidden">
+            {t("Tenant mode")}
+          </span>
+          <Building2
+            className="size-3.5 min-[360px]:hidden"
+            aria-hidden="true"
+          />
         </Badge>
       )}
     </div>

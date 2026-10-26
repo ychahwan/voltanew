@@ -23,7 +23,10 @@ const TYPE_ICON: Record<string, string> = {
   "task.status": "🔄",
 };
 
-function timeAgo(ts: number, t: (k: string, v?: Record<string, string | number>) => string): string {
+function timeAgo(
+  ts: number,
+  t: (k: string, v?: Record<string, string | number>) => string,
+): string {
   const s = Math.floor((Date.now() - ts) / 1000);
   if (s < 60) return t("just now");
   const m = Math.floor(s / 60);
@@ -57,20 +60,32 @@ export function NotificationBell() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative" title={t("Notifications")}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="relative size-9 shrink-0"
+          title={t("Notifications")}
+          aria-label={t("Notifications")}
+        >
           {count > 0 ? (
             <BellRing className="size-4 text-primary" />
           ) : (
             <Bell className="size-4 text-muted-foreground" />
           )}
           {count > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+            <span className="absolute end-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-background bg-rose-500 px-1 text-[9px] font-bold leading-none text-white">
               {count > 9 ? "9+" : count}
             </span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" side="bottom" sideOffset={8} collisionPadding={12} className="z-50 w-[calc(100vw-2rem)] max-w-80 p-0">
+      <PopoverContent
+        align="end"
+        side="bottom"
+        sideOffset={8}
+        collisionPadding={12}
+        className="z-50 w-[calc(100vw-2rem)] max-w-80 p-0"
+      >
         <div className="flex items-center justify-between border-b px-3 py-2">
           <p className="text-sm font-semibold">{t("Notifications")}</p>
           {count > 0 && (
@@ -98,13 +113,16 @@ export function NotificationBell() {
                 }
               }}
             >
-              <CheckCheck className="size-3.5" /> {markingAllRead ? t("Loading…") : t("Mark all read")}
+              <CheckCheck className="size-3.5" />{" "}
+              {markingAllRead ? t("Loading…") : t("Mark all read")}
             </Button>
           )}
         </div>
         <div className="max-h-80 overflow-y-auto">
           {!notifications ? (
-            <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("Loading…")}</p>
+            <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+              {t("Loading…")}
+            </p>
           ) : notifications.length === 0 ? (
             <p className="px-3 py-8 text-center text-sm text-muted-foreground">
               {t("Nothing yet — you're all caught up.")}
@@ -124,10 +142,17 @@ export function NotificationBell() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
-                    <span className={cn("truncate text-sm", !n.readAt ? "font-semibold" : "font-medium")}>
+                    <span
+                      className={cn(
+                        "truncate text-sm",
+                        !n.readAt ? "font-semibold" : "font-medium",
+                      )}
+                    >
                       {n.title}
                     </span>
-                    {!n.readAt && <span className="size-1.5 shrink-0 rounded-full bg-primary" />}
+                    {!n.readAt && (
+                      <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+                    )}
                   </span>
                   <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
                     {n.body}

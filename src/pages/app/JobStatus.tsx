@@ -6,7 +6,13 @@ import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -24,13 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  CheckCircle2,
-  Clock,
-  PlayCircle,
-  Trash2,
-  XCircle,
-} from "lucide-react";
+import { CheckCircle2, Clock, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { useLanguage } from "@/lib/i18n";
 import {
   fmtDuration,
@@ -90,7 +90,12 @@ export default function JobStatus() {
   const filtered = logs.filter((l) => {
     if (jobFilter !== "all" && l.job !== jobFilter) return false;
     if (levelFilter !== "all" && l.level !== levelFilter) return false;
-    if (search && !`${l.message} ${l.detail ?? ""}`.toLowerCase().includes(search.toLowerCase()))
+    if (
+      search &&
+      !`${l.message} ${l.detail ?? ""}`
+        .toLowerCase()
+        .includes(search.toLowerCase())
+    )
       return false;
     return true;
   });
@@ -101,7 +106,9 @@ export default function JobStatus() {
     <div className="mx-auto w-full max-w-6xl space-y-6 p-4 md:p-6" dir={dir}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t("Cron Jobs")}</h1>
+          <h1 className="text-2xl font-bold tracking-tight">
+            {t("Cron Jobs")}
+          </h1>
           <p className="text-muted-foreground mt-1 text-sm">
             {t("Background workers — status, logs and history.")}
           </p>
@@ -130,7 +137,9 @@ export default function JobStatus() {
                     <CardTitle className="text-base">{j.id}</CardTitle>
                     <CardDescription>{j.schedule}</CardDescription>
                   </div>
-                  <Badge className={HEALTH_STYLES[j.health]}>{t(j.health)}</Badge>
+                  <Badge className={HEALTH_STYLES[j.health]}>
+                    {t(j.health)}
+                  </Badge>
                 </div>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -139,19 +148,25 @@ export default function JobStatus() {
                     <div className="text-lg font-semibold text-emerald-600 dark:text-emerald-400">
                       {j.success}
                     </div>
-                    <div className="text-muted-foreground text-xs">{t("success")}</div>
+                    <div className="text-muted-foreground text-xs">
+                      {t("success")}
+                    </div>
                   </div>
                   <div className="rounded-md bg-amber-500/10 p-2">
                     <div className="text-lg font-semibold text-amber-600 dark:text-amber-400">
                       {j.warned}
                     </div>
-                    <div className="text-muted-foreground text-xs">{t("warnings")}</div>
+                    <div className="text-muted-foreground text-xs">
+                      {t("warnings")}
+                    </div>
                   </div>
                   <div className="rounded-md bg-red-500/10 p-2">
                     <div className="text-lg font-semibold text-red-600 dark:text-red-400">
                       {j.failed}
                     </div>
-                    <div className="text-muted-foreground text-xs">{t("failed")}</div>
+                    <div className="text-muted-foreground text-xs">
+                      {t("failed")}
+                    </div>
                   </div>
                 </div>
                 <div className="text-muted-foreground flex items-center justify-between text-xs">
@@ -198,7 +213,9 @@ export default function JobStatus() {
               <CardDescription>
                 {t("Latest {count} entries", { count: logs.length })}
                 {" · "}
-                {t("idle heartbeat every {min} min", { min: Math.round(IDLE_LOG_INTERVAL_MS / 60000) })}
+                {t("idle heartbeat every {min} min", {
+                  min: Math.round(IDLE_LOG_INTERVAL_MS / 60000),
+                })}
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -251,7 +268,10 @@ export default function JobStatus() {
                         });
                         if (result.hasMore) {
                           toast.success(
-                            t("Deleted {count} logs. More remain; run again to continue.", { count: result.removed }),
+                            t(
+                              "Deleted {count} logs. More remain; run again to continue.",
+                              { count: result.removed },
+                            ),
                           );
                         } else {
                           toast.success(t("All logs deleted"));
@@ -260,7 +280,10 @@ export default function JobStatus() {
                       } catch (e) {
                         toast.error(
                           removed > 0
-                            ? t("Deleted {count} logs before cleanup stopped. Run again to continue.", { count: removed })
+                            ? t(
+                                "Deleted {count} logs before cleanup stopped. Run again to continue.",
+                                { count: removed },
+                              )
                             : friendlyError(e, t("Delete failed")),
                         );
                       } finally {
@@ -314,13 +337,19 @@ export default function JobStatus() {
                       });
                       toast.success(
                         result.hasMore
-                          ? t("Deleted {count} logs. More remain; run again to continue.", { count: result.removed })
+                          ? t(
+                              "Deleted {count} logs. More remain; run again to continue.",
+                              { count: result.removed },
+                            )
                           : t("Job log cleared"),
                       );
                     } catch (e) {
                       toast.error(
                         removed > 0
-                          ? t("Deleted {count} logs before cleanup stopped. Run again to continue.", { count: removed })
+                          ? t(
+                              "Deleted {count} logs before cleanup stopped. Run again to continue.",
+                              { count: removed },
+                            )
                           : friendlyError(e, t("Delete failed")),
                       );
                     } finally {
@@ -346,8 +375,8 @@ export default function JobStatus() {
               {t("No log entries match the current filters.")}
             </p>
           ) : (
-            <Table>
-              <TableHeader>
+            <Table containerClassName="max-h-[36rem] overflow-y-auto overscroll-contain rounded-md border">
+              <TableHeader className="sticky top-0 z-10 bg-background">
                 <TableRow>
                   <TableHead className="w-[110px]">{t("When")}</TableHead>
                   <TableHead className="w-[80px]">{t("Level")}</TableHead>
@@ -363,7 +392,9 @@ export default function JobStatus() {
                       {ago(l.createdAt, now)}
                     </TableCell>
                     <TableCell>
-                      <Badge className={`text-[10px] uppercase ${LEVEL_STYLES[l.level]}`}>
+                      <Badge
+                        className={`text-[10px] uppercase ${LEVEL_STYLES[l.level]}`}
+                      >
                         {l.level}
                       </Badge>
                     </TableCell>
@@ -381,7 +412,9 @@ export default function JobStatus() {
                       )}
                     </TableCell>
                     <TableCell className="text-muted-foreground text-xs">
-                      {l.durationMs !== undefined ? fmtDuration(l.durationMs) : "—"}
+                      {l.durationMs !== undefined
+                        ? fmtDuration(l.durationMs)
+                        : "—"}
                     </TableCell>
                     <TableCell>
                       {l.canDelete && (
@@ -418,13 +451,18 @@ export default function JobStatus() {
 
       <p className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         <span className="flex items-center gap-1.5">
-          <CheckCircle2 className="size-3.5 text-emerald-500" /> {t("healthy")} = {t("recent activity, no failures")}
+          <CheckCircle2 className="size-3.5 text-emerald-500" /> {t("healthy")}{" "}
+          = {t("recent activity, no failures")}
         </span>
         <span className="flex items-center gap-1.5">
-          <Clock className="size-3.5 text-amber-500" /> {t("stale")} = {t("no activity for {min}+ min", { min: Math.round(STALE_AFTER_MS / 60000) })}
+          <Clock className="size-3.5 text-amber-500" /> {t("stale")} ={" "}
+          {t("no activity for {min}+ min", {
+            min: Math.round(STALE_AFTER_MS / 60000),
+          })}
         </span>
         <span className="flex items-center gap-1.5">
-          <XCircle className="size-3.5 text-red-500" /> {t("failing")} = {t("recent errors outnumber successes")}
+          <XCircle className="size-3.5 text-red-500" /> {t("failing")} ={" "}
+          {t("recent errors outnumber successes")}
         </span>
       </p>
     </div>

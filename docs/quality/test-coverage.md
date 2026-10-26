@@ -1,6 +1,16 @@
 # Verification and test coverage
 
 
+## Shared app header controls (2026-10-25)
+
+- Navigation regressions assert language and sign-out remain within the account dropdown, role context is shown once, and platform tenant context remains visible beside the workspace selector. Focused nav/i18n tests passed (2 files / 17 tests); typecheck and production build passed; scoped ESLint had 0 errors and 4 existing Fast Refresh warnings; `git diff --check` passed. Authenticated browser viewport verification is unavailable because the local preview has no active test session.
+
+
+## Overview dashboard UI refinement (2026-10-25)
+
+- Overview analytics/runtime, financial data, navigation, and i18n suites passed (5 files / 31 tests); root TypeScript check, production build, and changed-file ESLint passed. Full lint passed with 24 warnings and no errors. Browser-based dashboard rendering remains unverified: the local unauthenticated `/app` route showed only the auth/loading state, so no authenticated responsive screenshots were available. No chart data, authorization, or backend behavior changed.
+
+
 ## Large client-balance reconciliation (2026-10-25)
 
 - `clientBalanceRollupRecovery.test.ts` exercises an 8,001-bill client through actual registered backfills and per-bill payment validation, then verifies Settings preview and reviewed apply use the validated per-client/currency rollup beyond the 8,000-document history fallback. Focused reconciliation/rollup suites passed (2 files / 10 tests); full Vitest passed (197 files / 1,475 tests), root typecheck and production build passed, changed-file ESLint passed, and `git diff --check` passed. Hosted migration, OCC, and production reconciliation remain unverified.
@@ -876,3 +886,7 @@ Cabinet History now renders within a dedicated Cabinet Detail tab; standalone sw
 ## Tasks filter-before-pagination regression (2026-10-25)
 
 - `tasksFilteredPageRuntime.test.ts` invokes `tasks.listPage` and `tasks.directoryCount` through registered Convex handlers, verifying combined admin filters across cursor pages, unassigned-task lookup, exact filtered counts, tenant isolation, and that assignee filters do not widen a staff caller's visibility. `tasksListPagination.test.ts` retains focused role and status index-contract checks. Focused tests passed (2 files / 15 tests); project typecheck passed. Full-suite/build/lint verification and browser UI verification remain pending for the current filter batch; the tests do not verify deployed indexes or hosted read budgets.
+
+## UI route review (2026-10-26)
+
+- Playwright signed into the local dev app as platform admin operating as Dora and clicked all 17 role-visible sidebar routes at 1440×1000. Each route produced a screenshot under `/tmp/volta-left-nav-audit/`; Collections and the grouped navigation drawer have English and Arabic RTL captures at 390×844. Active-link correctness was checked on every desktop route; the mobile drawer was checked for 17 links, route navigation, close behavior, and correct LTR/RTL edge placement. Overview, Clients, Collections, Bills, and Settings had width smoke checks at 320, 375, 768, 1024, 1280, 1440, and 1920px, with no page-level horizontal overflow. Cron log scrolling was measured at 574px viewport height with 9,040px of content. The run recorded zero page errors and zero console errors. This was a visual smoke pass, not automated regression coverage; customer/staff roles and physical mobile devices were not exercised.

@@ -1,6 +1,19 @@
 # Engineering changes
 
 
+## 2026-10-25 — Compact shared app header and account controls
+
+- The shared app header is now a fixed 64px row. Language switching and sign-out are grouped in an accessible profile dropdown with identity and role context. The existing workspace selector is 36px high; active platform tenant context is shown as a compact amber badge beside it, with a narrow-screen label fallback. The notification control is 36px with an inset count badge; its existing recent-notification popover and read actions remain intact.
+- This uses the existing selected tenant name (for example, “Dora, Lebanon”) as the workspace selector; the settings schema has station status but no separate station selector/name contract. No tenant-switch, role, notification, or auth policy changed. Typecheck, scoped lint, 17 navigation/i18n tests, production build, and `git diff --check` passed. Authenticated viewport verification remains unavailable in the local preview.
+
+
+## 2026-10-25 — Refine Overview density and chart readability
+
+- Widened the staff Overview content area, tightened the heading and KPI layout, and moved the four-card KPI breakpoint to extra-large screens so 1024px layouts retain readable two-column metrics. Active-client, cabinet, and bill counts now use locale grouping.
+- The billed/collected chart keeps its existing six-month source and amounts; collected is a line on a separately labeled right axis so it remains visible when billed values are much larger. Replaced the payment donut with compact amount/share bars, corrected zero-value overdue segments, and aligned the lower dashboard row to a 12-column layout. The existing nav links and dashboard actions were preserved.
+- App sidebar width is 272px expanded, links are 44px high with visible keyboard focus, active navigation is calmer, and its independent scrollbar follows the dark theme. Typecheck, focused lint, 31 related tests, and production build passed; full lint passed with 24 warnings and no errors. An authenticated browser screenshot could not be obtained because the local route remained at the auth/loading screen; viewport-specific rendering remains to be visually confirmed.
+
+
 ## 2026-10-25 — Document Convex rollup backfills for operators
 
 - Added `docs/architecture/convex-backfills.md` to explain why aggregate backfills exist, which metrics each one serves, their dependency order, how to run/resume them with the installed Convex Migrations runner, how to inspect status, and when readiness gates allow exact totals. It distinguishes the separate bounded bill-numbering action and prohibits unapproved production runs.
@@ -1689,3 +1702,8 @@ Historical provenance for entries before this dated change is unknown. Git histo
 - Cabinet history now appears in its own tab. Switch and TV cable links from cabinet, client, network, and reading tables open standalone detail routes with dedicated History tabs; switch readings remain paginated and the existing switch editor remains available from its detail page.
 - Backend switch/cable detail queries enforce network-view authorization and active-tenant ownership and only return related labels from the same tenant. TV cable history remains read-only because there is no supported cable-history clear mutation.
 - Verification: the focused network/cabinet suites passed (4 files / 24 tests), and full Vitest passed (197 files / 1,465 tests) after adding the missing Arabic strings surfaced by the first full run. Root typecheck and production build passed; targeted ESLint had zero errors and six existing Fast Refresh warnings across `main.tsx` and `i18n.tsx`; `git diff --check` passed. Browser visual verification has not been performed.
+
+# 2026-10-26 — Responsive navigation and screen polish
+
+- The Overview navigation item now matches only `/app`. Mobile navigation uses the existing role-filtered section groups in a touch-sized drawer. Collections totals keep currency values together, and narrow tables expose a keyboard-focusable, themed scroll region with a mobile hint. Cron run history is contained in a bounded scroll panel. The browser title now matches the Volta product name.
+- Playwright navigated all 17 platform-admin menu routes at 1440×1000 and captured screenshots; a 390×844 Collections view was also captured. No runtime or console errors were observed. Typecheck and production build passed; scoped ESLint had zero errors and four existing Fast Refresh warnings. Further route-specific polish remains listed in the QA report.

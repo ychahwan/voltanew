@@ -6,11 +6,21 @@
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { hasDistinctRoleLabel, NAV_ITEMS, navSectionsForRole, shouldShowRoleBadge } from "../nav";
+import {
+  hasDistinctRoleLabel,
+  NAV_ITEMS,
+  navSectionsForRole,
+  shouldShowRoleBadge,
+} from "../nav";
 import { ROLES } from "@/convex/schema";
 import { ICONS } from "@/components/AppShell";
 
 const MAIN_TSX = readFileSync("src/main.tsx", "utf-8");
+const APP_SHELL_TSX = readFileSync("src/components/AppShell.tsx", "utf-8");
+const WORKSPACE_SWITCHER_TSX = readFileSync(
+  "src/components/WorkspaceSwitcher.tsx",
+  "utf-8",
+);
 
 /** Route paths registered in the router (path="/app/..."). */
 function routerPaths(): Set<string> {
@@ -21,20 +31,57 @@ function routerPaths(): Set<string> {
 
 describe("nav ↔ router consistency", () => {
   it("hides a role badge that would duplicate the header identity", () => {
-    expect(hasDistinctRoleLabel("Platform Admin", "Platform Admin")).toBe(false);
-    expect(hasDistinctRoleLabel("  platform admin ", "Platform Admin")).toBe(false);
+    expect(hasDistinctRoleLabel("Platform Admin", "Platform Admin")).toBe(
+      false,
+    );
+    expect(hasDistinctRoleLabel("  platform admin ", "Platform Admin")).toBe(
+      false,
+    );
     expect(
       hasDistinctRoleLabel("Platform Admin", "مدير المنصة", "Platform Admin"),
     ).toBe(false);
     expect(hasDistinctRoleLabel("Dora", "Platform Admin")).toBe(true);
   });
 
-  it("shows distinct role context once beside the account controls", () => {
-    expect(shouldShowRoleBadge(ROLES.PLATFORM_ADMIN, "Dora", "Platform Admin")).toBe(true);
-    expect(shouldShowRoleBadge(ROLES.PLATFORM_ADMIN, "Platform Admin", "Platform Admin")).toBe(false);
-    expect(shouldShowRoleBadge(ROLES.TENANT_ADMIN, "Dora", "Tenant Admin")).toBe(true);
-    expect(shouldShowRoleBadge(ROLES.TENANT_ADMIN, "Tenant Admin", "Tenant Admin")).toBe(false);
+  it("shows distinct role context once inside the account menu", () => {
+    expect(
+      shouldShowRoleBadge(ROLES.PLATFORM_ADMIN, "Dora", "Platform Admin"),
+    ).toBe(true);
+    expect(
+      shouldShowRoleBadge(
+        ROLES.PLATFORM_ADMIN,
+        "Platform Admin",
+        "Platform Admin",
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowRoleBadge(ROLES.TENANT_ADMIN, "Dora", "Tenant Admin"),
+    ).toBe(true);
+    expect(
+      shouldShowRoleBadge(ROLES.TENANT_ADMIN, "Tenant Admin", "Tenant Admin"),
+    ).toBe(false);
     expect(shouldShowRoleBadge(undefined, "Dora", "Unassigned")).toBe(false);
+  });
+
+  it("groups language and sign-out controls in the compact account menu", () => {
+    const accountMenu = APP_SHELL_TSX.match(
+      /<DropdownMenuContent[\s\S]*?data-testid="header-account-content"[\s\S]*?>([\s\S]*?)<\/DropdownMenuContent>/,
+    )?.[1];
+
+    expect(accountMenu).toBeDefined();
+    expect(accountMenu).toContain("<LanguageToggle");
+    expect(accountMenu).toContain('data-testid="header-sign-out"');
+    expect(APP_SHELL_TSX).toContain('data-testid="header-account-menu"');
+  });
+
+  it("keeps tenant operating context visible beside the workspace selector", () => {
+    expect(WORKSPACE_SWITCHER_TSX).toContain(
+      'data-testid="workspace-switcher"',
+    );
+    expect(WORKSPACE_SWITCHER_TSX).toContain(
+      'data-testid="operating-as-badge"',
+    );
+    expect(WORKSPACE_SWITCHER_TSX).toContain('t("Operating as tenant")');
   });
 
   it("every nav item points at a registered route", () => {

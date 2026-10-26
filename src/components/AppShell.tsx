@@ -20,9 +20,18 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { LogoDropdown } from "@/components/LogoDropdown";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Bot,
   Boxes,
   Cable,
+  Menu,
   Gauge,
   HandCoins,
   History,
@@ -43,7 +52,15 @@ import {
   PanelLeftOpen,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Link, NavLink, useNavigate } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 
 export const ICONS: Record<string, LucideIcon> = {
   LayoutDashboard,
@@ -68,10 +85,11 @@ export const ICONS: Record<string, LucideIcon> = {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const role = user?.role as Role | undefined;
   const items = navItemsForRole(role);
   const sections = navSectionsForRole(role);
-  const { t } = useLanguage();
+  const { t, dir } = useLanguage();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem("Volta.sidebar.collapsed") === "true";
@@ -80,6 +98,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   });
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const toggleSidebar = () => {
     setSidebarCollapsed((collapsed) => {
@@ -109,6 +128,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isPlatformAdmin = role === ROLES.PLATFORM_ADMIN;
   const identityLabel = user?.name?.trim() || user?.phone || t("Signed in");
+  const activeNavItem = items.find(
+    (item) =>
+      location.pathname === item.to ||
+      (item.to !== "/app" && location.pathname.startsWith(`${item.to}/`)),
+  );
   const roleLabel = role ? t(ROLE_LABELS[role]) : t("Unassigned");
   const showRoleLabel = shouldShowRoleBadge(
     role,
@@ -130,7 +154,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside
         className={cn(
           "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 lg:flex",
-          sidebarCollapsed ? "w-16" : "w-64",
+          sidebarCollapsed ? "w-16" : "w-[272px]",
         )}
       >
         <div
@@ -184,7 +208,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav
           className={cn(
-            "flex-1 overflow-y-auto py-4",
+            "volta-sidebar-scrollbar flex-1 overscroll-contain overflow-y-auto py-3",
             sidebarCollapsed ? "px-2 pt-10" : "px-3",
           )}
           aria-label={t("Main menu")}
@@ -201,7 +225,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       [section.key]: !(current[section.key] ?? true),
                     }))
                   }
-                  className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-sidebar-foreground/50 hover:text-sidebar-foreground/80"
+                  className="flex min-h-9 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-sidebar-foreground/60 hover:text-sidebar-foreground/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring"
                 >
                   {t(section.label)}
                   <ChevronDown
@@ -215,7 +239,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {(sidebarCollapsed || (openSections[section.key] ?? true)) && (
                 <div
                   className={cn(
-                    "space-y-1",
+                    "space-y-0.5",
                     sidebarCollapsed ? "mt-2" : "pl-1",
                   )}
                 >
@@ -225,17 +249,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <NavLink
                         key={item.to}
                         to={item.to}
+                        end={item.to === "/app"}
                         title={sidebarCollapsed ? t(item.label) : undefined}
                         aria-label={t(item.label)}
                         className={({ isActive }) =>
                           cn(
-                            "flex items-center rounded-lg py-2 text-sm font-medium transition-colors",
+                            "flex h-11 items-center rounded-md border-s-2 border-transparent text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring",
                             sidebarCollapsed
                               ? "justify-center px-2"
                               : "gap-3 px-3",
                             isActive
-                              ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                              : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
+                              ? "border-s-sidebar-primary bg-sidebar-accent/90 text-sidebar-accent-foreground"
+                              : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
                           )
                         }
                       >
@@ -253,16 +278,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-16 min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/70 bg-background/95 px-3 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:gap-3 sm:px-6">
-          <div className="flex shrink-0 items-center gap-3 lg:hidden">
+        <header className="sticky top-0 z-30 flex h-16 min-w-0 items-center justify-between gap-2 border-b border-border/70 bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4">
+          <div className="flex shrink-0 items-center gap-2 lg:hidden">
             <LogoDropdown />
           </div>
-          <div className="flex w-full min-w-0 flex-nowrap items-center justify-end gap-1 sm:w-auto sm:flex-1 sm:gap-2">
+          <div className="flex min-w-0 items-center justify-end gap-1 sm:gap-2">
             {!isPlatformAdmin && myTenant?.name && (
               <Badge
                 variant="secondary"
                 title={myTenant.name}
-                className="max-w-40 hidden items-center font-medium sm:inline-flex"
+                className="hidden h-9 max-w-40 items-center px-3 font-medium md:inline-flex"
                 data-testid="tenant-name-badge"
               >
                 <span className="truncate">{myTenant.name}</span>
@@ -270,65 +295,140 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
             <WorkspaceSwitcher />
             <NotificationBell />
-            <LanguageToggle />
-            <div className="flex shrink-0 items-center gap-1 border-s border-border/70 ps-1 sm:gap-2 sm:ps-2">
-              <div
-                className="hidden min-w-0 max-w-32 items-center gap-2 sm:flex lg:max-w-28 xl:max-w-48"
-                data-testid="header-user-identity"
-                title={identityLabel}
-              >
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">
-                  {identityLabel.slice(0, 1).toUpperCase()}
-                </div>
-                <span className="truncate whitespace-nowrap text-sm font-medium">
-                  {identityLabel}
-                </span>
-              </div>
-              {showRoleLabel && (
-                <Badge
-                  variant="secondary"
-                  className="hidden max-w-28 truncate font-medium 2xl:inline-flex"
-                  title={roleLabel}
-                  data-testid="header-role-label"
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-9 min-w-9 gap-1.5 px-1.5 sm:px-2"
+                  aria-label={`${t("Account")}: ${identityLabel}`}
+                  title={identityLabel}
+                  data-testid="header-account-menu"
                 >
-                  {roleLabel}
-                </Badge>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleSignOut}
-                title={t("Sign out")}
-                aria-label={t("Sign out")}
-                className="shrink-0 whitespace-nowrap px-2 sm:px-2.5"
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">
+                    {identityLabel.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="hidden max-w-32 truncate text-sm font-medium md:inline xl:max-w-44">
+                    {identityLabel}
+                  </span>
+                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                side="bottom"
+                sideOffset={8}
+                collisionPadding={12}
+                className="w-64"
+                data-testid="header-account-content"
               >
-                <LogOut className="size-4" />
-                <span className="hidden sm:inline">{t("Sign out")}</span>
-              </Button>
-            </div>
+                <DropdownMenuLabel className="flex flex-col gap-0.5">
+                  <span className="truncate">{identityLabel}</span>
+                  {showRoleLabel && (
+                    <span
+                      className="truncate text-xs font-normal text-muted-foreground"
+                      data-testid="header-role-label"
+                    >
+                      {roleLabel}
+                    </span>
+                  )}
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <div className="px-1 py-1">
+                  <LanguageToggle className="h-9 w-full justify-start rounded-md border-0 px-2 text-sm" />
+                </div>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => void handleSignOut()}
+                  className="min-h-9 cursor-pointer"
+                  data-testid="header-sign-out"
+                >
+                  <LogOut className="size-4" />
+                  {t("Sign out")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
 
-        {/* Mobile nav */}
+        {/* Compact grouped navigation for touch layouts. */}
         <div className="border-b border-border/70 bg-background px-4 py-2 lg:hidden">
-          <div className="flex gap-1 overflow-x-auto">
-            {items.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  cn(
-                    "whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                    isActive
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:bg-muted",
-                  )
-                }
+          <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+            <SheetTrigger asChild>
+              <Button
+                variant="outline"
+                className="h-10 w-full justify-start gap-2 px-3"
+                aria-label={t("Open navigation menu")}
+                data-testid="mobile-navigation-trigger"
               >
-                {t(item.label)}
-              </NavLink>
-            ))}
-          </div>
+                <Menu className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate text-sm font-medium">
+                  {activeNavItem ? t(activeNavItem.label) : t("Main menu")}
+                </span>
+                <ChevronDown
+                  className="ms-auto size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              </Button>
+            </SheetTrigger>
+            <SheetContent
+              side={dir === "rtl" ? "right" : "left"}
+              className="w-[min(20rem,calc(100vw-2rem))] gap-0 overflow-hidden border-sidebar-border bg-sidebar p-0 text-sidebar-foreground"
+              data-testid="mobile-navigation-panel"
+            >
+              <SheetHeader className="border-b border-sidebar-border px-5 py-5 text-start">
+                <SheetTitle className="flex items-center gap-2.5 text-sidebar-foreground">
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-sidebar-primary font-bold text-sidebar-primary-foreground">
+                    G
+                  </span>
+                  Volta
+                </SheetTitle>
+                <SheetDescription className="text-sidebar-foreground/65">
+                  {t("Utility Manager")}
+                </SheetDescription>
+              </SheetHeader>
+              <nav
+                className="volta-sidebar-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3"
+                aria-label={t("Main menu")}
+              >
+                {sections.map((section) => (
+                  <section key={section.key} className="mb-3">
+                    <h2 className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-sidebar-foreground/60">
+                      {t(section.label)}
+                    </h2>
+                    <div className="space-y-0.5">
+                      {section.items.map((item) => {
+                        const Icon = ICONS[item.icon] ?? LayoutDashboard;
+                        return (
+                          <NavLink
+                            key={item.to}
+                            to={item.to}
+                            end={item.to === "/app"}
+                            aria-label={t(item.label)}
+                            onClick={() => setMobileMenuOpen(false)}
+                            className={({ isActive }) =>
+                              cn(
+                                "flex min-h-11 items-center gap-3 rounded-md border-s-2 border-transparent px-3 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring",
+                                isActive
+                                  ? "border-s-sidebar-primary bg-sidebar-accent/90 text-sidebar-accent-foreground"
+                                  : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
+                              )
+                            }
+                          >
+                            <Icon
+                              className="size-4 shrink-0"
+                              aria-hidden="true"
+                            />
+                            {t(item.label)}
+                          </NavLink>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </nav>
+            </SheetContent>
+          </Sheet>
         </div>
 
         {/* Reset page-local cursors, selections, dialogs, and form state whenever

@@ -48,7 +48,9 @@ import {
 } from "lucide-react";
 import { Link } from "react-router";
 
-type Payment = FunctionReturnType<typeof api.payments.listWithBillPage>["page"][number];
+type Payment = FunctionReturnType<
+  typeof api.payments.listWithBillPage
+>["page"][number];
 
 export default function Collections() {
   const { t } = useLanguage();
@@ -61,12 +63,16 @@ export default function Collections() {
   const [collectionSearch, setCollectionSearch] = useState("");
   const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
   useEffect(() => {
-    const timer = window.setTimeout(() => setCollectionSearch(collectionSearchInput.trim()), 250);
+    const timer = window.setTimeout(
+      () => setCollectionSearch(collectionSearchInput.trim()),
+      250,
+    );
     return () => window.clearTimeout(timer);
   }, [collectionSearchInput]);
   const handleTableFilters = useCallback((filters: Record<string, string>) => {
     setTableFilters((current) =>
-      current.status === filters.status && current.collector === filters.collector
+      current.status === filters.status &&
+      current.collector === filters.collector
         ? current
         : filters,
     );
@@ -75,11 +81,13 @@ export default function Collections() {
   const paymentPage = usePaginatedQuery(
     api.payments.listWithBillPage,
     {
-      ...(collectionSearch.length >= 2
-        ? { search: collectionSearch }
+      ...(collectionSearch.length >= 2 ? { search: collectionSearch } : {}),
+      ...(tableFilters.status
+        ? { status: tableFilters.status as "pending" | "approved" | "rejected" }
         : {}),
-      ...(tableFilters.status ? { status: tableFilters.status as "pending" | "approved" | "rejected" } : {}),
-      ...(tableFilters.collector ? { collectorId: tableFilters.collector as Id<"users"> } : {}),
+      ...(tableFilters.collector
+        ? { collectorId: tableFilters.collector as Id<"users"> }
+        : {}),
     },
     { initialNumItems: 50 },
   );
@@ -93,7 +101,9 @@ export default function Collections() {
   const [popupBillId, setPopupBillId] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [reviewingIds, setReviewingIds] = useState<Set<Id<"payments">>>(new Set());
+  const [reviewingIds, setReviewingIds] = useState<Set<Id<"payments">>>(
+    new Set(),
+  );
   const reviewingIdsRef = useRef(new Set<Id<"payments">>());
   // Table selection (row checkboxes) and the active filter state, reported
   // by DataTable — together they decide what the bulk-approve button does.
@@ -111,10 +121,13 @@ export default function Collections() {
     setVisibleKeys(keys);
     setVisibleReady(true);
   }, []);
-  const pendingCount = payments.filter((p) => p.status === "pending" && p.clientStatus !== "archived").length;
+  const pendingCount = payments.filter(
+    (p) => p.status === "pending" && p.clientStatus !== "archived",
+  ).length;
   const pendingTotal = pendingCount;
   // Distinct filter options derived from live data.
-  const collectorOptions = useQuery(api.payments.collectorOptions, canReview ? {} : "skip") ?? [];
+  const collectorOptions =
+    useQuery(api.payments.collectorOptions, canReview ? {} : "skip") ?? [];
   const zoneOptions = [
     ...new Set(
       payments
@@ -141,7 +154,9 @@ export default function Collections() {
   const visibleRows = useMemo(
     () =>
       visibleReady
-        ? visibleKeys.map((k) => paymentsById.get(k)).filter((row): row is Payment => row !== undefined)
+        ? visibleKeys
+            .map((k) => paymentsById.get(k))
+            .filter((row): row is Payment => row !== undefined)
         : payments,
     [visibleReady, visibleKeys, paymentsById, payments],
   );
@@ -152,11 +167,17 @@ export default function Collections() {
   // is intersected with the visible set, so rows the user filtered out no
   // longer silently drive the bulk scope.
   const pendingRows = useMemo(
-    () => payments.filter((p) => p.status === "pending" && p.clientStatus !== "archived"),
+    () =>
+      payments.filter(
+        (p) => p.status === "pending" && p.clientStatus !== "archived",
+      ),
     [payments],
   );
   const filteredPending = useMemo(
-    () => visibleRows.filter((p) => p.status === "pending" && p.clientStatus !== "archived"),
+    () =>
+      visibleRows.filter(
+        (p) => p.status === "pending" && p.clientStatus !== "archived",
+      ),
     [visibleRows],
   );
   const visibleKeySet = useMemo(() => new Set(visibleKeys), [visibleKeys]);
@@ -168,13 +189,17 @@ export default function Collections() {
     [selectedIds, visibleKeySet, pendingRows],
   );
   const selectedDeletableIds = useMemo(
-    () => selectedIds
-      .filter((id) => visibleKeySet.has(id))
-      .map((id) => paymentsById.get(id))
-      .filter((payment): payment is Payment =>
-        payment !== undefined && payment.status !== "approved" && payment.clientStatus !== "archived",
-      )
-      .map((payment) => payment._id),
+    () =>
+      selectedIds
+        .filter((id) => visibleKeySet.has(id))
+        .map((id) => paymentsById.get(id))
+        .filter(
+          (payment): payment is Payment =>
+            payment !== undefined &&
+            payment.status !== "approved" &&
+            payment.clientStatus !== "archived",
+        )
+        .map((payment) => payment._id),
     [selectedIds, visibleKeySet, paymentsById],
   );
   const narrowed = isPaymentViewNarrowed({
@@ -184,7 +209,9 @@ export default function Collections() {
     search: collectionSearchInput,
     filters: tableFilters,
   });
-  const hasMore = paymentPage.status === "CanLoadMore" || paymentPage.status === "LoadingMore";
+  const hasMore =
+    paymentPage.status === "CanLoadMore" ||
+    paymentPage.status === "LoadingMore";
   const bulkScope = resolveBulkScope(
     selectedVisiblePending.length,
     narrowed,
@@ -214,14 +241,14 @@ export default function Collections() {
     canReview ? {} : "skip",
   );
   const totals = useMemo<CurrencyTotals[]>(
-    () => ownCollectorView || narrowed
-      ? allTotals?.available
-        && canReview
-        ? totalsWithFallback(allTotals.totals, visibleTotals)
-        : visibleTotals
-      : allTotals?.available
-        ? allTotals.totals
-        : [],
+    () =>
+      ownCollectorView || narrowed
+        ? allTotals?.available && canReview
+          ? totalsWithFallback(allTotals.totals, visibleTotals)
+          : visibleTotals
+        : allTotals?.available
+          ? allTotals.totals
+          : [],
     [allTotals, visibleTotals, narrowed, ownCollectorView, canReview],
   );
 
@@ -235,7 +262,10 @@ export default function Collections() {
       // unbounded tenant-wide mutation anymore.
       const ids: Id<"payments">[] =
         bulkScope === "selection"
-          ? selectedVisiblePending.map((id) => paymentsById.get(id)).filter((row): row is Payment => row?.status === "pending").map((row) => row._id)
+          ? selectedVisiblePending
+              .map((id) => paymentsById.get(id))
+              .filter((row): row is Payment => row?.status === "pending")
+              .map((row) => row._id)
           : bulkScope === "filtered"
             ? filteredPending.map((p) => p._id)
             : pendingRows.map((p) => p._id);
@@ -252,7 +282,9 @@ export default function Collections() {
             approved,
             rejected:
               rejected > 0
-                ? t(", {count} rejected (exceeded remaining due)", { count: rejected })
+                ? t(", {count} rejected (exceeded remaining due)", {
+                    count: rejected,
+                  })
                 : "",
           }),
         );
@@ -272,7 +304,9 @@ export default function Collections() {
     let removed = 0;
     try {
       for (let i = 0; i < selectedDeletableIds.length; i += 100) {
-        const result = await removeMany({ ids: selectedDeletableIds.slice(i, i + 100) });
+        const result = await removeMany({
+          ids: selectedDeletableIds.slice(i, i + 100),
+        });
         removed += result.removed;
       }
       toast.success(t("Deleted {count} collection(s)", { count: removed }));
@@ -280,16 +314,26 @@ export default function Collections() {
       setSelectedIds([]);
     } catch (error) {
       const message = friendlyError(error, t("Failed to delete collections"));
-      toast.error(removed > 0
-        ? t("Deleted {count} collection(s) before an error: {error}", { count: removed, error: message })
-        : message);
+      toast.error(
+        removed > 0
+          ? t("Deleted {count} collection(s) before an error: {error}", {
+              count: removed,
+              error: message,
+            })
+          : message,
+      );
     } finally {
       setDeleting(false);
     }
   };
 
   const reviewOne = async (payment: Payment, action: "approve" | "reject") => {
-    if (reviewingIdsRef.current.has(payment._id) || payment.status !== "pending" || payment.clientStatus === "archived") return;
+    if (
+      reviewingIdsRef.current.has(payment._id) ||
+      payment.status !== "pending" ||
+      payment.clientStatus === "archived"
+    )
+      return;
     reviewingIdsRef.current.add(payment._id);
     setReviewingIds(new Set(reviewingIdsRef.current));
     try {
@@ -313,7 +357,7 @@ export default function Collections() {
       key: "client",
       header: t("Client"),
       value: (p) => clientName(p),
-      render: (p) => (
+      render: (p) =>
         canReview ? (
           <Link
             to={`/app/clients/${p.clientId}`}
@@ -323,8 +367,7 @@ export default function Collections() {
           </Link>
         ) : (
           <span className="font-medium">{clientName(p)}</span>
-        )
-      ),
+        ),
     },
     {
       key: "clientCode",
@@ -345,7 +388,9 @@ export default function Collections() {
             onClick={() => setPopupBillId(p.billId)}
             className="inline-flex items-center gap-1.5 text-primary hover:underline"
             title={t("View bill details")}
-            aria-label={t("View bill details for {period}", { period: periodLabel(p.billYear, p.billMonth) })}
+            aria-label={t("View bill details for {period}", {
+              period: periodLabel(p.billYear, p.billMonth),
+            })}
           >
             <ReceiptText className="size-3.5" />
             {periodLabel(p.billYear, p.billMonth)}
@@ -389,7 +434,9 @@ export default function Collections() {
       value: (p) => p.clientZone ?? "",
       render: (p) =>
         !p.clientZoneAvailable ? (
-          <span className="text-xs text-muted-foreground">{t("Zone unavailable")}</span>
+          <span className="text-xs text-muted-foreground">
+            {t("Zone unavailable")}
+          </span>
         ) : p.clientZone ? (
           <span className="flex items-center gap-1.5 text-sm">
             <MapPin className="size-3.5 text-muted-foreground" />
@@ -404,7 +451,10 @@ export default function Collections() {
       header: t("Status"),
       value: (p) => p.status,
       render: (p) => (
-        <Badge data-testid="pay-status-badge" className={`border-0 ${PAYMENT_STATUS_STYLE[p.status]}`}>
+        <Badge
+          data-testid="pay-status-badge"
+          className={`border-0 ${PAYMENT_STATUS_STYLE[p.status]}`}
+        >
           {t(p.status)}
         </Badge>
       ),
@@ -431,7 +481,12 @@ export default function Collections() {
                 <div className="flex justify-end gap-1">
                   <Button
                     size="sm"
-                    disabled={p.clientStatus === "archived" || reviewingIds.has(p._id) || approving || deleting}
+                    disabled={
+                      p.clientStatus === "archived" ||
+                      reviewingIds.has(p._id) ||
+                      approving ||
+                      deleting
+                    }
                     onClick={() => void reviewOne(p, "approve")}
                   >
                     <Check className="size-4" /> {t("Approve")}
@@ -442,7 +497,12 @@ export default function Collections() {
                     className="text-destructive hover:text-destructive"
                     title={t("Reject this pending collection")}
                     aria-label={t("Reject this pending collection")}
-                    disabled={p.clientStatus === "archived" || reviewingIds.has(p._id) || approving || deleting}
+                    disabled={
+                      p.clientStatus === "archived" ||
+                      reviewingIds.has(p._id) ||
+                      approving ||
+                      deleting
+                    }
                     onClick={() => void reviewOne(p, "reject")}
                   >
                     <X className="size-4" />
@@ -465,7 +525,9 @@ export default function Collections() {
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {canReview
-              ? t("Review collected payments and approve them. Bills flip to paid automatically.")
+              ? t(
+                  "Review collected payments and approve them. Bills flip to paid automatically.",
+                )
               : t("Your submitted collections and their review status.")}
           </p>
         </div>
@@ -475,24 +537,34 @@ export default function Collections() {
               <AlertDialogTrigger asChild>
                 <Button
                   variant="destructive"
-                  disabled={deleting || approving || selectedDeletableIds.length === 0}
-                  title={selectedDeletableIds.length === 0
-                    ? t("Approved collections cannot be deleted")
-                    : undefined}
+                  disabled={
+                    deleting || approving || selectedDeletableIds.length === 0
+                  }
+                  title={
+                    selectedDeletableIds.length === 0
+                      ? t("Approved collections cannot be deleted")
+                      : undefined
+                  }
                 >
                   <Trash2 className="mr-1.5 size-4" />
                   {deleting
                     ? t("Deleting…")
-                    : t("Delete selected ({count})", { count: selectedDeletableIds.length })}
+                    : t("Delete selected ({count})", {
+                        count: selectedDeletableIds.length,
+                      })}
                 </Button>
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
                   <AlertDialogTitle>
-                    {t("Delete {count} selected collection(s)?", { count: selectedDeletableIds.length })}
+                    {t("Delete {count} selected collection(s)?", {
+                      count: selectedDeletableIds.length,
+                    })}
                   </AlertDialogTitle>
                   <AlertDialogDescription>
-                    {t("Only pending and rejected collections will be deleted. Approved collections remain in financial history. This cannot be undone.")}
+                    {t(
+                      "Only pending and rejected collections will be deleted. Approved collections remain in financial history. This cannot be undone.",
+                    )}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -520,7 +592,9 @@ export default function Collections() {
                         ? t("Approve filtered ({count})", { count: bulkCount })
                         : bulkScope === "loaded"
                           ? t("Approve loaded ({count})", { count: bulkCount })
-                          : t("Approve selected ({count})", { count: bulkCount })}
+                          : t("Approve selected ({count})", {
+                              count: bulkCount,
+                            })}
                 </Button>
               </AlertDialogTrigger>
               <AlertDialogContent>
@@ -529,11 +603,18 @@ export default function Collections() {
                     {bulkScope === "all"
                       ? t("Approve all pending collections?")
                       : bulkScope === "loaded"
-                        ? t("Approve {count} loaded pending collection(s)?", { count: bulkCount })
-                        : t("Approve {count} selected collection(s)?", { count: bulkCount })}
+                        ? t("Approve {count} loaded pending collection(s)?", {
+                            count: bulkCount,
+                          })
+                        : t("Approve {count} selected collection(s)?", {
+                            count: bulkCount,
+                          })}
                   </AlertDialogTitle>
                   <AlertDialogDescription>
-                    {t("{count} pending collection(s) will be approved and the covered bills marked paid. If any pending amount exceeds a bill's remaining due, those are rejected instead. This cannot be undone in one click.", { count: bulkCount })}
+                    {t(
+                      "{count} pending collection(s) will be approved and the covered bills marked paid. If any pending amount exceeds a bill's remaining due, those are rejected instead. This cannot be undone in one click.",
+                      { count: bulkCount },
+                    )}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -549,170 +630,205 @@ export default function Collections() {
       </div>
 
       <>
-          {/* Totals summary — per currency, respecting the status filter */}
-          {allTotals?.available === false && (
-            <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-              {narrowed
-                ? t("All-time collection totals exceed the safe history limit; filtered totals cover loaded records only.")
-                : t("All-time collection totals exceed the safe history limit and are unavailable.")}
+        {/* Totals summary — per currency, respecting the status filter */}
+        {allTotals?.available === false && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+            {narrowed
+              ? t(
+                  "All-time collection totals exceed the safe history limit; filtered totals cover loaded records only.",
+                )
+              : t(
+                  "All-time collection totals exceed the safe history limit and are unavailable.",
+                )}
+          </p>
+        )}
+        {totals.length > 0 && (
+          <div className="grid gap-3 lg:grid-cols-2">
+            {totals.map((tt) => (
+              <Card key={tt.currency} className="border shadow-sm">
+                <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <Banknote className="size-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        {t("Collected total")} · {tt.currency}
+                        {narrowed && (
+                          <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                            {t("Filtered")}
+                          </span>
+                        )}
+                        {ownCollectorView && hasMore && (
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {t("Loaded")}
+                          </span>
+                        )}
+                        {!ownCollectorView && !narrowed && hasMore && (
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {t("All-time")}
+                          </span>
+                        )}
+                      </p>
+                      <p
+                        className="whitespace-nowrap text-xl font-semibold tracking-tight tabular-nums"
+                        data-testid="collected-total"
+                      >
+                        {fmtMoney(tt.total, tt.currency)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex w-full flex-col gap-1 text-end text-xs sm:w-auto sm:min-w-52">
+                    <p className="flex items-center justify-end gap-1.5">
+                      <Clock className="size-3.5 text-amber-600" />
+                      <span className="text-muted-foreground">
+                        {t("Pending")}
+                      </span>
+                      <span
+                        className="font-semibold text-amber-700 dark:text-amber-400"
+                        data-testid="collected-pending"
+                      >
+                        {fmtMoney(tt.pending, tt.currency)}
+                      </span>
+                    </p>
+                    <p className="flex items-center justify-end gap-1.5">
+                      <BadgeCheck className="size-3.5 text-emerald-600" />
+                      <span className="text-muted-foreground">
+                        {t("Approved")}
+                      </span>
+                      <span
+                        className="font-semibold text-emerald-700 dark:text-emerald-400"
+                        data-testid="collected-approved"
+                      >
+                        {fmtMoney(tt.approved, tt.currency)}
+                      </span>
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+
+        <div
+          className="min-w-0 rounded-2xl border bg-card p-4 shadow-sm [&_table]:min-w-[900px] lg:[&_table]:min-w-0"
+          data-testid="collections-table"
+        >
+          {canReview && pendingTotal > 0 && (
+            <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+              <Clock className="size-4 text-amber-600" />
+              {hasMore
+                ? t("{count} loaded collection(s) awaiting your approval", {
+                    count: pendingTotal,
+                  })
+                : t("{count} collection(s) awaiting your approval", {
+                    count: pendingTotal,
+                  })}
             </p>
           )}
-          {totals.length > 0 && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {totals.map((tt) => (
-                <Card key={tt.currency} className="border shadow-sm">
-                  <CardContent className="flex items-center justify-between gap-4 p-4">
-                    <div className="flex items-center gap-3">
-                      <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                        <Banknote className="size-5" />
-                      </div>
-                      <div>
-                        <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                          {t("Collected total")} · {tt.currency}
-                          {narrowed && (
-                            <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                              {t("Filtered")}
-                            </span>
-                          )}
-                          {ownCollectorView && hasMore && (
-                            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                              {t("Loaded")}
-                            </span>
-                          )}
-                          {!ownCollectorView && !narrowed && hasMore && (
-                            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                              {t("All-time")}
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-xl font-semibold tracking-tight" data-testid="collected-total">
-                          {fmtMoney(tt.total, tt.currency)}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="space-y-1 text-right text-xs">
-                      <p className="flex items-center justify-end gap-1.5">
-                        <Clock className="size-3.5 text-amber-600" />
-                        <span className="text-muted-foreground">{t("Pending")}</span>
-                        <span className="font-semibold text-amber-700 dark:text-amber-400" data-testid="collected-pending">
-                          {fmtMoney(tt.pending, tt.currency)}
-                        </span>
-                      </p>
-                      <p className="flex items-center justify-end gap-1.5">
-                        <BadgeCheck className="size-3.5 text-emerald-600" />
-                        <span className="text-muted-foreground">{t("Approved")}</span>
-                        <span className="font-semibold text-emerald-700 dark:text-emerald-400" data-testid="collected-approved">
-                          {fmtMoney(tt.approved, tt.currency)}
-                        </span>
-                      </p>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
-
-          <div className="rounded-2xl border bg-card p-4 shadow-sm" data-testid="collections-table">
-            {canReview && pendingTotal > 0 && (
-              <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-                <Clock className="size-4 text-amber-600" />
-                {hasMore
-                  ? t("{count} loaded collection(s) awaiting your approval", { count: pendingTotal })
-                  : t("{count} collection(s) awaiting your approval", { count: pendingTotal })}
-              </p>
+          <p className="mb-2 text-xs text-muted-foreground lg:hidden">
+            {t("Swipe horizontally to see all columns")}
+          </p>
+          <DataTable
+            columns={columns}
+            rows={payments}
+            rowKey={(p) => p._id}
+            pageSize={50}
+            maxPageSize={50}
+            totalRecordCount={exactTotalForUnfilteredQuery(
+              allTotals?.available ? allTotals.totalRecordCount : undefined,
+              allTotals?.available,
+              Boolean(
+                collectionSearchInput.trim() ||
+                Object.values(tableFilters).some(Boolean),
+              ),
             )}
-            <DataTable
-              columns={columns}
-              rows={payments}
-              rowKey={(p) => p._id}
-              pageSize={50}
-              maxPageSize={50}
-              totalRecordCount={
-                exactTotalForUnfilteredQuery(
-                  allTotals?.available ? allTotals.totalRecordCount : undefined,
-                  allTotals?.available,
-                  Boolean(
-                    collectionSearchInput.trim() ||
-                      Object.values(tableFilters).some(Boolean)
-                  ),
-                )
-              }
-              hasMoreRows={paymentPage.status === "CanLoadMore"}
-              isLoadingMore={paymentPage.status === "LoadingMore"}
-              isLoading={paymentPage.status === "LoadingFirstPage"}
-              onLoadMore={(pageSize) => paymentPage.loadMore(pageSize)}
-              serverSearch={collectionSearch.length >= 2}
-              onSearchChange={setCollectionSearchInput}
-              onFilteredChange={handleTableFilters}
-              searchPlaceholder={t("Search client name, code or phone…")}
-              selectable={canReview}
-              onSelectionChange={setSelectedIds}
-              selectionResetKey={selectionResetKey}
-              onVisibleRowsChange={handleVisibleKeys}
-              filters={[
-                {
-                  key: "collector",
-                  label: t("Collector"),
-                  options: collectorOptions,
-                  match: matchesCollectorFilter,
-                },
-                {
-                  key: "status",
-                  label: t("Status"),
-                  options: [
-                    { value: "pending", label: t("Pending") },
-                    { value: "approved", label: t("Approved") },
-                    { value: "rejected", label: t("Rejected") },
-                  ],
-                  match: (p, v) => p.status === v,
-                },
-                {
-                  key: "recorded",
-                  label: t("Recorded"),
-                  options: [
-                    { value: "today", label: t("Last 24 hours") },
-                    { value: "7d", label: t("Last 7 days") },
-                    { value: "30d", label: t("Last 30 days") },
-                    { value: "older", label: t("Older than 30 days") },
-                  ],
-                  match: recordedMatch,
-                },
-                ...(zoneOptions.length > 0 || noZone
-                  ? [
-                      {
-                        key: "zone",
-                        label: t("Zone"),
-                        options: [
-                          ...zoneOptions.map((z) => ({ value: z, label: z })),
-                          ...(noZone ? [{ value: "__none__", label: t("No zone") }] : []),
-                        ],
-                        match: (p: Payment, v: string) =>
-                          v === "__none__"
-                            ? p.clientZoneAvailable && !p.clientZone
-                            : p.clientZoneAvailable && p.clientZone === v,
-                      },
-                    ]
-                  : []),
-              ]}
-              emptyState={
-                <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
-                  <HandCoins className="size-6" />
-                  {collectionSearch.length >= 2
-                    ? t("No matching collections. Refine the client name or use their full code or phone number.")
-                    : t("No collections yet. Collectors can record payments from the Bills page.")}
-                </span>
-              }
-            />
-            {paymentPage.status !== "Exhausted" ? (
-              <div className="flex flex-col items-center gap-2 py-4">
-                <p className="text-xs text-muted-foreground">
-                  {ownCollectorView
-                    ? t("Your totals cover loaded records. Use Next to include older collections.")
-                    : t("Zone filtering, totals, and bulk actions cover loaded records. Use Next to include older collections.")}
-                </p>
-              </div>
-            ) : null}
-          </div>
+            hasMoreRows={paymentPage.status === "CanLoadMore"}
+            isLoadingMore={paymentPage.status === "LoadingMore"}
+            isLoading={paymentPage.status === "LoadingFirstPage"}
+            onLoadMore={(pageSize) => paymentPage.loadMore(pageSize)}
+            serverSearch={collectionSearch.length >= 2}
+            onSearchChange={setCollectionSearchInput}
+            onFilteredChange={handleTableFilters}
+            searchPlaceholder={t("Search client name, code or phone…")}
+            selectable={canReview}
+            onSelectionChange={setSelectedIds}
+            selectionResetKey={selectionResetKey}
+            onVisibleRowsChange={handleVisibleKeys}
+            filters={[
+              {
+                key: "collector",
+                label: t("Collector"),
+                options: collectorOptions,
+                match: matchesCollectorFilter,
+              },
+              {
+                key: "status",
+                label: t("Status"),
+                options: [
+                  { value: "pending", label: t("Pending") },
+                  { value: "approved", label: t("Approved") },
+                  { value: "rejected", label: t("Rejected") },
+                ],
+                match: (p, v) => p.status === v,
+              },
+              {
+                key: "recorded",
+                label: t("Recorded"),
+                options: [
+                  { value: "today", label: t("Last 24 hours") },
+                  { value: "7d", label: t("Last 7 days") },
+                  { value: "30d", label: t("Last 30 days") },
+                  { value: "older", label: t("Older than 30 days") },
+                ],
+                match: recordedMatch,
+              },
+              ...(zoneOptions.length > 0 || noZone
+                ? [
+                    {
+                      key: "zone",
+                      label: t("Zone"),
+                      options: [
+                        ...zoneOptions.map((z) => ({ value: z, label: z })),
+                        ...(noZone
+                          ? [{ value: "__none__", label: t("No zone") }]
+                          : []),
+                      ],
+                      match: (p: Payment, v: string) =>
+                        v === "__none__"
+                          ? p.clientZoneAvailable && !p.clientZone
+                          : p.clientZoneAvailable && p.clientZone === v,
+                    },
+                  ]
+                : []),
+            ]}
+            emptyState={
+              <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+                <HandCoins className="size-6" />
+                {collectionSearch.length >= 2
+                  ? t(
+                      "No matching collections. Refine the client name or use their full code or phone number.",
+                    )
+                  : t(
+                      "No collections yet. Collectors can record payments from the Bills page.",
+                    )}
+              </span>
+            }
+          />
+          {paymentPage.status !== "Exhausted" ? (
+            <div className="flex flex-col items-center gap-2 py-4">
+              <p className="text-xs text-muted-foreground">
+                {ownCollectorView
+                  ? t(
+                      "Your totals cover loaded records. Use Next to include older collections.",
+                    )
+                  : t(
+                      "Zone filtering, totals, and bulk actions cover loaded records. Use Next to include older collections.",
+                    )}
+              </p>
+            </div>
+          ) : null}
+        </div>
       </>
 
       {/* Bill receipt/details popup — opened by clicking a bill reference above */}
