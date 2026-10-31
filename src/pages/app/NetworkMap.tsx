@@ -354,10 +354,10 @@ export default function NetworkMap() {
         toId: e.to._id,
         degraded: broken,
       });
-      line.bindTooltip(
-        `${e.from.code} → ${e.to.code}${broken ? ` ${t("(degraded feed)")}` : ""}`,
-        { sticky: true },
-      );
+      // Leaflet parses string tooltips as HTML; cabinet codes are tenant input.
+      const tooltip = document.createElement("span");
+      tooltip.textContent = `${e.from.code} → ${e.to.code}${broken ? ` ${t("(degraded feed)")}` : ""}`;
+      line.bindTooltip(tooltip, { sticky: true });
     }
 
     if (view === "cabinets") {
