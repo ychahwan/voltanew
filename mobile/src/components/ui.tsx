@@ -143,6 +143,7 @@ export function Card({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
       android_ripple={{ color: t.border }}
       style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }]}
     >
@@ -263,6 +264,9 @@ export function Button({
     <Pressable
       onPress={onPress}
       disabled={disabled || loading}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}
       style={({ pressed }) => [
         s.button,
         small && s.buttonSmall,
@@ -273,7 +277,7 @@ export function Button({
       {loading ? (
         <ActivityIndicator color={fg} size="small" />
       ) : (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, maxWidth: "100%" }}>
           {icon ? <Ionicons name={icon} size={small ? 15 : 18} color={fg} /> : null}
           <Text style={[s.buttonText, { color: fg }, small && { fontSize: typeScale.sm }]}>
             {title}
@@ -317,13 +321,14 @@ export function TextField({
           </View>
         ) : null}
         <TextInput
+          accessibilityLabel={label}
           placeholderTextColor={t.textMuted}
           style={[s.input, { color: t.text }, icon ? { flex: 1 } : null]}
           {...rest}
         />
         {rightElement}
       </View>
-      {error ? <Text style={[s.errorText, { color: t.danger }]}>{error}</Text> : null}
+      {error ? <Text accessibilityRole="alert" style={[s.errorText, { color: t.danger }]}>{error}</Text> : null}
     </View>
   );
 }
@@ -362,7 +367,7 @@ export function Stat({
       <View style={[s.statIcon, { backgroundColor: bg[tone] }]}>
         <Ionicons name={icon} size={19} color={fg[tone]} />
       </View>
-      <Text style={[s.statValue, { color: t.text }]} numberOfLines={1}>{value}</Text>
+      <Text style={[s.statValue, { color: t.text }]}>{value}</Text>
       <Text style={[s.statLabel, { color: t.textMuted }]}>{label}</Text>
     </Card>
   );
@@ -391,7 +396,7 @@ export function Empty({ text, icon = "document-outline" }: { text: string; icon?
 
 export function ErrorText({ children }: { children: React.ReactNode }) {
   const { t } = useTheme();
-  return <Text style={[s.errorText, { color: t.danger }]}>{children}</Text>;
+  return <Text accessibilityRole="alert" style={[s.errorText, { color: t.danger }]}>{children}</Text>;
 }
 
 export function Loading({ label }: { label?: string }) {
@@ -436,8 +441,9 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 3,
     alignSelf: "flex-start",
+    maxWidth: "100%",
   },
-  chipText: { fontSize: typeScale.xs, fontWeight: "700", letterSpacing: 0.3 },
+  chipText: { fontSize: typeScale.xs, fontWeight: "700", letterSpacing: 0.3, flexShrink: 1 },
   button: {
     borderRadius: radius.md,
     borderWidth: 1,
@@ -447,8 +453,8 @@ const s = StyleSheet.create({
     justifyContent: "center",
     minHeight: 48,
   },
-  buttonSmall: { minHeight: 38, paddingVertical: 8, paddingHorizontal: 14 },
-  buttonText: { fontSize: typeScale.md, fontWeight: "700" },
+  buttonSmall: { minHeight: 48, paddingVertical: 8, paddingHorizontal: 14 },
+  buttonText: { fontSize: typeScale.md, fontWeight: "700", flexShrink: 1, textAlign: "center" },
   fieldLabel: {
     fontSize: typeScale.sm,
     fontWeight: "600",
@@ -463,6 +469,7 @@ const s = StyleSheet.create({
   inputIcon: { paddingLeft: 13 },
   input: {
     flex: 1,
+    minWidth: 0,
     fontSize: typeScale.md,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -482,6 +489,8 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8,
     marginTop: 8,
     marginBottom: 4,
   },
@@ -520,7 +529,8 @@ const s = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     paddingVertical: 6,
+    gap: 12,
   },
-  rowLabel: { fontSize: typeScale.sm },
+  rowLabel: { fontSize: typeScale.sm, flexShrink: 1 },
   rowValue: { fontSize: typeScale.sm, fontWeight: "600", textAlign: "right", flexShrink: 1 },
 });

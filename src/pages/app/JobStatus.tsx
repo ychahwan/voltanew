@@ -220,7 +220,7 @@ export default function JobStatus() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Select value={jobFilter} onValueChange={setJobFilter}>
-                <SelectTrigger className="h-8 w-[150px] text-xs">
+                <SelectTrigger className="h-8 w-[150px] max-w-full text-xs" aria-label={t("Filter by job")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -233,7 +233,7 @@ export default function JobStatus() {
                 </SelectContent>
               </Select>
               <Select value={levelFilter} onValueChange={setLevelFilter}>
-                <SelectTrigger className="h-8 w-[130px] text-xs">
+                <SelectTrigger className="h-8 w-[130px] max-w-full text-xs" aria-label={t("Filter by level")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -248,7 +248,8 @@ export default function JobStatus() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t("Search logs…")}
-                className="h-8 w-[160px] text-xs"
+                aria-label={t("Search logs")}
+                className="h-8 w-[160px] max-w-full text-xs"
               />
               {confirmPurge ? (
                 <div className="flex items-center gap-1">

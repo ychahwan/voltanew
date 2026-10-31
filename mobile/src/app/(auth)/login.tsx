@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { Button, ErrorText, Logo, TextField } from "@/components/ui";
 import { Ionicons } from "@expo/vector-icons";
@@ -29,6 +30,7 @@ export default function Login() {
   const { isAuthenticated, user } = useCurrentUser();
   const { t } = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
@@ -85,7 +87,7 @@ export default function Login() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView
-        contentContainerStyle={s.wrap}
+        contentContainerStyle={[s.wrap, { paddingTop: 24 + insets.top, paddingBottom: 24 + insets.bottom }]}
         keyboardShouldPersistTaps="handled"
         bounces={false}
       >
@@ -124,7 +126,7 @@ export default function Login() {
             returnKeyType="go"
             icon="lock-closed-outline"
             rightElement={
-              <Pressable onPress={() => setShowPw((v) => !v)} hitSlop={12} style={s.showPw}>
+              <Pressable onPress={() => setShowPw((v) => !v)} accessibilityRole="button" accessibilityLabel={showPw ? "Hide password" : "Show password"} style={s.showPw}>
                 <Ionicons name={showPw ? "eye-off-outline" : "eye-outline"} size={19} color={t.textMuted} />
               </Pressable>
             }
@@ -157,7 +159,7 @@ const s = StyleSheet.create({
     // Center the form vertically while letting it grow on small screens.
     gap: 36,
   },
-  inner: { width: "100%", maxWidth: 420 },
+  inner: { width: "100%", maxWidth: 420, gap: 28 },
   brandBlock: { alignItems: "center", gap: 12 },
   title: {
     fontSize: typeScale.title,
@@ -171,7 +173,7 @@ const s = StyleSheet.create({
     maxWidth: 280,
   },
   form: { gap: 14 },
-  showPw: { paddingHorizontal: 14 },
+  showPw: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   hint: {
     fontSize: typeScale.xs,
     textAlign: "center",

@@ -442,7 +442,7 @@ export function CabinetTree({
           )}
           <ToolCaption label={t("Type filter")}>
             <Select value={kindFilter} onValueChange={setKindFilter}>
-              <SelectTrigger size="sm" className="h-7 w-36">
+              <SelectTrigger size="sm" className="h-7 w-36" aria-label={t("Type filter")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

@@ -900,7 +900,7 @@ export default function Expenses() {
           <div className="rounded-2xl border bg-card p-4 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <Select value={year} onValueChange={setYear}>
-                <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="w-28" aria-label={t("Filter by year")}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t("All years")}</SelectItem>
                   {years.map((y) => (
@@ -909,7 +909,7 @@ export default function Expenses() {
                 </SelectContent>
               </Select>
               <Select value={month} onValueChange={setMonth}>
-                <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="w-36" aria-label={t("Filter by month")}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t("All months")}</SelectItem>
                   {MONTH_NAMES.map((m, i) => (
@@ -918,7 +918,7 @@ export default function Expenses() {
                 </SelectContent>
               </Select>
               <Select value={currencyFilter} onValueChange={setCurrencyFilter}>
-                <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="w-40" aria-label={t("Filter by currency")}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t("All currencies")}</SelectItem>
                   <SelectItem value="USD">USD</SelectItem>
@@ -926,7 +926,7 @@ export default function Expenses() {
                 </SelectContent>
               </Select>
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="w-32" aria-label={t("Filter by status")}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t("All statuses")}</SelectItem>
                   <SelectItem value="pending">{t("Pending")}</SelectItem>
