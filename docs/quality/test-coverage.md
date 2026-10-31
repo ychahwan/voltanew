@@ -1,5 +1,7 @@
 # Verification and test coverage
 
+2026-10-31: `whatsappDispatchClaims.test.ts` now exercises a stale pending message through `retryPendingSweep`, asserting the dispatch claim, resolved payload, provider result accounting, and terminal message update. `cronRegistration.test.ts` confirms the one-minute recovery schedule. Focused suites passed (2 files / 12 tests); no provider request or deployment was performed.
+
 2026-10-31: `analystSnapshotRuntime.test.ts` exercises concurrent same-user AI Analyst run creation through registered mutations: one run wins, a duplicate is rejected, and a different authorized administrator remains independent. The preflight uses the indexed active-run range. Focused Analyst suites passed (3 files / 27 tests); hosted Convex OCC remains unverified.
 
 2026-10-31: `whatsappReminderAudienceRuntime.test.ts` verifies the active audience beyond the 25-row grid page, lower-bound filtered previews, resumable delivery to all 205 fixture clients across 10-recipient batches, phone-less skips, full filtered search processing with name/family deduplication, cross-tenant individual rejection, and field-operator denial. `whatsappActionAuthorizationRuntime.test.ts` and `whatsappDispatchClaims.test.ts` cover the public action boundary and tenant lifecycle/claim checks. Focused WhatsApp runtime and message-template suites passed (4 files / 37 tests); no real provider requests are made. Hosted scheduler throughput and provider-rate behavior remain unverified.

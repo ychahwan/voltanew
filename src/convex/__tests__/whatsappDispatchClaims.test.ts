@@ -149,6 +149,43 @@ describe("WhatsApp dispatch claims", () => {
     await expect(handler._handler(ctx, {})).resolves.toEqual({ retried: 0, delivered: 0, failed: 0 });
   });
 
+  it("dispatches stale pending rows and reports provider outcomes", async () => {
+    const staleMessageId = "messageLogs:stale";
+    const runQuery = vi.fn()
+      .mockResolvedValueOnce([staleMessageId])
+      .mockResolvedValueOnce({ to: "+96170000000", body: "Reminder", tenantId: "tenants:1" })
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce({ phoneNumberId: "phone-id", token: "token", from: "+96170000001" })
+      .mockResolvedValueOnce(true);
+    const runMutation = vi.fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(undefined);
+    const runAction = vi.fn().mockResolvedValueOnce({
+      delivered: true,
+      simulated: false,
+      error: undefined,
+    });
+    const ctx = { runQuery, runMutation, runAction };
+    const handler = retryPendingSweep as unknown as {
+      _handler: (ctx: unknown, args: Record<string, never>) => Promise<Record<string, number>>;
+    };
+
+    await expect(handler._handler(ctx, {})).resolves.toEqual({
+      retried: 1,
+      delivered: 1,
+      failed: 0,
+    });
+    expect(runQuery.mock.calls[0]?.[1]).toMatchObject({ limit: 50 });
+    expect(runAction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      to: "+96170000000",
+      body: "Reminder",
+    }));
+    expect(runMutation).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      logId: staleMessageId,
+      ok: true,
+    }));
+  });
+
   it("finds old pending messages even when newer pending rows exceed the sweep page", async () => {
     const t = convexTest(schema, modules);
     const { tenantId, senderId } = await t.run(async (ctx) => {

@@ -999,6 +999,7 @@ export const sendRemindersAction = action({
 /** Internal: pending log rows older than the grace window (retry sweep). */
 export const pendingLogIds = internalQuery({
   args: { olderThan: v.number(), limit: v.number() },
+  returns: v.array(v.id("messageLog")),
   handler: async (ctx, args): Promise<Id<"messageLog">[]> => {
     const rows = await ctx.db
       .query("messageLog")
@@ -1018,6 +1019,11 @@ export const pendingLogIds = internalQuery({
  */
 export const retryPendingSweep = internalAction({
   args: {},
+  returns: v.object({
+    retried: v.number(),
+    delivered: v.number(),
+    failed: v.number(),
+  }),
   handler: async (
     ctx,
   ): Promise<{ retried: number; delivered: number; failed: number }> => {

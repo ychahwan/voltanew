@@ -1,5 +1,12 @@
 # Audit findings
 
+## P2 — WhatsApp recovery endpoints lacked runtime return validation (fixed, 2026-10-31)
+
+- Evidence: the cron-driven `retryPendingSweep` action and its indexed `pendingLogIds` query were registered without `returns` validators, so Convex did not validate their response shapes at the function boundary.
+- Risk: a future change could return malformed sweep counts or non-message IDs without a clear backend contract failure.
+- Fix: added explicit validators for the pending message ID list and retry outcome counts; added a dispatch-sweep regression that verifies a stale pending row is claimed, sent, and counted.
+- Verification: WhatsApp dispatch-claim and cron-registration suites passed (2 files / 12 tests); root TypeScript check and `git diff --check` passed. No external WhatsApp request or deployment was run. Lost provider responses remain at-least-once and require provider-supported idempotency or reconciliation.
+
 ## P1 — Concurrent AI Analyst requests could start duplicate runs (fixed, 2026-10-31)
 
 - Evidence: `analyst.ask` performed a separate active-run query before calling `createRun`; the query examined only recent tenant runs and the check/insert were not atomic.
