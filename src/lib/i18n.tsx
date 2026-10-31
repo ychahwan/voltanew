@@ -131,11 +131,14 @@ export const AR: Record<string, string> = {
   page: "صفحة",
   "Select all rows": "تحديد كل الصفوف",
   "Select row": "تحديد الصف",
-  selected: "محدد",
+  "Resize column: {column}": "تغيير حجم العمود: {column}",
+  "Drag to resize · double-click to reset": "اسحب لتغيير الحجم · انقر مرتين لإعادة الضبط",
   "View bill": "عرض الفاتورة",
   "Clear filters": "مسح عوامل التصفية",
   "View & edit cabinet": "عرض وتعديل الخزنة",
   "Delete cabinet": "حذف الخزنة",
+  "Delete cabinet?": "حذف الخزنة؟",
+  "This permanently removes {name} ({code}) from the directory. Cabinets with linked clients, cables, or switches cannot be deleted. This action cannot be undone.": "سيتم حذف {name} ({code}) نهائيًا من الدليل. لا يمكن حذف الخزنات المرتبطة بعملاء أو كابلات أو مفاتيح. لا يمكن التراجع عن هذا الإجراء.",
   "Edit client": "تعديل العميل",
   "Delete reading": "حذف القراءة",
   "Edit reading": "تعديل القراءة",
@@ -608,6 +611,8 @@ export const AR: Record<string, string> = {
   "Activity feed (realtime)": "آخر الأنشطة (مباشر)",
   "No activity yet. Load demo data to explore the full flow: users, clients, cables & switches, bills, collections.":
     "لا نشاط بعد. حمّل بيانات تجريبية لاستكشاف كامل التدفق: المستخدمون، العملاء، الكابلات والمفاتيح، الفواتير، التحصيلات.",
+  "Demo data already exists; no records were added.":
+    "البيانات التجريبية موجودة بالفعل؛ لم تتم إضافة أي سجلات.",
   "Demo users created: {creds}": "تم إنشاء مستخدمين تجريبيين: {creds}",
   "Seeding…": "جارٍ التحميل…",
   "Load demo data": "تحميل بيانات تجريبية",
@@ -1828,6 +1833,189 @@ export const AR: Record<string, string> = {
   "Latest reading": "آخر قراءة",
   waived: "معفى",
   "Network map": "خريطة الشبكة",
+  "Potential outage impact": "الأثر المحتمل لانقطاع التغذية",
+  "Simulated outage impact": "أثر الانقطاع المحاكى",
+  "Potential impact totals": "إجماليات الأثر المحتمل",
+  "Simulated impact totals": "إجماليات الأثر المحاكى",
+  "Loading settings": "جارٍ تحميل الإعدادات",
+  "Settings are unavailable for this workspace. Ask a platform administrator to initialize its settings.":
+    "إعدادات مساحة العمل غير متاحة. اطلب من مسؤول المنصة تهيئة إعداداتها.",
+  "Simulate off": "محاكاة الإيقاف",
+  "Restore cabinet": "استعادة الخزانة",
+  "Clear simulations": "مسح المحاكاة",
+  "Amperage offline": "الأمبيرات المتوقفة",
+  "Simulated off / no supply": "إيقاف محاكى / لا تغذية",
+  "Icon color = status:": "لون الأيقونة = الحالة:",
+  "TV symbol": "رمز التلفاز",
+  "Electricity symbol": "رمز الكهرباء",
+  "Simulation from recorded cabinet links only; this does not change cabinet status or represent live supply.":
+    "محاكاة اعتمادًا على روابط الخزائن المسجلة فقط؛ لا تغيّر حالة الخزانة ولا تمثل التغذية الفعلية.",
+  "Customer links are summed per cabinet and can repeat across cabinets.":
+    "يُجمع عدد ارتباطات العملاء لكل خزانة وقد يتكرر العميل بين الخزائن.",
+  "{count} cabinets simulated off": "تمت محاكاة إيقاف {count} خزائن",
+  "{count} cabinets selected for simulation": "تم اختيار {count} خزائن للمحاكاة",
+  "Simulation is active: totals include selected cabinets and their recorded downstream links. This does not represent live supply.":
+    "المحاكاة مفعّلة: تشمل الإجماليات الخزائن المحددة وروابط الخزائن التابعة المسجلة. ولا تمثل التغذية الفعلية.",
+  "Total rated amperage": "إجمالي سعة التيار الاسمية",
+  "Linked customers": "العملاء المرتبطون",
+  "Total cabinets": "إجمالي الخزائن",
+  "Total switches": "إجمالي المفاتيح",
+  "Combined simulation follows selected trip points and recorded downstream cabinet links. It does not represent live supply.":
+    "تتبع المحاكاة المجمعة نقاط الفصل المختارة وروابط الخزائن الفرعية المسجلة. ولا تمثل التغذية الفعلية.",
+  "Estimate follows this cabinet's recorded downstream links. It does not represent live supply.":
+    "يتبع التقدير روابط الخزائن الفرعية المسجلة لهذه الخزانة، ولا يمثل التغذية الفعلية.",
+  "{count} tenant cabinets loaded": "تم تحميل {count} من خزائن المؤسسة",
+  "Loading all tenant cabinets… {count} loaded": "جارٍ تحميل كل خزائن المؤسسة… تم تحميل {count}",
+  "Loading all cabinets and summaries for the simulation…":
+    "جارٍ تحميل كل الخزائن وملخصاتها للمحاكاة…",
+  "The complete network will load before the simulation is calculated.":
+    "سيتم تحميل الشبكة كاملة قبل حساب المحاكاة.",
+  "Loading network…": "جارٍ تحميل الشبكة…",
+  "Restore simulated outage for {code}": "استعادة محاكاة الانقطاع لـ {code}",
+  "Simulate {code} off": "محاكاة إيقاف {code}",
+  "Estimated from recorded downstream cabinet links. This is not live supply monitoring.":
+    "تقدير مبني على روابط الخزائن الفرعية المسجلة، وليس مراقبة مباشرة للتغذية.",
+  "Affected cabinets": "الخزائن المتأثرة",
+  "Downstream cabinets": "الخزائن الفرعية",
+  "Switches affected": "المفاتيح المتأثرة",
+  "Customer links": "ارتباطات العملاء",
+  "Rated switch capacity": "سعة المفاتيح الاسمية",
+  "{amperage} A · {switches} switches · {customers} clients":
+    "{amperage} أمبير · {switches} مفاتيح · {customers} عملاء",
+  "Rated amperage affected": "سعة المفاتيح الاسمية المتأثرة",
+  "Share of network": "النسبة من الشبكة",
+  "Load Full Network to calculate complete downstream impact.":
+    "حمّل الشبكة كاملة لحساب الأثر الكامل على الخزائن الفرعية.",
+  "Impact follows recorded cabinet links only. Customer counts are summed per cabinet and may repeat across cabinets.":
+    "يعتمد الأثر على روابط الخزائن المسجلة فقط. تُجمع أعداد العملاء لكل خزانة وقد يتكرر العميل بين الخزائن.",
+  "Rated switch capacity; not measured current": "سعة المفاتيح الاسمية؛ وليست تيارًا مقاسًا",
+  "Switch rating total and linked customers for this cabinet.":
+    "إجمالي السعة الاسمية للمفاتيح والعملاء المرتبطين بهذه الخزانة.",
+  "Explore a cabinet's direct connections or switch to the complete network.":
+    "استكشف اتصالات الخزانة المباشرة أو انتقل إلى الشبكة كاملة.",
+  "Loading network cabinets…": "جارٍ تحميل خزائن الشبكة…",
+  "{count} cabinets in the network": "{count} خزانة في الشبكة",
+  "Loading network cabinets… {count} loaded":
+    "جارٍ تحميل خزائن الشبكة… تم تحميل {count}",
+  "No cabinets to show": "لا توجد خزائن لعرضها",
+  "Create cabinets and connect them to explore the network.":
+    "أنشئ خزائن واربطها لاستكشاف الشبكة.",
+  "Network explorer": "مستكشف الشبكة",
+  "Network view": "عرض الشبكة",
+  "Cabinet Focus": "تركيز على الخزانة",
+  "Full Network": "الشبكة كاملة",
+  "Find a cabinet by code or name": "ابحث عن خزانة بالرمز أو الاسم",
+  Lens: "المؤشر",
+  Amperage: "الأمبير",
+  "Switch capacity": "سعة المفاتيح",
+  Customers: "العملاء",
+  "Size by": "تغيير الحجم حسب",
+  "Loading cabinet summaries": "جارٍ تحميل ملخصات الخزائن",
+  Find: "بحث",
+  "This code is used by multiple cabinets. Choose the matching zone or record from the list.":
+    "يُستخدم هذا الرمز لعدة خزائن. اختر المنطقة أو السجل المطابق من القائمة.",
+  "Network summaries ready": "ملخصات الشبكة جاهزة",
+  "Loading network summaries… ({count} of {total})":
+    "جارٍ تحميل ملخصات الشبكة… ({count} من {total})",
+  "{count} cabinets loaded · network incomplete":
+    "تم تحميل {count} خزائن · الشبكة غير مكتملة",
+  "Network graph. Drag a cabinet to move it; use zoom controls to explore.":
+    "مخطط الشبكة. اسحب الخزانة لتحريكها واستخدم أدوات التكبير للاستكشاف.",
+  "Cabinet connections graph. Power flows from upstream cabinets to downstream cabinets.":
+    "مخطط اتصالات الخزائن. تتجه التغذية من الخزائن السابقة إلى الخزائن اللاحقة.",
+  "Network flow tree. Cabinets are arranged from upstream to downstream; use zoom controls or search to explore.":
+    "مخطط تدفق الشبكة. تُرتب الخزائن من المصدر إلى الفروع؛ استخدم التكبير أو البحث للاستكشاف.",
+  "Cabinet connections graph. Lines point from upstream cabinets to downstream cabinets. Branch labels show connected switch capacity.":
+    "مخطط اتصالات الخزائن. تشير الخطوط من الخزائن المغذية إلى الخزائن الفرعية. تعرض تسميات الفروع سعة المفاتيح المتصلة.",
+  "Left-to-right cabinet connections. Branch labels show connected switch capacity, not live current.":
+    "اتصالات الخزائن من اليسار إلى اليمين. تعرض تسميات الفروع سعة المفاتيح المتصلة، لا التيار الفعلي.",
+  "Bubbles show total carried under the selected lens. Arrows show recorded upstream-to-downstream links, not live supply.":
+    "تعرض الدوائر الإجمالي المنقول وفق المؤشر المحدد. وتشير الأسهم إلى الروابط المسجلة من الخزائن المغذية إلى الخزائن الفرعية، لا إلى التغذية الحية.",
+  "Full network graph. Circles show recorded cabinet connections and the selected metric. Arrows show recorded links, not live supply.":
+    "مخطط الشبكة كاملة. تعرض الدوائر اتصالات الخزائن والمؤشر المحدد. وتشير الأسهم إلى الروابط المسجلة، لا إلى التغذية الحية.",
+  "Network graph. Arrows point from an upstream cabinet to a downstream cabinet. Use the keyboard arrow keys to navigate.":
+    "مخطط الشبكة. تشير الأسهم من الخزانة المغذية إلى الخزانة الفرعية. استخدم مفاتيح الأسهم للتنقل.",
+  "hidden connected cabinets": "خزائن متصلة مخفية",
+  "recorded connection; not live supply": "اتصال مسجل؛ وليس تغذية حية",
+  "connected switch capacity; not live current":
+    "سعة المفاتيح المتصلة؛ وليست تيارًا مقاسًا مباشرًا",
+  "Switch capacity is summed from configured switch ratings; it is not live measured current.":
+    "تُجمع سعة المفاتيح من قيمها الاسمية المسجلة، ولا تمثل تيارًا مقاسًا مباشرًا.",
+  "recorded connection; supply state unknown":
+    "اتصال مسجل؛ حالة التغذية غير معروفة",
+  Upstream: "أعلى الشبكة",
+  Downstream: "أسفل الشبكة",
+  "Upstream path": "مسار التغذية السابق",
+  "Share of recorded network": "الحصة من الشبكة المسجلة",
+  "Total carried": "الإجمالي المنقول",
+  "Not connected": "غير متصلة",
+  "Simulate trip of {cabinet}": "محاكاة فصل {cabinet}",
+  "Restore {cabinet}": "استعادة {cabinet}",
+  "Simulation from recorded connections, not live supply.":
+    "محاكاة اعتمادًا على الاتصالات المسجلة، وليست تغذية مباشرة.",
+  "Simulated outage": "انقطاع محاكى",
+  "{customers} customers affected": "تأثر {customers} عميلًا",
+  "Some cabinet summary values are unavailable.":
+    "بعض ملخصات الخزائن غير متاحة.",
+  "{count} connection loops were ignored to keep the graph navigable.":
+    "تم تجاهل {count} حلقة اتصال لتسهيل التنقل في المخطط.",
+  "{count} connection loops ignored": "تم تجاهل {count} حلقات اتصال",
+  "Cabinet summaries are loading. Values not yet available appear as a dash.":
+    "جارٍ تحميل ملخصات الخزائن. تظهر القيم غير المتاحة بعد بشرطة.",
+  "{count} cabinets · network fully loaded":
+    "{count} خزائن · اكتمل تحميل الشبكة",
+  "{shown} of {total} connected cabinets visible · {hidden} hidden in collapsed branches":
+    "يظهر {shown} من أصل {total} خزانة متصلة · {hidden} مخفية ضمن الفروع المطوية",
+  "{count} cabinets loaded · loading the complete network…":
+    "تم تحميل {count} خزائن · جارٍ تحميل الشبكة كاملة…",
+  "{count} cabinets loaded · loading paused":
+    "تم تحميل {count} خزائن · التحميل متوقف مؤقتًا",
+  "Pause loading": "إيقاف التحميل مؤقتًا",
+  "Continue loading": "متابعة التحميل",
+  "The network is incomplete while remaining cabinet pages load. Connections to cabinets not loaded yet may not appear.":
+    "الشبكة غير مكتملة أثناء تحميل صفحات الخزائن المتبقية. قد لا تظهر الاتصالات بالخزائن التي لم تُحمّل بعد.",
+  "This network view is incomplete. Resume loading to include the remaining cabinets and connections.":
+    "عرض الشبكة غير مكتمل. استأنف التحميل لإظهار الخزائن والاتصالات المتبقية.",
+  "Selected cabinet and direct connections":
+    "الخزانة المحددة واتصالاتها المباشرة",
+  "Power comes from": "مصدر التغذية",
+  "Cabinet Focus flow. Select an upstream or downstream cabinet to follow its connections.": "عرض مسار الخزانة. اختر خزانة مغذية أو فرعية لمتابعة اتصالاتها.",
+  "No upstream cabinet is recorded.": "لا توجد خزانة مغذية مسجلة.",
+  "Show less": "عرض أقل",
+  "Show {count} more": "عرض {count} إضافية",
+  "No zone recorded": "لا توجد منطقة مسجلة",
+  "Connection is recorded; current supply state is not stored.":
+    "الاتصال مسجل، لكن حالة التغذية الحالية غير محفوظة.",
+  "See full network": "عرض الشبكة كاملة",
+  "Power goes to": "الخزائن التي تتغذى منها",
+  "No downstream cabinets are recorded.": "لا توجد خزائن فرعية مسجلة.",
+  "connected cabinets": "خزائن متصلة",
+  "Select a cabinet to follow its branch. Branch totals include every connected cabinet below it.": "اختر خزانة لمتابعة فرعها. تشمل مجاميع الفرع كل الخزائن المتصلة أسفلها.",
+  "Choose a cabinet to focus the network.": "اختر خزانة للتركيز عليها.",
+  Fit: "ملاءمة العرض",
+  "Full network graph. Drag to move; use zoom controls to explore.":
+    "مخطط الشبكة كاملة. اسحب للتحريك واستخدم أدوات التكبير للاستكشاف.",
+  "Cabinet connections": "اتصالات الخزائن",
+  "supply state unknown": "حالة التغذية غير معروفة",
+  "Dashed links show recorded cabinet connections; direction follows the stored parent link.":
+    "الخطوط المتقطعة تمثل اتصالات الخزائن المسجلة، واتجاهها يتبع رابط الخزانة الأم.",
+  "Select a cabinet to see its details.": "اختر خزانة لعرض تفاصيلها.",
+  "None recorded": "لا توجد بيانات مسجلة",
+  "Cabinet details": "تفاصيل الخزانة",
+  selected: "محدد",
+  "The cabinet relationship is recorded. Live supply status is not available in this data.":
+    "علاقة الخزانة مسجلة. حالة التغذية المباشرة غير متاحة ضمن هذه البيانات.",
+  "Focus on this cabinet": "التركيز على هذه الخزانة",
+  "Network minimap; click a cabinet to navigate":
+    "خريطة مصغرة للشبكة؛ انقر خزانة للانتقال إليها",
+  "Network minimap; click a point to navigate":
+    "خريطة مصغرة للشبكة؛ انقر نقطة للانتقال إليها",
+  "Find in full network": "ابحث في الشبكة كاملة",
+  switches: "المفاتيح",
+  "Choose a cabinet to see details.": "اختر خزانة لعرض التفاصيل.",
+  "No supply (simulation)": "لا توجد تغذية (محاكاة)",
+  "Map data are limited to loaded pages until more are loaded.":
+    "بيانات الخريطة تقتصر على الصفحات المحملة حتى تحميل المزيد.",
   "Every cabinet with GPS coordinates, color-coded by kind and status.":
     "كل خزنة لديها إحداثيات GPS، ملوّنة حسب النوع والحالة.",
   "Every switch plotted at its cabinet's location, color-coded by type.":
@@ -1847,6 +2035,8 @@ export const AR: Record<string, string> = {
   "(degraded feed)": "(تغذية متدهورة)",
   "No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.":
     "لا خزائن تطابق الفلاتر الحالية، أو لا تملك أي منها إحداثيات GPS بعد. أضف خط العرض/الطول من صفحة الخزائن.",
+  "No cabinets have GPS coordinates yet.":
+    "لا توجد خزائن بإحداثيات GPS حتى الآن.",
   "No switches match the current filters, or their cabinets have no GPS coordinates yet.":
     "لا مفاتيح تطابق الفلاتر الحالية، أو خزائنها بلا إحداثيات GPS بعد.",
   "Open details": "فتح التفاصيل",
@@ -1867,6 +2057,33 @@ export const AR: Record<string, string> = {
   ". A template is assigned to this status — create its task now, or skip it.":
     ". قالب مرتبط بهذه الحالة — أنشئ مهمته الآن أو تخطَّها.",
   "All active clients": "كل العملاء النشطين",
+  "There is no recipient cap. All matching active clients are processed in background batches; clients without a valid phone number are skipped.":
+    "لا يوجد حد لعدد المستلمين. تُعالج جميع العملاء النشطين المطابقين على دفعات؛ ويتم تخطي من لا يملك رقم هاتف صالحًا.",
+  "All matching active clients": "كل العملاء النشطين المطابقين",
+  "At least {count} matching active client(s); all matches will be processed":
+    "ما لا يقل عن {count} من العملاء النشطين المطابقين؛ ستتم معالجة الجميع",
+  "Choose a template to continue": "اختر قالبًا للمتابعة",
+  "Clear local filters to continue": "امسح عوامل التصفية المحلية للمتابعة",
+  "Counting matching clients…": "جارٍ عدّ العملاء المطابقين…",
+  "Client needs a valid phone number": "يحتاج العميل إلى رقم هاتف صالح",
+  "No matching active clients": "لا يوجد عملاء نشطون مطابقون",
+  "Bulk WhatsApp reminders include active clients only.":
+    "تذكيرات واتساب الجماعية تشمل العملاء النشطين فقط.",
+  "Reminder delivery progress": "تقدم إرسال التذكيرات",
+  "Preparing the first batch…": "جارٍ تجهيز الدفعة الأولى…",
+  "Reminder run started. All matching clients will be processed in batches.":
+    "بدأت عملية التذكير. ستتم معالجة جميع العملاء المطابقين على دفعات.",
+  "Send reminder": "أرسل التذكير",
+  "Send to all {count} matching active clients":
+    "أرسل إلى جميع العملاء النشطين المطابقين وعددهم {count}",
+  "Clients processed": "العملاء الذين تمت معالجتهم",
+  Queued: "في قائمة الانتظار",
+  Sent: "تم الإرسال",
+  "Skipped / failed": "تم التخطي / فشل",
+  Starting: "جارٍ البدء",
+  "Starting…": "جارٍ البدء…",
+  "The search applies to the whole tenant, not just the rows currently loaded.":
+    "يُطبق البحث على مساحة العمل كاملة، وليس الصفوف المحمّلة حاليًا فقط.",
   "Any (table filter)": "أي (تصفية الجدول)",
   "Appended to the template title so the task points at this device.":
     "يُلحق بعنوان القالب لتشير المهمة إلى هذا الجهاز.",
@@ -1881,6 +2098,7 @@ export const AR: Record<string, string> = {
   "Bigger or smaller canvas": "تكبير أو تصغير اللوحة",
   "Clear selection": "مسح التحديد",
   "Collapse all": "طي الكل",
+  "Collapse all zones": "طي كل المناطق",
   Compact: "مضغوط",
   "Compact view": "عرض مضغوط",
   "Create a follow-up task?": "إنشاء مهمة متابعة؟",
@@ -1907,6 +2125,7 @@ export const AR: Record<string, string> = {
   "Every send is logged.": "كل إرسال يُسجل.",
   "Exit full screen": "الخروج من ملء الشاشة",
   "Expand all": "توسيع الكل",
+  "Expand all zones": "توسيع كل المناطق",
   Expanded: "موسع",
   "Expanded view": "عرض موسع",
   "Failed to create task": "فشل إنشاء المهمة",
@@ -1916,10 +2135,21 @@ export const AR: Record<string, string> = {
   "Failed to void bill": "فشل إلغاء الفاتورة",
   "Field operator": "موظف ميداني",
   "Filtered clients": "العملاء المفلترة",
+  "Clear zone/cabinet filters and use a search of at least 2 characters to target the full filtered audience. Some table filters currently apply only to loaded pages.":
+    "أزل تصفية المنطقة أو الخزانة واستخدم بحثًا من حرفين على الأقل لاستهداف كل النتائج. بعض تصفيات الجدول تنطبق حاليًا على الصفحات المحمّلة فقط.",
+  "Counting clients…": "جارٍ عدّ العملاء…",
+  "Clear local-only filters": "أزل عوامل التصفية المحلية",
+  "{count} active client(s)": "{count} عميل نشط",
+  "{count} matching active client(s)": "{count} عميل نشط مطابق",
   "Find & highlight": "بحث وتحديد",
   "Fixed cost per switch": "التكلفة الثابتة لكل مفتاح",
   "Follow up: {label}": "متابعة: {label}",
   "Full screen (Esc exits)": "ملء الشاشة (Esc للخروج)",
+  "Open full screen": "فتح ملء الشاشة",
+  "Hide cabinet details": "إخفاء تفاصيل الخزانة",
+  "Show cabinet details": "إظهار تفاصيل الخزانة",
+  "{count} cabinet codes are reused across distinct records: {codes}. The graph keeps separate records and identifies them when selected.":
+    "تُستخدم {count} رموز خزائن لسجلات مختلفة: {codes}. يعرض الرسم كل سجل منفصلاً ويميّزه عند تحديده.",
   "Grid feed": "تغذية من الشبكة",
   "Hide fed cabinets": "إخفاء الخزائن المُغذّاة",
   "Highlight code or name…": "حدّد برمز أو اسم…",
@@ -2005,8 +2235,6 @@ export const AR: Record<string, string> = {
   "Zoom out": "تصغير",
   "a filtered group of clients": "مجموعة عملاء مفلترة",
   "all active clients": "كل العملاء النشطين",
-  "For safety, each reminder run is limited to {count} clients. Use the filtered audience to send smaller groups.":
-    "لأسباب تتعلق بالسلامة، يقتصر كل إرسال تذكير على {count} عميلاً. استخدم الجمهور المفلتر لإرسال مجموعات أصغر.",
   "are filled per client.": "تُملأ لكل عميل.",
   cabinet: "خزنة",
   due: "مستحق",
@@ -2029,7 +2257,6 @@ export const AR: Record<string, string> = {
     "{count} في العرض (من {total}) — متمركز على {code}",
   "{count} of {total} selected client(s) can be messaged (phone on file)":
     "{count} من {total} عميل محدد يمكن مراسلتهم (هاتف مسجل)",
-  "{count} over the send cap": "{count} فوق حد الإرسال",
   "{count} recipient(s)": "{count} مستلم",
   "{count} sent": "أُرسل {count}",
   "{count} skipped (no phone)": "تخطي {count} (بلا هاتف)",

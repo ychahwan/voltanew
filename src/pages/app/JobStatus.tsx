@@ -103,13 +103,13 @@ export default function JobStatus() {
   const withLogs = jobs.filter((j) => j.total > 0);
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 md:p-6" dir={dir}>
+    <div className="mx-auto w-full max-w-[1600px] space-y-6 p-4 md:p-6" dir={dir}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">
+          <h1 className="text-2xl font-bold tracking-tight lg:text-[30px] lg:leading-9">
             {t("Cron Jobs")}
           </h1>
-          <p className="text-muted-foreground mt-1 text-sm">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {t("Background workers — status, logs and history.")}
           </p>
         </div>

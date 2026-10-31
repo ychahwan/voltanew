@@ -94,15 +94,25 @@ describe("customer client reads enforce the active tenant", () => {
   it("keeps linked same-tenant customer reads available", async () => {
     const { ctx } = fixture("tenant-a");
 
-    await expect(invoke(get, ctx, { id: "client-a" })).resolves.toEqual(
+    const client = await invoke(get, ctx, { id: "client-a" });
+    expect(client).toEqual(
       expect.objectContaining({ _id: "client-a" }),
     );
+    expect(client).not.toHaveProperty("balanceDue");
     await expect(invoke(detail, ctx, { id: "client-a" })).resolves.toEqual(
       expect.objectContaining({ client: expect.objectContaining({ _id: "client-a" }) }),
     );
     await expect(invoke(myProfile, ctx, {})).resolves.toEqual(
       expect.objectContaining({ client: expect.objectContaining({ _id: "client-a" }) }),
     );
+  });
+
+  it("does not expose the currencyless cached balance through staff get reads", async () => {
+    const { ctx } = fixture("tenant-a", "tenant-a", "tenant_admin");
+
+    const client = await invoke(get, ctx, { id: "client-a" });
+    expect(client).toEqual(expect.objectContaining({ _id: "client-a" }));
+    expect(client).not.toHaveProperty("balanceDue");
   });
 
   it("does not expose a foreign linked client's readings or network assets", async () => {

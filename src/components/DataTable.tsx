@@ -107,6 +107,8 @@ interface DataTableProps<T> {
 }
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const COLUMN_MIN_WIDTH = 56;
+const KEYBOARD_RESIZE_STEP = 16;
 
 function rowValue<T>(row: T, key: string): unknown {
   if (row === null || (typeof row !== "object" && typeof row !== "function")) {
@@ -157,6 +159,20 @@ export function DataTable<T>({
       resetKey: selectionResetKey,
       selected: new Set<string>(),
     }));
+  // Column widths set by the user via the header drag handles (px).
+  const [colWidths, setColWidths] = React.useState<Record<string, number>>({});
+  const setColumnWidth = (key: string, width: number) =>
+    setColWidths((prev) => ({
+      ...prev,
+      [key]: Math.max(COLUMN_MIN_WIDTH, Math.round(width)),
+    }));
+  const clearColumnWidth = (key: string) =>
+    setColWidths((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   const selected = getSelectionForResetKey(selectionState, selectionResetKey);
   const currentPageSize = Math.min(pageSizeState, maxPageSize);
   const pageSizeOptions = React.useMemo(
@@ -446,10 +462,16 @@ export function DataTable<T>({
                   <TableHead
                     key={col.key}
                     className={cn(
+                      "relative",
                       col.align === "right" && "text-end",
                       col.align === "center" && "text-center",
                       col.className,
                     )}
+                    style={
+                      colWidths[col.key] !== undefined
+                        ? { width: colWidths[col.key] }
+                        : undefined
+                    }
                   >
                     {col.sortable === false ? (
                       col.header
@@ -468,6 +490,52 @@ export function DataTable<T>({
                         )}
                       </button>
                     )}
+                    <span
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={t("Resize column: {column}", { column: col.key })}
+                      title={t("Drag to resize · double-click to reset")}
+                      tabIndex={0}
+                      className="absolute inset-y-1 end-0 z-10 w-1.5 cursor-col-resize touch-none rounded-full hover:bg-ring/60 focus-visible:bg-ring/60 focus-visible:outline-none"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const th = e.currentTarget.parentElement;
+                        if (!th) return;
+                        const startX = e.clientX;
+                        const startWidth = th.getBoundingClientRect().width;
+                        const isRtl =
+                          getComputedStyle(th).direction === "rtl" ? -1 : 1;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        const onMove = (ev: PointerEvent) => {
+                          const delta = (ev.clientX - startX) * isRtl;
+                          setColumnWidth(col.key, startWidth + delta);
+                        };
+                        const onUp = () => {
+                          window.removeEventListener("pointermove", onMove);
+                          window.removeEventListener("pointerup", onUp);
+                          window.removeEventListener("pointercancel", onUp);
+                        };
+                        window.addEventListener("pointermove", onMove);
+                        window.addEventListener("pointerup", onUp);
+                        window.addEventListener("pointercancel", onUp);
+                      }}
+                      onDoubleClick={() => clearColumnWidth(col.key)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                        e.preventDefault();
+                        const th = e.currentTarget.parentElement;
+                        if (!th) return;
+                        const isRtl =
+                          getComputedStyle(th).direction === "rtl" ? -1 : 1;
+                        const delta =
+                          (e.key === "ArrowRight" ? KEYBOARD_RESIZE_STEP : -KEYBOARD_RESIZE_STEP) *
+                          isRtl;
+                        const currentWidth =
+                          colWidths[col.key] ?? th.getBoundingClientRect().width;
+                        setColumnWidth(col.key, currentWidth + delta);
+                      }}
+                    />
                   </TableHead>
                 );
               })}
@@ -531,6 +599,11 @@ export function DataTable<T>({
                           col.align === "center" && "text-center",
                           col.className,
                         )}
+                        style={
+                          colWidths[col.key] !== undefined
+                            ? { width: colWidths[col.key] }
+                            : undefined
+                        }
                       >
                         {col.render
                           ? col.render(row)

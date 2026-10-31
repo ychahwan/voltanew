@@ -172,7 +172,7 @@ export default function Overview() {
     analytics?.available === false && analytics.reason === "history_limit";
 
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-4 sm:space-y-5">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
@@ -286,7 +286,7 @@ export default function Overview() {
                 {analytics === undefined ? (
                   <ChartSkeleton />
                 ) : !analytics || !analytics.available ? (
-                  <div className="flex h-[260px] items-center justify-center rounded-xl border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+                  <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-border px-4 py-3 text-center text-sm text-muted-foreground">
                     {analyticsUnavailableMessage}
                   </div>
                 ) : (
@@ -422,13 +422,13 @@ export default function Overview() {
                 {analytics === undefined ? (
                   <ChartSkeleton />
                 ) : !analytics || !analytics.available ? (
-                  <div className="flex min-h-52 items-center justify-center rounded-xl border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+                  <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-border px-4 py-3 text-center text-sm text-muted-foreground">
                     {analyticsUnavailableMessage}
                   </div>
                 ) : analytics.methodTotals.cash +
                     analytics.methodTotals.transfer ===
                   0 ? (
-                  <div className="flex min-h-52 items-center justify-center rounded-xl border border-dashed border-border text-center text-sm text-muted-foreground">
+                    <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-border px-4 py-3 text-center text-sm text-muted-foreground">
                     {tr("No approved payments yet this month.")}
                   </div>
                 ) : (
@@ -540,13 +540,13 @@ export default function Overview() {
                     {tr("Loading…")}
                   </p>
                 ) : ageing.available === false ? (
-                  <div className="flex min-h-[140px] items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
+                    <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 py-3 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
                     {tr(
                       "Complete the overdue summary rollup to show exact totals for the full workspace.",
                     )}
                   </div>
                 ) : ageing.count === 0 ? (
-                  <div className="flex h-[140px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
+                    <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-border px-4 py-3 text-center text-sm text-muted-foreground">
                     {tr("No overdue bills — collections are on track.")}
                   </div>
                 ) : (
@@ -635,7 +635,7 @@ export default function Overview() {
                   {expensesByCategory === undefined ? (
                     <ChartSkeleton />
                   ) : !expensesByCategory.available ? (
-                    <div className="flex h-[180px] items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
+                    <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-amber-300 px-4 py-3 text-center text-sm text-amber-800 dark:border-amber-900 dark:text-amber-200">
                       {expensesByCategory.reason === "history_limit"
                         ? tr(
                             "Expense aggregate backfill is required for this chart at larger scale.",
@@ -649,7 +649,7 @@ export default function Overview() {
                             )}
                     </div>
                   ) : expensesByCategory.categories.length === 0 ? (
-                    <div className="flex h-[180px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
+                    <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-border px-4 py-3 text-center text-sm text-muted-foreground">
                       {tr("No USD expenses recorded yet.")}
                     </div>
                   ) : (
@@ -736,7 +736,13 @@ export default function Overview() {
                           setSeeding(true);
                           try {
                             const res = await seedDemo({});
-                            const creds = (res.users as string[]).filter((u) =>
+                            if (res.skipped) {
+                              toast.info(
+                                tr("Demo data already exists; no records were added."),
+                              );
+                              return;
+                            }
+                            const creds = res.users.filter((u) =>
                               u.includes("/"),
                             );
                             if (creds.length > 0) {

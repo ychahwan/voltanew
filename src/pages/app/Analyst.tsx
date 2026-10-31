@@ -180,13 +180,13 @@ export default function AnalystPage() {
   );
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
           <Bot className="size-6 text-violet-600 dark:text-violet-400" />
           {t("AI Analyst")}
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-0.5 text-sm text-muted-foreground">
           {t("Financial and technical analysis across cabinets, usage, bills, collections and expenses — answered from your live data with a semantic layer and read-only queries.")}
         </p>
       </div>

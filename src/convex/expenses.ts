@@ -742,7 +742,7 @@ export const update = aggregateMutation({
   },
 });
 
-/** Short-lived upload URL for expense attachments (receipt/invoice files). */
+/** Create a short-lived intent for an expense attachment upload. */
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {

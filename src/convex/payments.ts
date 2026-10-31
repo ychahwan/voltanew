@@ -1065,7 +1065,8 @@ const APPROVE_MANY_MAX = 500;
  * Approve a specific set of pending collections (the ones the admin
  * selected/filtered in the table). Reuses the same per-bill due-limit logic
  * as approveAll: over-covering payments are rejected, fully-covered bills
- * flip to paid. Non-pending or foreign ids are silently skipped.
+ * flip to paid. Stale or inaccessible selected IDs fail before any writes so a
+ * caller cannot receive a successful-looking partial approval.
  */
 export const approveMany = aggregateMutation({
   args: { ids: v.array(v.id("payments")) },
@@ -1078,16 +1079,24 @@ export const approveMany = aggregateMutation({
     if (args.ids.length > APPROVE_MANY_MAX) {
       throw new Error(`Too many collections at once (max ${APPROVE_MANY_MAX})`);
     }
-    const targets: Doc<"payments">[] = [];
     const seen = new Set<Id<"payments">>();
-    for (const id of args.ids) {
-      if (seen.has(id)) continue;
+    const uniqueIds = args.ids.filter((id) => {
+      if (seen.has(id)) return false;
       seen.add(id);
-      const p = await ctx.db.get(id);
-      if (p && p.tenantId === tenantId && p.status === "pending")
-        targets.push(p);
+      return true;
+    });
+    const targets = await Promise.all(uniqueIds.map((id) => ctx.db.get(id)));
+    if (targets.some((payment) =>
+      !payment || payment.tenantId !== tenantId || payment.status !== "pending",
+    )) {
+      throw new Error(
+        "One or more selected collections are unavailable or no longer pending; refresh and retry",
+      );
     }
-    return doApproveMany(ctx, user, targets);
+    const pending = targets.filter(
+      (payment): payment is Doc<"payments"> => payment !== null,
+    );
+    return doApproveMany(ctx, user, pending);
   },
 });
 

@@ -55,6 +55,19 @@ describe("payment insights", () => {
     expect(backlog!.detail).toContain("10 days ago");
   });
 
+  it("keeps pending payment totals and the existing severity threshold currency-scoped", () => {
+    const data = base();
+    data.payments = [
+      { status: "pending", amount: 300_000, currency: "USD", createdAt: NOW },
+      { status: "pending", amount: 300_000, currency: "LBP", createdAt: NOW },
+    ];
+    const backlog = computeInsights(data, NOW).find((i) => i.id === "payments-pending-backlog");
+    expect(backlog?.severity).toBe("warning");
+    expect(backlog?.title).toContain("LBP 3,000.00");
+    expect(backlog?.title).toContain("USD 3,000.00");
+    expect(backlog?.title).not.toContain("6,000.00");
+  });
+
   it("flags overdue bills with remaining due", () => {
     const data = base();
     data.bills = [
@@ -74,6 +87,18 @@ describe("payment insights", () => {
     expect(overdue).toBeDefined();
     expect(overdue!.detail).toContain("40 days");
     expect(overdue!.title).toContain("150.00"); // 200 - 50 paid
+  });
+
+  it("reports overdue balances separately by bill currency", () => {
+    const data = base();
+    data.bills = [
+      { status: "open", total: 200_000, paidAmount: 0, pendingAmount: 0, currency: "USD", dueDate: NOW - DAY },
+      { status: "open", total: 300_000, paidAmount: 0, pendingAmount: 0, currency: "LBP", dueDate: NOW - DAY },
+    ];
+    const overdue = computeInsights(data, NOW).find((i) => i.id === "payments-overdue-bills");
+    expect(overdue?.title).toContain("USD 2,000.00");
+    expect(overdue?.title).toContain("LBP 3,000.00");
+    expect(overdue?.title).not.toContain("5,000.00");
   });
 
   it("ignores void and fully covered bills in overdue math", () => {
@@ -152,6 +177,20 @@ describe("collector insights", () => {
     expect(low!.title).toContain("50%");
   });
 
+  it("keeps collector recorded and approved totals separated by currency", () => {
+    const data = base();
+    data.users = [user("u1", "collector", "Karim")];
+    data.payments = [
+      ...Array.from({ length: 3 }, () => ({ collectedBy: "u1", status: "approved", amount: 100_000, currency: "USD" })),
+      ...Array.from({ length: 3 }, () => ({ collectedBy: "u1", status: "rejected", amount: 100_000, currency: "LBP" })),
+    ];
+    const low = computeInsights(data, NOW).find((i) => i.id === "collector-low-approval-u1");
+    expect(low?.detail).toContain("LBP 0.00");
+    expect(low?.detail).toContain("of LBP 3,000.00");
+    expect(low?.detail).toContain("USD 3,000.00 approved");
+    expect(low?.detail).toContain("USD 3,000.00 recorded");
+  });
+
   it("flags a zone with no collector", () => {
     const data = base();
     data.cabinets = [{ _id: "c1", zone: "Zone A", name: "Cab A" }];
@@ -216,6 +255,42 @@ describe("expense insights", () => {
     const unpaid = insights.find((i) => i.id === "expenses-unpaid");
     expect(unpaid).toBeDefined();
     expect(unpaid!.title).toContain("100.00");
+  });
+
+  it("does not compare expense months across different currencies", () => {
+    const data = base();
+    data.expenses = [
+      { date: "2026-09-05", amount: 100_000, currency: "USD", status: "paid" },
+      { date: "2026-10-05", amount: 200_000, currency: "LBP", status: "paid" },
+    ];
+    expect(computeInsights(data, NOW).find((i) => i.id.startsWith("expenses-month-spike"))).toBeUndefined();
+  });
+
+  it("does not combine categories across currencies for concentration", () => {
+    const data = base();
+    data.expenseCategories = [
+      { _id: "fuel", name: "Fuel" },
+      { _id: "rent", name: "Rent" },
+    ];
+    data.expenses = [
+      { date: "2026-10-01", amount: 800_000, currency: "USD", categoryId: "fuel" },
+      { date: "2026-10-01", amount: 200_000, currency: "LBP", categoryId: "rent" },
+    ];
+    expect(computeInsights(data, NOW).find((i) => i.id.startsWith("expenses-category-concentration"))).toBeUndefined();
+  });
+
+  it("keeps unpaid expense totals and the existing severity threshold currency-scoped", () => {
+    const data = base();
+    data.expenses = [
+      { date: "2026-10-01", amount: 150_000, currency: "USD", status: "pending" },
+      { date: "2026-10-01", amount: 150_000, currency: "USD", status: "pending" },
+      { date: "2026-10-01", amount: 300_000, currency: "LBP", status: "pending" },
+    ];
+    const unpaid = computeInsights(data, NOW).find((i) => i.id === "expenses-unpaid");
+    expect(unpaid?.severity).toBe("warning");
+    expect(unpaid?.title).toContain("USD 3,000.00");
+    expect(unpaid?.title).toContain("LBP 3,000.00");
+    expect(unpaid?.title).not.toContain("6,000.00");
   });
 });
 

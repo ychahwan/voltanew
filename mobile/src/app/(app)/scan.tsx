@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { useQuery } from "convex/react";
+import { useAuthToken } from "@convex-dev/auth/react";
 import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import type { CameraView as CameraViewType } from "expo-camera";
@@ -36,6 +37,7 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
  * 4. Gemini (server-side) extracts readings; status updates in realtime.
  */
 export default function Scan() {
+  const accessToken = useAuthToken();
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
   const [perm, requestPerm] = useCameraPermissions();
@@ -112,7 +114,7 @@ export default function Scan() {
         cabinetId,
         year,
         month,
-      });
+      }, accessToken);
       Alert.alert("Uploaded", "The office will see readings extracted from this photo shortly.");
       reset();
     } catch (err) {

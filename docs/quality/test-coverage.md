@@ -1,5 +1,164 @@
 # Verification and test coverage
 
+2026-10-31: `analystSnapshotRuntime.test.ts` exercises concurrent same-user AI Analyst run creation through registered mutations: one run wins, a duplicate is rejected, and a different authorized administrator remains independent. The preflight uses the indexed active-run range. Focused Analyst suites passed (3 files / 27 tests); hosted Convex OCC remains unverified.
+
+2026-10-31: `whatsappReminderAudienceRuntime.test.ts` verifies the active audience beyond the 25-row grid page, lower-bound filtered previews, resumable delivery to all 205 fixture clients across 10-recipient batches, phone-less skips, full filtered search processing with name/family deduplication, cross-tenant individual rejection, and field-operator denial. `whatsappActionAuthorizationRuntime.test.ts` and `whatsappDispatchClaims.test.ts` cover the public action boundary and tenant lifecycle/claim checks. Focused WhatsApp runtime and message-template suites passed (4 files / 37 tests); no real provider requests are made. Hosted scheduler throughput and provider-rate behavior remain unverified.
+
+2026-10-31: Updated the reminder dialog to state there is no recipient cap, clarify that 201+ is a bounded preview rather than a delivery cap, wrap count text on narrow layouts, and show actionable disabled-button labels. Focused WhatsApp audience and i18n suites passed (2 files / 15 tests); root typecheck and production build passed; scoped ESLint had 0 errors / 3 existing Fast Refresh warnings; `git diff --check` passed. Authenticated dialog screenshot verification was unavailable because the local app redirected to sign-in.
+
+2026-10-31: Added a regression for status-only expense updates after `backfillExpenseAnalytics`: exact pending/paid directory counts now move with the source expense. Focused expense aggregate, analytics, and pagination suites passed (3 files / 9 tests); full Vitest passed (215 files / 1,562 tests), typecheck and build passed, full lint had 0 errors / 24 warnings, and diff check passed. Build retains existing Zod annotation and empty Convex chunk warnings.
+
+2026-10-31: The full suite identified two missing Arabic translations for the DataTable resize separator's accessible label and tooltip. Added translations preserving the column placeholder; focused i18n tests passed (1 file / 8 tests), and the complete rerun passed (215 files / 1,562 tests). Typecheck/build passed, full lint had 0 errors / 24 warnings, and diff check passed.
+
+2026-10-31: Latest full `pnpm test` after task-photo task-binding validation passed (215 files / 1,557 tests in 94.06 seconds). Focused task/storage tests passed (4 files / 54 tests), root typecheck, mobile `tsc --noEmit`, scoped ESLint, and `git diff --check` passed. The suite emitted the existing edge-runtime `localStorage` experimental warnings.
+
+2026-10-31: Task completion-photo intents are now checked against their target task. The focused task/storage regression run passed (4 files / 54 tests), root typecheck, mobile `tsc --noEmit`, scoped ESLint, and `git diff --check`. `tasksCompletionPhotos.test.ts` verifies a mismatched task-bound intent remains unconsumed and produces no status/photo writes.
+
+2026-10-31: Latest full `pnpm test` run passed (215 files / 1,556 tests) after adding expense attachment-intent ownership and category-role denial coverage. Root typecheck passed; scoped ESLint and `git diff --check` passed. The suite emitted existing Node edge-runtime `localStorage` experimental warnings. This updates the earlier 1,553-test run below.
+
+2026-10-31: The canonical `pnpm test` command runs isolated Vitest files on a two-worker thread pool. It avoids the intermittent fork-worker startup timeout observed in the prior run while retaining per-file isolation. Both the direct command and exact `pnpm test` script passed 215 files / 1,553 tests (93.22 and 93.15 seconds respectively). Node emitted existing edge-runtime `localStorage` experimental warnings.
+
+2026-10-31: Current follow-up verification passed the focused cabinet-impact, Settings legacy-row, and bill-destructive authorization suites (3 files / 35 tests), plus the isolated `usersTenantlessScopeRuntime.test.ts` file (1 file / 5 tests). Root typecheck, production build, full ESLint (0 errors / 24 warnings), and `git diff --check` passed. A full-suite run completed 1,547 tests across 214 files but Vitest failed to start the worker for `usersTenantlessScopeRuntime.test.ts` because of a worker startup timeout; the isolated rerun passed. Do not describe that full-suite invocation as fully green. The Settings form was confirmed in the authenticated `127.0.0.1` browser session; `localhost` uses a separate browser origin/session. No screenshot was captured for the revised map summary card.
+
+2026-10-31: `cabinet-impact.test.ts` covers multi-cabinet outage simulation, shared downstream deduplication, and unknown simulated IDs. `networkTopologyStatsRuntime.test.ts` verifies the underlying tenant-scoped summary behavior. Full browser interaction and map marker rendering still require authenticated UI verification.
+
+2026-10-31: Final serialized Vitest run passed (213 files / 1,546 tests) after repairing the stale expense-upload ownership fixture and increasing only two timeout budgets whose tests passed in isolation (the cabinet photo test under one second; overdue aggregate test about three seconds). Root typecheck and production build passed; full ESLint passed with 0 errors / 24 warnings, and `git diff --check` passed. Build reports existing third-party Zod annotation and empty `convex-vendor` chunk warnings.
+
+2026-10-31: `consumeUploadIntent` now fails closed unless the authenticated upload action set `ownershipVerifiedAt`; a live legacy intent containing a caller-selected storage ID can no longer attach. Added explicit legacy-intent denial coverage and updated successful upload fixtures to represent server-bound ownership. Focused upload/attachment/URL suites passed (6 files / 62 tests). The preceding task authorization suite passed (1 file / 9 tests); typecheck, scoped ESLint, and diff check passed. Hosted storage behavior remains unverified.
+
+2026-10-31: Expanded registered Convex task authorization coverage: an assigned office operator who is not the creator cannot edit details or delete the task, non-admin roles cannot invoke bulk deletion, and tenant-admin bulk deletion removes only the active tenant's task. Focused `tasksAuthorizationRuntime.test.ts` passed (1 file / 9 tests); typecheck, scoped ESLint, and `git diff --check` passed. No task authorization policy changed.
+
+2026-10-31: Added registered Convex endpoint coverage denying field-operator expense create/update/delete and asserting the local expense rows are unchanged. Expense auth/integrity suites passed (3 files / 27 tests); typecheck, scoped ESLint, and `git diff --check` passed. Hosted Convex authorization/OCC remains unverified.
+
+2026-10-31: `usersDelete.test.ts` passed (1 file / 13 tests), and related tenant/user authorization suites passed (6 files / 66 tests). The complete serialized Vitest suite passed (213 files / 1,540 tests). Registered Convex action/mutation coverage verifies atomic session/refresh-token removal and fail-closed no-write behavior at the 50-session and 500-token limits. Root typecheck, production build, full ESLint (0 errors / 24 warnings), and `git diff --check` passed. All lint warnings are Fast Refresh export warnings or unused suppression comments in generated Convex files; generated files remain unedited. Hosted Convex OCC/write-budget behavior remains unverified.
+
+2026-10-31: The authenticated local Readings page accessibility tree confirms the worksheet link and record action remain available after grouping the header controls. A visual screenshot was not captured; typecheck, scoped lint, diff check, and production build passed.
+
+2026-10-31: Full serialized Vitest initially found three absent Arabic translations in current Network Map status text. Added those translations; the post-fix full serialized run passed (213 files / 1,538 tests).
+
+2026-10-31: Client, cable, and switch registered-handler tests cover bare code-token searches with tenant and filter scoping. Focused directory tests passed (3 files / 21 tests); root typecheck, scoped ESLint, and `git diff --check` passed. The local `convex-test` matcher uses whitespace-token fixtures; hosted punctuation tokenization and deployment index backfill are not verified here.
+
+## Full Network expansion camera (2026-10-30)
+
+- `network-force.test.ts` verifies pre-expansion zoom is capped while preserving the current viewport center, and that an already zoomed-out view is unchanged. Browser review verified Collapse all → Expand all on the authenticated 51-cabinet fixture: the graph remained in frame at 72% during and after force settling. Focused graph/force tests passed (2 files / 25 tests), root typecheck, scoped ESLint, and `git diff --check` passed. A rendered 575-cabinet browser check remains unverified.
+
+## Full Network browser usability follow-up (2026-10-30)
+
+- Authenticated browser review verified Full Network on the 51-cabinet Dora fixture: Expand all shows 51/51 connected cabinets; Collapse all followed by searching `EL-027` selects the cabinet and reopens its route; fullscreen and cabinet-details hide/show work. Rendered link direction markers were inspected. Graph/force/i18n suites passed (3 files / 29 tests), root typecheck and scoped ESLint passed, and `git diff --check` passed. The 575-cabinet case remains algorithm-tested, not browser-rendered.
+
+## Full Network fit bounds (2026-10-30)
+
+- `network-graph.test.ts` verifies the camera applies safe-area margins once and centers the measured graph content. Focused graph/force tests passed (2 files / 23 tests); the authenticated browser showed the expanded 51-cabinet graph and fullscreen layout. Full suite passed 214 files / 1,555 tests during this batch; typecheck, scoped ESLint, post-change production build, and diff check passed. The 575-cabinet layout remains algorithm-tested but not browser-rendered.
+
+## Full Network fit timing (2026-10-30)
+
+- `network-force.test.ts` verifies fitting waits while new expansion nodes settle, but not when a collapse retains visible cabinet positions; settled expansions and reduced-motion layouts fit immediately. This covers the delayed tiny graph observed in browser review. It does not replace a rendered 575-cabinet stress test.
+
+## AI Analyst history authorization runtime (2026-10-29)
+
+- `analystHistoryAuthorization.test.ts` invokes public run-history handlers through registered Convex endpoints. It verifies that anonymous users, office operators, collectors, and customers cannot list history; tenant admins see only their own tenant's runs; a tenant admin cannot delete a foreign run; and same-tenant deletion preserves foreign history. Source authorization was already present; this closes a direct runtime-coverage gap. Hosted Convex authorization/OCC behavior remains unverified.
+
+## AI meter proposal review authorization runtime (2026-10-29)
+
+- `aiReadingReviewAuthorizationRuntime.test.ts` invokes the public approve/reject mutations through registered Convex handlers. It verifies unauthenticated, collector, and customer denials; tenant A cannot review tenant B's upload; denied calls create neither readings nor events; and an authorized field operator can reject a proposal with actor-attributed history and no reading. `aiReadingApprovalAggregateRuntime.test.ts` separately covers successful and concurrent tenant-admin approval. Hosted Convex authorization/OCC behavior remains unverified.
+
+## Payment review read authorization (2026-10-29)
+
+- `paymentsReviewReadsRuntime.test.ts` invokes the paginated review feed, `pendingForBill`, and `collectorOptions` through registered Convex queries. It verifies anonymous/office/field denial for the admin feed; collectors receive only their own rows and cannot select a different collector; tenant admins see only their tenant and cannot filter by a foreign account; and pending/payment-option queries remain tenant/role scoped. This in-memory Convex runtime does not establish hosted OCC or deployment behavior.
+
+## Client lookup balance projection (2026-10-28)
+
+- `clientsCustomerTenantIsolation.test.ts` verifies that both a linked customer and a tenant administrator can still read their authorized client through `clients.get`, but the returned projection omits the currencyless cached `balanceDue`. This guards presentation/API correctness; it does not migrate the stored cache or establish a canonical multi-currency account balance.
+
+## Full Network force updates (2026-10-30)
+
+- `network-force.test.ts` verifies lens-dependent bubble radii update the active collision and link-distance forces without raising simulation alpha, link springs attract linked cabinets, scattered feeder groups compact toward the canvas, and a fully connected 575-node graph remains finite. `network-graph.test.ts` verifies fitted nodes stay clear of floating controls/legend. Authenticated browser review verified normal/fullscreen layouts, 51/51 cabinet expansion, and hideable details. No 575-node browser benchmark or dark/reduced-motion visual pass was run.
+
+## Current verification snapshot (2026-10-30)
+
+- Full serialized Vitest passed 214 files / 1,555 tests. Current focused Network Map tests passed 2 files / 23 tests; root typecheck passed, full ESLint completed with 0 errors / 24 warnings, and post-change production build passed with existing Zod annotation and empty `convex-vendor` chunk warnings. Authenticated browser review on the local dev app verified the 51-cabinet Full Network in standard and fullscreen modes, expand-all to 51/51, and details-panel hide/show. Hosted Convex OCC, deployment/index rollout, provider behavior, a rendered 575-cabinet graph, dark/reduced-motion visual behavior, and production-scale throughput remain unverified.
+
+## Network Map flow view (2026-10-28)
+
+- Replaced the force-positioned bubble layout with a deterministic left-to-right recorded-cabinet flow layout. Tests cover stable depth and sibling order, finite positions for a 575-cabinet chain, roll-up totals, cycles, duplicate cabinet codes, pagination, topology summary authorization, and Arabic labels. Focused run passed: 4 files / 32 tests. Root typecheck and production build passed. Scoped ESLint reported 0 errors and 3 existing i18n Fast Refresh warnings. Authenticated local accessibility inspection verified visible link labels and cabinet roll-up values; pixel screenshot comparison was unavailable because isolated Playwright showed the unauthenticated loading state. No schema, tenant, or financial rules changed.
+
+## Network viewport, duplicate demo-seed, and financial purge follow-up (2026-10-28)
+
+- Focused graph geometry and demo-seed guard tests passed (3 files / 28 tests). A subsequent full-suite run exposed one deterministic payment aggregate cleanup failure. `platform.purgeChunkInternal` now removes each payment, bill, and expense rollup directly before deleting its row while retaining trigger-free cross-table deletion. Focused purge, tenant-deletion, payment aggregate, and graph suites passed (4 files / 28 tests). Full Vitest then passed (208 files / 1,526 tests); root typecheck, production build, full ESLint, and `git diff --check` passed. Full ESLint reports 0 errors and 24 warnings (Fast Refresh notices and unused generated-file directives).
+- `NetworkExplorer` maps its SVG viewBox to the measured CSS viewport and refits after summaries are exhausted or the metric lens changes. A wide-viewport graph-fit regression passes. Authenticated rendered comparison remains pending.
+
+## Full-suite regression check (2026-10-27)
+
+- Root `pnpm run typecheck` passed. The focused network authorization/mapping/pagination suites passed (3 files / 30 tests), scoped ESLint and `git diff --check` passed. The production build and full lint results recorded in the storage batch above predate this check.
+- Full `vitest run --maxWorkers=1 --reporter=dot` did not pass: 4 tests timed out (bill-period directory rollup, client-balance rollup recovery, expense aggregate scale, payment aggregate scale), while 1,511 tests passed across 206 files. The expense scale test also timed out when run alone after reporting its backfill and all final assertions complete; the timeout appears associated with scheduler/timer completion, but its cause is not yet established. A parallel run was less reliable (12 timeouts and a worker-start error). Do not treat the earlier 206-file passing run as current full-suite verification; these scale-test failures need diagnosis and repair.
+
+## Full-suite timeout diagnosis and Network Map flow explorer (2026-10-28)
+
+- The four aggregate-scale timeouts were traced to Vitest fake timers advancing large deterministic backfill schedules; all final assertions complete only after very large simulated timer durations. The affected scale tests now have explicit 600-second bounds; the client-balance recovery test uses 1,200 seconds after measured simulated execution exceeded 600 seconds. No assertions or test logic were skipped. Full suite passed using `vitest run --pool=threads --maxWorkers=1 --reporter=dot`: 206 files / 1,515 tests. The prior fork-pool attempt passed 205 files / 1,510 assertions before failing to start the final worker; that runner failure is superseded by the complete threads-pool run.
+- Network Map's directed graph model, production D3 force configuration, and bounded server summary query are covered by `network-graph.test.ts`, `network-force.test.ts`, `networkTopologyStatsRuntime.test.ts`, and `networkPagination.test.ts`. Graph tests cover directed recorded links, cycle-edge omission, isolated nodes, distinct downstream roll-up, missing metric propagation, collapsed branch counts, compact/large graph fit, spring attraction, reduced-motion alpha behavior, and finite positions for 575 fully expanded cabinets. Runtime query tests cover exact configured switch capacity, distinct linked customer counts, tenant denial, and fail-closed per-cabinet asset caps. Do not interpret configured switch ratings as measured current. Authenticated browser verification remains pending.
+
+## Network asset mutation authorization boundary (2026-10-27)
+
+- Registered `convex-test` calls to `network.updateTvCable` and `network.updateSwitch` verify office-operator access; anonymous, field-operator, collector, and opposite-tenant administrator denial; foreign asset/client/cabinet rejection; cabinet-kind compatibility; and no asset/history writes on denied requests. The focused network authorization, mapping, and pagination suites passed (3 files / 30 tests). Changed-file ESLint and `git diff --check` passed. The full suite count above predates this test-only addition; hosted OCC remains unverified.
+
+## Authenticated storage upload transport (2026-10-26)
+
+- Replaced native client-generated upload URLs in web/mobile callers with the authenticated `/storage-upload` HTTP action. Local coverage verifies unauthenticated denial, request-body size bounds, signature mismatch, server-created storage-ID binding, purpose-role checks, task ownership/open-state checks, and deletion of a newly stored blob if the intent bind fails. Legacy caller-selected IDs cannot be claimed through `verifyContent`; abandonment preserves unproven blobs and removes only server-bound unreferenced ones.
+- Focused verification passed: 5 files / 56 tests, root typecheck, mobile `tsc --noEmit`, changed-path ESLint, and `git diff --check`. Full Vitest passed (206 files / 1,513 tests), full lint completed with 0 errors / 24 warnings, and the production build passed with existing Zod annotation and empty Convex chunk warnings. The Convex dev deployment completed successfully; direct hosted checks returned 204 for CORS `OPTIONS` and 401 for an unauthenticated `POST`. These checks do not establish accepted Convex Auth tokens, successful storage writes, action interruption, or hosted OCC. Web and mobile clients must be released with the backend change because legacy native-upload clients are no longer accepted. No production deployment or data cleanup was performed.
+
+## Full verification after billing, task-auth, and translation updates (2026-10-26)
+
+- Complete serialized Vitest run passed: 205 files / 1,503 tests. The first attempt found two already-present Arabic dictionary entries formatted across lines that the dictionary integrity test did not recognize; formatting was aligned with the dictionary's existing same-line convention, and the full rerun passed.
+- Root `pnpm run typecheck`, `pnpm run build`, and `pnpm run lint` passed. Full lint reported 0 errors and 24 warnings (Fast Refresh warnings plus unused generated-file eslint directives). Build completed with existing Zod annotation and empty Convex vendor chunk warnings. `git diff --check` passed.
+
+## Bill settlement and bulk void registered-mutation coverage (2026-10-26)
+
+- `billsSettlementRuntime.test.ts` exercises `bills.settlePrevious` through the registered Convex mutation, including the office-settlement remainder, preserved existing payments, ignoring future-period pending payments, retry idempotency, and in-period pending-payment denial before writes. `billsBulkVoidRuntime.test.ts` exercises cursor traversal across open and partial bills while preserving paid, payment-bearing, and archived-client bills and checking balance/event outcomes.
+- `billsDestructiveAuthorizationRuntime.test.ts` exercises registered `bills.voidBill` and `bills.deleteBill` endpoints: anonymous, office, and collector denial; cross-tenant denial; and preservation of a pending collection, bill, client balance, and audit history when destructive operations are refused.
+- `settingsAuthorization.test.ts` verifies that legacy tenant settings without the optional `aiProvider` field are projected with the existing Gemini default so the admin page does not confuse a valid settings row with a missing workspace.
+- The focused bill set passed (6 files / 41 tests), including settlement, bulk void, financial concurrency, integrity, and payment aggregate scale. Root typecheck, targeted ESLint, and `git diff --check` passed. The latest full suite remains the preceding 202-file / 1,495-test run; these new tests have not yet been included in a full-suite run. Hosted Convex OCC/read-budget behavior is not established by the local harness.
+
+## Concurrent bill-number backfill and generation (2026-10-26)
+
+- `billGenerationJobsRuntime.test.ts` now races the registered tenant-admin legacy number backfill against bill generation for a separate client. It verifies both operations complete with unique positive numbers and the persisted tenant counter equals the highest issued number. The runtime file passed (1 file / 9 tests) and root typecheck passed. `convex-test` is not hosted Convex OCC verification; large-history backfill and numbering-repair policy remain unresolved.
+
+## Task creation authorization and generated assignee IDs (2026-10-26)
+
+- `tasksAuthorizationRuntime.test.ts` invokes registered create endpoints and verifies a field operator cannot use the admin/office blank-task endpoint, a customer cannot create follow-up work, the authorized field follow-up path stays available, and an admin cannot assign to a staff account in another tenant. Removed an unnecessary cast from the validated assignee ID in task updates. Focused tests passed (1 file / 7 tests), along with root typecheck and scoped ESLint.
+
+## Financial override planner ID preservation (2026-10-26)
+
+- `overrideReconcile.ts` now preserves the input payment-ID type through its plan, allowing `bills.overrideStatus` to patch and audit payment IDs without casts. Replaced the optional partial-collected assertion with a defensive required-value guard. No amount calculation or state-transition policy changed. Override planner, bill concurrency, integrity, and generation runtime suites passed (4 files / 45 tests); root typecheck and scoped ESLint passed. The broader full-suite run preceded this type-only refactor.
+
+## Demo seeder remaining-due query (2026-10-26)
+
+- `demoDataRemainingDue.test.ts` exercises the internal query against registered schema/indexes. It checks that pending and approved reservations reduce the due amount, rejected records do not, >200 reservations fail closed to zero, and tenant/currency-inconsistent rows are rejected. The new test file passed (1 file / 3 tests), root typecheck and scoped ESLint passed. This validates only the bounded helper; the full demo provisioning action and external auth-provider behavior were not run.
+
+## Payment mutation authorization through registered Convex endpoints (2026-10-26)
+
+- `paymentsMutationAuthorizationRuntime.test.ts` verifies unauthenticated denial, office-operator denial for recording/approval, collector denial for approval, and tenant-admin cross-tenant denial for recording/approval. It confirms denied calls leave payment, bill, client balance, and event records unchanged. Focused runtime run passed (1 file / 3 tests); root typecheck, scoped ESLint, and diff check passed. The last complete suite ran immediately before adding this test file.
+- Combined payment financial, authorization, scale/concurrency, rejection, removal, and new registered-mutation suites passed (6 files / 83 tests).
+
+## Stale infrastructure asset mapping (2026-10-26)
+
+- `networkMappingCompareAndSet.test.ts` invokes the registered TV-cable and switch update mutations. Stale expected-source cabinet IDs are denied with no asset or event changes; matching current-source IDs transfer successfully. Focused run passed (1 file / 2 tests). The harness registers the existing table aggregate components; this test does not claim hosted OCC verification.
+
+## Latest full local verification (2026-10-26)
+
+- After the network mapping, tenant statistics, and phone/password typing changes, serialized Vitest passed all 202 files and 1,495 tests. Root typecheck and production build passed. Repository lint completed with 0 errors and 24 warnings (Fast Refresh warnings plus unused generated-file eslint directives). `git diff --check` passed. Convex hosted/OCC behavior and production rollout remain unverified.
+
+## Tenant statistics endpoint authorization (2026-10-26)
+
+- `tenantStatsAuthorizationRuntime.test.ts` calls the registered `tenantAdmin.stats` query with two tenant fixtures. It verifies unauthenticated and tenant-admin cross-tenant attempts are denied and platform-admin results are scoped to the explicitly selected tenant. Focused test passed (1 file / 2 tests), along with root typecheck, scoped ESLint, and `git diff --check`.
+
+## Phone/password provider typing (2026-10-26)
+
+- `phone.test.ts`, `auth-error.test.ts`, and `usersPasswordAuthorization.test.ts` passed (3 files / 43 tests) after replacing the auth SDK result's `any` type with `Awaited<ReturnType<typeof retrieveAccount>>`. Root TypeScript check, scoped ESLint, and diff check passed. The credential flow's runtime behavior was not changed.
+
+## Network Map dual-view graph and client-link authorization (2026-10-26)
+
+- Network Map uses one shared tenant-scoped topology dataset for Cabinet Focus and Full Network, with automatic cursor loading, progress/pause/resume, selected-cabinet context, and projected topology rows. `network-graph.test.ts` covers direct and multi-level links, cycles, isolated nodes, and graph mapping. Registered query pagination tests cover complete cursor traversal, authorization, and bounded page size. Client link concurrency and unlink authorization regressions passed as part of the full suite. Focused topology and client authorization runs passed (4 files / 22 tests); authenticated browser verification was completed earlier at local preview for a 65-cabinet dataset. Full serialized suite: 200 files / 1,491 tests passed.
+
 
 ## Shared app header controls (2026-10-25)
 
@@ -76,7 +235,7 @@
 
 ## Tenant administrator deletion concurrency (2026-10-25)
 
-- `usersDelete.test.ts` now concurrently invokes the registered `deleteUserInternal` mutation to remove both admins from a tenant containing exactly two. The test verifies the transactional recheck allows exactly one deletion and leaves at least one tenant administrator. Focused suite passed (1 file / 11 tests). This verifies the database mutation invariant in `convex-test`; concurrent Auth session invalidation and hosted Convex OCC remain unverified.
+- `usersDelete.test.ts` now concurrently invokes the registered `deleteUserInternal` mutation to remove both admins from a tenant containing exactly two. The test verifies the transactional recheck allows exactly one deletion and leaves at least one tenant administrator. Focused suite passed (1 file / 11 tests). This verifies the database mutation invariant in `convex-test`; hosted Convex OCC remains unverified.
 
 ## First platform-admin claim concurrency (2026-10-25)
 
@@ -111,6 +270,14 @@ Financial mutation concurrency is covered locally by `billGenerationJobsRuntime.
 ## Client portal cross-tenant phone privacy (2026-10-25)
 
 - `clientsSecurity.test.ts` exercises the real `linkUser` handler and verifies that a foreign-tenant phone and an unregistered phone produce the same error, leave foreign account/client state unchanged, and do not place the phone in the link audit summary. Focused client authorization suites passed (3 files / 34 tests); integrated Vitest passed (190 files / 1,408 tests), typecheck/build passed, full ESLint completed with 0 errors / 24 warnings, and `git diff --check` passed.
+
+## Concurrent client portal linking (2026-10-26)
+
+- `clientsLinkConcurrency.test.ts` invokes the registered public `clients.linkUser` and internal seed `clients.linkUserInternal` mutations concurrently, attempting to attach one customer account to two different clients. Both paths leave exactly one linked client; the public path also writes exactly one link audit event. Focused test passed (1 file / 2 tests). This is local `convex-test` coverage and does not establish hosted Convex OCC behavior.
+
+## Client portal unlink authorization (2026-10-26)
+
+- `clientsUnlinkAuthorization.test.ts` invokes the registered `clients.unlinkUser` mutation and verifies unauthenticated, collector, field-operator, customer, and cross-tenant calls leave links/events unchanged. It also verifies the authorized office-operator path removes only the requested link with one actor-attributed event, and that an already-unlinked client creates no event. Focused test passed (1 file / 7 tests); hosted Convex authorization remains unverified.
 
 ## Header role duplication, Analyst budgets, and expense aggregate test drain (2026-10-25)
 
@@ -433,7 +600,7 @@ Financial mutation concurrency is covered locally by `billGenerationJobsRuntime.
 
 ## User deletion and tenant purge lock — 2026-10-23
 
-- `usersDelete.test.ts` now invokes `users.deleteUser` through Convex runtime and verifies the real action-to-internal-call path archives/unlinks a customer while retaining its bill, rejects cross-tenant targeting before session invalidation, and refuses a target tenant whose irreversible deletion has started. Direct internal-mutation coverage confirms the lock is rechecked transactionally. Focused tests passed (1 file / 10 tests); full Vitest passed (159 files / 1,131 tests), root typecheck, full lint (0 errors / 85 warnings), production build, and `git diff --check` passed. Hosted auth-provider recovery and deletion/purge concurrency remain unverified.
+- `usersDelete.test.ts` now invokes `users.deleteUser` through Convex runtime and verifies the real action-to-internal-call path archives/unlinks a customer while retaining its bill, rejects cross-tenant targeting before account cleanup, and refuses a target tenant whose irreversible deletion has started. Direct internal-mutation coverage confirms the lock is rechecked transactionally. Focused tests passed (1 file / 10 tests); full Vitest passed (159 files / 1,131 tests), root typecheck, full lint (0 errors / 85 warnings), production build, and `git diff --check` passed. Hosted Convex OCC and deletion/purge concurrency remain unverified.
 
 ## Storage download URL provenance — 2026-10-23
 
@@ -818,7 +985,7 @@ The full Vitest suite and build passing do not imply full authorization-matrix c
 
 - `settingsAuthorization.test.ts` now verifies that `events.settingsChanges` redacts an actor name when a tenant-scoped event contains a stale cross-tenant user reference. This is local handler-mock coverage; it does not audit existing hosted event rows.
 
-`usersDelete.test.ts` verifies account credential and verification-code removal, session invalidation ordering, cross-tenant denial, the explicit archive-versus-unlink choice, audit records, and retention of the related bill. It does not exercise Convex Auth session invalidation against a hosted deployment or cleanup behavior for accounts exceeding the documented per-mutation caps.
+`usersDelete.test.ts` verifies account credential and verification-code removal, bounded transactional session/refresh-token cleanup, cross-tenant denial, the explicit archive-versus-unlink choice, audit records, and retention of the related bill. It does not exercise hosted Convex OCC behavior or cleanup behavior for accounts exceeding the documented per-mutation caps (which fail closed before writes).
 
 `settingsAuthorization.test.ts` now invokes `settings.get` for office operators, field operators, collectors, tenant admins, and platform admins and verifies no AI/WhatsApp credential values or secret fields are returned. The focused Settings authorization file passed 25 tests; secret-provider integrations were not contacted.
 
@@ -832,6 +999,10 @@ Latest full suite after these concurrency cases: 155 files / 1,109 tests passed;
 
 `billPeriodAnalyticsScale.test.ts` exercises 251 live-period bills (past the 250-row legacy analytics cap), a void bill, a prior-period bill with an approved transfer, and foreign-tenant data. It verifies old-path unavailability before backfill, exact invoice-period attribution and status totals after bill/payment/validation migrations, `totalsByPeriod` aggregate parity across live approve/void/delete updates, and the Overview aggregate. Combined with `billsAnalytics.test.ts`, this covers the migration gate, currency/financial fail-closed behavior, and compatibility/aggregate paths. It is not a million-row throughput benchmark and does not exercise deployed Convex read/write limits, migration interruption/retry in a hosted deployment, or concurrent OCC behavior.
 # AI Analyst scale-query coverage (2026-10-20)
+
+# Full Network auto-fit timing (2026-10-30)
+
+- `network-force.test.ts` verifies fit waits while newly expanded cabinets settle, but not for a collapse that retains visible cabinet positions; settled expansions and reduced-motion layouts fit immediately. This guards the delayed tiny-graph state found in local browser review. It does not substitute for a rendered 575-cabinet layout test.
 
 - `analyst-query.test.ts` verifies supported exact indexed scopes, rejects broad scans and malformed period values, and preserves existing query shaping/aggregation behavior.
 - `analystSnapshotRuntime.test.ts` verifies indexed status and code paths against schema-aware Convex test storage, foreign-tenant exclusion, projected-field minimization, unsupported broad-filter rejection, and tenant-checked lookup labels.
@@ -890,3 +1061,52 @@ Cabinet History now renders within a dedicated Cabinet Detail tab; standalone sw
 ## UI route review (2026-10-26)
 
 - Playwright signed into the local dev app as platform admin operating as Dora and clicked all 17 role-visible sidebar routes at 1440×1000. Each route produced a screenshot under `/tmp/volta-left-nav-audit/`; Collections and the grouped navigation drawer have English and Arabic RTL captures at 390×844. Active-link correctness was checked on every desktop route; the mobile drawer was checked for 17 links, route navigation, close behavior, and correct LTR/RTL edge placement. Overview, Clients, Collections, Bills, and Settings had width smoke checks at 320, 375, 768, 1024, 1280, 1440, and 1920px, with no page-level horizontal overflow. Cron log scrolling was measured at 574px viewport height with 9,040px of content. The run recorded zero page errors and zero console errors. This was a visual smoke pass, not automated regression coverage; customer/staff roles and physical mobile devices were not exercised.
+
+## Network Map graph explorer (2026-10-26)
+
+- `network-graph.test.ts` covers directed parent links, Focus incoming/outgoing neighbors, the unknown live-supply state, cycle and isolated-node retention, code/name search, and a 500-cabinet layout. Search selection now opens Cabinet Focus while retaining the selection history. The focused graph and topology pagination run passed (2 files / 14 tests), root typecheck and changed-file ESLint passed, and `git diff --check` passed. Browser and hosted Convex verification remain pending.
+
+## Network graph visual refinement (2026-10-28)
+
+- Added graph-model tests for same-document pagination deduplication, preservation/disambiguation of distinct cabinets that reuse a code, and bounded square-root bubble/link sizing. Focused graph tests and typecheck passed; changed-file ESLint reported only the existing Fast Refresh warnings in `i18n.tsx`. Responsive viewport centering and visual browser rendering remain pending a signed-in browser check.
+
+## Network Map cabinet roll-ups and dual graph views (2026-10-28)
+
+- `networkTopologyStatsRuntime.test.ts` invokes the registered tenant-scoped summary query, verifies switch capacity sum, distinct same-tenant client count across electricity and TV assets, and withholds metrics over the per-cabinet bound. At this point `network-graph.test.ts` tested the then-current deterministic tree layout; the production D3 force simulation is now directly tested by `network-force.test.ts` for spring attraction and finite positions for 575 cabinets. The original focused graph/topology/translation run passed (3 files / 19 tests).
+- The complete serialized suite passed 207 files / 1,521 tests using `--testTimeout=15000`. A separate default-timeout run had one load-sensitive timeout in `analystSnapshotRuntime.test.ts`; that file passed when run separately. Convex dev deployment succeeded; a remote tenant-admin invocation returned the first bounded summary page and a remote collector invocation was denied by the network-role guard. This does not verify maximum-bound Convex read budgets, hosted OCC, or authenticated browser rendering.
+
+## Zone staffing endpoint authorization runtime (2026-10-29)
+
+- `settingsZoneStaffAuthorizationRuntime.test.ts` invokes the registered `zoneStaff` query and `assignZoneStaff` mutation. It verifies anonymous, office, field, and collector denial; tenant-admin foreign-tenant override resistance; no cross-tenant assignment writes; platform-admin assignment into the explicitly selected tenant; and that two concurrent identical assignment calls leave one row in `convex-test`. Combined with `settingsAuthorization.test.ts`, the focused run passed 2 files / 26 tests; root typecheck, scoped ESLint, and `git diff --check` passed. Hosted Convex OCC and maximum assignment read budgets remain unverified.
+
+## Full Network force-settling viewport and physics regression (2026-10-29)
+
+- Full Network fit waits for the D3 simulation to reach low energy and reruns after visible branch changes or viewport resizes. `network-force.test.ts` directly exercises the production D3 configuration, verifying link-spring attraction, reduced-motion alpha behavior, and finite positions for 575 fully expanded cabinets; obsolete fixed tree-layout helpers and their tests were removed. Focused graph/force suites passed (2 files / 15 tests), root typecheck, scoped ESLint, full ESLint (0 errors / 24 warnings), production build, and `git diff --check` passed. Full serialized Vitest passed (213 files / 1,539 tests). Playwright visual review was blocked at sign-in because the seeded local demo credentials were rejected; no authenticated screenshot was produced. Hosted Convex behavior is outside this UI-only change.
+
+## Network Explorer overview and AI Analyst privacy/currency regressions (2026-10-29)
+
+- `network-graph.test.ts` verifies Full Network's first expansion includes every recorded root and direct feeder while retaining the selected upstream path. `analyst-query.test.ts` rejects `expenseCategories._id`; `analystSnapshotRuntime.test.ts` confirms `runContext` returns required AI provider context while excluding WhatsApp credentials and unrelated settings; `analyst-insights.test.ts` covers currency-separated payment, overdue, collector, expense month, category concentration, and threshold behavior. Focused suites passed; final full serialized Vitest passed (213 files / 1,547 tests). Typecheck passed, lint had 0 errors / 24 warnings, build passed with existing Zod annotation and empty Convex chunk warnings, and `git diff --check` passed. Authenticated browser review remains unavailable.
+
+## Full Network collapsed overview scale (2026-10-30)
+
+- `network-graph.test.ts` now checks that auto-fit caps sparse views at 135% while allowing larger graphs to use the existing maximum. Browser review on the signed-in local Dora fixture verified collapse all (3 of 51 visible at 106%), expand all (51 of 51 visible at 72%), and fullscreen layout. Focused graph tests passed (1 file / 18 tests); root typecheck passed. The full test suite passed earlier in this continuation (214 files / 1,558 tests), before this small fit-cap change. No 575-cabinet authenticated browser fixture was available.
+
+## Network Map cabinet metrics and outage impact estimate (2026-10-30)
+
+- Added `cabinet-impact.test.ts` for downstream aggregation, cycle deduplication, unknown metric propagation, and missing cabinet behavior. The combined cabinet impact/tree/topology summary run passed (3 files / 25 tests); root typecheck, scoped ESLint, and `git diff --check` passed. Impact is only an estimate from recorded parent links; customer counts are summed per cabinet and may repeat clients linked across multiple cabinets. Browser visual verification remains pending.
+
+## Cabinet search by bare code token (2026-10-31)
+
+- `cabinetDirectoryPagination.test.ts` covers bare-token search with kind filtering through the registered `cabinets.directoryPage` handler. The local `convex-test` implementation splits indexed search terms on whitespace only; the fixture uses `EL 002` to exercise the term path. Hosted Convex tokenizes punctuation, so `002` matches the token in `EL-002`; live verification requires deployment/backfill of the new `search_code` index. Focused test (1 file / 4 tests), typecheck, scoped ESLint, and `git diff --check` passed. No deployment was run.
+
+## Bulk payment approval runtime authorization (2026-10-31)
+
+- `paymentsMutationAuthorizationRuntime.test.ts` now invokes both public bulk approval endpoints as anonymous, office-operator, and collector callers. It verifies denials leave payment state, bill status, cached client balance, and audit events unchanged. Focused payment authorization/financial suites passed (3 files / 42 tests); the canonical full suite passed (215 files / 1,554 tests); root typecheck and production build passed; full ESLint had 0 errors and 24 existing warnings; `git diff --check` passed. The test run emitted existing Node edge-runtime `localStorage` experimental warnings. Hosted Convex OCC and transaction limits remain unverified.
+
+## Expense category and attachment runtime authorization (2026-10-31)
+
+- `expensesAuthorizationRuntime.test.ts` now exercises office-operator denial for category create/update/archive/delete/template restore through registered Convex mutations, verifying category/expense/event rows remain unchanged. It also attempts expense creation with consumed-intent candidates owned by another tenant and another same-tenant user, verifying the claims remain pending and no expense or audit event is created. The focused expense suite passed (6 files / 45 tests), root typecheck passed, and diff validation passed. The initial assertion used `toMatchObject` with an absent optional field and failed; it was corrected to assert `consumedAt` is undefined directly, then the suite passed. Hosted upload action/storage integration and Convex transaction limits remain unverified.
+
+## Legacy aggregate bill kWh validation (2026-10-31)
+
+- `billing.test.ts` rejects negative, fractional, non-finite, and unsafe aggregate kWh before bill-line calculation. Focused billing tests passed (4 files / 71 tests); combined full Vitest passed (215 files / 1,562 tests), root typecheck and production build passed, full lint completed with 0 errors / 24 warnings, and `git diff --check` passed. Tariff policy and rounding were not changed. The local Network Map route redirected to sign-in, so authenticated visual review of the action placement could not be completed.

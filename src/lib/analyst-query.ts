@@ -54,7 +54,7 @@ export const RESOURCE_FIELDS: Record<AnalystResource, string[]> = {
   bills: ["clientId", "year", "month", "number", "currency", "lines", "total", "kwh", "status", "dueDate", "createdAt"],
   payments: ["billId", "clientId", "amount", "currency", "method", "status", "collectedBy", "createdAt", "reviewedAt"],
   expenses: ["categoryId", "amount", "currency", "date", "status", "createdAt"],
-  expenseCategories: ["_id", "name", "status"],
+  expenseCategories: ["name", "status"],
   users: ["role"],
   tasks: ["status", "priority", "assigneeId", "creatorId", "dueDate", "createdAt", "completedAt"],
   zoneStaffAssignments: ["zone", "userId", "kind"],

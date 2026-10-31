@@ -153,9 +153,6 @@ export function assertValidTemplateBody(body: string): void {
   }
 }
 
-/** Hard cap on WhatsApp sends per reminder run (provider/abuse safety). */
-export const REMINDER_BULK_CAP = 200;
-
 /** Keep an in-flight reminder submission locked even if its dialog is closed. */
 export function claimReminderSend(lock: { current: boolean }): boolean {
   if (lock.current) return false;
@@ -174,29 +171,4 @@ export function reminderPreviewBody(
   selectedTemplateBody: string | undefined,
 ): string {
   return mode === "templates" ? draftBody : (selectedTemplateBody ?? "");
-}
-
-/**
- * Decide which recipients get dispatched this run, under the bulk cap.
- * Pure so the accounting (skipped-no-phone vs over-cap) is unit-testable.
- */
-export function planBulkSend(
-  recipients: { canMessage: boolean }[],
-  cap: number = REMINDER_BULK_CAP,
-): { queueIndices: number[]; skippedNoPhone: number; skippedOverCap: number } {
-  const queueIndices: number[] = [];
-  let skippedNoPhone = 0;
-  let skippedOverCap = 0;
-  for (let i = 0; i < recipients.length; i++) {
-    if (!recipients[i].canMessage) {
-      skippedNoPhone++;
-      continue;
-    }
-    if (queueIndices.length >= cap) {
-      skippedOverCap++;
-      continue;
-    }
-    queueIndices.push(i);
-  }
-  return { queueIndices, skippedNoPhone, skippedOverCap };
 }

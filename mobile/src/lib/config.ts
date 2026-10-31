@@ -35,3 +35,22 @@ function requireConvexUrl(): string {
 }
 
 export const CONVEX_URL = requireConvexUrl();
+
+/** Convex HTTP actions use the deployment's .convex.site hostname. */
+export function convexSiteUrl(): string {
+  const endpoint = new URL(CONVEX_URL);
+  if (endpoint.hostname.endsWith(".convex.cloud")) {
+    endpoint.hostname = endpoint.hostname.replace(/\.convex\.cloud$/, ".convex.site");
+  } else if (endpoint.hostname.endsWith(".convex.site")) {
+    // Already the HTTP-action origin.
+  } else if (
+    __DEV__ &&
+    (endpoint.hostname === "localhost" || endpoint.hostname === "127.0.0.1") &&
+    endpoint.port === "3210"
+  ) {
+    endpoint.port = "3211";
+  } else {
+    throw new Error("EXPO_PUBLIC_CONVEX_URL does not identify a Convex HTTP-action host");
+  }
+  return endpoint.origin;
+}

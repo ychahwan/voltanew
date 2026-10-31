@@ -189,12 +189,12 @@ export default function HistoryPage() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
           <History className="size-6 text-primary" /> {t("History")}
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-0.5 text-sm text-muted-foreground">
           {t("Every change to billing prices and switch fixed-cost catalogs — who changed them and when.")}
         </p>
       </div>

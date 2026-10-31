@@ -252,11 +252,11 @@ export default function Users() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("Users")}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h1 className="text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">{t("Users")}</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {t("Create accounts with phone numbers and temporary passwords. Users change their password at first login.")}
           </p>
         </div>

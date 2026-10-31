@@ -13,17 +13,122 @@ import { requireUser, requireTenantId, canManageClients } from "./roles";
 import {
   renderTemplate,
   assertValidTemplateBody,
-  planBulkSend,
-  REMINDER_BULK_CAP,
   placeholdersIn,
   reminderBalanceFields,
 } from "../lib/messages";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthoritativeClientBalanceBreakdown } from "./clientBalance";
+import { countTenantClientStatuses } from "./overviewAggregates";
+import { overviewRollupsReady } from "./overviewRollups";
 
 const DISPATCH_LEASE_MS = 120_000;
 const PROVIDER_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_MESSAGE_TEMPLATES = 500;
+const REMINDER_AUDIENCE_PREVIEW_LIMIT = 201;
+const REMINDER_BATCH_SIZE = 10;
+
+function reminderFilterKind(search: string): "code" | "phone" | "text" {
+  const normalized = search.trim();
+  if (/^CL-[A-Z0-9-]*$/i.test(normalized)) return "code";
+  if (/^\d{3,6}$/.test(normalized)) return "code";
+  if (/^[+]?\d[\d ().-]{6,20}$/.test(normalized)) {
+    return "phone";
+  }
+  return "text";
+}
+
+function normalizedPhonePrefix(search: string): string {
+  const phoneChars = search.replace(/[ ().-]/g, "");
+  return phoneChars.startsWith("+")
+    ? phoneChars
+    : phoneChars.startsWith("961")
+      ? `+${phoneChars}`
+      : `+961${phoneChars.replace(/^0+/, "")}`;
+}
+
+type ReminderAudienceFilter = {
+  search?: string;
+  status?: "active" | "suspended" | "archived";
+};
+
+async function filteredReminderClients(
+  ctx: QueryCtx | MutationCtx,
+  tenantId: Id<"tenants">,
+  filter: ReminderAudienceFilter,
+): Promise<Doc<"clients">[]> {
+  const search = filter.search?.trim();
+  // Reminder sends only include active clients. A conflicting table status
+  // filter must produce an empty audience instead of silently widening it.
+  if (filter.status && filter.status !== "active") return [];
+  if (!search) {
+    return await ctx.db
+      .query("clients")
+      .withIndex("by_tenant_status", (q) =>
+        q.eq("tenantId", tenantId).eq("status", "active"),
+      )
+      .take(REMINDER_AUDIENCE_PREVIEW_LIMIT);
+  }
+
+  const status = "active" as const;
+  const codePrefix = search.toUpperCase();
+  if (/^CL-[A-Z0-9-]*$/.test(codePrefix)) {
+    return await ctx.db
+      .query("clients")
+      .withIndex("by_tenant_status_code", (q) =>
+        q
+          .eq("tenantId", tenantId)
+          .eq("status", status)
+          .gte("code", codePrefix)
+          .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+      )
+      .take(REMINDER_AUDIENCE_PREVIEW_LIMIT);
+  }
+
+  if (/^\d{3,6}$/.test(search)) {
+    return await ctx.db
+      .query("clients")
+      .withSearchIndex("search_code", (q) =>
+        q.search("code", search).eq("tenantId", tenantId).eq("status", status),
+      )
+      .take(REMINDER_AUDIENCE_PREVIEW_LIMIT);
+  }
+
+  const phoneChars = search.replace(/[ ().-]/g, "");
+  if (/^[+]?\d{2,15}$/.test(phoneChars)) {
+    const phonePrefix = phoneChars.startsWith("+")
+      ? phoneChars
+      : phoneChars.startsWith("961")
+        ? `+${phoneChars}`
+        : `+961${phoneChars.replace(/^0+/, "")}`;
+    return await ctx.db
+      .query("clients")
+      .withIndex("by_tenant_status_phone", (q) =>
+        q
+          .eq("tenantId", tenantId)
+          .eq("status", status)
+          .gte("phone", phonePrefix)
+          .lt("phone", `${phonePrefix}${String.fromCharCode(0xffff)}`),
+      )
+      .take(REMINDER_AUDIENCE_PREVIEW_LIMIT);
+  }
+
+  const [nameMatches, familyMatches] = await Promise.all([
+    ctx.db
+      .query("clients")
+      .withSearchIndex("search_name", (q) =>
+        q.search("name", search).eq("tenantId", tenantId).eq("status", status),
+      )
+      .take(REMINDER_AUDIENCE_PREVIEW_LIMIT),
+    ctx.db
+      .query("clients")
+      .withSearchIndex("search_family", (q) =>
+        q.search("family", search).eq("tenantId", tenantId).eq("status", status),
+      )
+      .take(REMINDER_AUDIENCE_PREVIEW_LIMIT),
+  ]);
+  return [...new Map([...nameMatches, ...familyMatches].map((client) => [client._id, client])).values()]
+    .slice(0, REMINDER_AUDIENCE_PREVIEW_LIMIT);
+}
 
 async function listTenantMessageTemplates(
   ctx: QueryCtx | MutationCtx,
@@ -49,6 +154,50 @@ export const listTemplates = query({
     canManageClients(user);
     if (!tenantId) return [];
     return await listTenantMessageTemplates(ctx, tenantId);
+  },
+});
+
+/** Counts reminder audiences independently of the Clients grid's loaded pages. */
+export const reminderAudiencePreview = query({
+  args: {
+    audience: v.union(v.literal("all"), v.literal("filtered")),
+    search: v.optional(v.string()),
+    status: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+  },
+  returns: v.object({
+    count: v.number(),
+    exact: v.boolean(),
+    messageable: v.optional(v.number()),
+  }),
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    canManageClients(user);
+    if (!tenantId) return { count: 0, exact: true, messageable: 0 };
+
+    if (args.audience === "all") {
+      let count: number;
+      let exact = true;
+      if (await overviewRollupsReady(ctx)) {
+        [count] = await countTenantClientStatuses(ctx, tenantId);
+      } else {
+        const rows = await ctx.db
+          .query("clients")
+          .withIndex("by_tenant_status", (q) =>
+            q.eq("tenantId", tenantId).eq("status", "active"),
+          )
+          .take(1_001);
+        count = rows.length;
+        exact = rows.length <= 1_000;
+      }
+      return { count, exact };
+    }
+
+    const rows = await filteredReminderClients(ctx, tenantId, args);
+    const exact = rows.length < REMINDER_AUDIENCE_PREVIEW_LIMIT;
+    return {
+      count: rows.length,
+      exact,
+    };
   },
 });
 
@@ -145,12 +294,8 @@ export const removeTemplate = mutation({
 
 // ── Sending ─────────────────────────────────────────────────────────────────
 
-/**
- * Render the template per recipient and insert one messageLog row each.
- * Returns the ids of rows that have a phone number and still need provider
- * dispatch (done by sendRemindersAction, which runs in an action context).
- */
-export const sendReminders = mutation({
+/** Validate and enqueue a durable audience run; page processing is scheduled. */
+export const startReminderRun = mutation({
   args: {
     templateId: v.id("messageTemplates"),
     audience: v.union(
@@ -158,13 +303,15 @@ export const sendReminders = mutation({
       v.literal("filtered"),
       v.literal("individual"),
     ),
-    /** Required for "filtered"/"individual": the exact client ids to message. */
+    /** Individual mode accepts exactly one client. Bulk audiences are server-resolved. */
     clientIds: v.optional(v.array(v.id("clients"))),
+    /** Server-resolved directory filters; never trust the currently loaded UI page. */
+    filteredSearch: v.optional(v.string()),
+    filteredStatus: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+    resolveFiltered: v.optional(v.boolean()),
   },
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{ logIds: string[]; skipped: number; overCap: number }> => {
+  returns: v.id("reminderRuns"),
+  handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     canManageClients(user);
     const { tenantId } = await requireTenantId(ctx);
@@ -174,99 +321,84 @@ export const sendReminders = mutation({
     if (!tpl || tpl.tenantId !== tenantId) throw new Error("Template not found");
 
     const clientIds = args.clientIds ?? [];
-    if (clientIds.length > REMINDER_BULK_CAP) {
-      throw new Error(`Select no more than ${REMINDER_BULK_CAP} clients per reminder run`);
+    if (args.audience === "individual" && clientIds.length !== 1) {
+      throw new Error("Pick exactly one client");
     }
-    if (new Set(clientIds).size !== clientIds.length) {
-      throw new Error("Duplicate clients are not allowed in a reminder audience");
+    if (args.audience !== "individual" && clientIds.length > 0) {
+      throw new Error("Bulk audiences must be resolved by the server");
     }
 
-    let targets: Doc<"clients">[] = [];
+    let clientId: Id<"clients"> | undefined;
+    let stream: "primary" | "family" | "complete" = "primary";
+    let filterKind: "code" | "phone" | "text" | undefined;
+    const search = args.filteredSearch?.trim() || undefined;
     if (args.audience === "individual") {
-      if (clientIds.length !== 1) {
-        throw new Error("Pick exactly one client");
+      const c = await ctx.db.get(clientIds[0]!);
+      if (!c || c.tenantId !== tenantId) {
+        throw new Error("Selected client is unavailable in this workspace");
       }
-      const c = await ctx.db.get(clientIds[0]);
-      if (c && c.tenantId === tenantId) targets = [c];
+      clientId = c._id;
+      stream = "complete";
     } else if (args.audience === "filtered") {
-      if (clientIds.length === 0) throw new Error("Pick at least one client");
-      const selected = await Promise.all(clientIds.map((id) => ctx.db.get(id)));
-      if (selected.some((client) => !client || client.tenantId !== tenantId)) {
-        throw new Error("One or more selected clients are unavailable");
-      }
-      targets = selected.filter((client): client is Doc<"clients"> => client !== null);
-      // Bulk reminders only go to active clients. Preserve the selected order.
-      targets = targets.filter((client) => client.status === "active");
-    } else {
-      const active = await ctx.db
-        .query("clients")
-        .withIndex("by_tenant_status", (q) =>
-          q.eq("tenantId", tenantId).eq("status", "active"),
-        )
-        .take(REMINDER_BULK_CAP + 1);
-      if (active.length > REMINDER_BULK_CAP) {
-        throw new Error(
-          `This workspace has more than ${REMINDER_BULK_CAP} active clients. Use the filtered audience and send smaller groups.`,
-        );
-      }
-      targets = active;
+      if (args.filteredStatus && args.filteredStatus !== "active") stream = "complete";
+      else if (search) filterKind = reminderFilterKind(search);
     }
 
-    // Resolve placeholders against the tenant's billing currency.
-    const settings = await ctx.db
-      .query("settings")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
-      .unique();
-    const currency = settings?.currency ?? "USD";
-
-    // Audit-log every recipient; only phones are queued for dispatch, and
-    // the hard cap counts dispatched sends (not skipped rows).
-    const plan = planBulkSend(
-      targets.map((c) => ({ canMessage: !!c.phone && c.phone.trim().length >= 6 })),
-    );
-    const queued = new Set(plan.queueIndices);
-    const logIds: string[] = [];
-    let skipped = 0;
-    let overCap = 0;
-    for (let i = 0; i < targets.length; i++) {
-      const c = targets[i];
-      const hasPhone = !!c.phone && c.phone.trim().length >= 6;
-      const canMessage = queued.has(i);
-      const body = renderTemplate(tpl.body, {
-        name: c.name,
-        family: c.family,
-        code: c.code,
-        // A queued reminder renders its financial value at dispatch time from
-        // bills/payments. Never persist the potentially stale client cache as
-        // a message that might later be sent.
-        balance: canMessage ? "…" : "—",
-        currency,
-      });
-      // Queued rows are "pending" until the action actually dispatches
-      // them — a crash mid-run then leaves retryable rows instead of
-      // phantom "sent" entries in the audit log.
-      const logId = await ctx.db.insert("messageLog", {
-        tenantId,
-        clientId: c._id,
-        to: c.phone ?? "",
-        body,
-        templateBody: canMessage ? tpl.body : undefined,
-        templateName: tpl.name,
-        status: canMessage ? "pending" : "skipped",
-        provider: "none",
-        error: canMessage
-          ? undefined
-          : hasPhone
-            ? "Over the per-run send cap"
-            : "No phone number on file",
-        sentBy: user._id,
-        createdAt: Date.now(),
-      });
-      if (canMessage) logIds.push(logId);
-      else if (hasPhone) overCap++;
-      else skipped++;
+    const now = Date.now();
+    const runId = await ctx.db.insert("reminderRuns", {
+      tenantId,
+      startedBy: user._id,
+      templateId: tpl._id,
+      audience: args.audience,
+      clientId,
+      search,
+      statusFilter: args.audience === "filtered" ? args.filteredStatus : "active",
+      filterKind,
+      stream,
+      cursor: null,
+      familyCursor: null,
+      status: stream === "complete" && args.audience !== "individual" ? "completed" : "queued",
+      scanned: 0,
+      queued: 0,
+      skipped: 0,
+      delivered: 0,
+      failed: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    if (stream !== "complete" || args.audience === "individual") {
+      await ctx.scheduler.runAfter(0, internal.whatsapp.processReminderRun, { runId });
     }
-    return { logIds, skipped, overCap };
+    return runId;
+  },
+});
+
+/** Progress is only visible to authorized client managers in the owning tenant. */
+export const reminderRunStatus = query({
+  args: { runId: v.id("reminderRuns") },
+  returns: v.object({
+    status: v.union(v.literal("queued"), v.literal("processing"), v.literal("completed"), v.literal("failed")),
+    scanned: v.number(),
+    queued: v.number(),
+    skipped: v.number(),
+    delivered: v.number(),
+    failed: v.number(),
+    error: v.optional(v.string()),
+  }),
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    canManageClients(user);
+    const run = await ctx.db.get(args.runId);
+    if (!run || !tenantId || run.tenantId !== tenantId) throw new Error("Reminder run not found");
+    return {
+      status: run.status,
+      scanned: run.scanned,
+      queued: run.queued,
+      skipped: run.skipped,
+      delivered: run.delivered,
+      failed: run.failed,
+      error: run.error,
+    };
   },
 });
 
@@ -496,7 +628,7 @@ export const dispatchOutbound = internalAction({
  */
 async function dispatchPending(
   ctx: ActionCtx,
-  logIds: (string | Id<"messageLog">)[],
+  logIds: Id<"messageLog">[],
 ): Promise<{ delivered: number; failed: number; simulated: boolean; attempted: number }> {
   let delivered = 0;
   let failed = 0;
@@ -505,7 +637,7 @@ async function dispatchPending(
   for (const logId of logIds) {
     const claimToken = crypto.randomUUID();
     const claimed = await ctx.runMutation(internal.whatsapp.claimForDispatch, {
-      logId: logId as Id<"messageLog">,
+      logId,
       claimToken,
     });
     if (!claimed) continue;
@@ -513,7 +645,7 @@ async function dispatchPending(
     let row;
     try {
       row = await ctx.runQuery(internal.whatsapp.getLogForDispatch, {
-        logId: logId as Id<"messageLog">,
+        logId,
         claimToken,
       });
     } catch {
@@ -521,7 +653,7 @@ async function dispatchPending(
       // to a cached amount. Mark the queued item failed without contacting
       // the provider; the audit row retains the non-financial placeholder.
       await ctx.runMutation(internal.whatsapp.markDispatched, {
-        logId: logId as Id<"messageLog">,
+        logId,
         claimToken,
         ok: false,
         simulated: false,
@@ -532,7 +664,7 @@ async function dispatchPending(
     }
     if (!row) continue; // already dispatched or row vanished
     const canDispatch = await ctx.runQuery(internal.whatsapp.canDispatchClaim, {
-      logId: logId as Id<"messageLog">,
+      logId,
       claimToken,
     });
     if (!canDispatch) continue;
@@ -540,7 +672,7 @@ async function dispatchPending(
       tenantId: row.tenantId,
     });
     const stillCanDispatch = await ctx.runQuery(internal.whatsapp.canDispatchClaim, {
-      logId: logId as Id<"messageLog">,
+      logId,
       claimToken,
     });
     if (!stillCanDispatch) continue;
@@ -551,7 +683,7 @@ async function dispatchPending(
     });
     if (out.simulated) simulated = true;
     await ctx.runMutation(internal.whatsapp.markDispatched, {
-      logId: logId as Id<"messageLog">,
+      logId,
       claimToken,
       ok: out.delivered,
       simulated: out.simulated,
@@ -564,13 +696,287 @@ async function dispatchPending(
   return { delivered, failed, simulated, attempted };
 }
 
-/**
- * Public entry point for sending reminders: renders + logs in a mutation,
- * then dispatches each queued message through the provider and updates the
- * log with the delivery result. Credentials come from the tenant's saved
- * WhatsApp Cloud API settings when configured, otherwise the platform env
- * (or simulated).
- */
+/** Read one bounded page and atomically persist its log rows/cursor. */
+export const prepareReminderBatch = internalMutation({
+  args: { runId: v.id("reminderRuns") },
+  returns: v.union(v.null(), v.object({ sequence: v.number(), logIds: v.array(v.id("messageLog")) })),
+  handler: async (ctx, { runId }) => {
+    const run = await ctx.db.get(runId);
+    if (!run || run.status === "completed" || run.status === "failed") return null;
+    const tenant = await ctx.db.get(run.tenantId);
+    if (!tenant || tenant.archived || tenant.deletionStartedAt !== undefined) {
+      const activeSequence = run.batchSequence;
+      let newlyFailed = 0;
+      let deliveredInBatch = 0;
+      let failedInBatch = 0;
+      if (activeSequence !== undefined && activeSequence > (run.finishedBatchSequence ?? 0)) {
+        const pending = await ctx.db.query("messageLog")
+          .withIndex("by_reminder_run_batch", (q) =>
+            q.eq("reminderRunId", runId).eq("runBatchSequence", activeSequence),
+          )
+          .take(REMINDER_BATCH_SIZE);
+        for (const row of pending) {
+          if (row.status === "pending") {
+            await ctx.db.patch(row._id, {
+              status: "failed",
+              error: "Workspace is no longer available; reminder was not sent",
+              templateBody: undefined,
+            });
+            newlyFailed++;
+          }
+        }
+        deliveredInBatch = pending.filter((row) => row.status === "sent").length;
+        failedInBatch = pending.filter((row) => row.status === "failed").length + newlyFailed;
+      }
+      await ctx.db.patch(runId, {
+        status: "failed",
+        delivered: run.delivered + deliveredInBatch,
+        failed: run.failed + failedInBatch,
+        error: "Workspace is no longer available; reminder run stopped",
+        updatedAt: Date.now(),
+      });
+      return null;
+    }
+
+    const previousSequence = run.batchSequence ?? 0;
+    const finishedSequence = run.finishedBatchSequence ?? 0;
+    if (previousSequence > finishedSequence) {
+      const pendingBatch = await ctx.db
+        .query("messageLog")
+        .withIndex("by_reminder_run_batch", (q) =>
+          q.eq("reminderRunId", runId).eq("runBatchSequence", previousSequence),
+        )
+        .take(REMINDER_BATCH_SIZE);
+      return { sequence: previousSequence, logIds: pendingBatch.map((row) => row._id) };
+    }
+    if (run.stream === "complete" && run.audience !== "individual") {
+      await ctx.db.patch(runId, { status: "completed", updatedAt: Date.now() });
+      return null;
+    }
+
+    let clients: Doc<"clients">[] = [];
+    let continueCursor: string | null = null;
+    let isDone = false;
+    if (run.audience === "individual") {
+      const client = run.clientId ? await ctx.db.get(run.clientId) : null;
+      clients = client?.tenantId === run.tenantId ? [client] : [];
+      isDone = true;
+    } else if (run.stream === "family") {
+      if (!run.search) {
+        isDone = true;
+      } else {
+        const page = await ctx.db.query("clients")
+          .withSearchIndex("search_family", (q) =>
+            q.search("family", run.search!).eq("tenantId", run.tenantId).eq("status", "active"),
+          )
+          .paginate({ numItems: REMINDER_BATCH_SIZE, cursor: run.familyCursor ?? null });
+        clients = page.page;
+        continueCursor = page.continueCursor;
+        isDone = page.isDone;
+      }
+    } else if (!run.search || !run.filterKind) {
+      const page = await ctx.db.query("clients")
+        .withIndex("by_tenant_status", (q) => q.eq("tenantId", run.tenantId).eq("status", "active"))
+        .paginate({ numItems: REMINDER_BATCH_SIZE, cursor: run.cursor ?? null });
+      clients = page.page;
+      continueCursor = page.continueCursor;
+      isDone = page.isDone;
+    } else if (run.filterKind === "code" && /^CL-/i.test(run.search)) {
+      const prefix = run.search.toUpperCase();
+      const page = await ctx.db.query("clients")
+        .withIndex("by_tenant_status_code", (q) => q
+          .eq("tenantId", run.tenantId).eq("status", "active")
+          .gte("code", prefix).lt("code", `${prefix}${String.fromCharCode(0xffff)}`))
+        .paginate({ numItems: REMINDER_BATCH_SIZE, cursor: run.cursor ?? null });
+      clients = page.page;
+      continueCursor = page.continueCursor;
+      isDone = page.isDone;
+    } else if (run.filterKind === "code") {
+      const page = await ctx.db.query("clients")
+        .withSearchIndex("search_code", (q) =>
+          q.search("code", run.search!).eq("tenantId", run.tenantId).eq("status", "active"),
+        )
+        .paginate({ numItems: REMINDER_BATCH_SIZE, cursor: run.cursor ?? null });
+      clients = page.page;
+      continueCursor = page.continueCursor;
+      isDone = page.isDone;
+    } else if (run.filterKind === "phone") {
+      const prefix = normalizedPhonePrefix(run.search);
+      const page = await ctx.db.query("clients")
+        .withIndex("by_tenant_status_phone", (q) => q
+          .eq("tenantId", run.tenantId).eq("status", "active")
+          .gte("phone", prefix).lt("phone", `${prefix}${String.fromCharCode(0xffff)}`))
+        .paginate({ numItems: REMINDER_BATCH_SIZE, cursor: run.cursor ?? null });
+      clients = page.page;
+      continueCursor = page.continueCursor;
+      isDone = page.isDone;
+    } else {
+      const page = await ctx.db.query("clients")
+        .withSearchIndex("search_name", (q) =>
+          q.search("name", run.search!).eq("tenantId", run.tenantId).eq("status", "active"),
+        )
+        .paginate({ numItems: REMINDER_BATCH_SIZE, cursor: run.cursor ?? null });
+      clients = page.page;
+      continueCursor = page.continueCursor;
+      isDone = page.isDone;
+    }
+
+    const sequence = previousSequence + 1;
+    const template = await ctx.db.get(run.templateId);
+    if (!template || template.tenantId !== run.tenantId) {
+      await ctx.db.patch(runId, { status: "failed", error: "Reminder template is unavailable", updatedAt: Date.now() });
+      return null;
+    }
+    const settings = await ctx.db.query("settings")
+      .withIndex("by_tenant", (q) => q.eq("tenantId", run.tenantId))
+      .unique();
+    const currency = settings?.currency ?? "USD";
+    let queued = 0;
+    let skipped = 0;
+    for (const client of clients) {
+      if (client.tenantId !== run.tenantId || client.status !== "active") continue;
+      const duplicate = await ctx.db.query("messageLog")
+        .withIndex("by_reminder_run_client", (q) => q.eq("reminderRunId", runId).eq("clientId", client._id))
+        .first();
+      if (duplicate) continue;
+      const hasPhone = !!client.phone && client.phone.trim().length >= 6;
+      await ctx.db.insert("messageLog", {
+        tenantId: run.tenantId,
+        clientId: client._id,
+        reminderRunId: runId,
+        runBatchSequence: sequence,
+        to: client.phone ?? "",
+        body: hasPhone
+          ? "Reminder queued"
+          : renderTemplate(template.body, {
+              name: client.name,
+              family: client.family,
+              code: client.code,
+              balance: "—",
+              currency,
+            }),
+        templateBody: hasPhone ? template.body : undefined,
+        templateName: template.name,
+        status: hasPhone ? "pending" : "skipped",
+        provider: "none",
+        error: hasPhone ? undefined : "No valid phone number on file",
+        sentBy: run.startedBy,
+        createdAt: Date.now(),
+      });
+      if (hasPhone) queued++;
+      else skipped++;
+    }
+
+    let stream = run.stream;
+    let cursor = continueCursor;
+    let familyCursor = run.familyCursor;
+    if (run.audience === "individual" || isDone) {
+      if (run.audience === "filtered" && run.filterKind === "text" && run.stream === "primary") {
+        stream = "family";
+        cursor = null;
+        familyCursor = null;
+      } else {
+        stream = "complete";
+      }
+    }
+    if (stream === "family" && run.stream === "family") familyCursor = continueCursor;
+    const runPatch: {
+      stream: typeof stream;
+      cursor: string | null;
+      familyCursor: string | null;
+      status: "processing";
+      scanned: number;
+      queued: number;
+      skipped: number;
+      batchSequence: number;
+      updatedAt: number;
+    } = {
+      stream,
+      cursor,
+      familyCursor: familyCursor ?? null,
+      status: "processing",
+      scanned: run.scanned + clients.length,
+      queued: run.queued + queued,
+      skipped: run.skipped + skipped,
+      batchSequence: sequence,
+      updatedAt: Date.now(),
+    };
+    await ctx.db.patch(runId, runPatch);
+    return {
+      sequence,
+      logIds: await ctx.db.query("messageLog")
+        .withIndex("by_reminder_run_batch", (q) => q.eq("reminderRunId", runId).eq("runBatchSequence", sequence))
+        .take(REMINDER_BATCH_SIZE)
+        .then((rows) => rows.map((row) => row._id)),
+    };
+  },
+});
+
+export const finishReminderBatch = internalMutation({
+  args: { runId: v.id("reminderRuns"), sequence: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { runId, sequence }) => {
+    const run = await ctx.db.get(runId);
+    if (!run || (run.finishedBatchSequence ?? 0) >= sequence) return null;
+    const rows = await ctx.db.query("messageLog")
+      .withIndex("by_reminder_run_batch", (q) => q.eq("reminderRunId", runId).eq("runBatchSequence", sequence))
+      .take(REMINDER_BATCH_SIZE);
+    const tenant = await ctx.db.get(run.tenantId);
+    if (!tenant || tenant.archived || tenant.deletionStartedAt !== undefined) {
+      let newlyFailed = 0;
+      for (const row of rows) {
+        if (row.status === "pending") {
+          await ctx.db.patch(row._id, {
+            status: "failed",
+            error: "Workspace is no longer available; reminder was not sent",
+            templateBody: undefined,
+          });
+          newlyFailed++;
+        }
+      }
+      await ctx.db.patch(runId, {
+        finishedBatchSequence: sequence,
+        failed: run.failed + rows.filter((row) => row.status === "failed").length + newlyFailed,
+        status: "failed",
+        error: "Workspace is no longer available; reminder run stopped",
+        updatedAt: Date.now(),
+      });
+      return null;
+    }
+    if (rows.some((row) => row.status === "pending")) {
+      await ctx.scheduler.runAfter(DISPATCH_LEASE_MS + 1_000, internal.whatsapp.processReminderRun, { runId });
+      return null;
+    }
+    const delivered = rows.filter((row) => row.status === "sent").length;
+    const failed = rows.filter((row) => row.status === "failed").length;
+    const isComplete = run.stream === "complete";
+    await ctx.db.patch(runId, {
+      finishedBatchSequence: sequence,
+      delivered: run.delivered + delivered,
+      failed: run.failed + failed,
+      status: isComplete ? "completed" : "queued",
+      updatedAt: Date.now(),
+    });
+    if (!isComplete) {
+      await ctx.scheduler.runAfter(0, internal.whatsapp.processReminderRun, { runId });
+    }
+    return null;
+  },
+});
+
+export const processReminderRun = internalAction({
+  args: { runId: v.id("reminderRuns") },
+  returns: v.null(),
+  handler: async (ctx, { runId }) => {
+    const batch = await ctx.runMutation(internal.whatsapp.prepareReminderBatch, { runId });
+    if (!batch) return null;
+    await dispatchPending(ctx, batch.logIds);
+    await ctx.runMutation(internal.whatsapp.finishReminderBatch, { runId, sequence: batch.sequence });
+    return null;
+  },
+});
+
+/** Public action starts a durable run; provider sends happen in bounded scheduled batches. */
 export const sendRemindersAction = action({
   args: {
     templateId: v.id("messageTemplates"),
@@ -580,47 +986,27 @@ export const sendRemindersAction = action({
       v.literal("individual"),
     ),
     clientIds: v.optional(v.array(v.id("clients"))),
+    filteredSearch: v.optional(v.string()),
+    filteredStatus: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+    resolveFiltered: v.optional(v.boolean()),
   },
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{
-    queued: number;
-    delivered: number;
-    failed: number;
-    skipped: number;
-    overCap: number;
-    simulated: boolean;
-  }> => {
-    const { logIds, skipped, overCap } = await ctx.runMutation(
-      api.whatsapp.sendReminders,
-      args,
-    );
-
-    const { delivered, failed, simulated } = await dispatchPending(ctx, logIds);
-
-    return {
-      queued: logIds.length,
-      delivered,
-      failed,
-      skipped,
-      overCap,
-      simulated,
-    };
+  returns: v.id("reminderRuns"),
+  handler: async (ctx, args): Promise<Id<"reminderRuns">> => {
+    return await ctx.runMutation(api.whatsapp.startReminderRun, args);
   },
 });
 
 /** Internal: pending log rows older than the grace window (retry sweep). */
 export const pendingLogIds = internalQuery({
   args: { olderThan: v.number(), limit: v.number() },
-  handler: async (ctx, args): Promise<string[]> => {
+  handler: async (ctx, args): Promise<Id<"messageLog">[]> => {
     const rows = await ctx.db
       .query("messageLog")
-      .withIndex("by_status", (q) => q.eq("status", "pending"))
+      .withIndex("by_status_createdAt", (q) =>
+        q.eq("status", "pending").lt("createdAt", args.olderThan),
+      )
       .take(args.limit);
-    return rows
-      .filter((r) => r.createdAt < args.olderThan)
-      .map((r) => r._id);
+    return rows.map((r) => r._id);
   },
 });
 
@@ -637,7 +1023,7 @@ export const retryPendingSweep = internalAction({
   ): Promise<{ retried: number; delivered: number; failed: number }> => {
     const GRACE_MS = 60_000; // rows younger than 1min may still be mid-send
     const cutoff = Date.now() - GRACE_MS;
-    const stuck: string[] = await ctx.runQuery(internal.whatsapp.pendingLogIds, {
+    const stuck = await ctx.runQuery(internal.whatsapp.pendingLogIds, {
       olderThan: cutoff,
       limit: 50,
     });

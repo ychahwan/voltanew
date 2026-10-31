@@ -36,6 +36,10 @@ async function setup() {
       role: "customer",
       tenantId: tenantA,
     });
+    const fieldB = await ctx.db.insert("users", {
+      role: "field_operator",
+      tenantId: tenantB,
+    });
     const adminB = await ctx.db.insert("users", {
       role: "tenant_admin",
       tenantId: tenantB,
@@ -79,6 +83,7 @@ async function setup() {
       otherFieldA,
       officeA,
       customerA,
+      fieldB,
       localTask,
       foreignTask,
       localTemplate,
@@ -89,6 +94,35 @@ async function setup() {
 }
 
 describe("task authorization through public Convex endpoints", () => {
+  it("enforces task creation roles and rejects a cross-tenant assignee", async () => {
+    const { t, adminA, fieldA, customerA, fieldB } = await setup();
+    const admin = t.withIdentity({ subject: adminA });
+    const field = t.withIdentity({ subject: fieldA });
+    const customer = t.withIdentity({ subject: customerA });
+    const taskArgs = {
+      title: "Inspect cabinet",
+      priority: "medium" as const,
+    };
+
+    await expect(field.mutation(api.tasks.create, taskArgs)).rejects.toThrow(/only tenant admin or office operator/);
+    await expect(customer.mutation(api.tasks.createFollowUp, taskArgs)).rejects.toThrow(/staff only/);
+    await expect(admin.mutation(api.tasks.create, {
+      ...taskArgs,
+      assigneeId: fieldB,
+    })).rejects.toThrow(/Assignee not found in your tenant/);
+
+    await expect(field.mutation(api.tasks.createFollowUp, taskArgs)).resolves.toBeDefined();
+    const tasks = await t.run(async (ctx) => ctx.db.query("tasks").collect());
+    expect(tasks).toHaveLength(3);
+    const followUp = tasks.find((task) => task.creatorId === fieldA);
+    expect(followUp).toMatchObject({
+      creatorId: fieldA,
+      title: taskArgs.title,
+      status: "todo",
+    });
+    expect(followUp?.tenantId).toBe(tasks[0]?.tenantId);
+  });
+
   it("rejects unauthenticated task reads, updates, and upload requests", async () => {
     const { t, localTask } = await setup();
 
@@ -119,6 +153,59 @@ describe("task authorization through public Convex endpoints", () => {
     await expect(
       t.run(async (ctx) => ctx.db.get(localTask)),
     ).resolves.toMatchObject({ status: "todo" });
+  });
+
+  it("prevents an assigned office operator from editing or deleting task details", async () => {
+    const { t, adminA, officeA, localTask } = await setup();
+    const officeTask = await t.run(async (ctx) => {
+      const original = await ctx.db.get(localTask);
+      if (!original) throw new Error("Expected local task fixture");
+      return await ctx.db.insert("tasks", {
+        tenantId: original.tenantId,
+        title: "Office-assigned task",
+        status: "todo",
+        priority: "medium",
+        creatorId: adminA,
+        assigneeId: officeA,
+        createdAt: 3,
+      });
+    });
+    const office = t.withIdentity({ subject: officeA });
+
+    await expect(
+      office.mutation(api.tasks.updateDetails, {
+        id: officeTask,
+        title: "Unauthorized edit",
+      }),
+    ).rejects.toThrow(/only the creator or an admin can edit/);
+    await expect(
+      office.mutation(api.tasks.remove, { id: officeTask }),
+    ).rejects.toThrow(/only the creator or an admin can delete/);
+    await expect(t.run(async (ctx) => ctx.db.get(officeTask))).resolves.toMatchObject({
+      title: "Office-assigned task",
+      status: "todo",
+    });
+  });
+
+  it("restricts bulk task deletion to admins and keeps deletion inside the active tenant", async () => {
+    const { t, adminA, officeA, fieldA, customerA, localTask, foreignTask } =
+      await setup();
+    const office = t.withIdentity({ subject: officeA });
+    const field = t.withIdentity({ subject: fieldA });
+    const customer = t.withIdentity({ subject: customerA });
+
+    await expect(office.mutation(api.tasks.removeAll, {})).rejects.toThrow(/Forbidden/);
+    await expect(field.mutation(api.tasks.removeAll, {})).rejects.toThrow(/Forbidden/);
+    await expect(customer.mutation(api.tasks.removeAll, {})).rejects.toThrow(/Forbidden/);
+    await expect(t.run(async (ctx) => ctx.db.query("tasks").collect())).resolves.toHaveLength(2);
+
+    await expect(
+      t.withIdentity({ subject: adminA }).mutation(api.tasks.removeAll, {}),
+    ).resolves.toEqual({ removed: 1, hasMore: false });
+    await expect(t.run(async (ctx) => ctx.db.get(localTask))).resolves.toBeNull();
+    await expect(t.run(async (ctx) => ctx.db.get(foreignTask))).resolves.toMatchObject({
+      title: "Foreign task",
+    });
   });
 
   it("hides a foreign-tenant task from tenant administrators and rejects status changes", async () => {

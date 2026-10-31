@@ -15,7 +15,7 @@ function fixture(
     ["user-a", { _id: "user-a", role, tenantId: "tenant-a", name: "Field tech" }],
     ["tenant-a", { _id: "tenant-a", archived: false }],
     ["task-a", { _id: "task-a", tenantId: taskTenant, assigneeId: "user-a", creatorId: "user-a", title: "Repair", status: "in_progress" }],
-    ["intent-a", { _id: "intent-a", tenantId: "tenant-a", userId: "user-a", kind: "taskImage", storageId: "storage-a", createdAt: now - 1000, expiresAt: now + 60_000 }],
+    ["intent-a", { _id: "intent-a", tenantId: "tenant-a", userId: "user-a", kind: "taskImage", taskId: "task-a", storageId: "storage-a", ownershipVerifiedAt: now - 500, createdAt: now - 1000, expiresAt: now + 60_000 }],
   ]);
   const inserted: Array<{ table: string; value: Record<string, unknown> }> = [];
   const completionPhotos: Record<string, unknown>[] = initialCompletionPhotos;
@@ -76,7 +76,7 @@ describe("mobile task completion photos", () => {
   it("lets an assigned field operator request an upload URL for their open task", async () => {
     const { ctx, inserted } = fixture();
     await expect(invoke(generateUploadUrl, ctx, { taskId: "task-a" }))
-      .resolves.toEqual({ uploadUrl: "upload-url", intentId: "uploadIntents-1" });
+      .resolves.toEqual({ intentId: "uploadIntents-1" });
     expect(inserted[0]).toMatchObject({ table: "uploadIntents", value: { tenantId: "tenant-a", userId: "user-a", kind: "taskImage" } });
   });
 
@@ -106,6 +106,30 @@ describe("mobile task completion photos", () => {
     }));
     expect(patch).toHaveBeenCalledWith("task-a", expect.objectContaining({ status: "done" }));
     expect(rows.get("task-a")?.imageStorageId).toBe("original-image");
+  });
+
+  it("rejects a completion upload intent bound to a different task", async () => {
+    const { ctx, inserted, patch, rows } = fixture();
+    rows.set("intent-a", { ...rows.get("intent-a"), taskId: "task-b" });
+
+    await expect(invoke(updateStatus, ctx, {
+      id: "task-a",
+      status: "done",
+      completionImages: [{ storageId: "storage-a", uploadIntentId: "intent-a" }],
+    })).rejects.toThrow(/does not match this task/);
+
+    expect(patch).not.toHaveBeenCalled();
+    expect(inserted.filter((row) => row.table === "taskCompletionPhotos")).toHaveLength(0);
+    expect(rows.get("intent-a")?.consumedAt).toBeUndefined();
+
+    rows.set("intent-a", { ...rows.get("intent-a"), taskId: undefined });
+    await expect(invoke(updateStatus, ctx, {
+      id: "task-a",
+      status: "done",
+      completionImages: [{ storageId: "storage-a", uploadIntentId: "intent-a" }],
+    })).rejects.toThrow(/does not match this task/);
+    expect(patch).not.toHaveBeenCalled();
+    expect(inserted.filter((row) => row.table === "taskCompletionPhotos")).toHaveLength(0);
   });
 
   it("treats a retry after a committed photo completion as idempotent", async () => {

@@ -2,6 +2,7 @@ import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as FileSystem from "expo-file-system";
 import { convex } from "./convex";
 import { api, type Id } from "./api";
+import { convexSiteUrl } from "./config";
 
 /**
  * Meter photo upload pipeline (mobile edition of the web Uploads flow).
@@ -70,49 +71,33 @@ export async function uploadMeterPhoto(
   uri: string,
   mimeType: string,
   target: UploadTarget,
+  accessToken: string | null,
 ): Promise<{ uploadId: string }> {
-  // 1. Authenticated short-lived upload URL (also validates auth before we
-  //    even read the file).
+  if (!accessToken) throw new Error("Your session expired. Sign in and retry.");
+  // 1. Create an authenticated short-lived upload intent before reading bytes.
   const upload = await convex.mutation(api.aiReading.generateUploadUrl, {
     kind: "meterPhoto",
   });
 
-  // 2. Native binary PUT (multipart-free, no base64 inflation).
-  const file = new FileSystem.File(uri);
-  const result = await file.upload(upload.uploadUrl, {
-    httpMethod: "POST",
-    uploadType: FileSystem.UploadType.BINARY_CONTENT,
-    mimeType,
-    headers: { "Content-Type": mimeType },
-  });
-  if (result.status < 200 || result.status >= 300) {
-    throw new Error(`Upload failed (HTTP ${result.status}). Try again.`);
-  }
-
-  // 3. Parse the storage id from Convex's JSON response.
-  let storageId: string;
-  try {
-    const parsed: unknown = JSON.parse(result.body);
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      !("storageId" in parsed) ||
-      typeof parsed.storageId !== "string"
-    ) {
-      throw new Error("missing storageId");
-    }
-    storageId = parsed.storageId;
-  } catch {
-    throw new Error("Upload response was invalid. Try again.");
-  }
-
-  // 4. Register the upload (server re-validates role + tenant + cabinet).
+  let storageId: string | undefined;
   let uploadId: string;
   try {
-    await convex.action(api.storageUploads.verifyContent, {
-      intentId: upload.intentId,
-      storageId,
+    const endpoint = new URL("/storage-upload", convexSiteUrl());
+    endpoint.searchParams.set("intentId", upload.intentId);
+    const file = new FileSystem.File(uri);
+    const result = await file.upload(endpoint.toString(), {
+      httpMethod: "POST",
+      uploadType: FileSystem.UploadType.BINARY_CONTENT,
+      mimeType,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": mimeType,
+      },
     });
+    if (result.status < 200 || result.status >= 300) {
+      throw new Error(`Upload failed (HTTP ${result.status}). Try again.`);
+    }
+    storageId = parseStorageId(result.body);
     uploadId = await convex.mutation(api.aiReading.createUpload, {
       storageId,
       uploadIntentId: upload.intentId,
@@ -137,46 +122,37 @@ export async function uploadMeterPhoto(
 }
 
 /**
- * Upload a prepared image for a TASK. Same pipeline as meter photos, but the
- * upload URL comes from `tasks.generateUploadUrl` and the returned storage id
- * is attached via `tasks.create` / `tasks.updateDetails`.
+ * Upload a prepared image for a TASK; the storage ID is attached through
+ * `tasks.create` / `tasks.updateDetails` after this server-bound upload.
  */
 export async function uploadTaskImage(
   uri: string,
   mimeType: string,
+  accessToken: string | null,
   taskId?: Id<"tasks">,
 ): Promise<{ storageId: string; uploadIntentId: Id<"uploadIntents"> }> {
-  // 1. Authenticated short-lived upload URL.
+  if (!accessToken) throw new Error("Your session expired. Sign in and retry.");
+  // 1. Create an authenticated short-lived upload intent.
   const upload = await convex.mutation(api.tasks.generateUploadUrl, { taskId });
 
-  // 2. Native binary PUT (multipart-free, no base64 inflation).
-  const file = new FileSystem.File(uri);
-  const result = await file.upload(upload.uploadUrl, {
-    httpMethod: "POST",
-    uploadType: FileSystem.UploadType.BINARY_CONTENT,
-    mimeType,
-    headers: { "Content-Type": mimeType },
-  });
-  if (result.status < 200 || result.status >= 300) {
-    throw new Error(`Upload failed (HTTP ${result.status}). Try again.`);
-  }
-
-  // 3. Parse the storage id from Convex's JSON response.
-  let storageId: string;
+  let storageId: string | undefined;
   try {
-    const parsed: unknown = JSON.parse(result.body);
-    if (typeof parsed !== "object" || parsed === null || !(
-      "storageId" in parsed
-    ) || typeof parsed.storageId !== "string") throw new Error("missing storageId");
-    storageId = parsed.storageId;
-  } catch {
-    throw new Error("Upload response was invalid. Try again.");
-  }
-  try {
-    await convex.action(api.storageUploads.verifyContent, {
-      intentId: upload.intentId,
-      storageId,
+    const endpoint = new URL("/storage-upload", convexSiteUrl());
+    endpoint.searchParams.set("intentId", upload.intentId);
+    const file = new FileSystem.File(uri);
+    const result = await file.upload(endpoint.toString(), {
+      httpMethod: "POST",
+      uploadType: FileSystem.UploadType.BINARY_CONTENT,
+      mimeType,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": mimeType,
+      },
     });
+    if (result.status < 200 || result.status >= 300) {
+      throw new Error(`Upload failed (HTTP ${result.status}). Try again.`);
+    }
+    storageId = parseStorageId(result.body);
     return { storageId, uploadIntentId: upload.intentId };
   } catch (error) {
     try {
@@ -189,4 +165,21 @@ export async function uploadTaskImage(
     }
     throw error;
   }
+}
+
+function parseStorageId(responseBody: string): string {
+  try {
+    const parsed: unknown = JSON.parse(responseBody);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "storageId" in parsed &&
+      typeof parsed.storageId === "string"
+    ) {
+      return parsed.storageId;
+    }
+  } catch {
+    // Normalize all malformed responses to the same actionable error.
+  }
+  throw new Error("Upload response was invalid. Try again.");
 }

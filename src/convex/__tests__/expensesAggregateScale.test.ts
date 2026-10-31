@@ -164,4 +164,33 @@ it("backfills large expense history and keeps summary/category rollups exact", a
     available: true,
     categories: [{ name: "Rent", amount: 150_700 }],
   });
-}, 90_000);
+
+  const oldYear = Number(oldDate.slice(0, 4));
+  const oldMonth = Number(oldDate.slice(5, 7));
+  await expect(asAdmin.query(api.expenses.directoryCount, {
+    year: oldYear,
+    month: oldMonth,
+    currency: "LBP",
+    status: "pending",
+  })).resolves.toEqual({ available: true, totalRecordCount: 1 });
+  await expect(asAdmin.query(api.expenses.directoryCount, {
+    year: oldYear,
+    month: oldMonth,
+    currency: "LBP",
+    status: "paid",
+  })).resolves.toEqual({ available: true, totalRecordCount: 0 });
+
+  await asAdmin.mutation(api.expenses.update, { id: firstExpenseId, status: "paid" });
+  await expect(asAdmin.query(api.expenses.directoryCount, {
+    year: oldYear,
+    month: oldMonth,
+    currency: "LBP",
+    status: "pending",
+  })).resolves.toEqual({ available: true, totalRecordCount: 0 });
+  await expect(asAdmin.query(api.expenses.directoryCount, {
+    year: oldYear,
+    month: oldMonth,
+    currency: "LBP",
+    status: "paid",
+  })).resolves.toEqual({ available: true, totalRecordCount: 1 });
+}, 600_000);

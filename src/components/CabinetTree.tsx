@@ -80,6 +80,9 @@ function CabinetNode({
   const status = String(nodeDatum.attributes?.status ?? "operational");
   const label = String(nodeDatum.attributes?.label ?? nodeDatum.name);
   const zone = String(nodeDatum.attributes?.zone ?? "");
+  const amperage = String(nodeDatum.attributes?.amperage ?? "—");
+  const switchCount = String(nodeDatum.attributes?.switchCount ?? "—");
+  const customerCount = String(nodeDatum.attributes?.customerCount ?? "—");
   const id = String(nodeDatum.attributes?._id ?? "");
   const moreOf = String(nodeDatum.attributes?.moreOf ?? "");
   const childCount = Number(nodeDatum.attributes?.childCount ?? 0);
@@ -111,7 +114,7 @@ function CabinetNode({
 
   return (
     <g>
-      <foreignObject width={148} height={64} x={-74} y={-32} style={{ overflow: "visible" }}>
+      <foreignObject width={148} height={78} x={-74} y={-39} style={{ overflow: "visible" }}>
         <div className="relative">
           <div
             onClick={() => {
@@ -120,7 +123,7 @@ function CabinetNode({
               onOpen?.(id);
             }}
             className={cn(
-              "flex h-14 w-36 cursor-pointer items-center gap-2 rounded-lg border bg-card px-2 shadow-sm transition-shadow hover:shadow-md",
+              "flex h-[70px] w-36 cursor-pointer items-center gap-2 rounded-lg border bg-card px-2 shadow-sm transition-shadow hover:shadow-md",
               highlighted
                 ? "border-primary ring-2 ring-primary/50 shadow-md"
                 : isMatch
@@ -168,6 +171,11 @@ function CabinetNode({
                     : zone || status}
                 </span>
               </span>
+              {id && (
+                <span className="block truncate text-[10px] leading-tight text-muted-foreground" title={t("{amperage} A · {switches} switches · {customers} clients", { amperage, switches: switchCount, customers: customerCount })}>
+                  {amperage} A · {switchCount} sw · {customerCount} {t("Clients").toLowerCase()}
+                </span>
+              )}
             </span>
           </div>
           {/* Collapse/expand chevron: org-chart convention with hidden-count

@@ -469,6 +469,21 @@
   }
 }
 
+@keyframes network-flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+.network-flow-line {
+  stroke-dasharray: 7 6;
+  animation: network-flow 2.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .network-flow-line {
+    animation: none;
+  }
+}
+
 .volta-sidebar-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: color-mix(

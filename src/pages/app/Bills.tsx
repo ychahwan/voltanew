@@ -777,13 +777,13 @@ export default function Bills() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
             {t("Bills")}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {periodLabel(year, month)} ·{" "}
             {t("updates live as payments are approved.")}
             {overdueAgeing && overdueAgeing.count > 0 && (

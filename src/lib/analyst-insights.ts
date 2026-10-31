@@ -57,6 +57,43 @@ function pct(part: number, whole: number): number {
   return Math.round((part / whole) * 1000) / 10;
 }
 
+type CurrencyTotals = Map<string, number>;
+const UNKNOWN_CURRENCY = "unknown";
+
+function currencyOf(row: InsightRow): string {
+  return str(row, "currency").trim() || UNKNOWN_CURRENCY;
+}
+
+function sumByCurrency(
+  rows: InsightRow[],
+  amountOf: (row: InsightRow) => number = (row) => num(row, "amount"),
+): CurrencyTotals {
+  const totals: CurrencyTotals = new Map();
+  for (const row of rows) {
+    const currency = currencyOf(row);
+    totals.set(currency, (totals.get(currency) ?? 0) + amountOf(row));
+  }
+  return totals;
+}
+
+function formatCurrencyTotals(totals: CurrencyTotals): string {
+  return [...totals]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, amount]) => currency === UNKNOWN_CURRENCY
+      ? `${fmtMoneyCents(amount)} (currency unavailable)`
+      : `${currency} ${fmtMoneyCents(amount)}`)
+    .join(", ");
+}
+
+/** Preserve existing thresholds while applying each one within its currency. */
+function largestCurrencyTotal(totals: CurrencyTotals): number {
+  return Math.max(0, ...totals.values());
+}
+
+function currencyInsightId(base: string, currency: string, currencyCount: number): string {
+  return currencyCount > 1 ? `${base}-${currency}` : base;
+}
+
 // ── 1. Payments ──────────────────────────────────────────────────────────────
 
 function paymentInsights(
@@ -69,7 +106,8 @@ function paymentInsights(
   const rejected = data.payments.filter((p) => str(p, "status") === "rejected");
 
   // Pending backlog: money awaiting admin approval.
-  const pendingAmount = pending.reduce((a, p) => a + num(p, "amount"), 0);
+  const pendingByCurrency = sumByCurrency(pending);
+  const pendingAmount = largestCurrencyTotal(pendingByCurrency);
   if (pending.length > 0) {
     const oldest = [...pending].sort((a, b) => num(a, "createdAt") - num(b, "createdAt"))[0];
     const days = Math.floor((now - num(oldest, "createdAt")) / 86_400_000);
@@ -77,7 +115,7 @@ function paymentInsights(
       id: "payments-pending-backlog",
       domain: "payments",
       severity: days >= 7 || pendingAmount >= 5_000_00 ? "critical" : "warning",
-      title: `${pending.length} collection${pending.length === 1 ? "" : "s"} worth ${fmtMoneyCents(pendingAmount)} await admin approval`,
+      title: `${pending.length} collection${pending.length === 1 ? "" : "s"} worth ${formatCurrencyTotals(pendingByCurrency)} await admin approval`,
       detail: `Pending since as far back as ${days >= 1 ? `${days} day${days === 1 ? "" : "s"} ago` : "earlier today"}. Clients see these as unsettled even though collectors already recorded them.`,
       implication:
         "Pending payments block bills from reaching a clean 'paid' state and can cause duplicate collection attempts.",
@@ -118,9 +156,9 @@ function paymentInsights(
     );
   });
   if (overdue.length > 0) {
-    const amount = overdue.reduce(
-      (a, b) => a + (num(b, "total") - num(b, "paidAmount") - num(b, "pendingAmount")),
-      0,
+    const overdueByCurrency = sumByCurrency(
+      overdue,
+      (bill) => num(bill, "total") - num(bill, "paidAmount") - num(bill, "pendingAmount"),
     );
     const oldest = overdue.reduce((a, b) =>
       num(b, "dueDate") < num(a, "dueDate") ? b : a,
@@ -130,7 +168,7 @@ function paymentInsights(
       id: "payments-overdue-bills",
       domain: "payments",
       severity: days >= 30 ? "critical" : "warning",
-      title: `${overdue.length} bill${overdue.length === 1 ? "" : "s"} overdue totaling ${fmtMoneyCents(amount)}`,
+      title: `${overdue.length} bill${overdue.length === 1 ? "" : "s"} overdue totaling ${formatCurrencyTotals(overdueByCurrency)}`,
       detail: `Oldest is ${days} day${days === 1 ? "" : "s"} past its due date. A bill becomes overdue when it passes its due date with remaining due > 0.`,
       implication:
         "Overdue bills are the main driver of bad debt; the longer they stay unpaid the lower the recovery probability.",
@@ -212,8 +250,11 @@ function collectorInsights(data: Dataset, out: Insight[]): void {
     const approved = mine.filter((p) => str(p, "status") === "approved");
     const pending = mine.filter((p) => str(p, "status") === "pending");
     const rejected = mine.filter((p) => str(p, "status") === "rejected");
-    const total = mine.reduce((a, p) => a + num(p, "amount"), 0);
-    const approvedAmt = approved.reduce((a, p) => a + num(p, "amount"), 0);
+    const totalByCurrency = sumByCurrency(mine);
+    const approvedByCurrency = new Map([...totalByCurrency.keys()].map((currency) => [currency, 0]));
+    for (const [currency, amount] of sumByCurrency(approved)) {
+      approvedByCurrency.set(currency, amount);
+    }
 
     // Approval rate on decided payments only.
     const decided = approved.length + rejected.length;
@@ -225,7 +266,7 @@ function collectorInsights(data: Dataset, out: Insight[]): void {
           domain: "collectors",
           severity: rate < 60 ? "critical" : "warning",
           title: `${String(collector.name ?? "Collector")} has a ${rate}% approval rate`,
-          detail: `${rejected.length} of ${decided} decided collections were rejected; ${fmtMoneyCents(approvedAmt)} approved of ${fmtMoneyCents(total)} recorded.`,
+          detail: `${rejected.length} of ${decided} decided collections were rejected; ${formatCurrencyTotals(approvedByCurrency)} approved of ${formatCurrencyTotals(totalByCurrency)} recorded.`,
           implication:
             "Low approval rates mean the admin is rejecting this collector's entries — a signal of sloppy or dishonest recording.",
           action: `Review ${String(collector.name ?? "this collector")}'s rejected payments and retrain or investigate.`,
@@ -234,11 +275,12 @@ function collectorInsights(data: Dataset, out: Insight[]): void {
     }
 
     if (pending.length >= 5) {
-      const pendingAmt = pending.reduce((a, p) => a + num(p, "amount"), 0);        out.push({
+      const pendingByCurrency = sumByCurrency(pending);
+      out.push({
           id: `collector-backlog-${id}`,
           domain: "collectors",
           severity: pending.length >= 15 ? "critical" : "warning",
-          title: `${String(collector.name ?? "Collector")} has ${pending.length} collections awaiting approval (${fmtMoneyCents(pendingAmt)})`,
+          title: `${String(collector.name ?? "Collector")} has ${pending.length} collections awaiting approval (${formatCurrencyTotals(pendingByCurrency)})`,
         detail: "Recorded but not yet approved by an admin.",
         implication:
           "A growing per-collector backlog delays revenue recognition and client balance updates.",
@@ -350,28 +392,36 @@ function expenseInsights(data: Dataset, now: number, out: Insight[]): void {
   const monthKey = `${period.year}-${String(period.month).padStart(2, "0")}`;
 
   const byMonth = new Map<string, number>();
+  const currencies = new Set<string>();
   for (const e of data.expenses) {
     const d = str(e, "date");
     if (!d) continue;
-    const key = d.slice(0, 7);
+    const currency = currencyOf(e);
+    currencies.add(currency);
+    const key = `${currency}\u0000${d.slice(0, 7)}`;
     byMonth.set(key, (byMonth.get(key) ?? 0) + num(e, "amount"));
   }
-  const thisMonth = byMonth.get(monthKey) ?? 0;
 
   // Month-over-month spike (>50% and > 200 major units).
   const prevKey = (() => {
     const d = new Date(Date.UTC(period.year, period.month - 2, 1));
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
   })();
-  const prevMonth = byMonth.get(prevKey) ?? 0;
-  if (prevMonth > 20_000 && thisMonth > prevMonth * 1.5) {
+  const spikeCurrencies = [...currencies].filter((currency) => {
+    const thisMonth = byMonth.get(`${currency}\u0000${monthKey}`) ?? 0;
+    const prevMonth = byMonth.get(`${currency}\u0000${prevKey}`) ?? 0;
+    return prevMonth > 20_000 && thisMonth > prevMonth * 1.5;
+  });
+  for (const currency of spikeCurrencies) {
+    const thisMonth = byMonth.get(`${currency}\u0000${monthKey}`) ?? 0;
+    const prevMonth = byMonth.get(`${currency}\u0000${prevKey}`) ?? 0;
     const rise = pct(thisMonth - prevMonth, prevMonth);
     out.push({
-      id: "expenses-month-spike",
+      id: currencyInsightId("expenses-month-spike", currency, spikeCurrencies.length),
       domain: "expenses",
       severity: rise >= 100 ? "critical" : "warning",
-      title: `Expenses up ${rise}% vs last month (${fmtMoneyCents(thisMonth)} vs ${fmtMoneyCents(prevMonth)})`,
-      detail: `Compared to ${prevKey}.`,
+      title: `Expenses up ${rise}% vs last month (${formatCurrencyTotals(new Map([[currency, thisMonth]]))} vs ${formatCurrencyTotals(new Map([[currency, prevMonth]]))})`,
+      detail: `Compared to ${prevKey} in ${currency === UNKNOWN_CURRENCY ? "an unspecified currency" : currency}.`,
       implication:
         "Cost spikes eat the month's margin; worth checking which category drove it before it becomes the new normal.",
       action: "Open Expenses, filter to this month, and identify which category caused the jump.",
@@ -379,43 +429,50 @@ function expenseInsights(data: Dataset, now: number, out: Insight[]): void {
   }
 
   // Category concentration: one category > 60% of this month's spend.
-  const catThisMonth = new Map<string, number>();
+  const catByCurrency = new Map<string, Map<string, number>>();
   for (const e of data.expenses) {
     if (str(e, "date").startsWith(monthKey)) {
+      const currency = currencyOf(e);
       const cat = str(e, "categoryId");
+      const catThisMonth = catByCurrency.get(currency) ?? new Map<string, number>();
       catThisMonth.set(cat, (catThisMonth.get(cat) ?? 0) + num(e, "amount"));
+      catByCurrency.set(currency, catThisMonth);
     }
   }
-  const catTotal = [...catThisMonth.values()].reduce((a, b) => a + b, 0);
-  if (catTotal > 0 && catThisMonth.size >= 2) {
+  const concentrationCurrencies = [...catByCurrency].filter(([, categories]) => {
+    const total = [...categories.values()].reduce((a, b) => a + b, 0);
+    const top = Math.max(0, ...categories.values());
+    return total > 0 && categories.size >= 2 && pct(top, total) >= 60;
+  });
+  for (const [currency, catThisMonth] of concentrationCurrencies) {
+    const catTotal = [...catThisMonth.values()].reduce((a, b) => a + b, 0);
     const [topCat, topAmt] = [...catThisMonth.entries()].sort((a, b) => b[1] - a[1])[0];
     const share = pct(topAmt, catTotal);
-    if (share >= 60) {
-      const catName = String(
-        data.expenseCategories.find((c) => str(c, "_id") === topCat)?.name ?? topCat,
-      );
-      out.push({
-        id: "expenses-category-concentration",
-        domain: "expenses",
-        severity: "info",
-        title: `${catName} is ${share}% of this month's expenses`,
-        detail: `${fmtMoneyCents(topAmt)} of ${fmtMoneyCents(catTotal)} spent this month.`,
-        implication:
-          "Single-category concentration is normal for grid rent months but worth confirming it is planned, not runaway cost.",
-        action: `Verify the ${catName} spending is planned (contracted) and not duplicated entries.`,
-      });
-    }
+    const catName = String(
+      data.expenseCategories.find((c) => str(c, "_id") === topCat)?.name ?? topCat,
+    );
+    out.push({
+      id: currencyInsightId("expenses-category-concentration", currency, concentrationCurrencies.length),
+      domain: "expenses",
+      severity: "info",
+      title: `${catName} is ${share}% of this month's ${currency === UNKNOWN_CURRENCY ? "expenses (currency unavailable)" : `${currency} expenses`}`,
+      detail: `${formatCurrencyTotals(new Map([[currency, topAmt]]))} of ${formatCurrencyTotals(new Map([[currency, catTotal]]))} spent this month.`,
+      implication:
+        "Single-category concentration is normal for grid rent months but worth confirming it is planned, not runaway cost.",
+      action: `Verify the ${catName} spending is planned (contracted) and not duplicated entries.`,
+    });
   }
 
   // Unpaid (pending) expenses piling up.
   const unpaid = data.expenses.filter((e) => str(e, "status") === "pending");
   if (unpaid.length >= 3) {
-    const amt = unpaid.reduce((a, e) => a + num(e, "amount"), 0);
+    const unpaidByCurrency = sumByCurrency(unpaid);
+    const largestUnpaidCurrencyTotal = largestCurrencyTotal(unpaidByCurrency);
     out.push({
       id: "expenses-unpaid",
       domain: "expenses",
-      severity: amt >= 5_000_00 ? "critical" : "warning",
-      title: `${unpaid.length} unpaid expenses totaling ${fmtMoneyCents(amt)}`,
+      severity: largestUnpaidCurrencyTotal >= 5_000_00 ? "critical" : "warning",
+      title: `${unpaid.length} unpaid expenses totaling ${formatCurrencyTotals(unpaidByCurrency)}`,
       detail: "Recorded but not yet paid — these are liabilities accruing.",
       implication:
         "Unpaid expenses distort the net-result picture and can strain supplier relationships.",

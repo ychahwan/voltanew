@@ -479,8 +479,8 @@ async function enrichTask(ctx: QueryCtx, task: Doc<"tasks">) {
 }
 
 /**
- * Short-lived upload URL for a task image. Caller POSTs the file there and
- * passes the returned storageId to tasks.create. Same pattern as expenses.
+ * Short-lived upload intent for a task image. The authenticated storage
+ * endpoint binds the resulting ID before it can be attached.
  */
 export const generateUploadUrl = mutation({
   args: { taskId: v.optional(v.id("tasks")) },
@@ -502,6 +502,7 @@ export const generateUploadUrl = mutation({
       tenantId: user.tenantId,
       userId: user._id,
       kind: "taskImage",
+      taskId: args.taskId,
     });
   },
 });
@@ -1258,6 +1259,8 @@ export const updateStatus = mutation({
           tenantId: task.tenantId,
           userId: user._id,
           kind: "taskImage",
+          taskId: task._id,
+          requireTaskBinding: true,
         });
         await ctx.db.insert("taskCompletionPhotos", {
           tenantId: task.tenantId,
@@ -1369,6 +1372,7 @@ export const updateDetails = mutation({
         tenantId: task.tenantId,
         userId: user._id,
         kind: "taskImage",
+        taskId: task._id,
       });
       patch.imageStorageId = nextImageStorageId;
     } else if (args.imageUploadIntentId) {
@@ -1387,7 +1391,7 @@ export const updateDetails = mutation({
     if (args.assigneeId !== undefined) {
       const next = {
         ...task,
-        assigneeId: (args.assigneeId || undefined) as Id<"users"> | undefined,
+        assigneeId: args.assigneeId || undefined,
       };
       if (next.assigneeId && next.assigneeId !== task.assigneeId) {
         await notifyTaskEvent(ctx, next, {

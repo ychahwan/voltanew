@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test": "vitest run --pool=threads --maxWorkers=2",
     "dev": "vite",
     "dev:vite": "vite",
     "dev:local": "convex dev --env-file .env.local --start \"npm run dev:vite\"",

@@ -1,5 +1,242 @@
 # Engineering changes
 
+## 2026-10-31 — Prevent duplicate tenant onboarding by administrator phone
+
+- Tenant creation now writes a temporary normalized-phone claim in the same transaction as the tenant and `tenant.created` audit event. Concurrent requests using different workspace names but the same administrator phone cannot both start provisioning. The claim clears after all setup stages succeed and remains when Auth or setup outcomes are uncertain; no blind retry is attempted. Tenant deletion removes retained claims with the tenant row. Tenant APIs do not expose claim metadata. Regression tests and local validation are recorded with the current change; hosted OCC and Auth behavior remain unverified.
+
+## 2026-10-31 — Verify paginated collection-feed role boundaries at the public endpoint
+
+- Added registered Convex runtime coverage for `payments.listWithBillPage`: anonymous, office, and field callers are denied; collectors can see only their own tenant rows and cannot supply another collector ID; tenant admins see only same-tenant records and cannot filter using a foreign user. Existing handler guards were already correct, so no access policy changed. Focused review-query suite passed (1 file / 2 tests); full-suite, typecheck, build, and lint verification are recorded for the current worktree separately.
+
+## 2026-10-31 — Prevent duplicate AI Analyst runs per user
+
+- Added a tenant/user/status index for active-run checks and revalidated same-user active work atomically inside `analyst.createRun` before inserting. This closes the race between the prior preflight query and the run mutation while preserving independent runs for other authorized admins. Focused Analyst suites passed (3 files / 27 tests); typecheck and scoped lint passed. Hosted Convex OCC/index rollout remain unverified.
+
+## 2026-10-31 — Make WhatsApp reminder audiences pagination-aware
+
+- The Clients reminder dialog no longer treats its 25 loaded rows as the full audience. Convex previews tenant-scoped active counts and filtered indexed matches; sending filtered clients re-resolves the same search/status on the server and processes the complete match set in durable batches without a per-run recipient cap. Large filtered previews show a lower bound. Zone/cabinet and short local-only filters are disabled for filtered sending to avoid misleading partial audiences. Focused runtime tests cover counts, filtering, skip handling, server-side targeting, more than 200 recipients, and role denial. Hosted Convex budget checks remain open.
+
+## 2026-10-31 — Keep expense status directory rollups current
+
+- Fixed `expenseAnalyticsTrigger` returning early on status-only edits, which left exact pending/paid directory counts stale after the analytics backfill. Added a regression that asserts the status count moves from pending to paid. Focused expense suites passed (3 files / 9 tests), the full suite passed (215 files / 1,562 tests), typecheck/build passed, full lint had 0 errors / 24 warnings, and diff check passed. Hosted Convex OCC remains unverified.
+
+## 2026-10-31 — Translate table resizing accessibility instructions
+
+- Added Arabic translations for the column resize separator label and tooltip after the full dictionary-coverage test found them missing. The focused i18n suite passed (8 tests), and the complete rerun passed (215 files / 1,562 tests). Typecheck/build passed, full lint had 0 errors / 24 warnings, and diff check passed.
+
+## 2026-10-31 — Make the full test command use a stable isolated thread pool
+
+- Added the missing `pnpm test` script and configured Vitest to use isolated worker threads with a two-worker cap. The previous default fork pool took over 13 minutes and intermittently timed out starting one file worker; the thread-pool run completed all 215 files / 1,553 tests in 93.22 seconds, and the exact `pnpm test` script passed in 93.15 seconds while preserving per-file isolation. Node emitted existing edge-runtime `localStorage` experimental warnings; no test failures occurred.
+
+## 2026-10-31 — Keep map impact totals visible and repair legacy Settings projection
+
+- Kept simulation controls in the selected-cabinet action panel beside Open details; the upper impact card remains dedicated to amperage, linked customers, cabinet count, and switch count. Its description now distinguishes a potential impact estimate from combined simulated trips. Missing per-cabinet metrics contribute zero when another affected cabinet has a value; a metric stays unavailable when every source value is missing.
+- Fixed Settings classification for legacy rows without optional `aiProvider`, normalized the existing Gemini default at the query boundary, and separated loading, no-selected-workspace, and missing-settings states. Authenticated local Settings rendering was confirmed.
+- Focused impact/Settings/bill authorization suites passed (3 files / 35 tests); the isolated tenantless-user suite passed (1 file / 5 tests). Typecheck, production build, diff check passed. Full Vitest reported 1,547 passing tests / 214 files but a worker startup timeout for the tenantless-user file; the file passed in isolation. Full ESLint had 0 errors / 24 Fast Refresh/generated-file warnings. See `docs/quality/test-coverage.md` for exact scope.
+
+## 2026-10-31 — Load all cabinet-map pages and show simulation totals
+
+- The GPS map now advances through tenant cabinet cursor pages automatically, reports progress, removes manual Next pagination, and waits to plot until the complete cabinet set is loaded. The impact panel focuses on total rated amperage, linked customers, cabinets, and switches for the selected scope or combined simulation. Existing status-colored markers and client-only multi-cabinet simulation remain unchanged.
+- Added registered Convex tests for `bills.voidBill` and `bills.deleteBill` authorization and payment-preservation boundaries. Focused tests, typecheck, lint, and diff checks are recorded after the implementation batch.
+
+## 2026-10-31 — Restore Settings rendering for legacy tenant rows
+
+- `settings.get` now supplies the existing Gemini provider default when older tenant settings rows omit the optional `aiProvider` field. The Settings page had treated that valid legacy response as a missing workspace; it now also distinguishes query loading, platform overview without a selected workspace, and an actually unavailable tenant settings row. Focused verification follows this entry.
+
+## 2026-10-31 — Reject invalid individual WhatsApp reminder targets
+
+- The individual-audience path previously treated a missing or foreign-tenant client ID as an empty audience and returned a successful zero-send result. It now raises a workspace-scoped validation error before queuing any log or provider work.
+- Added registered Convex action tests for anonymous/limited-role denial and foreign tenant template/client rejection, asserting no message-log writes. Focused action, audience-bounds, and dispatch suites passed (3 files / 14 tests); root typecheck, scoped ESLint, production build, and `git diff --check` passed. Hosted provider behavior remains unverified.
+
+## 2026-10-31 — Verify cabinet-map impact simulation and record credential-throttle boundary
+
+- Confirmed GPS cabinet markers use recorded status colors; the map can simulate multiple cabinets off, loads complete topology and summary cursors before calculating impact, deduplicates shared downstream cabinets, and displays combined amperage, switches, customer links, and affected-cabinet totals. Focused impact and topology-stat suites passed (2 files / 7 tests). No source changes were needed for this map request; authenticated browser rendering remains unverified.
+- Reviewed the installed Convex Auth credentials implementation and documented its default account-keyed failed-login throttle and the remaining need to verify trusted deployment edge abuse controls. No authentication policy was changed.
+
+## 2026-10-31 — Final verification follow-up
+
+- After the initial timeout/fixture report below, the full suite completed successfully (213 files / 1,546 tests). The latest root typecheck and production build passed, full ESLint had 0 errors / 24 warnings, and `git diff --check` passed. The Network Map update has no authenticated browser screenshot verification yet.
+
+## 2026-10-31 — Add cabinet map status colors and multi-outage simulation
+
+- GPS map pins now use recorded operational status colors, with cabinet type retained in the marker glyph. The impact card supports multiple hypothetical off simulations, complete-data loading on demand, unique downstream cabinet aggregation, restore and clear actions, and red no-supply marker/link highlights. No backend status, history, or equipment state is mutated. Customer counts are labeled as links because the per-cabinet summaries can overlap; ampacity is configured switch rating. `cabinet-impact.test.ts` covers overlapping trips and invalid IDs. Full Vitest passed (213 files / 1,546 tests), root typecheck/build passed, full ESLint had 0 errors / 24 warnings, and diff check passed; authenticated browser rendering remains unverified.
+
+## 2026-10-31 — Reconcile full-suite upload fixture and timeout results
+
+- The initial full run had 208 files pass and three failures (1,523/1,526 tests): one expense upload fixture lacked server ownership proof, while two tests timed out under suite load. Fixed the fixture and confirmed the affected suites individually. The subsequent full run passed (213 files / 1,546 tests) after increasing only the cabinet photo and overdue aggregate test budgets; both timeout-sensitive tests passed quickly alone. Root typecheck passed. The build and full lint are being rerun after the Network Map UI work.
+
+## 2026-10-31 — Compact task metrics and complete asset status follow-up flows
+
+- Reduced the Tasks summary cards' vertical padding while retaining their three-column desktop layout. Cabinet editing now includes the existing operational/maintenance/offline status values and offers the standard follow-up task prompt after a successful status change. Client Detail now offers that same prompt after enabling/disabling a linked cable or switch; waiver and status controls are hidden for roles without network-management permissions and unavailable for archived records. Aligned the Readings heading actions so Excel worksheet and Record reading remain together on desktop and wrap cleanly on narrow screens. No status policy or financial behavior changed.
+- Root typecheck, scoped ESLint, 7 focused Convex authorization/upload suites (71 tests), and `git diff --check` passed. The local Tasks route and accessible page content were inspected; a new authenticated screenshot was not captured. Browser mutation flows remain unverified.
+
+## 2026-10-31 — Require server ownership proof before attaching uploaded files
+
+- `consumeUploadIntent` now requires the `ownershipVerifiedAt` marker written only by the authenticated upload HTTP action. This closes an attachment path for still-live legacy intents whose storage ID came from the old native upload flow. Existing historical attachments remain untouched. Upload/attachment/URL suites passed (6 files / 62 tests), with typecheck and scoped lint passed. Hosted Convex storage behavior remains unverified.
+
+## 2026-10-31 — Close task authorization regression coverage gaps
+
+- Added registered-handler tests for assigned office operators attempting to edit/delete tasks they did not create, and for admin-only bulk deletion with tenant-bounded effects. Focused task authorization tests passed (1 file / 9 tests), as did typecheck, scoped ESLint, and `git diff --check`. The UI authorization policy and backend task behavior are unchanged; hosted Convex concurrency/read-write budgets remain unverified.
+
+## 2026-10-31 — Exercise expense mutation role denial through Convex runtime
+
+- Added registered-handler coverage proving field operators cannot create, edit, or delete expenses; the test verifies expense rows remain unchanged after all denied calls. Expense authorization/integrity suites passed (3 files / 27 tests), as did typecheck, scoped ESLint, and `git diff --check`. Hosted Convex OCC remains unverified.
+
+## 2026-10-31 — Verify expense category and attachment ownership boundaries
+
+- Added public-handler denial coverage for office-operator category configuration changes and for expenses attempting to claim another tenant's or another user's pending upload intent. Rejected claims leave the intents unconsumed and create no expense or audit event. Focused expense tests passed (6 files / 45 tests); the latest full `pnpm test` passed (215 files / 1,556 tests), root typecheck, scoped ESLint, and `git diff --check`. Hosted HTTP storage integration and Convex OCC/resource limits remain unverified.
+
+## 2026-10-31 — Bind task completion photos to the task they document
+
+- `consumeUploadIntent` now rejects a task-image intent bound to a different task. Completion-photo attachments require a bound intent; task edit uploads include their target task ID, while unbound creation and legacy generic-edit uploads remain compatible. Added a regression that proves a cross-task attempt leaves the intent, photo rows, and task status unchanged. Focused task/storage tests passed (4 files / 54 tests), root typecheck, mobile `tsc --noEmit`, scoped ESLint, and `git diff --check`. Hosted Convex OCC and live storage behavior remain unverified.
+
+## 2026-10-31 — Bound user deletion session cleanup
+
+- The installed Auth helper used unbounded reads for all sessions and refresh tokens. User deletion now preflights and deletes those rows transactionally with the account/credential changes, with caps of 50 sessions and 500 total refresh tokens. Over-limit history fails before any write. `usersDelete.test.ts` passed (13 tests), related tenant/user authorization suites passed (66 tests), and the complete serialized suite passed (213 files / 1,540 tests); typecheck, production build, full ESLint (0 errors / 24 Fast Refresh/generated-suppression warnings), and `git diff --check` passed. Hosted Convex OCC/read-write budget validation remains open.
+
+## 2026-10-31 — Group the Readings page header actions
+
+- The Excel worksheet link and Record reading action now share a right-aligned header group on desktop instead of separating the title from its primary action. The controls wrap naturally at smaller widths; route and reading behavior are unchanged. The authenticated local page accessibility tree confirmed both controls render; root typecheck, scoped ESLint, `git diff --check`, and production build passed. A post-change visual screenshot was not available in this environment.
+
+## 2026-10-31 — Compact Expenses summary cards and complete Network Map Arabic strings
+
+- Expenses now fits its equivalent currency totals and top-category summaries in one desktop row from xl widths, with compact card padding/icons, tabular one-line amounts, and truncation for long category labels. Tablet and phone grids continue to reflow. Added the three missing Arabic Network Map status strings found by the full-suite dictionary check. Full serialized Vitest passed (213 files / 1,538 tests), typecheck and production build passed, and scoped ESLint had 0 errors and 3 existing i18n Fast Refresh warnings. The Impeccable layout scan returned no findings. Authenticated screenshot capture after the visual change remains unverified because headless Chromium exited with SIGTRAP in this environment.
+
+## 2026-10-30 — Keep Full Network in frame while expanding
+
+- Browser review found Expand all briefly zoomed to 172%, clipping much of the graph while the force simulation spread new nodes; the later settled fit then jumped to 65%. Before any branch or full-network expansion, the camera now zooms out around its current center when needed. The regular settle-and-fit pass still determines the final scale. Added unit coverage for center-preserving zoom and for leaving an already zoomed-out view unchanged. The authenticated 51-cabinet browser showed all 51 nodes after expansion at 72%, with the settled graph still in frame. Focused graph/force tests passed (2 files / 25 tests), root typecheck, scoped ESLint, and `git diff --check` passed. A rendered 575-cabinet browser pass remains unverified.
+
+## 2026-10-30 — Use the Full Network canvas more efficiently
+
+- Full Network fitting added the requested safety margin twice: once by shrinking the usable viewport and again by expanding the measured bounds. The fit now applies the margin once around the actual cabinet bounds, keeping the graph centered while making better use of the available canvas. A regression checks the expected fit scale and centering. In the authenticated 51-cabinet browser, Expand all showed all recorded nodes and links; fullscreen fit used the larger canvas. Focused graph/force tests passed (2 files / 23 tests), typecheck and scoped ESLint passed, the full suite passed 214 files / 1,555 tests during this batch, and production build passed after the change with the existing Zod annotation and empty Convex chunk warnings. A rendered 575-cabinet browser view remains unverified.
+
+## 2026-10-30 — Immediate fit after Full Network collapse
+
+- Browser review found that collapsing a large graph kept the old zoom while the reduced force simulation needlessly settled, leaving only a few source cabinets tiny for about two seconds. Auto-fit now waits for physics only when cabinets enter during an expansion; retained nodes fit immediately after collapse and resize. Added direct coverage for expand, collapse, settled, and reduced-motion fit timing. After the fix, the windowed graph reached 139% immediately and 162% after settling; fullscreen reached 236%. The expanded 51-cabinet graph fit at 74%. Focused graph/force tests passed (2 files / 22 tests), typecheck, scoped ESLint, and diff check passed. A rendered 575-cabinet browser dataset remains unavailable; the force suite covers finite 575-node coordinates.
+
+## 2026-10-30 — Refine Full Network direction markers
+
+- Browser review showed the default SVG marker units scaled arrowheads with capacity-weighted link width. Changed arrows to a fixed 7-unit user-space marker so direction stays visible without competing with cabinet bubbles. Corrected the accessible graph description for all three selectable metrics and recorded-link semantics. Verified fullscreen, detail-panel hide/show, expand/collapse, and search-to-path on the local Dora demo. Graph/force/i18n tests (3 files / 29 tests), root typecheck, scoped ESLint, and diff check passed; a 575-node browser view and dark/reduced-motion visuals remain open.
+
+## 2026-10-30 — Improve Full Network fit and readability
+
+- Browser inspection found Full Network clusters were spread beyond the graph viewport; Fit scaled cabinet nodes too small and allowed overlap with controls. Added gentle per-node X/Y centering while preserving spring/collision physics, tightened link spacing, and reduced overlay-safe margins to use more of the canvas. Fit-zoom bubble values use compact notation; cabinet-name labels are limited to selected, hovered, or larger nodes, while exact values remain in the details panel and accessible labels.
+- Verified the 51-cabinet local tenant graph in standard/fullscreen layouts, expanded all branches (51/51 connected cabinets), and confirmed the details-panel hide/show control. Focused graph/force suites passed (2 files / 21 tests); full Vitest passed (214 files / 1,554 tests); root typecheck passed; full ESLint reported 0 errors / 24 warnings; build passed with existing third-party Zod annotation and empty Convex chunk warnings. No topology records were mutated. A 575-node rendered browser stress test and dark/reduced-motion visual checks remain open.
+
+## 2026-10-30 — Keep Full Network responsive while summaries load
+
+- Cabinet summary pages previously changed the graph's node objects and retriggered the force-simulation effect, repeatedly resetting cabinet positions and alpha while the 8-row summary cursor loaded. The graph now keys simulation lifetime to topology/visible-node changes and updates lens-dependent bubble, collision, and link geometry in place. The selected-cabinet panel also moves beside the graph at desktop widths (xl), improving the browsing layout before fullscreen.
+- Added a regression proving lens geometry updates do not reheat the simulation. Focused graph/force tests passed (2 files / 18 tests), root typecheck, scoped ESLint, and `git diff --check`. Full Network screenshot review remains unverified because sandboxed Chromium could not launch and the app had no authenticated local session. No topology or financial behavior changed.
+
+## 2026-10-29 — Verify AI meter proposal reviewer boundaries at public endpoints
+
+- Added registered Convex runtime coverage for `aiReading.approveAiProposal` and `rejectAiProposal`. Anonymous, collector, customer, and cross-tenant review attempts are rejected before reading, proposal, or event writes; an authorized field operator can reject and the history event is attributed to that reviewer. Existing source guards and approval rules were unchanged; successful/concurrent approval remains covered by the aggregate runtime test.
+- The focused AI review, approval, and upload suites passed (4 files / 24 tests); root typecheck, scoped ESLint, and `git diff --check` passed. Hosted Convex authorization/OCC behavior remains unverified.
+
+## 2026-10-29 — Improve Full Network graph spacing and fitting
+
+- Removed the graph's depth-alignment force so connected cabinets settle into an organic force layout rather than visually forming columns. Fit now measures live D3 node coordinates, includes label space, and allows compact collapsed branches to scale up to 3×. Full Network search/expand/collapse fitting waits for the branch simulation to spread before centering it.
+- Full Network refits after cabinet summaries finish loading, so final lens-scaled node sizes are included. Added regression coverage for bounded zoom on compact graph extents. Graph/topology suites passed (3 files / 27 tests), typecheck/build/scoped ESLint and `git diff --check` passed. Authenticated browser screenshots could not be captured because the local app redirected to sign-in and no test session was available.
+
+## 2026-10-29 — Verify payment review read boundaries in Convex runtime
+
+- Added a registered-handler runtime test for `payments.pendingForBill` and `payments.collectorOptions`. It confirms anonymous, office-operator, and collector denial; same-tenant pending rows; empty results for a foreign bill; and a filter option set limited to same-tenant collector and tenant-admin records, excluding platform-admin records. The source authorization policy already enforced these rules, so no financial or role behavior changed.
+- The combined payment review/runtime authorization/pagination suite passed (4 files / 43 tests); root typecheck, scoped ESLint, and `git diff --check` passed. Hosted Convex authorization/OCC behavior and the repository-wide public-handler matrix remain unverified/partial.
+
+## 2026-10-28 — Omit currencyless balance from direct client lookup
+
+- `clients.get` now removes the legacy scalar `balanceDue` from both customer and authorized staff results. The underlying stored cache and financial calculations are unchanged; clients still read bill-derived balances through existing currency-aware flows. Added regression assertions for both access paths. The serialized full test run remains non-green due to two load-sensitive timeouts; focused results follow.
+
+## 2026-10-28 — Put the desktop sidebar toggle on the navigation edge
+
+- Moved the collapse/expand control from the logo row to the sidebar/content seam so it remains visible in both expanded and icon-only modes. The control keeps dynamic accessible labels, exposes `aria-expanded`/`aria-controls`, and preserves the remembered preference. The mobile drawer is unchanged.
+- Browser verification on the authenticated local app confirmed both states and restoration to expanded mode. `nav.test.ts` (10 tests), root typecheck, mobile TypeScript, targeted ESLint, and `git diff --check` passed; production build is being verified after this layout change. Targeted ESLint reports one existing Fast Refresh warning in AppShell.
+- Full serialized Vitest after the Arabic Network Map translation fix passed 1,533 tests and failed two timeouts (`billNumberBackfillRollup.test.ts`, `expensesPagination.test.ts`). Each timed-out file passed alone (1 and 2 tests respectively); this indicates suite-load flakiness remains uncharacterized, so the full suite is not currently green.
+
+## 2026-10-28 — Reverify production-readiness baseline
+
+- The current worktree passes root typecheck, production build, and the full serialized Vitest suite (209 files / 1,533 tests). Full ESLint passes with 0 errors / 24 warnings. Added public cabinet-code integrity runtime coverage for normalization, tenant scoping, and concurrent creates; audit notes now reflect the fixed purge assertion rather than the stale failing status. No production operation was performed; hosted OCC, production-size throughput, and authenticated browser rendering remain unverified.
+
+## 2026-10-28 — Clear financial aggregates during full data purge
+
+- The trigger-free platform reset now removes payment status totals, payment-period/payment-to-bill/payment-to-client entries, bill period/directory/client/overdue entries, and expense analytics entries before each source row is deleted. This retains the raw chunked delete needed to avoid financial relationship validators observing a partially deleted bill/payment set, while ensuring the final purge does not leave financial amounts in the aggregate component.
+- The failure reproduced in `paymentsAggregateScale.test.ts` is fixed. Focused purge/tenant deletion/payment aggregate/graph suites passed (4 files / 28 tests); full Vitest passed (208 files / 1,526 tests). Root typecheck, production build, scoped ESLint, and `git diff --check` passed. Non-financial count aggregates remain namespaced to deleted tenant IDs and are not cleared by the global demo reset.
+
+## 2026-10-28 — Fit the network graph to the real viewport and stop repeated demo seeding
+
+- Network Explorer now uses the measured graph viewport as its SVG coordinate space, so wide layouts no longer fit pixel-sized pans into a fixed 920×680 viewBox. It refits after the graph summaries complete and after changing the metric lens; focused graphs can scale up to 2.4× while remaining inside the viewport. Fullscreen, details-panel resize, and browser resize continue to trigger a fit.
+- The Overview demo action now checks the target tenant before writes and returns a clear skipped result if clients or cabinets already exist. This closes a second additive-seeding route in addition to `demoData:createAll`; existing records are unchanged. Regression coverage verifies the action returns before any mutation.
+- Focused graph/demo-seeding tests passed (3 files / 28 tests). Typecheck and production build passed; scoped ESLint had 0 errors and 3 existing Fast Refresh warnings in `src/lib/i18n.tsx`. The complete suite reported 207 files passed and one unrelated payment aggregate purge assertion failed (1,525 passed / 1 failed / 1,526 tests). `git diff --check` passed. Authenticated browser rendering remains pending.
+
+## 2026-10-27 — Current full-suite verification exposes scale-test timeouts
+
+- Focused network mapping/authorization/pagination tests passed (3 files / 30 tests) and root typecheck passed. The full single-worker suite reported 1,511 passing tests and four timeouts in aggregate scale/recovery suites; the expense scale test also timed out alone despite reaching all final assertions. A parallel run was more unstable. This remains unresolved; do not use the earlier passing run as the current full-suite result.
+
+## 2026-10-27 — Network asset mutation authorization tests
+
+- Added registered endpoint tests for `network.updateTvCable` and `network.updateSwitch`: office operators retain intended access; anonymous, field, collector, and opposite-tenant admins are denied; foreign asset/client/cabinet IDs and incompatible cabinet kinds are rejected. Denial cases preserve asset links and event history. No backend policy changed.
+- Network authorization, mapping, and pagination suites passed (3 files / 30 tests); scoped ESLint and `git diff --check` passed. Hosted Convex OCC remains unverified.
+
+## 2026-10-26 — Bind uploads to authenticated server-created storage IDs
+
+- Replaced client-generated native upload URLs in web and mobile flows with the authenticated `/storage-upload` Convex HTTP action. The action rechecks active intent, purpose-specific role/task ownership, byte limit, and MIME signature, stores the body, then binds only its own storage ID. The deprecated `storageUploads.verifyContent` action refuses caller-selected IDs. Abandonment and bounded expiry cleanup delete only server-bound unreferenced blobs; legacy/unproven IDs remain untouched.
+- Added HTTP-handler/body-bound tests, purpose-role/task-access runtime tests, and server-bound cleanup coverage. Focused verification passed (5 files / 56 tests); full Vitest passed (206 files / 1,513 tests), root and mobile typechecks passed, full lint completed with 0 errors / 24 warnings, production build passed with existing Zod annotation and empty Convex chunk warnings, and `git diff --check` passed. The Convex dev deployment completed successfully; hosted `OPTIONS` returned 204 and unauthenticated `POST` returned 401. Accepted Convex Auth tokens, successful storage writes, and action interruption remain unverified. Web/mobile clients must be released with the backend change because legacy native-upload clients are no longer accepted. No production deployment or cleanup ran.
+
+## 2026-10-26 — Verify task creation boundaries and remove redundant ID cast
+
+- Added registered mutation tests for the intended field-operator follow-up path, customer/field denial from restricted creation, and cross-tenant assignee rejection. Removed an unnecessary cast where the Convex validator already guarantees `Id<"users">`.
+- Focused task runtime tests passed (1 file / 7 tests); root typecheck and scoped ESLint passed. Task behavior and permissions did not change.
+
+## 2026-10-26 — Re-run complete local quality gates
+
+- Resolved the full-suite i18n integrity failure by keeping the Arabic cabinet deletion confirmation entry on one line, consistent with the dictionary test's parser convention; translated content did not change. The rerun passed all 205 test files / 1,503 tests. Root typecheck, production build, full lint, and `git diff --check` passed; lint reported 24 warnings and build emitted existing Zod annotation/empty vendor chunk warnings.
+
+## 2026-10-26 — Preserve generated payment ID types in bill overrides
+
+- The reconciliation planner now carries each payment ID's input type into its output plan, removing six casts at the bill override's payment writes and audit events. The optional partial amount is explicitly guarded. Monetary planning and lifecycle behavior are unchanged.
+- Four focused financial suites passed (45 tests), along with typecheck and scoped lint. The complete suite result above predates this narrow refactor.
+
+## 2026-10-26 — Bound and verify demo remaining-balance calculation
+
+- Added internal-query tests for the existing uncommitted demo seeder enhancement: pending/approved reservations are deducted, rejected rows are ignored, over-limit history returns no partial due, and inconsistent currency is rejected. Replaced a `string[]` assertion with a typed `firstOpenBills` reference returning `Id<"bills">[]`.
+- Focused helper tests passed (1 file / 3 tests), with typecheck and scoped ESLint. No live/demo workspace action was executed.
+
+## 2026-10-26 — Test concurrent legacy numbering and bill generation
+
+- Added a schema-aware runtime regression that concurrently runs tenant-admin legacy bill-number backfill and bill generation, then verifies positive unique numbers and the counter high-water mark. No numbering policy or production handler changed.
+- Focused runtime tests passed (1 file / 9 tests) and root typecheck passed. Hosted Convex OCC behavior remains unverified.
+
+## 2026-10-26 — Registered bill settlement and bulk-void regression tests
+
+- Added runtime coverage for `bills.settlePrevious` and `bills.voidAllForPeriod`, including retry behavior, prior payments, pending-payment conflict handling, cursor traversal, archive/payment exclusions, balance recalculation, and audit events. No production billing logic changed.
+- Focused verification passed (6 files / 41 tests); root typecheck, targeted ESLint, and diff check passed. Full suite and hosted OCC remain unverified for this incremental batch.
+
+## 2026-10-26 — Registered payment mutation authorization tests
+
+- Added schema-aware Convex runtime coverage for denied payment recording and approval across anonymous callers, office operators, collectors, and foreign-tenant records. Denials are verified to preserve payment, bill, client balance, and event state; no payment policy changed.
+- Focused run passed (1 file / 3 tests); the combined payment financial/authorization/scale/rejection/removal run passed (6 files / 83 tests). Root typecheck, scoped ESLint, and `git diff --check` passed. The complete suite was run before this additional test file.
+
+## 2026-10-26 — Regression coverage for stale asset transfers
+
+- Added schema-aware tests around the existing `expectedCabinetId` compare-and-set guard for TV cables and switches. Stale mapping requests fail before asset/history writes; valid current-source transfers succeed. No transfer policy or schema changed.
+- Focused tests passed (1 file / 2 tests). Hosted Convex OCC remains unverified.
+
+## 2026-10-26 — Tenant statistics runtime authorization coverage
+
+- Added schema-aware `convex-test` coverage for the registered tenant statistics query: unauthenticated and tenant-admin cross-tenant reads are denied, while platform-admin queries return counts from the selected tenant only. No authorization policy or data behavior changed.
+- Focused runtime tests passed (1 file / 2 tests), root typecheck and scoped ESLint passed, and `git diff --check` passed.
+
+## 2026-10-26 — Type-safe phone/password sign-in result handling
+
+- Removed an unnecessary `any` and unreachable null branch from the phone/password provider. The installed `@convex-dev/auth` API declares `retrieveAccount` as returning the account/user pair or throwing; the sign-in handler now uses that generated SDK return type while retaining the existing generic invalid-credential response and archived-workspace gate.
+- Root typecheck, focused ESLint, and phone normalization/auth-error/password-authorization tests passed (3 files / 43 tests). No auth policy or credential behavior changed.
+
+## 2026-10-26 — Network Map dual-view graph and authorization regression coverage
+
+- Cabinet Focus and Full Network now share a tenant-scoped, projected topology dataset loaded through all cursor pages; the UI reports loading progress and supports pause/resume while preserving the selected cabinet. The shared graph model keeps isolated nodes and cycles, and does not invent grid, standby, or active-flow data absent from the schema. Registered Convex pagination tests and graph-model tests cover the supported relationships.
+- Added registered-handler client-link concurrency and unlink-authorization tests, including tenant/role denials and audit-event behavior. Focused authorization tests passed (4 files / 22 tests); the complete serialized Vitest run passed (200 files / 1,491 tests, 197.76s). Typecheck, production build, changed-file lint, and `git diff --check` passed earlier in this batch. No hosted deployment, production migration, or live operation was performed.
+- Follow-up: selecting a cabinet from network search now switches to Cabinet Focus and keeps back navigation context. Focused topology/graph checks passed (2 files / 14 tests), typecheck and component lint passed; browser interaction remains unverified.
+
 
 ## 2026-10-25 — Compact shared app header and account controls
 
@@ -1707,3 +1944,175 @@ Historical provenance for entries before this dated change is unknown. Git histo
 
 - The Overview navigation item now matches only `/app`. Mobile navigation uses the existing role-filtered section groups in a touch-sized drawer. Collections totals keep currency values together, and narrow tables expose a keyboard-focusable, themed scroll region with a mobile hint. Cron run history is contained in a bounded scroll panel. The browser title now matches the Volta product name.
 - Playwright navigated all 17 platform-admin menu routes at 1440×1000 and captured screenshots; a 390×844 Collections view was also captured. No runtime or console errors were observed. Typecheck and production build passed; scoped ESLint had zero errors and four existing Fast Refresh warnings. Further route-specific polish remains listed in the QA report.
+
+# 2026-10-26 — Add dual-view cabinet network explorer
+
+- Network Map now opens in Cabinet Focus and offers Full Network using the same tenant-scoped cabinet cursor and shared graph model. Topology pages load automatically while this view is active (with pause/resume) and remain visibly incomplete until exhausted. The endpoint returns only map/graph metadata, excluding tenant and storage references. Focus shows direct recorded parent/child links, supports cabinet search and back navigation, and shares a details panel with the complete graph view. Full Network includes pan, zoom, fit, minimap navigation, search highlighting, and every loaded node/edge, including isolated cabinets and cycles. Existing Cabinet Detail tree remains unchanged.
+- Schema review confirmed that cabinets have one optional `parentCabinetId`; there is no grid-source entity, multiple-feed relation, or live active/standby/disconnected state. The UI does not synthesize these relationships or infer current supply from cabinet status. Focused topology tests passed (2 files / 24 tests), root typecheck passed, changed-file ESLint passed without warnings, and `git diff --check` passed. Production build and browser visual verification are pending.
+
+# 2026-10-26 — Align dashboard profile chip with content edge
+
+- AppShell header right group (tenant badge, workspace switcher, notification bell, account avatar chip) was measured with Playwright at signed-in state: the account chip ended at x≈694 of a 1440 viewport because `justify-between` lost its left flex item when the mobile-only logo was `display:none`, collapsing the whole right group to the start.
+- The header now uses `ms-auto` on the right group (robust regardless of sibling visibility) and header padding matches `<main>` (`px-4 sm:px-6 lg:px-8`), so the profile chip's right edge aligns with the dashboard content edge. Item order and spacing are unchanged; verified at 1440/1024/768/375/320px by geometry probe. Root typecheck, 1493-unit tests, and scoped ESLint pass (one pre-existing Fast Refresh warning).
+
+# 2026-10-26 — Make the Cabinets page a natural extension of the Overview dashboard
+
+- Shared topbar (AppShell): the workspace (location) selector and notification bell moved to the header's left cluster; the tenant badge and "Demo Tenant Admin" profile chip remain in a far-right group pushed with `ms-auto` (RTL-safe, keep working when the mobile-only logo hides at desktop). Verified signed-in at 1440/1024/768/375/320px: the chip's right edge equals the content edge (1408/992/744/359/304) and no horizontal overflow exists at any width.
+- Cabinets page layout now matches Overview exactly: content container `max-w-[1600px]`, `h1` is `text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9`, subtitle spacing `mt-0.5`; cabinet icon and "New cabinet" button placement preserved.
+- Connections view status badges now use the shared `CABINET_STATUS_STYLE` token instead of duplicated inline color strings, matching the directory table badges.
+- Row actions: edit/delete icon buttons are wrapped in Radix `Tooltip` (accessible tooltip + retained `aria-label`), and deletion now requires an `AlertDialog` confirmation that names the cabinet, states the linked-records guard and irreversibility, and disables the confirm button while the mutation is pending. Cancel path verified in the browser; no record was deleted.
+- Demo seeding (`demoData:createAll`) was made idempotent: it now computes a bill's remaining due (pending + approved reservations) via a new `billRemainingDueInternal` internal query and only collects that, and skips the portal-customer link when already linked (`customerLinkedInTenantInternal`). This unblocked the previously failing seed run (root causes: full-amount collection re-recorded against partially reserved bills on retry; portal link re-run after a partial attempt), so the demo tenant admin account is now seeded and verified in the browser. No app-level payment or authorization rules were changed.
+- Verification: `tsc --noEmit` exit 0; vitest 1508/1508 pass (includes the i18n dictionary call-site coverage test after adding the AR entries for the new keys); scoped ESLint 0 errors (4 pre-existing Fast Refresh warnings); browser probes at 1440/1024/768/375/320px plus Connections tab and tooltip/confirm-dialog interaction screenshots.
+## 2026-10-28 — Bounded topology summaries and Network Map bubble explorer
+
+- Replaced the topology tab's box layout with Cabinet Focus and Full Network bubble views, preserving the existing route, other map tabs, selected cabinet context, and tenant-scoped cursor loading. Added metric lenses, distinct cabinet/subtree roll-ups, expandable collapsed branches, search-to-focus, minimap selection, disconnected-cabinet list, drag/pan/zoom, responsive detail panel, and browser-only trip simulation. Cycles remain visible as warnings while the edge that closes a cycle is omitted from roll-ups.
+- Added `cabinets.topologyStatsPage`, a network-authorized tenant-scoped cursor query (8 cabinet rows) that returns only aggregate counts. It derives amperage from the stored switch-type capacity and unique linked-customer counts from currently attached switch/cable records; each asset category is bounded at 100 per cabinet, after which that cabinet's metrics are unavailable rather than partial. No live supply state is inferred and no equipment action is performed. Convex dev code was deployed; no production deployment or backfill ran.
+- Verification: serialized Vitest with `--testTimeout=15000` passed 207 files / 1,521 tests. The default 5-second full run had one unrelated AI Analyst timeout, while that file passed on its own. Root typecheck and production build passed; full ESLint had 0 errors / 24 existing warnings, scoped ESLint had 0 errors / 3 existing i18n Fast Refresh warnings, focused graph/topology/translation coverage passed 3 files / 19 tests, and `git diff --check` passed. A remote tenant-admin query returned a bounded stats page, and the collector role was denied. Authenticated browser verification remains pending, as do maximum-budget/OCC checks; local fixtures and one hosted page do not establish those limits.
+
+## 2026-10-28 — Network Map force layout and focused canvas
+
+- Replaced the active deterministic layout with a D3 force simulation using charge, link, center, and collision forces. Focus mode now lays out the selected cabinet's connected upstream/downstream subgraph instead of compressing the full tenant graph into the same viewport; unrelated cabinets remain accessible through search and Full Network. Drag uses node pinning only while held, and collapsed branches contract for 300ms before removal. Reduced-motion preference stops the simulation.
+- Added full-screen graph and details-panel hide/show controls, curved links, lens-scaled spring/collision spacing, and removed the switch-pin view/query from Network Map. The separate switch and cable management routes are unchanged.
+- Fixed the graph viewport to fit the visible node bounds (not the minimum SVG canvas) and to re-fit only on graph settling, panel/full-screen changes, or viewport resize; force ticks no longer continually reset user zoom/pan. Added bounds-fit regression coverage for compact and large graphs.
+- Updated graph regression coverage for force behavior and 575 nodes; registered the Convex `cabinetCounts` aggregate in the duplicate-creation test fixture. Added the missing Arabic translation exposed by the full-suite i18n key check. The viewport now fits actual visible node bounds and re-fits on panel/full-screen/viewport changes rather than re-fitting on force ticks. Full Vitest passed (208 files / 1,525 tests), typecheck and production build passed, full ESLint passed (0 errors / 24 warnings), focused ESLint passed (0 errors / 3 existing i18n Fast Refresh warnings), and `git diff --check` passed. Authenticated visual review has not been performed.
+- Duplicate-code cause confirmed in source: repeated `demo:create` calls use additive seeding, which previously appended demo rows. Additive seeding now refuses a populated Dora tenant and internal cabinet creation rejects duplicate tenant/code pairs. Existing duplicate rows were preserved; no data cleanup was performed because their references and retention meaning require operator review.
+
+## 2026-10-28 — Fit collapsed network and compact Overview fallbacks
+
+- The Network Map fit bounds now use only displayed graph nodes. Hidden cabinet positions remain cached for smooth expansion but no longer force the collapsed graph to render as a tiny cluster inside a mostly empty canvas. A focused test ensures hidden cached positions do not affect visible bounds.
+- Overview unavailable-chart and no-data containers now use compact minimum heights, and page section spacing is tighter. Exact historical metrics still depend on their documented aggregate backfills; this change only removes reserved blank chart space and does not substitute estimates.
+- Expense authorization inventory now lists category CRUD handlers explicitly. Registered Convex endpoint tests prove tenant A cannot rename, archive, or delete tenant B's category and that the foreign category remains unchanged.
+- Duplicate cabinet codes shown in the provided list represent distinct historical cabinet records, not repeated rendering. The current public and internal cabinet creation paths reject duplicate codes within a tenant; the demo action now refuses to append fixtures to a populated demo tenant. The Playwright profile test also created a new `E2E-<timestamp>` cabinet on every run without deleting it; it now removes its isolated fixture after asserting creation. Existing demo duplicates were not deleted or merged because their linked assets and histories need an operator-led review.
+- Verification: focused graph/expense authorization suites passed (3 files / 27 tests); full Vitest passed (208 files / 1,528 tests); root typecheck, scoped ESLint, production build, and `git diff --check` passed. Build retains the existing Zod annotation and empty vendor-chunk warnings. No authenticated browser or live tenant data inspection was run in this batch.
+# 2026-10-28 — Demo seeder: cabinet GPS + upstream feed tree; purge made trigger-safe
+
+## Area
+`src/convex/cabinets.ts`, `src/convex/demoData.ts`, `src/convex/platform.ts`
+
+## Issue
+Demo cabinets carried formulaic, repeating-lattice GPS coordinates and no upstream links
+(`parentCabinetId` existed in the schema/Network Map but `createInternal` did not accept it),
+so the Network Map feed topology was empty in demo data. Separately, `platform:purgeAllData`
+aborted mid-wipe with "Period analytics contain an inconsistent payment/bill relationship":
+`purgeChunkInternal` ran through the triggers-wrapped internal mutation, so deleting an equal-size
+chunk of bills before their not-yet-deleted payments tripped the cross-table financial-analytics
+invariant on the very next chunk.
+
+## Fix
+- `cabinets.createInternal` now accepts optional `parentCabinetId`, validating the parent exists
+  in the same tenant (mirrors the cycle-checked update path; seeder creates parents first).
+- `demoData.createAll` seeds realistic Dora-area GPS coordinates (deterministic jitter around
+  per-zone centers ~33.9138°N/35.5081°E) and builds one feed tree per zone: the first electricity
+  cabinet is the zone main root, the next 5 + the zone's TV cabinets star off it, deeper cabinets
+  chain/branch below (0.7 chain / 0.3 re-branch, deterministic RNG).
+- Tenants seeded: only "Dora, Lebanon" (Jounieh spec already commented out); docstring updated.
+- Added `demoData:seedSnapshotInternal` (bounded) reporting tenants, GPS coverage, parent
+  coverage, root count, and broken parent links for CLI verification.
+- `purgeChunkInternal` uses the raw (trigger-free) `internalMutation` to avoid cross-record
+  financial validators during chunked deletion. A later regression exposed stale financial
+  aggregate rows after full purge; the purge now explicitly removes payment, bill, and expense
+  aggregate contributions before deleting each source row. Non-financial count aggregates remain
+  namespaced to deleted tenant IDs and are not currently cleared by the global demo reset.
+
+## Verification
+`tsc -b` exit 0; ESLint on touched files clean; `vitest run src/convex` 1,398/1,398 passed.
+Dev push via `convex dev --env-file .env.local --once` (dev deployment adept-butterfly-775 only).
+`platform:purgeAllData {limit:2000}` completed (170 rounds, all leftover flags false; all 33
+tables count 0). `demoData:createAll {reset:false}` created Dora (1,000 clients / 45+6 cabinets /
+1,000 bills / 12 payments). `seedSnapshotInternal`: cabinets 51, withGps 51, withParent 48,
+roots 3, brokenParentLinks 0, tenants ["Dora, Lebanon"].
+
+## Known notes
+- `demo:reset:create` and friends still run `convex run` WITHOUT `--env-file`; the CLI resolves the
+  dev deployment, but pinning them to `.env.local` would remove that reliance on stored CLI state.
+- Component aggregate tables (clientCounts/periodAnalytics/…) retain rows from purged namespaces;
+  they are never queried again, but a dedicated aggregate cleanup would be worth adding to the
+  purge if ever needed on prod (purge is not wired for prod at all, by design).
+## Network graph visual refinement (2026-10-28)
+
+- Centered the force simulation in the measured viewport and reduced the default graph canvas height to improve the balance between graph and page context.
+- Removed repeated page rows by document ID only; separate cabinet records with the same code remain intact and gain disambiguating context in labels/details. Existing create handlers reject duplicate cabinet codes; historical records were not modified.
+- Lens sizing is bounded square-root scaling for node radius and link width. Added regression coverage for scaling and duplicate-row/code behavior. Browser screenshot verification remains pending.
+# 2026-10-28 — Replace Network Map force graph with a flow explorer
+
+- Replaced drifting force-positioned bubbles with a deterministic left-to-right cabinet flow layout so upstream and downstream relationships and branch totals can be scanned directly. Full Network retains collapse/expand, search, zoom, fit, minimap, and the details panel; Cabinet Focus shows the selected cabinet's connected path. Distinct cabinet records remain separate even when codes are duplicated.
+- Clarified that the amperage lens and branch labels are sums of configured switch ratings (capacity), not live measured current. No schema, topology policy, tenant scope, or billing behavior changed. Added layout tests for stable depth/order and a 575-cabinet chain.
+- Focused graph/topology/pagination/translation tests passed (4 files / 32 tests), typecheck and production build passed, and changed-file ESLint reported zero errors with three existing Fast Refresh warnings in `i18n.tsx`. The authenticated local Network Map accessibility snapshot confirmed the flow direction labels, branch totals, roll-up rows, search and navigation controls. An isolated Playwright screenshot rendered only the auth loading state, so pixel-level screenshot comparison remains pending.
+
+## 2026-10-29 — Full Network viewport review
+
+- Browser review found that the Full Network Fit action reset to 100% without fitting nodes to the visible graph bounds, and fullscreen placed its details panel below the graph at common laptop widths. Fit now centers and scales the currently visible nodes; entering Full Network/fullscreen, expanding or collapsing all branches, and searching request a fit. Fullscreen shows a hideable right-side details panel from tablet widths. Selected-cabinet outgoing edges now use the downstream theme color. The roll-up table uses a fixed responsive layout to keep all three metric columns within the panel.
+- Reviewed Cabinet Focus, Full Network, and fullscreen in the authenticated local browser with the 51-cabinet Dora demo dataset. Confirmed graph labels and branch counts, viewport fit behavior, selected details, and fullscreen context. No underlying duplicate cabinet records were removed; separate records remain visible.
+- Verification after this batch: typecheck, focused ESLint, 16 graph helper tests, production build, and `git diff --check` (results recorded in the task report). Build emits existing third-party Zod annotation and empty `convex-vendor` chunk warnings.
+# 2026-10-29 — Full Network loaded and visible counts
+
+- The Full Network status now distinguishes the full loaded topology from the connected cabinets currently drawn and those hidden in collapsed branches. Auto-fit reruns when topology pagination completes and when summary loading finishes, so the first complete topology does not wait on all separately paged metrics before fitting. Arabic copy was added.
+- Local visual verification was blocked by the development route redirecting to sign-in; the user-provided screenshot and source were reviewed. Network graph and topology suites passed (3 files / 27 tests), typecheck and production build passed, scoped ESLint reported 0 errors and 3 pre-existing i18n Fast Refresh warnings, and `git diff --check` passed after document cleanup.
+
+# 2026-10-29 — Record settings zone-staff endpoint coverage
+
+- Added the registered Convex runtime test for zone-staff assignment/query authorization to the authorization matrix and test-coverage log. It verifies restricted roles and tenant-admin overrides cannot cross tenant boundaries, platform-admin explicit tenant selection remains supported, and concurrent duplicate assignment requests leave one row in `convex-test`. No handler policy changed. The focused Settings run passed (2 files / 26 tests), with typecheck, scoped ESLint, and diff check passing. Hosted OCC remains unverified.
+
+## 2026-10-29 — Full Network fit after force settling
+
+- Auto-fit now waits for the visible force simulation to settle before measuring node bounds, and reruns after branch expansion/collapse or viewport resize. The previous fixed short delay could fit the initial cluster before large expansions had spread, leaving the resulting graph poorly framed. Selection-only navigation, manual panning, graph data, and layout forces are unchanged. The local browser redirected to sign-in, so authenticated visual verification remains pending.
+
+## 2026-10-29 — Test the production Full Network force simulation
+
+- Extracted the D3 force configuration used by `NetworkForceGraph` into `src/lib/network-force.ts`, then replaced tests for an unused deterministic tree layout with tests against the production forces. The tests verify link-spring attraction, reduced-motion alpha target, and finite positions for all 575 nodes in a fully expanded chain. The obsolete fixed-layout helper and its tests were removed; no topology or business data changed.
+- Focused graph/force tests passed (2 files / 15 tests); full serialized Vitest passed (213 files / 1,539 tests); typecheck, full lint (0 errors / 24 warnings), production build, and `git diff --check` passed. Browser visual verification remains pending because the local demo sign-in was rejected.
+
+## 2026-10-29 — Show every source's first-level feeders in Full Network
+
+- Review found that first entry into Full Network expanded only the selected cabinet's ancestry, despite the documented overview behavior. Initialization now expands each recorded root once and also preserves the selected cabinet's full upstream path; deeper branches remain collapsed. Added a regression test for multiple sources, feeders, a deeper selected node, and an isolated cabinet. No graph data or business rules changed.
+
+## 2026-10-29 — Close Analyst expense-category ID exposure
+
+- Removed `expenseCategories._id` from the model-selectable field allowlist; existing result-label resolution remains unchanged. Narrowed `analyst.runContext` so the AI action receives only settings consumed by the provider workflow, rather than the complete tenant settings document with unrelated messaging credentials. Tests assert category IDs are rejected and unrelated settings secrets are omitted while required AI settings remain available. Confirmed the insights tool already strips opaque insight IDs before model context. Provider retention and prompt-injection reviews remain open.
+
+## 2026-10-29 — Keep AI Analyst financial insights currency-separated
+
+- Pending/approved collector totals, overdue balances, expense month comparisons, category shares, and unpaid expense summaries now aggregate within the stored currency. Existing magnitude thresholds run against each separate currency bucket; no invoice, payment, dashboard, or ledger calculations changed. Added cross-currency regression cases for each affected summary. The historical threshold currency policy remains unspecified.
+
+## 2026-10-30 — Keep collapsed Full Network at a useful scale
+
+- Signed-in browser review showed that collapsing a 51-cabinet network left three aggregate feeder bubbles and auto-fit enlarged them to 195%, making the overview feel detached from its full-network context. Auto-fit now caps zoom at 135% for sparse collapsed views (eight or fewer visible nodes); larger graphs retain the existing fit ceiling, and manual zoom remains available. Expanded/collapsed transitions, graph data, and summaries are unchanged. Browser verification showed the collapsed view at 106% and the expanded graph at 72%; focused graph tests and root typecheck passed. The local fixture contained 51 cabinets, so 575-cabinet browser rendering remains unverified.
+## 2026-10-30 — Restore the prior Network Map experience
+
+- Replaced the new Cabinet Focus/Full Network D3 bubble graph with the existing `CabinetTree` hierarchy and kept the Cabinets GPS map. Full Network loads all cursor pages before it reports the hierarchy complete. Selecting a node shows the existing tenant-scoped network details sheet; its scope control switches between the selected cabinet neighborhood and the full hierarchy. The separate Switches map remains omitted as previously requested. Removed graph-only components, helpers, tests, and the D3 force dependencies. No cabinet or connection data was modified.
+
+## 2026-10-31 — Keep the desktop navigation sized to the viewport
+
+- Updated the shared desktop sidebar to use the dynamic viewport height and constrained its scroll region, so the grouped menu fills the screen and scrolls independently on shorter or resizable viewports. Routes, groups, collapse preference, and authorization visibility are unchanged. Added a source-level layout regression check.
+
+## 2026-10-31 — Search cabinet codes without the type prefix
+
+- Kept the existing indexed prefix lookup for hyphenated cabinet codes and added tenant/kind/status-filtered code-token search for bare queries such as `002`. Added a Convex full-text index on cabinet code; existing records are not rewritten. The new index must finish backfilling on deployment before bare-token search can run there. Focused directory tests, typecheck, ESLint, and diff validation passed. The local `convex-test` matcher splits search text only on whitespace, so the runtime fixture uses `EL 002`; hosted Convex's documented tokenizer splits punctuation such as the hyphen in `EL-002`. No deployment was performed.
+
+## 2026-10-31 — Search client and network asset codes by suffix
+
+- Client, TV cable, and switch directory search now supports a bare code token through tenant-filtered Convex full-text indexes, while preserving full-code prefix lookups, existing client phone search, and asset status/type/billing filters. Cabinets Connections now allows each zone section to collapse independently and provides expand/collapse all controls when multiple zones exist. Registered-handler tests cover suffix lookup and tenant/filter scoping. The indexes must backfill on the target Convex deployment before suffix search works there; no deployment was performed.
+
+## 2026-10-31 — Verify bulk payment approval denials at Convex runtime
+
+- Added registered public-handler coverage proving anonymous, office-operator, and collector callers cannot invoke `payments.approveMany` or the deprecated `payments.approveAll`; denied calls leave payment, bill, client balance, and audit records unchanged. The existing server authorization and financial behavior did not need modification. Focused payment suites passed (3 files / 42 tests), the canonical full suite passed (215 files / 1,554 tests), root typecheck and production build passed, full ESLint had 0 errors and 24 warnings, and `git diff --check` passed. Hosted Convex OCC and transaction-limit verification remain open.
+
+## 2026-10-31 — Add expense category and attachment authorization runtime checks
+
+- Registered Convex tests now prove office operators cannot mutate expense category configuration, and that expense creation rejects an upload intent owned by another tenant or user without consuming either intent or creating an expense/event. Source authorization and category behavior did not change. Focused expense suite passed (6 files / 45 tests), root typecheck passed, and diff validation passed. Hosted upload integration/storage and Convex OCC remain unverified.
+
+## 2026-10-31 — Reject malformed legacy aggregate consumption in bill math
+
+- `computeBillLines` now accepts aggregate consumption only as non-negative safe-integer kWh, aligning its legacy input path with readings validation and preventing malformed quantities from producing charges. Tariff selection, rounding, and persisted bill behavior are unchanged. Focused billing tests passed (4 files / 71 tests), root typecheck, targeted ESLint, and diff validation passed; hosted Convex and production records were not tested.
+
+## 2026-10-31 — Keep outage actions with cabinet details
+
+- The upper impact panel remains focused on potential or simulated amperage, customer, cabinet, and switch totals; its description changes when simulation is active. The selected-cabinet action row keeps “Open details” adjacent to “Simulate off”/“Restore cabinet,” with “Clear simulations” after those actions. A local authenticated screenshot was unavailable because the app redirected to sign-in.
+
+## 2026-10-31 — Remove the WhatsApp reminder recipient cap
+
+- Replaced the synchronous capped bulk mutation with tenant-scoped durable runs that page recipients in batches of 10, deduplicate name/family search results, audit per-recipient outcomes, and expose reactive progress. The dialog now states the full audience will be processed and uses a wider responsive layout; large filtered previews remain explicitly lower bounds until the run gives the exact count. No messages were sent during implementation or tests. Focused WhatsApp tests passed (4 files / 37 tests), typecheck passed, and hosted Convex/provider behavior still requires sandbox verification.
+
+## 2026-10-31 — Repair Expenses filter/table JSX structure
+
+- Closed the responsive filter/action row before the expenses table, preserving the surrounding table card. Full lint now passes with 0 errors / 24 warnings; full Vitest passes (215 files / 1,562 tests), and typecheck/build pass.

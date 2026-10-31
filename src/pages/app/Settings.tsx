@@ -23,6 +23,7 @@ import { LIMITS } from "@/lib/limits";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { Switch } from "@/components/ui/switch";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Download, Plus, Save, Sparkles, UserCog, Wrench, X, MessageSquareText, Palette } from "lucide-react";
@@ -42,7 +43,10 @@ type ZoneStaffQuery = FunctionReturnType<typeof api.settings.zoneStaff>;
 function isEditableSettings(
   settings: NonNullable<FunctionReturnType<typeof api.settings.get>>,
 ): settings is Settings {
-  return "aiProvider" in settings;
+  // aiProvider is optional in the persisted schema and omitted from newly
+  // initialized legacy rows. The admin projection always includes the
+  // write-only-key URL hint; the customer projection intentionally does not.
+  return "openaiBaseUrl" in settings;
 }
 
 export default function SettingsPage() {
@@ -284,8 +288,28 @@ function SettingsForm({
     }
   };
 
-  if (!settings) {
-    if (isPlatformAdmin) {
+  if (settings === undefined) {
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-6" aria-busy="true" aria-label={t("Loading settings") }>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("Fees, currency and station status for your utility.")}
+          </p>
+        </div>
+        <Card className="card-layered rounded-2xl">
+          <CardContent className="space-y-4 p-6">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-2/3" />
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  if (settings === null) {
+    if (isPlatformAdmin && !me?.tenantId) {
       return (
         <div className="mx-auto w-full max-w-3xl space-y-6">
           <div>
@@ -302,7 +326,21 @@ function SettingsForm({
         </div>
       );
     }
-    return <p className="text-sm text-muted-foreground">{t("Loading…")}</p>;
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-6">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("Fees, currency and station status for your utility.")}
+          </p>
+        </div>
+        <Card className="card-layered rounded-2xl">
+          <CardContent className="p-8 text-center text-sm text-muted-foreground" role="alert">
+            {t("Settings are unavailable for this workspace. Ask a platform administrator to initialize its settings.")}
+          </CardContent>
+        </Card>
+      </div>
+    );
   }
 
   return (

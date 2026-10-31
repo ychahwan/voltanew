@@ -87,6 +87,18 @@ describe("computeBillLines", () => {
     })).toThrow(/safe integer/);
   });
 
+  it.each([-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects invalid aggregate kWh input %s before calculating a bill",
+    (kwh) => {
+      expect(() => computeBillLines({
+        lines: [],
+        kwh,
+        kwhRate: C(50),
+        fixedKwhFee: null,
+      })).toThrow(/non-negative safe integer kWh/);
+    },
+  );
+
   it("rejects malformed negative or non-finite bill quantities", () => {
     for (const quantity of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => computeBillLines({

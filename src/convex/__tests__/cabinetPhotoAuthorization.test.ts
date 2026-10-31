@@ -77,6 +77,7 @@ describe("cabinet photo mutation authorization", () => {
       expect(intent?.state).toBe("pending");
       expect(intent?.storageId).toBe(upload.storageId);
     },
+    30_000,
   );
 
   it("rejects a foreign cabinet before consuming a same-tenant upload intent", async () => {

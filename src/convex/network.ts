@@ -145,7 +145,18 @@ export const tvCablePage = query({
       numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
     };
     const status = args.status;
-    const result = await (status
+    const codeToken = search && !search.includes("-") && /^[A-Z0-9]{2,}$/.test(search)
+      ? search
+      : undefined;
+    const result = codeToken
+      ? await ctx.db
+          .query("tvCables")
+          .withSearchIndex("search_code", (q) => {
+            const searchQuery = q.search("code", codeToken).eq("tenantId", tenantId);
+            return status ? searchQuery.eq("status", status) : searchQuery;
+          })
+          .paginate(pageOptions)
+      : await (status
       ? ctx.db.query("tvCables").withIndex("by_tenant_status_code", (q) => {
           const range = q.eq("tenantId", tenantId).eq("status", status);
           return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
@@ -244,7 +255,21 @@ export const switchPage = query({
         return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
       });
     }
-    const result = await indexedQuery.order("asc").paginate(pageOptions);
+    const codeToken = search && !search.includes("-") && /^[A-Z0-9]{2,}$/.test(search)
+      ? search
+      : undefined;
+    const result = codeToken
+      ? await ctx.db
+          .query("switches")
+          .withSearchIndex("search_code", (q) => {
+            let searchQuery = q.search("code", codeToken).eq("tenantId", tenantId);
+            if (type) searchQuery = searchQuery.eq("type", type);
+            if (billingMode) searchQuery = searchQuery.eq("billingMode", billingMode);
+            if (status) searchQuery = searchQuery.eq("status", status);
+            return searchQuery;
+          })
+          .paginate(pageOptions)
+      : await indexedQuery.order("asc").paginate(pageOptions);
     const page = await Promise.all(
       result.page.map(async (networkSwitch) => {
         const [client, cabinet] = await Promise.all([

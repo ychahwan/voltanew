@@ -19,15 +19,10 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CabinetTree } from "@/components/CabinetTree";
 import { CabinetNetworkSheet } from "@/components/CabinetNetworkSheet";
-import {
-  CursorNextButton,
-  CursorPaginationSummary,
-} from "@/components/CursorNextButton";
+import { assessCabinetImpact, assessCabinetOutage } from "@/lib/cabinet-impact";
 import { CABINET_STATUS_STYLE } from "@/lib/format";
 import { useLanguage } from "@/lib/i18n";
-import { parseSwitchTypeLabel, switchTypeLabels } from "@/lib/switch-types";
 import {
-  Cable,
   MapPin,
   Navigation,
   Radio,
@@ -37,72 +32,41 @@ import {
   LocateFixed,
   ArrowUpRight,
   GitFork,
+  Gauge,
+  UsersRound,
+  AlertTriangle,
 } from "lucide-react";
 
 type Cabinet = FunctionReturnType<
   typeof api.cabinets.topologyPage
 >["page"][number];
 
-const KIND_COLORS: Record<string, string> = {
-  tv: "#0ea5e9", // sky
-  electricity: "#f59e0b", // amber
-};
-
 const STATUS_COLORS: Record<string, string> = {
-  operational: "#10b981", // emerald
-  maintenance: "#f59e0b", // amber
-  offline: "#f43f5e", // rose
+  operational: "#10b981",
+  maintenance: "#f59e0b",
+  offline: "#f43f5e",
 };
-
-// Switch-type pin colors (shared by pins, legend, and list badges).
-// Common capacities get stable colors; anything else (custom catalog types)
-// rotates through the same palette deterministically.
-const TYPE_PALETTE = [
-  "#6366f1",
-  "#0ea5e9",
-  "#10b981",
-  "#f59e0b",
-  "#f43f5e",
-  "#8b5cf6",
-  "#14b8a6",
-  "#ec4899",
-];
-function typeColor(type: string): string {
-  const parsed = parseSwitchTypeLabel(type);
-  if (parsed) {
-    const mono = [5, 10, 15, 20];
-    const idx =
-      parsed.kind === "mono"
-        ? mono.indexOf(parsed.capacity)
-        : 4 + (parsed.capacity % 3);
-    if (idx >= 0) return TYPE_PALETTE[idx];
-  }
-  // Stable fallback: hash the label into the palette.
-  let h = 0;
-  for (let i = 0; i < type.length; i++) h = (h * 31 + type.charCodeAt(i)) >>> 0;
-  return TYPE_PALETTE[h % TYPE_PALETTE.length];
-}
-
 function cabinetPinIcon(
   kind: string,
   status: string,
   selected = false,
+  simulated: "tripped" | "no-supply" | undefined = undefined,
 ): L.DivIcon {
   const ring = selected
     ? "#6366f1"
-    : status === "offline"
-      ? "#f43f5e"
-      : status === "maintenance"
-        ? "#f59e0b"
-        : "rgba(0,0,0,0.18)";
+    : simulated
+      ? "#ef4444"
+      : "rgba(0,0,0,0.18)";
   const glyph = kind === "tv" ? "▶" : "⚡";
   const size = selected ? 38 : 30;
+  const background = simulated ? "#ef4444" : (STATUS_COLORS[status] ?? "#64748b");
+  const borderStyle = simulated === "no-supply" ? "dashed" : "solid";
   return L.divIcon({
     className: "",
     html: `<div style="
       width:${size}px;height:${size}px;border-radius:50% 50% 50% 0;
-      background:${KIND_COLORS[kind] ?? "#6366f1"};
-      border:3px solid ${ring};
+      background:${background};
+      border:3px ${borderStyle} ${ring};
       ${selected ? "box-shadow:0 0 0 6px rgba(99,102,241,.25),0 2px 6px rgba(0,0,0,.35);" : "box-shadow:0 2px 6px rgba(0,0,0,.35);"}
       transform:rotate(-45deg);
       display:flex;align-items:center;justify-content:center;
@@ -113,24 +77,6 @@ function cabinetPinIcon(
   });
 }
 
-function switchPinIcon(type: string, selected = false): L.DivIcon {
-  const color = typeColor(type);
-  const size = selected ? 34 : 26;
-  return L.divIcon({
-    className: "",
-    html: `<div style="
-      width:${size}px;height:${size}px;border-radius:50%;
-      background:${color};
-      border:2.5px solid rgba(255,255,255,.9);
-      ${selected ? "box-shadow:0 0 0 6px rgba(99,102,241,.28),0 2px 6px rgba(0,0,0,.35);" : "box-shadow:0 2px 6px rgba(0,0,0,.35);"}
-      display:flex;align-items:center;justify-content:center;
-    "><span style="color:#fff;font-size:8.5px;font-weight:800;line-height:1">${type.replace("-3Φ", "")}</span></div>`,
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-    popupAnchor: [0, -14],
-  });
-}
-
 export default function NetworkMap() {
   const { t } = useLanguage();
   const cabinetPages = usePaginatedQuery(
@@ -138,60 +84,46 @@ export default function NetworkMap() {
     {},
     { initialNumItems: 50 },
   );
-  const cablePages = usePaginatedQuery(
-    api.network.tvCablePage,
-    {},
-    { initialNumItems: 50 },
-  );
-  const switchPages = usePaginatedQuery(
-    api.network.switchPage,
-    {},
-    { initialNumItems: 50 },
-  );
   const cabinets = cabinetPages.results;
-  const cables = cablePages.results;
-  const switches = switchPages.results;
+  const cabinetPageStatus = cabinetPages.status;
+  const loadMoreCabinets = cabinetPages.loadMore;
+  const topologyStatsPages = usePaginatedQuery(
+    api.cabinets.topologyStatsPage,
+    {},
+    { initialNumItems: 8 },
+  );
+  const topologyStatsResults = topologyStatsPages.results;
+  const topologyStatsStatus = topologyStatsPages.status;
+  const loadMoreTopologyStats = topologyStatsPages.loadMore;
   const settings = useQuery(api.settings.get, {});
 
-  const [view, setView] = useState<"cabinets" | "switches" | "topology">(
-    "cabinets",
-  );
+  const [view, setView] = useState<"cabinets" | "topology">("cabinets");
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [zoneFilter, setZoneFilter] = useState<string>("all");
-  const [typeFilter, setTypeFilter] = useState<string>("all");
   // Click-to-locate selection (NOT navigation — double-click opens details).
   const [selected, setSelected] = useState<string | null>(null);
-  // Cabinet network sheet (topology click-through).
+  const [simulatedCabinetIds, setSimulatedCabinetIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [pendingSimulationId, setPendingSimulationId] = useState<string | null>(null);
   const [sheetCabinetId, setSheetCabinetId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-
-  // Per-cabinet count of non-functioning switches (suspended only; archived
-  // = removed from service, not a fault) — drives tree alert icons.
-  const downSwitchesByCabinet = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const s of switches ?? []) {
-      if (s.status === "suspended") {
-        m.set(s.cabinetId, (m.get(s.cabinetId) ?? 0) + 1);
-      }
+  // Both map views need the complete tenant topology so filters, connections,
+  // impact estimates, and map pins never silently represent only page one.
+  useEffect(() => {
+    if (cabinetPageStatus === "CanLoadMore") {
+      loadMoreCabinets(50);
     }
-    return m;
-  }, [switches]);
-  const treeCabinets = useMemo(
-    () =>
-      (cabinets ?? []).map((c) => ({
-        ...c,
-        alertSwitches: downSwitchesByCabinet.get(c._id) ?? 0,
-      })),
-    [cabinets, downSwitchesByCabinet],
-  );
+  }, [cabinetPageStatus, loadMoreCabinets]);
   const navigate = useNavigate();
   const mapRef = useRef<L.Map | null>(null);
-  const markersRef = useRef<
-    Map<
-      string,
-      { marker: L.Marker; kind: string; status: string; type?: string }
-    >
-  >(new Map());
+  const markersRef = useRef<Map<string, { marker: L.Marker; kind: string; status: string }>>(new Map());
+  const flowLinesRef = useRef<Array<{
+    line: L.Polyline;
+    fromId: string;
+    toId: string;
+    degraded: boolean;
+  }>>([]);
 
   // Zone options: configured zones first, then any zone seen on cabinets.
   const zoneOptions = useMemo(() => {
@@ -212,7 +144,100 @@ export default function NetworkMap() {
     for (const c of cabinets ?? []) m.set(c._id, c);
     return m;
   }, [cabinets]);
+  const selectedCabinet = selected ? cabinetById.get(selected) : undefined;
 
+  const treeCabinets = useMemo(() => cabinets ?? [], [cabinets]);
+
+  const topologyStatsById = useMemo(
+    () => new Map(topologyStatsResults.map((item) => [item.cabinetId, item])),
+    [topologyStatsResults],
+  );
+
+  // Keep summaries aligned with the cabinets currently loaded. This avoids
+  // scanning an entire large tenant while the operator is paging the map.
+  useEffect(() => {
+    if (pendingSimulationId) return;
+    if (
+      topologyStatsStatus === "CanLoadMore" &&
+      (topologyStatsResults.length < cabinets.length || cabinetPageStatus === "Exhausted")
+    ) {
+      const missingSummaries = cabinets.length - topologyStatsResults.length;
+      loadMoreTopologyStats(missingSummaries > 0 ? Math.min(8, missingSummaries) : 8);
+    }
+  }, [cabinets.length, cabinetPageStatus, topologyStatsStatus, topologyStatsResults.length, loadMoreTopologyStats, pendingSimulationId]);
+
+  const enrichedTreeCabinets = useMemo(
+    () =>
+      treeCabinets.map((cabinet) => {
+        const summary = topologyStatsById.get(cabinet._id);
+        return {
+          ...cabinet,
+          amperage: summary?.amperage,
+          switchCount: summary?.switchCount,
+          customerCount: summary?.customerCount,
+        };
+      }),
+    [treeCabinets, topologyStatsById],
+  );
+
+  const impactInputs = useMemo(
+    () => cabinets.map((cabinet) => ({
+      id: cabinet._id,
+      parentId: cabinet.parentCabinetId,
+      amperage: topologyStatsById.get(cabinet._id)?.amperage,
+      switchCount: topologyStatsById.get(cabinet._id)?.switchCount,
+      customerCount: topologyStatsById.get(cabinet._id)?.customerCount,
+    })),
+    [cabinets, topologyStatsById],
+  );
+
+  const impactAssessment = useMemo(
+    () =>
+      selected
+        ? assessCabinetImpact(impactInputs, selected)
+        : null,
+    [impactInputs, selected],
+  );
+
+  const completeNetworkLoaded =
+    cabinetPages.status === "Exhausted" &&
+    topologyStatsStatus === "Exhausted";
+
+  const effectiveSimulatedCabinetIds = useMemo(() => {
+    const ids = new Set(simulatedCabinetIds);
+    if (pendingSimulationId && completeNetworkLoaded) ids.add(pendingSimulationId);
+    return ids;
+  }, [simulatedCabinetIds, pendingSimulationId, completeNetworkLoaded]);
+  const outageAssessment = useMemo(
+    () => assessCabinetOutage(impactInputs, effectiveSimulatedCabinetIds),
+    [impactInputs, effectiveSimulatedCabinetIds],
+  );
+  const simulatedAffectedIds = useMemo(
+    () => new Set(outageAssessment?.affectedCabinetIds ?? []),
+    [outageAssessment],
+  );
+
+  // A simulation needs a complete tenant topology and all per-cabinet
+  // summaries. Load the remaining cursor pages only after the operator asks.
+  useEffect(() => {
+    if (!pendingSimulationId) return;
+    // The general map loader owns cabinet pagination; wait for it to finish
+    // before exhausting the per-cabinet summary cursor for this simulation.
+    if (cabinetPageStatus !== "Exhausted") return;
+    if (topologyStatsStatus === "CanLoadMore") {
+      loadMoreTopologyStats(8);
+      return;
+    }
+    if (topologyStatsStatus === "LoadingFirstPage" || topologyStatsStatus === "LoadingMore") return;
+    // Once both streams are exhausted, the pending ID is included in the
+    // derived simulation set. User interaction commits or clears it.
+  }, [
+    pendingSimulationId,
+    cabinetPageStatus,
+    topologyStatsStatus,
+    completeNetworkLoaded,
+    loadMoreTopologyStats,
+  ]);
   // ── Filtering ──────────────────────────────────────────────────────────────
   const filteredCabinets = useMemo(
     () =>
@@ -224,30 +249,21 @@ export default function NetworkMap() {
     [cabinets, kindFilter, zoneFilter],
   );
 
-  const filteredSwitches = useMemo(
-    () =>
-      (switches ?? []).filter((s) => {
-        const cab = cabinetById.get(s.cabinetId);
-        return (
-          (typeFilter === "all" || s.type === typeFilter) &&
-          (zoneFilter === "all" || (cab?.zone ?? "") === zoneFilter)
-        );
-      }),
-    [switches, typeFilter, zoneFilter, cabinetById],
-  );
+  const formatMetric = (value: number | null | undefined, suffix = "") =>
+    value == null ? "—" : `${Math.round(value).toLocaleString()}${suffix}`;
+  const selectedCabinetSummary = selectedCabinet
+    ? topologyStatsById.get(selectedCabinet._id)
+    : undefined;
 
   // Pins to render for the active view.
   const geo = useMemo(() => {
-    if (view === "cabinets") {
+    if (view === "cabinets" && cabinetPages.status === "Exhausted") {
       return filteredCabinets
         .filter((c) => c.gpsLat != null && c.gpsLng != null)
         .map((c) => ({ id: c._id, lat: c.gpsLat!, lng: c.gpsLng! }));
     }
-    return filteredSwitches
-      .map((s) => cabinetById.get(s.cabinetId))
-      .filter((c): c is Cabinet => !!c && c.gpsLat != null && c.gpsLng != null)
-      .map((c) => ({ id: c._id, lat: c.gpsLat!, lng: c.gpsLng! }));
-  }, [view, filteredCabinets, filteredSwitches, cabinetById]);
+    return [];
+  }, [view, cabinetPages.status, filteredCabinets]);
 
   const missing = useMemo(
     () => filteredCabinets.filter((c) => c.gpsLat == null || c.gpsLng == null),
@@ -311,25 +327,33 @@ export default function NetworkMap() {
     }).addTo(map);
 
     const bounds = L.latLngBounds([]);
+    flowLinesRef.current = [];
 
     // Flow lines first (under markers): parent cabinet feeds child cabinet.
     // Animated dashed stroke conveys direction of flow parent → child.
     for (const e of flowEdges) {
       const broken =
         e.to.status !== "operational" || e.from.status !== "operational";
+      const impacted = simulatedAffectedIds.has(e.from._id) || simulatedAffectedIds.has(e.to._id);
       const line = L.polyline(
         [
           [e.from.gpsLat!, e.from.gpsLng!],
           [e.to.gpsLat!, e.to.gpsLng!],
         ],
         {
-          color: broken ? "#f59e0b" : "#6366f1",
-          weight: broken ? 2 : 2.5,
-          opacity: broken ? 0.55 : 0.75,
-          dashArray: "6 8",
+          color: impacted ? "#ef4444" : broken ? "#f59e0b" : "#6366f1",
+          weight: impacted ? 3 : broken ? 2 : 2.5,
+          opacity: impacted ? 0.9 : broken ? 0.55 : 0.75,
+          dashArray: impacted ? "7 6" : "6 8",
           className: "cabinet-flow-line",
         },
       ).addTo(map);
+      flowLinesRef.current.push({
+        line,
+        fromId: e.from._id,
+        toId: e.to._id,
+        degraded: broken,
+      });
       line.bindTooltip(
         `${e.from.code} → ${e.to.code}${broken ? ` ${t("(degraded feed)")}` : ""}`,
         { sticky: true },
@@ -340,7 +364,16 @@ export default function NetworkMap() {
       for (const c of filteredCabinets) {
         if (c.gpsLat == null || c.gpsLng == null) continue;
         const marker = L.marker([c.gpsLat, c.gpsLng], {
-          icon: cabinetPinIcon(c.kind, c.status, selectedRef.current === c._id),
+          icon: cabinetPinIcon(
+            c.kind,
+            c.status,
+            selectedRef.current === c._id,
+            simulatedAffectedIds.has(c._id)
+              ? effectiveSimulatedCabinetIds.has(c._id) ? "tripped" : "no-supply"
+              : undefined,
+          ),
+          title: `${c.code} · ${c.status}`,
+          keyboard: true,
         }).addTo(map);
         // Single click = locate/select; double click = open details.
         marker.on("click", () => selectCabinet(c._id));
@@ -352,28 +385,6 @@ export default function NetworkMap() {
         });
         bounds.extend([c.gpsLat, c.gpsLng]);
       }
-    } else {
-      // Switches view: one pin per switch at its cabinet's GPS position.
-      const visible = filteredSwitches.filter((s) => {
-        const cab = cabinetById.get(s.cabinetId);
-        return cab?.gpsLat != null && cab.gpsLng != null;
-      });
-      for (const s of visible) {
-        const cab = cabinetById.get(s.cabinetId)!;
-        const marker = L.marker([cab.gpsLat!, cab.gpsLng!], {
-          icon: switchPinIcon(s.type, selectedRef.current === cab._id),
-        }).addTo(map);
-        // Locate the switch's cabinet; double-click opens it.
-        marker.on("click", () => selectCabinet(cab._id));
-        marker.on("dblclick", () => navigate(`/app/cabinets/${cab._id}`));
-        markerRegistry.set(cab._id, {
-          marker,
-          kind: cab.kind,
-          status: cab.status,
-          type: s.type,
-        });
-        bounds.extend([cab.gpsLat!, cab.gpsLng!]);
-      }
     }
 
     if (bounds.isValid()) {
@@ -383,14 +394,13 @@ export default function NetworkMap() {
       map.remove();
       mapRef.current = null;
       markerRegistry.clear();
+      flowLinesRef.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     geo,
     view,
     filteredCabinets,
-    filteredSwitches,
-    cables,
     cabinetById,
     flowEdges,
   ]);
@@ -400,46 +410,98 @@ export default function NetworkMap() {
   useEffect(() => {
     for (const [id, entry] of markersRef.current) {
       const isSel = id === selected;
-      if (view === "switches" && entry.type) {
-        entry.marker.setIcon(switchPinIcon(entry.type, isSel));
-      } else {
-        entry.marker.setIcon(cabinetPinIcon(entry.kind, entry.status, isSel));
-      }
+      const simulated = simulatedAffectedIds.has(id)
+        ? effectiveSimulatedCabinetIds.has(id) ? "tripped" : "no-supply"
+        : undefined;
+      entry.marker.setIcon(cabinetPinIcon(entry.kind, entry.status, isSel, simulated));
     }
-  }, [selected, view]);
+  }, [selected, view, simulatedAffectedIds, effectiveSimulatedCabinetIds]);
 
-  // Type filter options: the tenant's dynamic catalog, plus any other label
-  // actually present on switches.
-  const switchTypes = useMemo(() => {
-    const fromCatalog = switchTypeLabels(settings?.switchTypes ?? []);
-    const seen = new Set(fromCatalog);
-    const extra: string[] = [];
-    for (const s of switches ?? []) {
-      if (!seen.has(s.type)) {
-        seen.add(s.type);
-        extra.push(s.type);
-      }
+  useEffect(() => {
+    for (const { line, fromId, toId, degraded } of flowLinesRef.current) {
+      const impacted = simulatedAffectedIds.has(fromId) || simulatedAffectedIds.has(toId);
+      line.setStyle({
+        color: impacted ? "#ef4444" : degraded ? "#f59e0b" : "#6366f1",
+        weight: impacted ? 3 : degraded ? 2 : 2.5,
+        opacity: impacted ? 0.9 : degraded ? 0.55 : 0.75,
+        dashArray: impacted ? "7 6" : "6 8",
+      });
     }
-    return [...fromCatalog, ...extra];
-  }, [settings?.switchTypes, switches]);
+  }, [simulatedAffectedIds]);
+
+  const toggleSelectedSimulation = () => {
+    if (!selectedCabinet || (pendingSimulationId && !completeNetworkLoaded)) return;
+    const next = new Set(effectiveSimulatedCabinetIds);
+    if (next.has(selectedCabinet._id)) {
+      next.delete(selectedCabinet._id);
+      setSimulatedCabinetIds(next);
+      if (pendingSimulationId === selectedCabinet._id) setPendingSimulationId(null);
+      return;
+    }
+    next.add(selectedCabinet._id);
+    setSimulatedCabinetIds(next);
+    setPendingSimulationId(null);
+  };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="w-full min-w-0 space-y-4">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
           <Navigation className="size-6 text-primary" /> {t("Network map")}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {view === "cabinets"
-            ? t(
-                "Every cabinet with GPS coordinates, color-coded by kind and status.",
-              )
-            : t(
-                "Every switch plotted at its cabinet's location, color-coded by type.",
-              )}{" "}
-          {t("Click a pin to locate it · double-click to open details.")}
+          {view === "topology"
+            ? t("Explore a cabinet's direct connections or switch to the complete network.")
+            : t("Every cabinet with GPS coordinates, color-coded by kind and status.")}{" "}
+          {view !== "topology" &&
+            t("Click a pin to locate it · double-click to open details.")}
         </p>
       </div>
+
+      {selectedCabinet && (
+        <Card className="card-layered">
+          <CardContent className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <AlertTriangle className={`size-4 shrink-0 ${effectiveSimulatedCabinetIds.size ? "text-destructive" : "text-amber-600"}`} />
+                {effectiveSimulatedCabinetIds.size
+                  ? t("Simulated impact totals")
+                  : t("Potential impact totals")} · {selectedCabinet.code}
+              </h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {effectiveSimulatedCabinetIds.size > 0
+                  ? t("Simulation is active: totals include selected cabinets and their recorded downstream links. This does not represent live supply.")
+                  : t("Estimate follows this cabinet's recorded downstream links. It does not represent live supply.")} {t("Customer links are summed per cabinet and can repeat across cabinets.")}
+              </p>
+              {effectiveSimulatedCabinetIds.size > 0 && (
+                <p className="mt-1 text-xs font-medium text-destructive" role="status" aria-live="polite">
+                  {t("{count} cabinets simulated off", { count: effectiveSimulatedCabinetIds.size })}
+                </p>
+              )}
+            </div>
+            {completeNetworkLoaded && (outageAssessment || impactAssessment) ? (
+              <div
+                className="grid w-full grid-cols-2 gap-x-5 gap-y-3 text-xs sm:grid-cols-4 xl:w-auto xl:min-w-[34rem]"
+                aria-live="polite"
+                aria-label={effectiveSimulatedCabinetIds.size ? t("Simulated impact totals") : t("Potential impact totals")}
+              >
+                <ImpactMetric label={t("Total rated amperage")} value={formatMetric((outageAssessment ?? impactAssessment)!.amperage, " A")} />
+                <ImpactMetric label={t("Linked customers")} value={formatMetric((outageAssessment ?? impactAssessment)!.customerCount)} />
+                <ImpactMetric label={t("Total cabinets")} value={formatMetric((outageAssessment ?? impactAssessment)!.affectedCabinetCount)} />
+                <ImpactMetric label={t("Total switches")} value={formatMetric((outageAssessment ?? impactAssessment)!.switchCount)} />
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+                  {pendingSimulationId
+                    ? t("Loading all cabinets and summaries for the simulation…")
+                    : t("The complete network will load before the simulation is calculated.")}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* ── View toggle + filters ── */}
       <div className="flex flex-wrap items-center gap-3">
@@ -448,11 +510,8 @@ export default function NetworkMap() {
             <TabsTrigger value="cabinets" className="gap-1.5">
               <Boxes className="size-3.5" /> {t("Cabinets")}
             </TabsTrigger>
-            <TabsTrigger value="switches" className="gap-1.5">
-              <Zap className="size-3.5" /> {t("Switches")}
-            </TabsTrigger>
             <TabsTrigger value="topology" className="gap-1.5">
-              <GitFork className="size-3.5" /> {t("Topology")}
+              <GitFork className="size-3.5" /> {t("Full Network")}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -470,169 +529,90 @@ export default function NetworkMap() {
               </SelectItem>
             </SelectContent>
           </Select>
-        ) : view === "switches" ? (
-          <Select value={typeFilter} onValueChange={setTypeFilter}>
-            <SelectTrigger className="w-40">
+        ) : null}
+
+        {view !== "topology" && (
+          <Select value={zoneFilter} onValueChange={setZoneFilter}>
+            <SelectTrigger className="w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">{t("All types")}</SelectItem>
-              {switchTypes.map((ty) => (
-                <SelectItem key={ty} value={ty}>
-                  {ty}
+              <SelectItem value="all">{t("All zones")}</SelectItem>
+              {zoneOptions.map((z) => (
+                <SelectItem key={z} value={z}>
+                  {z}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-        ) : null}
-
-        <Select value={zoneFilter} onValueChange={setZoneFilter}>
-          <SelectTrigger className="w-48">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("All zones")}</SelectItem>
-            {zoneOptions.map((z) => (
-              <SelectItem key={z} value={z}>
-                {z}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {view !== "topology" && (
-          <span className="text-xs text-muted-foreground">
-            {view === "cabinets"
-              ? t("{count} cabinets loaded", { count: filteredCabinets.length })
-              : t("{count} switches loaded", {
-                  count: filteredSwitches.length,
-                })}
-          </span>
         )}
-        {(view === "cabinets" || view === "topology") &&
-          cabinetPages.status !== "LoadingFirstPage" && (
-            <>
-              <CursorPaginationSummary
-                recordCount={cabinetPages.results.length}
-                pageSize={50}
-                hasMore={cabinetPages.status !== "Exhausted"}
-                label={t("Cabinets")}
-              />
-              {(cabinetPages.status === "CanLoadMore" ||
-                cabinetPages.status === "LoadingMore") && (
-                <CursorNextButton
-                  size="sm"
-                  loading={cabinetPages.status === "LoadingMore"}
-                  onClick={() => cabinetPages.loadMore(50)}
-                />
-              )}
-            </>
-          )}
-        {view === "topology" && cablePages.status !== "LoadingFirstPage" && (
-          <>
-            <CursorPaginationSummary
-              recordCount={cablePages.results.length}
-              pageSize={50}
-              hasMore={cablePages.status !== "Exhausted"}
-              label={t("TV cables")}
-            />
-            {(cablePages.status === "CanLoadMore" ||
-              cablePages.status === "LoadingMore") && (
-              <CursorNextButton
-                size="sm"
-                loading={cablePages.status === "LoadingMore"}
-                onClick={() => cablePages.loadMore(50)}
-              />
-            )}
-          </>
-        )}
-        {(view === "switches" || view === "topology") &&
-          switchPages.status !== "LoadingFirstPage" && (
-            <>
-              <CursorPaginationSummary
-                recordCount={switchPages.results.length}
-                pageSize={50}
-                hasMore={switchPages.status !== "Exhausted"}
-                label={t("Switches")}
-              />
-              {(switchPages.status === "CanLoadMore" ||
-                switchPages.status === "LoadingMore") && (
-                <CursorNextButton
-                  size="sm"
-                  loading={switchPages.status === "LoadingMore"}
-                  onClick={() => switchPages.loadMore(50)}
-                />
-              )}
-            </>
-          )}
-        {!(
-          cabinetPages.status === "Exhausted" &&
-          switchPages.status === "Exhausted" &&
-          cablePages.status === "Exhausted"
-        ) && (
-          <span className="text-xs text-muted-foreground">
-            {t(
-              "Map and tree data are limited to the loaded pages until more are loaded.",
-            )}
+
+        {view === "cabinets" && cabinetPages.status !== "LoadingFirstPage" && (
+          <span className="text-xs text-muted-foreground" role="status" aria-live="polite">
+            {cabinetPages.status === "Exhausted"
+              ? t("{count} tenant cabinets loaded", { count: cabinets.length })
+              : t("Loading all tenant cabinets… {count} loaded", { count: cabinets.length })}
           </span>
         )}
       </div>
 
       {view === "topology" ? (
-        <Card className="card-layered rounded-2xl">
-          <CardContent className="p-4">
-            <CabinetTree
-              cabinets={treeCabinets}
-              onCabinetClick={(id) => {
-                setSheetCabinetId(id);
-                setSheetOpen(true);
-              }}
-            />
-          </CardContent>
-        </Card>
+        <div className="space-y-3">
+          <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+            {cabinetPages.status === "Exhausted"
+              ? t("{count} cabinets in the network", { count: cabinets.length })
+              : t("Loading network cabinets… {count} loaded", { count: cabinets.length })}
+          </p>
+          <CabinetTree
+            cabinets={enrichedTreeCabinets}
+            focusCabinetId={selected ?? undefined}
+            focusMode={selected !== null}
+            onCabinetClick={(id) => {
+              setSelected(id);
+              setSheetCabinetId(id);
+              setSheetOpen(true);
+            }}
+          />
+          <CabinetNetworkSheet
+            cabinetId={sheetCabinetId}
+            open={sheetOpen}
+            onOpenChange={(open) => {
+              setSheetOpen(open);
+              if (!open) setSheetCabinetId(null);
+            }}
+          />
+        </div>
       ) : (
         <>
           {/* ── Legend ── */}
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-            {view === "cabinets" ? (
+            {(
               <>
                 <span className="flex items-center gap-1.5">
-                  <span
-                    className="inline-block size-3 rounded-full"
-                    style={{ background: KIND_COLORS.tv }}
-                  />{" "}
-                  {t("TV cabinet")}
+                  <Tv className="size-3.5 text-sky-500" /> {t("TV symbol")}
                 </span>
+                <span className="flex items-center gap-1.5">
+                  <Zap className="size-3.5 text-amber-500" /> {t("Electricity symbol")}
+                </span>
+                <span className="ml-2">{t("Icon color = status:")}</span>
                 <span className="flex items-center gap-1.5">
                   <span
                     className="inline-block size-3 rounded-full"
-                    style={{ background: KIND_COLORS.electricity }}
-                  />{" "}
-                  {t("Electricity cabinet")}
-                </span>
-                <span className="ml-2">{t("Ring color = status:")}</span>
-                <span className="flex items-center gap-1.5">
-                  <span
-                    className="inline-block size-2.5 rounded-full"
-                    style={{
-                      boxShadow: `0 0 0 2px ${STATUS_COLORS.operational}`,
-                    }}
+                    style={{ background: STATUS_COLORS.operational }}
                   />{" "}
                   {t("operational")}
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span
-                    className="inline-block size-2.5 rounded-full"
-                    style={{
-                      boxShadow: `0 0 0 2px ${STATUS_COLORS.maintenance}`,
-                    }}
+                    className="inline-block size-3 rounded-full"
+                    style={{ background: STATUS_COLORS.maintenance }}
                   />{" "}
                   {t("maintenance")}
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span
-                    className="inline-block size-2.5 rounded-full"
-                    style={{ boxShadow: `0 0 0 2px ${STATUS_COLORS.offline}` }}
+                    className="inline-block size-3 rounded-full"
+                    style={{ background: STATUS_COLORS.offline }}
                   />{" "}
                   {t("offline")}
                 </span>
@@ -664,18 +644,12 @@ export default function NetworkMap() {
                   </svg>
                   {t("degraded feed")}
                 </span>
-              </>
-            ) : (
-              <>
-                {switchTypes.map((ty) => (
-                  <span key={ty} className="flex items-center gap-1.5">
-                    <span
-                      className="inline-block size-3 rounded-full"
-                      style={{ background: typeColor(ty) }}
-                    />{" "}
-                    {ty}
+                {simulatedCabinetIds.size > 0 && (
+                  <span className="flex items-center gap-1.5 text-destructive">
+                    <span className="inline-block size-3 rounded-full border-2 border-dashed border-destructive bg-destructive/30" />
+                    {t("Simulated off / no supply")}
                   </span>
-                ))}
+                )}
               </>
             )}
           </div>
@@ -687,15 +661,19 @@ export default function NetworkMap() {
               id="cabinet-map"
               className="z-0 h-[440px] w-full overflow-hidden rounded-2xl border shadow-sm"
             />
-            {(cabinetPages.status === "LoadingFirstPage" ||
-              switchPages.status === "LoadingFirstPage") && (
+            {cabinetPages.status !== "Exhausted" && (
               <div className="absolute inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm">
-                <Skeleton className="h-full w-full rounded-2xl" />
+                <Card className="card-layered max-w-sm">
+                  <CardContent className="flex items-center gap-3 p-4">
+                    <Skeleton className="size-8 shrink-0 rounded-full" />
+                    <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+                      {t("Loading all tenant cabinets… {count} loaded", { count: cabinets.length })}
+                    </p>
+                  </CardContent>
+                </Card>
               </div>
             )}
-            {cabinetPages.status !== "LoadingFirstPage" &&
-              switchPages.status !== "LoadingFirstPage" &&
-              geo.length === 0 && (
+            {cabinetPages.status === "Exhausted" && geo.length === 0 && (
                 <div className="absolute inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm">
                   <Card className="card-layered max-w-md">
                     <CardContent className="flex flex-col items-center p-10 text-center">
@@ -705,9 +683,7 @@ export default function NetworkMap() {
                           ? t(
                               "No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.",
                             )
-                          : t(
-                              "No switches match the current filters, or their cabinets have no GPS coordinates yet.",
-                            )}
+                        : t("No cabinets have GPS coordinates yet.")}
                       </p>
                     </CardContent>
                   </Card>
@@ -732,6 +708,15 @@ export default function NetworkMap() {
                         ? ` · ${cabinetById.get(selected)!.zone}`
                         : ""}
                     </p>
+                    {(() => {
+                      return (
+                        <p className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground" title={t("Switch rating total and linked customers for this cabinet.")}>
+                          <span className="inline-flex items-center gap-1"><Gauge className="size-3" />{formatMetric(selectedCabinetSummary?.amperage, " A")}</span>
+                          <span>{formatMetric(selectedCabinetSummary?.switchCount)} {t("switches")}</span>
+                          <span className="inline-flex items-center gap-1"><UsersRound className="size-3" />{formatMetric(selectedCabinetSummary?.customerCount)} {t("Clients").toLowerCase()}</span>
+                        </p>
+                      );
+                    })()}
                   </div>
                   <Badge
                     className={`shrink-0 border-0 ${CABINET_STATUS_STYLE[cabinetById.get(selected)!.status]}`}
@@ -749,6 +734,33 @@ export default function NetworkMap() {
                   </Button>
                   <Button
                     size="sm"
+                    variant={effectiveSimulatedCabinetIds.has(selected!) ? "outline" : "destructive"}
+                    disabled={pendingSimulationId !== null && !completeNetworkLoaded}
+                    onClick={toggleSelectedSimulation}
+                    aria-label={effectiveSimulatedCabinetIds.has(selected!)
+                      ? t("Restore simulated outage for {code}", { code: cabinetById.get(selected)!.code })
+                      : t("Simulate {code} off", { code: cabinetById.get(selected)!.code })}
+                  >
+                    {pendingSimulationId === selected && !completeNetworkLoaded
+                      ? t("Loading network…")
+                      : effectiveSimulatedCabinetIds.has(selected!)
+                        ? t("Restore cabinet")
+                        : t("Simulate off")}
+                  </Button>
+                  {effectiveSimulatedCabinetIds.size > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setSimulatedCabinetIds(new Set());
+                        setPendingSimulationId(null);
+                      }}
+                    >
+                      {t("Clear simulations")}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
                     variant="ghost"
                     onClick={() => setSelected(null)}
                   >
@@ -759,77 +771,8 @@ export default function NetworkMap() {
             )}
           </div>
 
-          {/* Topology click-through sheet lives outside the map container */}
-          <CabinetNetworkSheet
-            cabinetId={sheetCabinetId}
-            open={sheetOpen}
-            onOpenChange={(o) => {
-              setSheetOpen(o);
-              if (!o) setSheetCabinetId(null);
-            }}
-          />
-
-          {/* ── Lists ── */}
-          {view === "switches" ? (
-            <Card className="card-layered">
-              <CardContent className="p-4">
-                <p className="mb-3 flex items-center gap-2 text-sm font-medium">
-                  <Zap className="size-4 text-primary" />
-                  {t("Switches")} ({filteredSwitches.length})
-                </p>
-                <div className="grid max-h-72 grid-cols-1 gap-2 overflow-auto pr-1 sm:grid-cols-2">
-                  {filteredSwitches.map((s) => {
-                    const cab = cabinetById.get(s.cabinetId);
-                    const isSel = selected === cab?._id;
-                    return (
-                      <button
-                        key={s._id}
-                        type="button"
-                        onClick={() => cab && selectCabinet(cab._id)}
-                        onDoubleClick={() =>
-                          cab && navigate(`/app/cabinets/${cab._id}`)
-                        }
-                        className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 ${
-                          isSel ? "border-primary bg-primary/5" : ""
-                        }`}
-                        title={t(
-                          "Click to locate on map · double-click to open details",
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span
-                            className="inline-block size-2.5 shrink-0 rounded-full"
-                            style={{ background: typeColor(s.type) }}
-                          />
-                          <span className="truncate font-mono text-xs font-medium">
-                            {s.code}
-                          </span>
-                          <Badge
-                            variant="secondary"
-                            className="shrink-0 border-0 text-[10px]"
-                          >
-                            {s.type}
-                          </Badge>
-                          <span className="truncate text-xs text-muted-foreground">
-                            {s.clientName} · {cab?.code ?? "—"}
-                          </span>
-                        </span>
-                        <span className="shrink-0 text-[10px] text-muted-foreground">
-                          {cab?.zone ?? t("no zone")}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {filteredSwitches.length === 0 && (
-                    <p className="text-sm text-muted-foreground">
-                      {t("No switches match the filters.")}
-                    </p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-3">
+          {/* ── Cabinet list ── */}
+          <div className="grid gap-4 md:grid-cols-3">
               <Card className="card-layered md:col-span-2">
                 <CardContent className="p-4">
                   <p className="mb-3 flex items-center gap-2 text-sm font-medium">
@@ -847,44 +790,41 @@ export default function NetworkMap() {
                           onDoubleClick={() =>
                             navigate(`/app/cabinets/${c._id}`)
                           }
-                          className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 ${
+                          className={`flex w-full flex-col items-stretch rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 ${
                             isSel ? "border-primary bg-primary/5" : ""
                           }`}
                           title={t(
                             "Click to locate on map · double-click to open details",
                           )}
                         >
-                          <span className="flex min-w-0 items-center gap-2">
-                            {c.kind === "tv" ? (
-                              <Tv className="size-3.5 shrink-0 text-sky-500" />
-                            ) : (
-                              <Zap className="size-3.5 shrink-0 text-amber-500" />
-                            )}
-                            <span className="truncate font-medium">
-                              {c.name}
-                            </span>
-                            <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                              {c.code}
-                            </span>
-                            {c.parentCabinetId &&
-                              cabinetById.get(c.parentCabinetId) && (
-                                <span className="shrink-0 text-[10px] text-muted-foreground">
-                                  ← {cabinetById.get(c.parentCabinetId)!.code}
-                                </span>
+                          <span className="flex min-w-0 items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-2">
+                              {c.kind === "tv" ? (
+                                <Tv className="size-3.5 shrink-0 text-sky-500" />
+                              ) : (
+                                <Zap className="size-3.5 shrink-0 text-amber-500" />
                               )}
+                              <span className="truncate font-medium">{c.name}</span>
+                              <span className="shrink-0 font-mono text-xs text-muted-foreground">{c.code}</span>
+                              {c.parentCabinetId && cabinetById.get(c.parentCabinetId) && (
+                                <span className="shrink-0 text-[10px] text-muted-foreground">← {cabinetById.get(c.parentCabinetId)!.code}</span>
+                              )}
+                            </span>
+                            <span className="flex shrink-0 items-center gap-2">
+                              {c.zone && <span className="max-w-24 truncate text-[10px] text-muted-foreground">{c.zone}</span>}
+                              <Badge className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}>{t(c.status)}</Badge>
+                            </span>
                           </span>
-                          <span className="flex shrink-0 items-center gap-2">
-                            {c.zone && (
-                              <span className="max-w-24 truncate text-[10px] text-muted-foreground">
-                                {c.zone}
+                          {(() => {
+                            const summary = topologyStatsById.get(c._id);
+                            return (
+                              <span className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                                <span className="inline-flex items-center gap-1"><Gauge className="size-3" />{formatMetric(summary?.amperage, " A")}</span>
+                                <span>{formatMetric(summary?.switchCount)} {t("switches")}</span>
+                                <span className="inline-flex items-center gap-1"><UsersRound className="size-3" />{formatMetric(summary?.customerCount)} {t("Clients").toLowerCase()}</span>
                               </span>
-                            )}
-                            <Badge
-                              className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}
-                            >
-                              {t(c.status)}
-                            </Badge>
-                          </span>
+                            );
+                          })()}
                         </button>
                       );
                     })}
@@ -924,22 +864,20 @@ export default function NetworkMap() {
                       ))}
                     </div>
                   )}
-                  <div className="mt-4 space-y-1 border-t pt-3 text-xs text-muted-foreground">
-                    <p className="flex items-center gap-1.5">
-                      <Cable className="size-3.5" />{" "}
-                      {t("{count} TV cables loaded", { count: cables.length })}
-                    </p>
-                    <p className="flex items-center gap-1.5">
-                      <Zap className="size-3.5" />{" "}
-                      {t("{count} switches loaded", { count: switches.length })}
-                    </p>
-                  </div>
                 </CardContent>
               </Card>
             </div>
-          )}
         </>
       )}
+    </div>
+  );
+}
+
+function ImpactMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-24">
+      <p className="text-muted-foreground">{label}</p>
+      <p className="font-semibold tabular-nums text-foreground">{value}</p>
     </div>
   );
 }

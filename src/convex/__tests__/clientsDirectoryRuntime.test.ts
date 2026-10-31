@@ -149,7 +149,7 @@ describe("client directory pagination runtime", () => {
 
   it("searches a client code across the tenant without walking earlier pages", async () => {
     const t = convexTest(schema, modules);
-    const { adminId, targetId } = await t.run(async (ctx) => {
+    const { adminId, targetId, numericSuffixTargetId } = await t.run(async (ctx) => {
       const tenantId = await ctx.db.insert("tenants", {
         name: "Code search",
         createdAt: 1,
@@ -183,6 +183,17 @@ describe("client directory pagination runtime", () => {
         balanceDue: 0,
         createdAt: 41,
       });
+      const numericSuffixTargetId = await ctx.db.insert("clients", {
+        // convex-test tokenizes on whitespace; hosted Convex also tokenizes
+        // punctuation in the canonical CL-000102 code.
+        tenantId,
+        name: "Numeric suffix target",
+        address: "Address",
+        code: "CL 000102",
+        status: "active",
+        balanceDue: 0,
+        createdAt: 43,
+      });
       await ctx.db.insert("clients", {
         tenantId: foreignTenantId,
         name: "Foreign target",
@@ -192,7 +203,16 @@ describe("client directory pagination runtime", () => {
         balanceDue: 0,
         createdAt: 42,
       });
-      return { adminId, targetId };
+      await ctx.db.insert("clients", {
+        tenantId: foreignTenantId,
+        name: "Foreign suffix target",
+        address: "Address",
+        code: "CL 000102",
+        status: "active",
+        balanceDue: 0,
+        createdAt: 44,
+      });
+      return { adminId, targetId, numericSuffixTargetId };
     });
 
     const page = await t
@@ -203,6 +223,17 @@ describe("client directory pagination runtime", () => {
       });
     expect(page.page.map((client) => client._id)).toEqual([targetId]);
     expect(page.isDone).toBe(true);
+
+    const suffixPage = await t
+      .withIdentity({ subject: adminId })
+      .query(api.clients.directoryPage, {
+        search: "000102",
+        paginationOpts: { numItems: 25, cursor: null },
+      });
+    expect(suffixPage.page.map((client) => client._id)).toEqual([
+      numericSuffixTargetId,
+    ]);
+    expect(suffixPage.isDone).toBe(true);
   });
 
   it("finds an exact code or phone when a cabinet or zone filter is active", async () => {

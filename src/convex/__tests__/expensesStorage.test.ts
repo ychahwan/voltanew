@@ -42,6 +42,7 @@ function fixture(withForeignReference = false) {
       userId: "user-a",
       kind: "expenseAttachment",
       storageId: "storage-new",
+      ownershipVerifiedAt: now - 500,
       createdAt: now - 1_000,
       expiresAt: now + 60_000,
     }],

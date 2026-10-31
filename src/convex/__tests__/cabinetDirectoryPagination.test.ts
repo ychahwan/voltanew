@@ -8,7 +8,7 @@ import { modules } from "../test.setup";
 describe("cabinet directory scale bounds", () => {
   it("applies cabinet kind and status before cursor pagination and code search", async () => {
     const t = convexTest(schema, modules);
-    const { adminId, targetId } = await t.run(async (ctx) => {
+    const { adminId, targetId, suffixSearchTargetId } = await t.run(async (ctx) => {
       const tenantId = await ctx.db.insert("tenants", { name: "Cabinet filter", createdAt: 1 });
       const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
       for (let index = 0; index < 40; index += 1) {
@@ -21,7 +21,13 @@ describe("cabinet directory scale bounds", () => {
         tenantId, kind: "electricity", name: "Offline target", code: "EL-000101",
         location: "Site", status: "offline",
       });
-      return { adminId, targetId };
+      const suffixSearchTargetId = await ctx.db.insert("cabinets", {
+        // convex-test splits search text on spaces (the hosted Convex index
+        // additionally splits punctuation such as the hyphen in EL-002).
+        tenantId, kind: "electricity", name: "Suffix search target", code: "EL 002",
+        location: "Site", status: "operational",
+      });
+      return { adminId, targetId, suffixSearchTargetId };
     });
     const admin = t.withIdentity({ subject: adminId });
     const filtered = await admin.query(api.cabinets.directoryPage, {
@@ -37,6 +43,13 @@ describe("cabinet directory scale bounds", () => {
     });
     expect(searched.page.map((cabinet) => cabinet._id)).toEqual([targetId]);
     expect(searched.isDone).toBe(true);
+
+    const suffixSearch = await admin.query(api.cabinets.directoryPage, {
+      search: "002", kind: "electricity",
+      paginationOpts: { numItems: 10, cursor: null },
+    });
+    expect(suffixSearch.page.map((cabinet) => cabinet._id)).toEqual([suffixSearchTargetId]);
+    expect(suffixSearch.isDone).toBe(true);
   });
 
   it("pages cabinets and reports exact, overflow, and corrupt-tenant device counts", async () => {

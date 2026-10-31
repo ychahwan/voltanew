@@ -712,9 +712,11 @@ export const hasActiveRunForUser = internalQuery({
     await assertAnalystTenantAvailable(ctx, args.tenantId);
     const rows = await ctx.db
       .query("analystRuns")
-      .withIndex("by_tenant_recent", (q) => q.eq("tenantId", args.tenantId))
+      .withIndex("by_tenant_user_status", (q) =>
+        q.eq("tenantId", args.tenantId).eq("startedBy", args.userId).eq("status", "answering"),
+      )
       .order("desc")
-      .take(8);
+      .take(1);
     const cutoff = Date.now() - args.maxAgeMs;
     return rows.some(
       (r) => r.status === "answering" && r.startedBy === args.userId && r.createdAt >= cutoff,
@@ -757,8 +759,24 @@ export const runContext = internalQuery({
       .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
       .unique();
     const tenant = await ctx.db.get(args.tenantId);
+    // Do not move the full settings document (which also contains WhatsApp
+    // credentials and unrelated operational settings) into the AI action.
+    // Keep only the provider credentials/configuration and prompt context used
+    // by this workflow.
+    const settings = settingsRow ? {
+      aiProvider: settingsRow.aiProvider,
+      geminiApiKey: settingsRow.geminiApiKey,
+      openaiApiKey: settingsRow.openaiApiKey,
+      openaiBaseUrl: settingsRow.openaiBaseUrl,
+      aiModel: settingsRow.aiModel,
+      aiPromptExtra: settingsRow.aiPromptExtra,
+      currency: settingsRow.currency,
+      zones: settingsRow.zones,
+      vatEnabled: settingsRow.vatEnabled,
+      vatRatePercent: settingsRow.vatRatePercent,
+    } : {};
     return {
-      settings: (settingsRow ?? {}) as unknown as Record<string, unknown>,
+      settings,
       tenantName: tenant?.name ?? "Utility",
     };
   },
@@ -891,6 +909,19 @@ export const createRun = internalMutation({
     if (!user || user.tenantId !== args.tenantId ||
       (user.role !== ROLES.TENANT_ADMIN && user.role !== ROLES.PLATFORM_ADMIN)) {
       throw new Error("Cannot start an analysis for this workspace account");
+    }
+    // The action's preflight query improves the common duplicate-submit error,
+    // but it cannot reserve the run atomically. Recheck inside this mutation so
+    // simultaneous requests from the same user cannot both start provider work.
+    const activeRun = await ctx.db
+      .query("analystRuns")
+      .withIndex("by_tenant_user_status", (q) =>
+        q.eq("tenantId", args.tenantId).eq("startedBy", args.userId).eq("status", "answering"),
+      )
+      .order("desc")
+      .first();
+    if (activeRun && activeRun.createdAt >= Date.now() - 60_000) {
+      throw new Error("You already have an analysis running — wait for it to finish before submitting another.");
     }
     return await ctx.db.insert("analystRuns", {
       tenantId: args.tenantId,

@@ -1,11 +1,12 @@
 import { useQuery, useMutation, useAction } from "convex/react";
+import { useAuthToken } from "@convex-dev/auth/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
-import { isStorageIdResponse } from "@/lib/storage-upload";
+import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import {
   Camera,
   Loader2,
@@ -74,11 +75,11 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function Uploads() {
+  const accessToken = useAuthToken();
   const { t } = useLanguage();
   const period = usePeriod();
   const uploads = useQuery(api.aiReading.listUploads, {});
   const generateUploadUrl = useMutation(api.aiReading.generateUploadUrl);
-  const verifyUploadContent = useAction(api.storageUploads.verifyContent);
   const abandonUpload = useMutation(api.storageUploads.abandon);
   const createUpload = useMutation(api.aiReading.createUpload);
   const processNow = useAction(api.aiReading.processNow);
@@ -126,23 +127,14 @@ export default function Uploads() {
       return;
     }
     setBusy(true);
-    let orphanedUpload: { intentId: Id<"uploadIntents">; storageId: string } | undefined;
+    let orphanedUpload: { intentId: Id<"uploadIntents">; storageId?: string } | undefined;
     try {
-      const { uploadUrl, intentId } = await generateUploadUrl({ kind: "meterPhoto" });
-      const res = await fetch(uploadUrl, {
-        method: "POST",
-        headers: { "Content-Type": file.type },
-        body: file,
-      });
-      if (!res.ok) throw new Error(t("Image upload failed"));
-      const payload: unknown = await res.json();
-      if (!isStorageIdResponse(payload)) {
-        throw new Error(t("Upload response was invalid"));
-      }
-      orphanedUpload = { intentId, storageId: payload.storageId };
-      await verifyUploadContent({ intentId, storageId: payload.storageId });
+      const { intentId } = await generateUploadUrl({ kind: "meterPhoto" });
+      orphanedUpload = { intentId };
+      const { storageId } = await uploadAuthenticatedFile(file, intentId, accessToken);
+      orphanedUpload.storageId = storageId;
       await createUpload({
-        storageId: payload.storageId,
+        storageId,
         uploadIntentId: intentId,
         mimeType: file.type,
         cabinetId,
@@ -396,13 +388,13 @@ export default function Uploads() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
             <Sparkles className="size-6 text-primary" /> {t("AI meter readings")}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {t("Photograph a cabinet and tag the month. AI readings remain suggestions until an authorized operator reviews them.")}
           </p>
         </div>

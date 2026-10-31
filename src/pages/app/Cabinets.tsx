@@ -19,6 +19,21 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -26,7 +41,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { CABINET_STATUS_STYLE } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { DataTable, type Column } from "@/components/DataTable";
 import {
@@ -41,6 +55,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ArrowDownUp,
+  ChevronDown,
+  ChevronRight,
   MapPin,
   Pencil,
   PlugZap,
@@ -73,7 +89,11 @@ type CabinetOption = FunctionReturnType<
   typeof api.network.searchCabinetOptions
 >[number];
 const CABINET_KINDS = ["tv", "electricity"] as const;
-const CABINET_STATES = ["operational", "maintenance", "offline"] as const;
+const CABINET_STATES: Cabinet["status"][] = [
+  "operational",
+  "maintenance",
+  "offline",
+];
 
 export default function Cabinets() {
   const { user } = useAuth();
@@ -130,10 +150,13 @@ export default function Cabinets() {
 
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<Cabinet | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Cabinet | null>(null);
+  const [deletePending, setDeletePending] = useState(false);
   const [taskCtx, setTaskCtx] = useState<StatusTaskContext | null>(null);
   const [parentCabinetSearch, setParentCabinetSearch] = useState("");
   const [form, setForm] = useState({
     kind: "tv" as "tv" | "electricity",
+    status: "operational" as Cabinet["status"],
     name: "",
     code: "",
     location: "",
@@ -171,6 +194,7 @@ export default function Cabinets() {
     setEdit(c);
     setForm({
       kind: c.kind,
+      status: c.status,
       name: c.name,
       code: c.code,
       location: c.location,
@@ -190,12 +214,21 @@ export default function Cabinets() {
           name: form.name,
           location: form.location,
           zone: form.zone,
+          status: form.status,
           // Empty selection = explicitly clear the upstream link (grid-fed).
           parentCabinetId: form.parentCabinetId || null,
           gpsLat: form.gpsLat ? Number(form.gpsLat) : undefined,
           gpsLng: form.gpsLng ? Number(form.gpsLng) : undefined,
         });
         toast.success(t("Cabinet updated"));
+        if (form.status !== edit.status && user?.tenantId) {
+          setTaskCtx({
+            entityLabel: `${edit.name} (${edit.code})`,
+            status: form.status,
+            zone: form.zone || undefined,
+            tenantId: user.tenantId,
+          });
+        }
       } else {
         await createCabinet({
           kind: form.kind,
@@ -213,6 +246,7 @@ export default function Cabinets() {
       setEdit(null);
       setForm({
         kind: "tv",
+        status: "operational",
         name: "",
         code: "",
         location: "",
@@ -246,6 +280,20 @@ export default function Cabinets() {
       }
     } catch (e) {
       toast.error(friendlyError(e, t("Update failed")));
+    }
+  };
+
+  const deleteCabinet = async () => {
+    if (!deleteTarget) return;
+    setDeletePending(true);
+    try {
+      await removeCabinet({ id: deleteTarget._id });
+      toast.success(t("Cabinet removed"));
+      setDeleteTarget(null);
+    } catch (e) {
+      toast.error(friendlyError(e, t("Delete failed")));
+    } finally {
+      setDeletePending(false);
     }
   };
 
@@ -368,46 +416,47 @@ export default function Cabinets() {
       render: (c) =>
         canManageNetwork ? (
           <div className="flex justify-end gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 text-primary hover:text-primary/80"
-              onClick={() => openEdit(c)}
-              title={t("View & edit cabinet")}
-              aria-label={t("View & edit cabinet")}
-            >
-              <Pencil className="size-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 text-destructive hover:text-destructive"
-              onClick={async () => {
-                try {
-                  await removeCabinet({ id: c._id });
-                  toast.success(t("Cabinet removed"));
-                } catch (e) {
-                  toast.error(friendlyError(e, t("Delete failed")));
-                }
-              }}
-              title={t("Delete cabinet")}
-              aria-label={t("Delete cabinet")}
-            >
-              <Trash2 className="size-4" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-primary hover:text-primary/80"
+                  onClick={() => openEdit(c)}
+                  aria-label={t("View & edit cabinet")}
+                >
+                  <Pencil className="size-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("View & edit cabinet")}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-destructive hover:text-destructive"
+                  onClick={() => setDeleteTarget(c)}
+                  aria-label={t("Delete cabinet")}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("Delete cabinet")}</TooltipContent>
+            </Tooltip>
           </div>
         ) : null,
     },
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
             <Boxes className="size-6 text-primary" /> {t("Cabinets")}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {t(
               "TV and electricity distribution cabinets — click a code for the full detail view.",
             )}
@@ -521,6 +570,33 @@ export default function Cabinets() {
                   </p>
                 )}
               </div>
+              {edit && (
+                <div className="space-y-1.5">
+                  <Label>{t("Status")}</Label>
+                  <Select
+                    value={form.status}
+                    onValueChange={(value) => {
+                      const status = CABINET_STATES.find(
+                        (candidate) => candidate === value,
+                      );
+                      if (status) {
+                        setForm((current) => ({ ...current, status }));
+                      }
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {CABINET_STATES.map((status) => (
+                        <SelectItem key={status} value={status}>
+                          {t(status)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label>
                   {t("Connected from")}{" "}
@@ -684,6 +760,39 @@ export default function Cabinets() {
           if (!o) setTaskCtx(null);
         }}
       />
+
+      {/* Deleting a cabinet is destructive: confirm first. */}
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(o) => {
+          if (!o) setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete cabinet?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                "This permanently removes {name} ({code}) from the directory. Cabinets with linked clients, cables, or switches cannot be deleted. This action cannot be undone.",
+                {
+                  name: deleteTarget?.name ?? "",
+                  code: deleteTarget?.code ?? "",
+                },
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletePending}
+              onClick={() => void deleteCabinet()}
+              data-testid="delete-cabinet-confirm"
+            >
+              {t("Delete cabinet")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -695,6 +804,7 @@ export default function Cabinets() {
  */
 function CabinetConnections() {
   const { t } = useLanguage();
+  const [collapsedZones, setCollapsedZones] = useState<Set<string>>(() => new Set());
   const cabinetPages = usePaginatedQuery(
     api.cabinets.topologyPage,
     {},
@@ -733,6 +843,16 @@ function CabinetConnections() {
 
   const zones = [...new Set(connections.map((c) => c.zone ?? "—"))].sort();
   const roots = connections.filter((c) => !c.parentId);
+  const allZonesCollapsed = zones.length > 0 && zones.every((zone) => collapsedZones.has(zone));
+
+  const toggleZone = (zone: string) => {
+    setCollapsedZones((current) => {
+      const next = new Set(current);
+      if (next.has(zone)) next.delete(zone);
+      else next.add(zone);
+      return next;
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -757,16 +877,40 @@ function CabinetConnections() {
             )}
           </p>
         )}
+      {zones.length > 1 && (
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setCollapsedZones(allZonesCollapsed ? new Set() : new Set(zones))}
+          >
+            {allZonesCollapsed ? t("Expand all zones") : t("Collapse all zones")}
+          </Button>
+        </div>
+      )}
       {zones.map((zone) => (
-        <div key={zone} className="space-y-3">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">
+        <section key={zone} className="space-y-3">
+          <h3>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-md py-1 text-left text-sm font-semibold hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-expanded={!collapsedZones.has(zone)}
+              onClick={() => toggleZone(zone)}
+            >
+              {collapsedZones.has(zone) ? (
+                <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
+              )}
             <MapPin className="size-4 text-primary" />{" "}
             {zone === "—" ? t("No zone") : zone}
             <span className="font-normal text-muted-foreground">
               ({connections.filter((c) => (c.zone ?? "—") === zone).length})
             </span>
+            </button>
           </h3>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {!collapsedZones.has(zone) && <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {connections
               .filter((c) => (c.zone ?? "—") === zone)
               .map((c) => (
@@ -789,16 +933,7 @@ function CabinetConnections() {
                         {c.code}
                       </p>
                     </div>
-                    <Badge
-                      className={cn(
-                        "border-0",
-                        c.status === "operational"
-                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
-                          : c.status === "maintenance"
-                            ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-                            : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
-                      )}
-                    >
+                    <Badge className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}>
                       {t(c.status)}
                     </Badge>
                   </div>
@@ -832,8 +967,8 @@ function CabinetConnections() {
                   </div>
                 </Link>
               ))}
-          </div>
-        </div>
+          </div>}
+        </section>
       ))}
       {cabinetPages.status !== "Exhausted" && (
         <div className="flex flex-wrap items-center justify-center gap-3">

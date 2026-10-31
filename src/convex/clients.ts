@@ -358,6 +358,17 @@ export const directoryPage = query({
       result = await clientsByCode
         .order("asc")
         .paginate({ ...paginationOpts, numItems: pageSize });
+    } else if (needle && /^\d{3,6}$/.test(needle)) {
+      // Codes such as CL-000123 are tokenized by Convex full-text search,
+      // allowing staff to find them by the numeric portion without typing CL-.
+      const clientsByCodeToken = ctx.db
+        .query("clients")
+        .withSearchIndex("search_code", (q) => {
+          const searchQuery = q.search("code", needle).eq("tenantId", tenantId);
+          return status ? searchQuery.eq("status", status) : searchQuery;
+        });
+      result = await clientsByCodeToken
+        .paginate({ ...paginationOpts, numItems: pageSize });
     } else if (phoneChars && /^[+]?\d{2,15}$/.test(phoneChars)) {
       const phonePrefix = phoneChars.startsWith("+")
         ? phoneChars
@@ -829,11 +840,11 @@ export const get = query({
     if (!client) return null;
     if (user.role === ROLES.CUSTOMER) {
       return client.userId === user._id && client.tenantId === tenantId
-        ? client
+        ? withoutCachedBalance(client)
         : null;
     }
     if (!tenantId || client.tenantId !== tenantId) return null;
-    return client;
+    return withoutCachedBalance(client);
   },
 });
 

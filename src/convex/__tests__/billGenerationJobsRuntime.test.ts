@@ -211,6 +211,65 @@ describe("resumable bill generation runtime", () => {
     expect(counterState[0]?.value).toBe(2);
   });
 
+  it("keeps legacy backfill and concurrent generation on one unique tenant sequence", async () => {
+    const t = convexTest(schema, modules);
+    aggregate.register(t, "clientCounts");
+    aggregate.register(t, "cabinetCounts");
+    aggregate.register(t, "paymentTotals");
+    const { adminId, clientId } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", { name: "Backfill allocation race", createdAt: 1 });
+      const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
+      await ctx.db.insert("settings", {
+        tenantId, currency: "USD", defaultCablePrice: 500, stationStatus: "operational",
+      });
+      const clientId = await ctx.db.insert("clients", {
+        tenantId, name: "New bill client", address: "Address", code: "CL-BACKFILL-RACE",
+        status: "active", balanceDue: 0, createdAt: 1,
+      });
+      const cabinetId = await ctx.db.insert("cabinets", {
+        tenantId, kind: "tv", name: "TV", code: "CAB-BACKFILL-RACE",
+        location: "Site", status: "operational",
+      });
+      await ctx.db.insert("tvCables", {
+        tenantId, clientId, cabinetId, code: "TV-BACKFILL-RACE", status: "active",
+      });
+      await ctx.db.insert("bills", {
+        tenantId, clientId, year: 2026, month: 8, currency: "USD", lines: [],
+        total: 100, status: "open", createdAt: 2, updatedAt: 2,
+      });
+      return { adminId, clientId };
+    });
+    const admin = t.withIdentity({ subject: adminId });
+
+    const results = await Promise.allSettled([
+      admin.mutation(api.billNumbers.assignMissingNumbers, {}),
+      admin.mutation(api.bills.generateForPeriod, {
+        year: 2026, month: 10, clientIds: [clientId],
+      }),
+    ]);
+
+    expect(results.every((result) => result.status === "fulfilled")).toBe(true);
+    const tenantState = await t.run(async (ctx) => {
+      const tenant = await ctx.db.get((await ctx.db.query("tenants").first())!._id);
+      if (!tenant) throw new Error("Tenant disappeared");
+      const bills = await ctx.db.query("bills")
+        .withIndex("by_tenant", (q) => q.eq("tenantId", tenant._id))
+        .collect();
+      const counters = await ctx.db.query("counters")
+        .withIndex("by_key", (q) => q.eq("key", `${tenant._id}:bill_number`))
+        .collect();
+      return { bills, counters };
+    });
+    const numbers = tenantState.bills
+      .map((bill) => bill.number)
+      .filter((number): number is number => number !== undefined);
+    expect(tenantState.bills).toHaveLength(2);
+    expect(numbers.every((number) => Number.isSafeInteger(number) && number > 0)).toBe(true);
+    expect(new Set(numbers).size).toBe(2);
+    expect(tenantState.counters).toHaveLength(1);
+    expect(tenantState.counters[0]?.value).toBe(Math.max(...numbers));
+  });
+
   it("limits the cable-detail bill preview to the six rows it renders", async () => {
     const t = convexTest(schema, modules);
     const { adminId, clientId } = await t.run(async (ctx) => {

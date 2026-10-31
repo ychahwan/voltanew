@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { useAuthToken } from "@convex-dev/auth/react";
 import * as ImagePicker from "expo-image-picker";
 import {
   Button,
@@ -263,6 +264,7 @@ export default function Tasks() {
 }
 
 function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => void }) {
+  const accessToken = useAuthToken();
   const { t } = useTheme();
   const setStatus = useMutation(api.tasks.updateStatus);
   const abandonUpload = useMutation(api.storageUploads.abandon);
@@ -309,7 +311,12 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
       for (const photo of photos) {
         let uploaded = uploadedByUri[photo.uri];
         if (!uploaded) {
-          uploaded = await uploadTaskImage(photo.uri, photo.mimeType, task._id);
+          uploaded = await uploadTaskImage(
+            photo.uri,
+            photo.mimeType,
+            accessToken,
+            task._id,
+          );
           setUploadedByUri((current) => ({ ...current, [photo.uri]: uploaded }));
         }
         completionImages.push(uploaded);
@@ -393,6 +400,7 @@ function EditTaskModal({
   task: TaskRow;
   onClose: () => void;
 }) {
+  const accessToken = useAuthToken();
   const { t } = useTheme();
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description ?? "");
@@ -450,7 +458,12 @@ function EditTaskModal({
     try {
       // A newly picked photo is uploaded first, then attached by storage id.
       if (newImage) {
-        uploadedImage = await uploadTaskImage(newImage.uri, newImage.mimeType);
+        uploadedImage = await uploadTaskImage(
+          newImage.uri,
+          newImage.mimeType,
+          accessToken,
+          task._id,
+        );
       }
       await updateDetails({
         id: task._id,

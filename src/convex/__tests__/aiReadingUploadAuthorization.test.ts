@@ -27,6 +27,7 @@ function fixture(options: {
     expiresAt: number;
     state: string;
     storageId?: string;
+    ownershipVerifiedAt?: number;
   } = {
     _id: "intent-a",
     tenantId: "tenant-a",
@@ -36,6 +37,7 @@ function fixture(options: {
     expiresAt: now + 60_000,
     state: "pending",
     storageId: "storage-a",
+    ownershipVerifiedAt: now - 100,
   };
   const cabinet = {
     _id: "cabinet-a",

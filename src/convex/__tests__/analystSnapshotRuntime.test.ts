@@ -6,6 +6,45 @@ import schema from "../schema";
 import { modules } from "../test.setup";
 
 describe("AI Analyst bounded snapshot query", () => {
+  it("atomically allows only one recent answering run per user, not per tenant", async () => {
+    const t = convexTest(schema, modules);
+    const { tenantId, firstUserId, secondUserId } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", { name: "Analyst concurrency tenant", createdAt: 1 });
+      const firstUserId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
+      const secondUserId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
+      return { tenantId, firstUserId, secondUserId };
+    });
+    const createFirstRun = () => t.mutation(internal.analyst.createRun, {
+      tenantId,
+      userId: firstUserId,
+      question: "Review collections",
+    });
+
+    const concurrentStarts = await Promise.allSettled([createFirstRun(), createFirstRun()]);
+    expect(concurrentStarts.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(concurrentStarts.filter((result) => result.status === "rejected")).toHaveLength(1);
+
+    const firstRunId = concurrentStarts.find((result) => result.status === "fulfilled");
+    expect(firstRunId?.status).toBe("fulfilled");
+    if (firstRunId?.status !== "fulfilled") throw new Error("Expected one analysis run to start");
+    await expect(t.mutation(internal.analyst.createRun, {
+      tenantId,
+      userId: firstUserId,
+      question: "Start a duplicate",
+    })).rejects.toThrow(/already have an analysis running/i);
+
+    await expect(t.mutation(internal.analyst.createRun, {
+      tenantId,
+      userId: secondUserId,
+      question: "Independent admin analysis",
+    })).resolves.toBeTruthy();
+    await expect(t.query(internal.analyst.hasActiveRunForUser, {
+      tenantId,
+      userId: firstUserId,
+      maxAgeMs: 60_000,
+    })).resolves.toBe(true);
+  });
+
   it("stops internal data reads and new analysis runs after workspace deletion starts", async () => {
     const t = convexTest(schema, modules);
     const { tenantId, userId, clientId } = await t.run(async (ctx) => {
@@ -150,6 +189,45 @@ describe("AI Analyst bounded snapshot query", () => {
     });
     expect(next.docs).toHaveLength(10);
     expect(next.isDone).toBe(true);
+  });
+
+  it("returns only AI workflow settings and excludes unrelated tenant secrets", async () => {
+    const t = convexTest(schema, modules);
+    const tenantId = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", { name: "Analyst tenant", createdAt: 1 });
+      await ctx.db.insert("settings", {
+        tenantId,
+        currency: "USD",
+        defaultCablePrice: 500,
+        stationStatus: "operational",
+        aiProvider: "openai",
+        openaiApiKey: "test-openai-key",
+        openaiBaseUrl: "https://api.openai.com/v1",
+        aiModel: "gpt-test",
+        aiPromptExtra: "Keep summaries concise",
+        zones: ["North"],
+        vatEnabled: true,
+        vatRatePercent: 11,
+        whatsappAccessToken: "test-whatsapp-secret",
+        usdToLbpRate: 90_000,
+      });
+      return tenantId;
+    });
+
+    const context = await t.query(internal.analyst.runContext, { tenantId });
+    expect(context.settings).toMatchObject({
+      aiProvider: "openai",
+      openaiApiKey: "test-openai-key",
+      openaiBaseUrl: "https://api.openai.com/v1",
+      aiModel: "gpt-test",
+      aiPromptExtra: "Keep summaries concise",
+      currency: "USD",
+      zones: ["North"],
+      vatEnabled: true,
+      vatRatePercent: 11,
+    });
+    expect(context.settings).not.toHaveProperty("whatsappAccessToken");
+    expect(context.settings).not.toHaveProperty("usdToLbpRate");
   });
 
   it("uses selective tenant indexes for detail queries and excludes foreign rows", async () => {

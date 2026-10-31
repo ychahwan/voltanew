@@ -10,4 +10,12 @@ describe("Convex cron registration", () => {
       schedule: { minutes: 1, type: "interval" },
     });
   });
+
+  it("registers recovery for stale WhatsApp reminder deliveries", () => {
+    expect(crons.crons["recover pending WhatsApp reminders"]).toEqual({
+      name: "whatsapp:retryPendingSweep",
+      args: [{}],
+      schedule: { minutes: 1, type: "interval" },
+    });
+  });
 });

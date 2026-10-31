@@ -14,11 +14,13 @@ const typedInternal = {
   byPhone: anyApi.users.byPhone,
   createTenant: anyApi.tenants.createInternal,
   ensureSettings: anyApi.settings.ensure,
+  demoTenantHasSeedData: anyApi.demoData.demoTenantHasSeedDataInternal,
 } as unknown as {
   currentUserRole: FunctionReference<"query", "public", Record<string, never>, Role | null>;
   byPhone: FunctionReference<"query", "internal", { phone: string }, Doc<"users"> | null>;
   createTenant: FunctionReference<"mutation", "internal", { name: string }, Id<"tenants">>;
   ensureSettings: FunctionReference<"mutation", "internal", { tenantId: Id<"tenants"> }, Id<"settings">>;
+  demoTenantHasSeedData: FunctionReference<"query", "internal", { name: string }, boolean>;
 };
 
 /**
@@ -40,7 +42,7 @@ export const createDummyData = action({
   args: {
     tenantName: v.optional(v.string()),
   },
-  handler: async (ctx, args): Promise<{ tenantId: string; users: string[]; bills: { created: number; skipped: number }; paymentId: string | null }> => {
+  handler: async (ctx, args): Promise<{ tenantId: string; users: string[]; bills: { created: number; skipped: number }; paymentId: string | null; skipped?: boolean }> => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
     const caller = await ctx.runQuery(typedInternal.currentUserRole, {});
@@ -52,6 +54,20 @@ export const createDummyData = action({
 
     const tenantName = args.tenantName ?? "Demo Utility";
     const results: string[] = [];
+
+    // createInternal deliberately returns an existing tenant by name. Refuse
+    // additive demo seeding before creating users or assets when that tenant
+    // already contains demo records; otherwise repeated clicks used to create
+    // duplicate clients and cabinets under the same workspace.
+    if (await ctx.runQuery(typedInternal.demoTenantHasSeedData, { name: tenantName })) {
+      return {
+        tenantId: "",
+        users: [],
+        bills: { created: 0, skipped: 0 },
+        paymentId: null,
+        skipped: true,
+      };
+    }
 
     // 1. Tenant
     const tenantId = await ctx.runMutation(typedInternal.createTenant, {

@@ -27,7 +27,9 @@ export const list = query({
     if (tenants.length > MAX_TENANT_LIST_ROWS) {
       throw new Error("Tenant directory exceeds the one-shot limit; use the paginated tenant feed");
     }
-    return tenants;
+    return tenants.map(({ _id, name, createdAt, archived, archivedAt, deletionStartedAt }) => ({
+      _id, name, createdAt, archived, archivedAt, deletionStartedAt,
+    }));
   },
 });
 
@@ -39,13 +41,19 @@ export const listPage = query({
     if (user.role !== ROLES.PLATFORM_ADMIN) {
       return { page: [], isDone: true, continueCursor: "" };
     }
-    return await ctx.db.query("tenants")
+    const result = await ctx.db.query("tenants")
       .withIndex("by_name")
       .order("asc")
       .paginate({
         ...args.paginationOpts,
         numItems: Math.max(1, Math.min(args.paginationOpts.numItems, TENANT_PAGE_SIZE)),
       });
+    return {
+      ...result,
+      page: result.page.map(({ _id, name, createdAt, archived, archivedAt, deletionStartedAt }) => ({
+        _id, name, createdAt, archived, archivedAt, deletionStartedAt,
+      })),
+    };
   },
 });
 
@@ -138,7 +146,7 @@ export const createInternal = internalMutation({
  * created admin account to a workspace that was already present.
  */
 export const createForAdminInternal = internalMutation({
-  args: { name: v.string(), actorId: v.id("users") },
+  args: { name: v.string(), actorId: v.id("users"), adminPhone: v.string() },
   handler: async (ctx, args) => {
     const name = args.name.trim();
     if (!name) throw new Error("Workspace name is required");
@@ -152,9 +160,19 @@ export const createForAdminInternal = internalMutation({
       .withIndex("by_name", (q) => q.eq("name", name))
       .unique();
     if (existing) throw new Error("A workspace with this name already exists");
+    const phoneClaim = await ctx.db
+      .query("tenants")
+      .withIndex("by_provisioning_admin_phone", (q) => q.eq("provisioningAdminPhone", args.adminPhone))
+      .unique();
+    if (phoneClaim) {
+      throw new Error("Tenant setup for this administrator phone is already in progress or requires inspection");
+    }
     const tenantId = await ctx.db.insert("tenants", {
       name,
       createdAt: Date.now(),
+      provisioningAdminPhone: args.adminPhone,
+      provisioningActorId: actor._id,
+      provisioningStartedAt: Date.now(),
     });
     await audit(ctx, {
       tenantId,
@@ -165,6 +183,26 @@ export const createForAdminInternal = internalMutation({
       summary: "Workspace created by platform administrator",
     });
     return tenantId;
+  },
+});
+
+/** Clear the temporary administrator-phone claim after all onboarding stages succeed. */
+export const completeAdminProvisioningInternal = internalMutation({
+  args: { tenantId: v.id("tenants"), actorId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const actor = await ctx.db.get(args.actorId);
+    const tenant = await ctx.db.get(args.tenantId);
+    if (!actor || actor.role !== ROLES.PLATFORM_ADMIN || !tenant ||
+      tenant.provisioningActorId !== actor._id || !tenant.provisioningAdminPhone) {
+      throw new Error("Tenant provisioning claim is unavailable");
+    }
+    await ctx.db.patch(tenant._id, {
+      provisioningAdminPhone: undefined,
+      provisioningActorId: undefined,
+      provisioningStartedAt: undefined,
+    });
+    return null;
   },
 });
 

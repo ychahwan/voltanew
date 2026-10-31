@@ -1,5 +1,156 @@
 # Audit findings
 
+## P1 — Concurrent AI Analyst requests could start duplicate runs (fixed, 2026-10-31)
+
+- Evidence: `analyst.ask` performed a separate active-run query before calling `createRun`; the query examined only recent tenant runs and the check/insert were not atomic.
+- Risk: two nearly simultaneous requests from one user could both pass the preflight and start duplicate work, increasing model cost and producing confusing run history.
+- Fix: added a tenant/user/status index, made the preflight use it, and moved the final active-run check into `createRun`'s mutation transaction before insertion. The existing rule remains per-user; a different authorized admin can still run an independent analysis.
+- Tests: the registered runtime test races same-user run creation, verifies one winner, rejects a repeat, permits another admin, and confirms the preflight. Focused Analyst suites passed (3 files / 27 tests); hosted Convex OCC remains unverified.
+
+## P1 — WhatsApp bulk reminders used only the loaded Clients page (fixed, 2026-10-31)
+
+- Evidence: the Clients grid loads 25 rows per cursor page, while `NotifyClientsDialog` counted and submitted `filteredClients` from the current page. An “All active clients” badge also reflected only rows currently loaded into the grid.
+- Risk: reminder runs could silently omit matching clients and the UI could present a page count as the audience count.
+- Fix: added a tenant/role-scoped server preview. “All active clients” uses exact client status rollups when ready (otherwise a bounded lower-bound count), and filtered search/status audiences resolve across directory indexes rather than submitting loaded page IDs. The sender pages the complete matching audience in durable 10-client batches; there is no per-run recipient cap. The dialog now says this explicitly, separates preview count from send behavior, and wraps the audience count within its responsive layout. If zone/cabinet or short local-only filters are active, the filtered audience is disabled and the limitation is explained.
+- Tests: `whatsappReminderAudienceRuntime.test.ts` covers counts beyond the loaded page, a filtered code search, no-phone skips, complete server-side match logging, processing more than 200 recipients without truncation, and role denial. Hosted Convex read-budget and provider dispatch remain unverified.
+
+## P1 — Expense status-only edits left exact directory counts stale (fixed, 2026-10-31)
+
+- Evidence: `expenseAnalyticsTrigger` maintained tenant/category/amount/currency/date contributions and status/date directory keys, but its no-op comparison omitted status. A pending-to-paid edit returned early, leaving status-filtered exact directory counts unchanged after rollup readiness.
+- Risk: the Expenses directory could report a paid expense as pending (or vice versa) in its exact status count despite the source row being updated.
+- Fix: include normalized status in the trigger's no-op comparison (`undefined` retains the existing pending meaning), so a status-only edit updates both affected status contributions.
+- Tests: `expensesAggregateScale.test.ts` reproduces the stale pending/paid counts after backfill and verifies the status-only update moves the count from pending to paid.
+- Verification: focused expense aggregate, analytics, and pagination suites passed (3 files / 9 tests), the complete suite passed (215 files / 1,562 tests), root typecheck and build passed, full lint had 0 errors / 24 warnings, and `git diff --check` passed. The build retains existing Zod annotation and empty Convex chunk warnings.
+
+## P2 — New table resize instructions lacked Arabic translations (fixed, 2026-10-31)
+
+- Evidence: `DataTable` added localized accessible labels for column resizing, but the Arabic dictionary did not define the two exact source strings; the dictionary integrity test reported them.
+- Fix: added Arabic equivalents for both labels, preserving the `{column}` interpolation.
+- Verification: focused i18n suite passed (1 file / 8 tests); the complete suite passed (215 files / 1,562 tests), root typecheck/build passed, full lint had 0 errors / 24 warnings, and `git diff --check` passed.
+
+## P1 — Task completion uploads were not bound to their target task (fixed, 2026-10-31)
+
+- Evidence: `taskImage` upload intents may carry a `taskId`, and the authenticated upload path validates the uploader's access to that task. `tasks.updateStatus` previously checked the intent owner, tenant, purpose, storage ID, and content but did not compare a task-bound intent with the task receiving the completion photo.
+- Risk: a user authorized on multiple tasks could attach evidence uploaded for one task to another, weakening operational history and photo provenance.
+- Fix: `consumeUploadIntent` now rejects a task-bound image intent when the caller attaches it to a different task. Completion-photo attachment requires a task-bound intent; task detail edits validate any existing binding. Mobile task edits now pass the target task ID when creating the intent. Unbound task-image intents remain supported for task creation and older generic edit clients.
+- Tests: `tasksCompletionPhotos.test.ts` verifies a cross-task intent is rejected without consuming the intent, attaching a photo, or changing task status.
+- Verification: focused task/storage tests passed (4 files / 54 tests), root typecheck, mobile TypeScript check, scoped ESLint, and `git diff --check` passed. Hosted Convex OCC and live storage behavior remain unverified.
+
+## P2 — Individual WhatsApp reminder silently accepted foreign client IDs (fixed, 2026-10-31)
+
+- Evidence: `whatsapp.sendReminders` validated the `individual` audience length, but an absent or foreign-tenant client ID produced an empty target list and a successful-looking zero-send result. The `filtered` audience already failed closed for those IDs.
+- Risk: stale or manipulated client IDs did not cross tenant boundaries or create a message, but callers received misleading success instead of a recoverable validation error.
+- Fix: individual sends now reject a missing or cross-tenant client before queueing any message. The public `sendRemindersAction` path has registered Convex-runtime coverage for unauthenticated/limited-role denial and foreign template/client rejection with no message-log writes.
+- Verification: the new action-boundary test and existing bounded-audience/dispatch suites passed (3 files / 14 tests); root typecheck, scoped ESLint, production build, and `git diff --check` passed.
+
+## P2 — Phone/password abuse throttling is account-keyed only (open, 2026-10-31)
+
+- Evidence: `src/convex/auth/phonePassword.ts` delegates credential verification to the installed `@convex-dev/auth` provider. Its installed default in `node_modules/@convex-dev/auth/src/server/types.ts` is 10 failed attempts per hour; `implementation/rateLimit.ts` keys the counter by the existing auth-account ID and replenishes one attempt per six minutes. Unknown account IDs do not receive a counter, and no IP/device-wide limiter is configured in this repository.
+- Risk: generic errors reduce account enumeration, but an attacker who knows a phone number can consume that account's failed-attempt budget and temporarily deny sign-in. The current control is not sufficient evidence of deployment-wide abuse protection.
+- Disposition: no custom limiter was added because the current credential action does not establish a trusted client IP/device identity, and an invented lockout policy could create avoidable denial of service. Verify the hosting edge's request throttling and select an abuse-control design that can use a trusted signal before changing auth behavior.
+- Verification: source and the installed Auth implementation were inspected. Existing phone normalization and auth-error tests do not exercise hosted throttling; no live sign-in or hosted abuse test was run.
+
+## P1 — User account deletion delegated unbounded session cleanup to Auth (fixed, 2026-10-31)
+
+- Evidence: the installed `@convex-dev/auth` `invalidateSessions` implementation collects every `authSessions` row for a user; deleting each session then collects every associated refresh token. The previous `users.deleteUser` path called that helper before its bounded internal cleanup, so a single account with unusually deep auth history could exceed Convex transaction limits before any recoverable result. Fixed on 2026-10-31 by doing bounded transactional cleanup and failing before writes when caps are exceeded.
+- Fix: session and refresh-token cleanup now occurs in `deleteUserInternal` with the credential, user, customer-link, and audit changes in one transaction. It preflights at most 50 sessions and 500 refresh tokens in total; over-limit history fails before writes and gives an explicit support path. This matches the Auth helper's session/token deletion semantics without its unbounded reads.
+- Verification: `usersDelete.test.ts` verifies the registered public action removes sessions and refresh tokens, and that 51 sessions or 501 refresh tokens fail before changing user, client, or account records. Focused tests, typecheck, scoped ESLint, and `git diff --check` passed. Hosted Convex OCC and write-budget behavior remain unverified.
+
+## P2 — Readings header actions were visually separated (fixed, 2026-10-31)
+
+- Evidence: the Excel worksheet link was a separate flex child between the page title and the primary Record reading action, leaving the worksheet button centered in the wide header instead of grouped with the primary action.
+- Fix: grouped both actions at the right side of the header on desktop, with wrapping retained for narrow screens. No reading state or workflow changed.
+- Verification: the authenticated local Readings page accessibility tree confirms both actions render in the header. Root typecheck, scoped ESLint, `git diff --check`, and production build passed. A post-change visual screenshot was not available in this environment.
+
+## P2 — Expenses summary cards wrapped despite equivalent metrics (fixed, 2026-10-31)
+
+- Evidence: the Expenses page rendered a responsive three-column grid at desktop widths, but the page can show four parallel cards (totals and top categories for USD/LBP), leaving the fourth card alone on a second row.
+- Fix: the grid now uses four columns from the xl breakpoint and smaller internal icon/padding/type sizing with truncation for long category labels; cards retain two-column behavior on tablets and stack on narrow screens. Values remain tabular and single-line.
+- Verification: source and responsive classes reviewed; the local Impeccable layout detector returned no findings. Browser screenshot verification after the edit remains unconfirmed.
+
+## P2 — Arabic translations missing for current Network Map status strings (fixed, 2026-10-31)
+
+- Evidence: full Vitest found the AR dictionary coverage test failing on three active Network Map strings: cabinet metric summary, loaded cabinet count, and loading progress.
+- Fix: added Arabic translations preserving each interpolation placeholder; no topology data or behavior changed.
+- Verification: `src/lib/__tests__/i18n.test.ts` passed (8 tests); the post-fix full serialized run passed (213 files / 1,538 tests).
+
+## P2 — Full Network expansion briefly clipped the graph (fixed, 2026-10-30)
+
+- Evidence: expanding all 51 cabinets from the three-root collapsed view produced a transient 172% zoom with most of the graph outside the viewport; the delayed force-layout fit later changed it to 65%.
+- Risk: users could see a mostly empty/cut-off graph and perceive expansion as broken while waiting for the simulation to settle.
+- Fix: zoom out around the current viewport center before expanding branches or all nodes, then retain the existing fit-after-settle behavior. Search-to-path and the initial switch into Full Network use the same preparation.
+- Verification: focused force/graph tests passed (2 files / 25 tests), root typecheck and scoped ESLint passed, and the local authenticated 51-cabinet browser showed the expansion remain in frame at 72% before and after settling. A rendered 575-cabinet browser check remains open.
+
+## P2 — Full Network fit reserved extra whitespace (fixed, 2026-10-30)
+
+- Evidence: browser review of the expanded local Full Network showed a centered network with large clear margins. The fit calculation subtracted the margin from the usable viewport and also added it to the bounds, applying the requested spacing twice.
+- Fix: calculate zoom from the actual content bounds inside the once-reduced usable viewport; keep the existing centered pan and safe-area insets.
+- Verification: `network-graph.test.ts` asserts fit scale and centering; focused graph/force suites passed (2 files / 23 tests), typecheck and scoped ESLint passed. The 51-cabinet browser view showed all recorded links, including fullscreen. Full suite passed 214 files / 1,555 tests during this batch; production build passed after the fit change with existing Zod annotation and empty Convex chunk warnings. A rendered 575-cabinet browser check remains open.
+
+## P2 — Full Network collapse remained tiny during an unnecessary simulation settle (fixed, 2026-10-30)
+
+- Evidence: in the local authenticated browser, collapsing a 51-cabinet graph to three retained source nodes kept the previous 71% zoom for about two seconds before auto-fit enlarged it to 236%. The retained nodes already had stable cached positions; waiting for a reheated force simulation caused the transient empty-looking screen.
+- Fix: delay fit only when new nodes entered from an expansion. Collapses, settled layouts, resizes, and reduced-motion layouts fit immediately.
+- Verification: browser check reproduced the delay before the patch. After the patch, collapse immediately changed the graph from 74% to 139% before settling, then stabilized at 162% in the windowed view. Focused force/graph tests passed (2 files / 22 tests), typecheck and scoped ESLint passed, and diff check passed. The rendered 575-cabinet case remains unverified.
+
+## P2 — Full Network direction markers and lens description (fixed, 2026-10-30)
+
+- Evidence: in the authenticated Dora demo, SVG's default stroke-width marker units made capacity-weighted links end in oversized arrowheads. The graph's screen-reader description also named switch capacity while the Switches or Customers lens was active.
+- Risk: direction cues competed with cabinet values, and assistive-technology users received inaccurate guidance for two metric lenses.
+- Fix: arrowheads now use a fixed user-space size; the accessible graph description explains that the circles use the selected metric and that edges are recorded links, not live supply.
+- Verification: local browser review covered 51 loaded cabinets, expand/collapse, fullscreen, hide/show details, and search reopening a collapsed path. Graph/force/i18n tests passed (3 files / 29 tests), typecheck and scoped ESLint passed, and diff check passed. Browser rendering of all 575 cabinets remains unverified.
+
+## P2 — Full Network simulation repeatedly reset during metric loading (fixed, 2026-10-30)
+
+- Evidence: the force-layout effect depended on `nodes`, `graph`, and `nodeRadii` object identities. `topologyStatsPage` supplies eight-cabinet pages, and each page rebuilt those objects while preserving the same graph topology.
+- Risk: summary loading could repeatedly reset the force simulation, causing the network to keep shifting and delaying a reliable fit; the effect is most visible on larger tenants.
+- Fix: the simulation now rebuilds only when visible node IDs, edge IDs, viewport size, or motion preference changes. New metric radii and corresponding collision/spring distances update on the running simulation without reheating it. The cabinet summary panel is placed beside the graph from xl widths.
+- Follow-up: browser inspection showed disconnected feeder groups were pushed outside the view and Fit shrank the graph to a tiny cluster. Added gentle per-node axis-centering alongside link springs/collision, shortened spring spacing, fitted into the area left clear of controls, and compacted bubble labels at low zoom. Exact values remain in the node's accessible name and details panel.
+- Coverage: `network-force.test.ts` checks in-place lens geometry, scattered-cluster compaction, spring attraction, and finite positions for 575 nodes; `network-graph.test.ts` checks safe-area fitting. Authenticated browser review verified the 51-cabinet network in normal and fullscreen layouts, expanding all loaded branches, and hiding/showing details. A rendered 575-cabinet browser stress check remains unverified.
+
+## P2 — AI Analyst history endpoints lacked direct role/tenant runtime coverage (coverage added, 2026-10-29)
+
+- Evidence: `analyst.listRuns` and `analyst.deleteRun` used admin-role and tenant checks in source, but had no focused registered-handler test proving the history projection and delete path stay inside the caller's tenant.
+- Risk: a future scope regression could expose another tenant's questions/answers or delete its analysis record without a focused authorization regression failing.
+- Change: added registered Convex-runtime tests for unauthenticated, office, collector, and customer denial; tenant-scoped listing; cross-tenant deletion denial; and allowed same-tenant deletion. Source policy and stored records are unchanged.
+- Verification: `analystHistoryAuthorization.test.ts`, existing history-clear and reaper tests, root typecheck, scoped ESLint, and diff check passed. Hosted Convex behavior remains unverified.
+
+## P2 — Public client lookup exposed a currencyless cached balance (fixed, 2026-10-28)
+
+- Evidence: `clients.get` returned the full client document to both linked customers and authorized staff, including the legacy `balanceDue` scalar. The payments workflow documents that this value sums bill minor units without preserving currency and cannot represent mixed-currency accounts faithfully.
+- Risk: callers of the public lookup could interpret the cached scalar as an authoritative current balance, despite other client projections and financial views explicitly excluding it.
+- Fix: both authorized branches of `clients.get` now return `withoutCachedBalance(client)`, matching the safer client projections. No balance calculation or stored data changed.
+- Coverage: `clientsCustomerTenantIsolation.test.ts` asserts the field is absent for linked customer and tenant-admin reads while retaining normal client identity and tenant checks. Focused verification is recorded after this change.
+
+## P2 — Network graph fit and Overview demo-seed duplication (fixed in source, 2026-10-28)
+
+- Evidence: the Network Explorer fit function measured its viewport in CSS pixels, but the SVG viewBox remained fixed at 920×680 user units. On wide screens the transform therefore used the wrong coordinate scale; later metric-page updates and lens changes could also change force extents without refitting.
+- Fix: the SVG viewBox now matches the measured viewport, fit uses that same coordinate space, and auto-fit repeats after topology summaries finish and after a lens change. The zoom ceiling for small visible subgraphs increased to 2.4×. Geometry and wide-viewport regressions pass.
+- Evidence: the Overview demo action used `tenants.createInternal`, which reuses an existing tenant by name, then proceeded to seed again. This was separate from the already guarded internal CLI/demo seeder.
+- Fix: `demo.createDummyData` now checks whether the named tenant already has clients/cabinets and returns a skipped result before any mutation; the Overview shows a translated notice. An action regression verifies no mutation occurs.
+- Existing duplicate codes are historical separate records. They were not collapsed, deleted, or reassigned: bills, payments, readings, assets, and audit references must be reviewed before any data repair. The payment aggregate purge assertion was later fixed by decrementing financial rollups within the purge path; the current full suite passes. Duplicate record cleanup still requires a reviewed, non-destructive reconciliation plan.
+
+## P2 — Network Map topology did not provide cabinet-level roll-ups (fixed with explicit query bounds, 2026-10-28)
+
+- Evidence: previous topology rows included cabinet identity/status/parent only; the map had no source for switch amperage or distinct customer counts and used a dense box diagram.
+- Change: `cabinets.topologyStatsPage` returns tenant-verified eight-cabinet pages of summaries. Amperage is the sum of capacities parsed from stored canonical switch type labels; switch count includes every currently attached switch row; customer count is the number of distinct same-tenant clients referenced by currently attached switch/cable records. Statuses are not filtered. Each asset type is capped at 100 per cabinet; over-limit or inconsistent tenant relationships return unavailable metrics, never partial values. The Network Map has Cabinet Focus and Full Network modes, distinct-node roll-ups, path/highlight/expansion/search controls, an organic D3 force simulation, and local-only trip simulation. Amperage labels describe configured switch capacity, not live current. `network-force.test.ts` now exercises the production force configuration, including spring attraction and finite positions for a fully expanded 575-cabinet chain.
+- Verification: final serialized Vitest passed (207 files / 1,521 tests) with a 15-second per-test timeout. A default five-second full run had one unrelated AI Analyst runtime timeout; that file passed on its focused rerun. Typecheck, production build, scoped ESLint (0 errors; 3 existing i18n Fast Refresh warnings), full ESLint (0 errors; 24 existing warnings), focused graph/topology/translation tests (3 files / 19 tests), and `git diff --check` passed. Convex dev deployment succeeded; a tenant-admin remote query returned a bounded page and a collector was denied by `canViewNetwork`. Authenticated visual/browser verification after the replacement remains pending.
+- Limits: the actual schema stores one parent per cabinet and no grid entity, multiple feeds, or live supply/standby state. The page labels its share as a share of the recorded network, not live grid share. Cabinets over the read bound show dashes. A product rule for whether customer totals should exclude archived/suspended service/client rows is not present in source; current display counts all linked client records, consistent with the directory's all-status attached-device count, and this interpretation should be confirmed before using it for operational billing decisions.
+
+## P2 — Network asset mutation authorization matrix lacked direct handler coverage (test coverage added, 2026-10-27)
+
+- Evidence: network query tests and compare-and-set transfer tests existed, but `network.updateTvCable` and `network.updateSwitch` did not have focused registered-handler cases for the full management role boundary, foreign asset/client/cabinet IDs, or destination-kind mismatch.
+- Risk: role and tenant ownership policies could regress without a test proving that denied mutations leave infrastructure links and history unchanged.
+- Source review: both mutations call `canManageNetwork`, load the target by normalized ID, call `requireStaff` for the target tenant, and validate destination cabinet/client tenant and kind before patching. No source authorization defect was confirmed.
+- Coverage added: registered `convex-test` cases verify office access; unauthenticated, field, collector, and cross-tenant administrator denial; foreign asset/client/cabinet rejection; wrong-kind destination rejection; and unchanged asset/history state for denied operations.
+- Remaining: the local runtime test does not establish hosted Convex concurrency-control behavior or complete every mutation field/role combination.
+
+## P3 — Phone/password provider used an unchecked auth SDK result type (fixed in source, 2026-10-26)
+
+- Evidence: `src/convex/auth/phonePassword.ts` declared the result of the installed `retrieveAccount` API as `any` and checked for `null`, although the installed `@convex-dev/auth` declaration returns an account/user pair or throws.
+- Fix: use `Awaited<ReturnType<typeof retrieveAccount>>` and remove the unreachable null branch. Existing error normalization and archived-tenant sign-in gate are unchanged.
+- Verification: root typecheck, scoped ESLint, and phone/auth-error/password-authorization tests passed (3 files / 43 tests).
+
 ## P2 — Balance reconciliation stopped at the bounded history cap despite validated rollups (fixed in source, 2026-10-25)
 
 - Evidence: `clientBalance.previewReconciliation` and `applyReconciliation` always loaded up to 8,000 bills/payments from a client's full history, even when the per-client/currency aggregates had completed all backfills and per-bill payment validation.
@@ -11,9 +162,9 @@
 
 - Evidence: `storageUploads.consumeUploadIntent` validates Convex storage metadata (`contentType` and `size`) inside a mutation. The installed Convex `StorageWriter` API exposes metadata and URL methods but not object bytes; byte reads are available in action context.
 - Risk: uploaders control the MIME label sent with the upload. A caller could label content as an allowed image/PDF type without the mutation proving the file's actual signature.
-- Fix: every web and mobile upload path now calls the authenticated `storageUploads.verifyContent` action before attachment. It reads the stored blob, checks JPEG/PNG/WebP/PDF signatures and size/content-type consistency, then an internal mutation binds the storage ID to the caller's pending tenant/user/purpose intent. `consumeUploadIntent` rejects an unbound file ID, so direct attach-mutation calls cannot bypass verification.
-- Tests: `storageUploads.test.ts` covers supported signatures, unknown/mismatched bytes, authenticated owner binding, and direct unverified-attachment rejection. The AI photo, cabinet photo, task image/completion photo, and expense attachment paths have focused regression coverage.
-- Remaining: native Convex upload URLs still do not provide cryptographic proof that the resulting object originated from that exact URL. The intent now ties verification to a specific storage ID and caller, while the existing creation-window check remains; a discovered foreign storage ID created during the same window is not mechanically distinguishable without changing the upload transport. Failed pre-attachment files can still remain orphaned; bounded cleanup policy is separate.
+- Fix: web and mobile now send bytes to the authenticated `storage-upload` HTTP action. The action resolves the current user and intent, rechecks purpose-specific role/resource access, streams within the purpose size limit, validates JPEG/PNG/WebP/PDF signatures against the declared type, stores the body itself, and binds only the storage ID it created. Direct attachment mutations still require the bound intent.
+- Tests: `storageUploads.test.ts` covers upload response validation, bounded request bodies, unauthenticated and malformed uploads, server-side ID binding, denied purpose/task access, attachment rejection, and cleanup after a bind failure. `storageAbandon.test.ts` verifies legacy/unproven IDs are never deleted while a server-bound unreferenced blob is cleaned up. Related upload-authorization and task-photo suites also pass.
+- Remaining: Convex HTTP action, native clients, and hosted storage behavior have not been exercised on a deployed test environment. A process interruption after `storage.store` but before the binding mutation may still leave an orphan; cleanup only deletes IDs with a server-recorded ownership proof. Older pending intents without that proof are revoked without deleting blobs.
 
 ## P2 — Tenant onboarding could leave an unaudited workspace after partial failure (fixed in source, 2026-10-25)
 
@@ -201,9 +352,9 @@
 
 - Evidence: `storageUploads.abandon` accepted a caller-owned pending intent plus any normalized storage ID created inside the intent time window. Convex does not expose a server-verifiable link between a native generated upload URL and the returned storage ID; timestamps and absence of references do not prove ownership.
 - Risk: a caller who learned another tenant's recent unclaimed storage ID could delete that blob using their own pending intent.
-- Fix: abandonment now revokes only the caller's own pending intent and never deletes or probes the supplied blob. Blob cleanup stays disabled until upload ownership can be bound by a verifiable server-side flow. Existing attachment and shared-reference deletion paths still use `deleteStorageIfUnreferenced` after the owning record has been validated.
-- Tests: `storageAbandon.test.ts` verifies owner-only intent revocation, including a foreign-looking recent storage ID, with no storage metadata lookup or blob deletion.
-- Remaining: failed pre-attachment uploads may remain orphaned; implement a bound upload callback/proxy or another Convex-supported ownership proof before re-enabling abandoned-blob cleanup.
+- Fix: abandonment still refuses caller-selected blob deletion. For new uploads, it deletes only the storage ID bound by the authenticated HTTP action and only after `deleteStorageIfUnreferenced` finds no application references. Legacy intents without server ownership proof only lose the intent row; their blob is never probed or deleted.
+- Tests: `storageAbandon.test.ts` verifies owner-only intent revocation, foreign-ID non-deletion, attached-intent refusal, and reference-checked deletion of an authenticated server-bound blob.
+- Remaining: platform-level interruption between blob storage and intent binding can leave an unbound orphan. Legacy unbound blobs remain for manual retention review; no bulk cleanup or data deletion was run.
 
 ## P2 — Bill status override reconciliation could exceed JavaScript's exact-cent range (fixed, 2026-10-24)
 
@@ -318,7 +469,7 @@
 - Risk: an invalid response could leave an uploaded blob or intent without an attached photo and surface an unhelpful downstream Convex validation error.
 - Fix: added `src/lib/storage-upload.ts` to validate unknown responses once and use it in Tasks, CabinetDetail, Expenses, and Uploads. Empty and whitespace-only IDs are rejected. Existing tenant-bound upload-intent checks remain authoritative.
 - Tests: `src/lib/storage-upload.test.ts` covers valid, malformed, empty, and whitespace-only responses; focused storage intent tests cover ownership and abandonment behavior.
-- Remaining: Convex upload URLs are bearer capabilities and their storage IDs cannot be cryptographically tied to the generated URL by this flow; hosted storage behavior and orphan cleanup remain deployment-level follow-up.
+- Remaining: upload IDs are now minted by the authenticated HTTP action rather than accepted from a native upload URL. Hosted action/auth/CORS behavior and platform-interruption cleanup remain deployment-level follow-up.
 
 ## P2 — Settings UI hid Convex response contract changes with casts (fixed, 2026-10-24)
 
@@ -356,7 +507,7 @@
 - Evidence: the only `cronJobs()` registration was a default export from `src/convex/aiReading.ts`; the repository had no `src/convex/crons.ts`. Convex's documented convention loads recurring schedules from `crons.ts`. The authenticated dev `jobLogs:jobStatus` query showed the AI worker heartbeat as stale, with its newest log dated 2026-10-13 despite a one-minute cadence.
 - Risk: queued meter photos may not be processed automatically, delaying human review and downstream readings/billing. Manual processing remains tenant-scoped, and no proposal bypasses human approval.
 - Fix: moved the existing one-minute AI worker schedule into the dedicated `src/convex/crons.ts` module without changing its cadence, queue scope, or approval behavior. Added a registration regression test. No deploy or worker invocation was performed; deployment could start pending AI provider work and must be monitored in dev before production rollout.
-- Remaining: deploy and inspect the Convex schedules page and Cron Jobs heartbeat on a disposable/dev workspace. Verify provider cost/configuration and queue recovery. `whatsapp.retryPendingSweep` is also documented as cron-driven but has no registration; do not schedule it until its outbound-message retry side effects are explicitly reviewed and authorized.
+- Remaining: deploy and inspect the Convex schedules page and Cron Jobs heartbeat on a disposable/dev workspace. Verify provider cost/configuration and queue recovery. WhatsApp stale-message recovery is now registered in source; delivery remains at-least-once if a provider accepts a request but its response is lost. No deployment or real message dispatch was performed.
 
 ## P2 — Tenant switching retained page-local state across workspaces (fixed in code, 2026-10-24)
 
@@ -545,9 +696,9 @@
 
 - Evidence: `users.deleteUser` checked tenant lifecycle for tenant-admin callers, but a platform admin could target a user in a tenant after `deletionStartedAt` was set. The internal deletion mutation also lacked a deletion-lock check.
 - Risk: account/auth records and linked customer state could be changed while the resumable tenant purge was processing the same records, creating avoidable races and partial progress.
-- Fix: the public action now rejects a missing or deletion-locked target tenant before session invalidation. The internal mutation independently checks tenant existence and the irreversible deletion lock in the write transaction. Archived tenants remain manageable; no platform-admin permission was broadened or removed.
+- Fix: the public action now rejects a missing or deletion-locked target tenant before account cleanup. The internal mutation independently checks tenant existence and the irreversible deletion lock in the write transaction. Archived tenants remain manageable; no platform-admin permission was broadened or removed.
 - Tests: `usersDelete.test.ts` exercises the public action through Convex runtime for successful archive/unlink and cross-tenant denial, and verifies both public and internal paths reject a locked tenant without deleting account or client rows.
-- Remaining: action/session invalidation and tenant-purge interleaving still need disposable Convex runtime/concurrency validation; no live tenant or account was changed.
+- Remaining: bounded account cleanup and tenant-purge interleaving still need hosted Convex runtime/concurrency validation; no live tenant or account was changed.
 
 ## P1 — Storage URL readers did not consistently verify upload provenance (fixed for new URL issuance, 2026-10-23)
 
@@ -826,10 +977,12 @@
 - Evidence: row approval/rejection in `Collections.tsx` cast IDs to `any` and had no per-row in-flight guard. The Settings switch-type editor used a fixed four-column grid on narrow screens.
 - Fix: generated query row types and IDs replace the casts; per-record busy state prevents repeated row clicks; the editor stacks two columns on mobile. Visual mobile/RTL browser verification remains open.
 
-## P2 — Admin account forms allowed repeated external actions (fixed in UI; server idempotency open)
+## P2 — Admin account forms allowed repeated external actions (partially fixed)
 
 - Evidence: Users create/reset and Tenants create buttons stayed active while their Convex actions were pending. Rapid clicks could start overlapping auth/tenant work, especially problematic because tenant creation spans separate operations.
-- Fix: synchronous in-flight guards disable repeats and keep dialogs open until completion; paired fields stack on mobile. Server-side idempotency and partial-failure compensation still need a separate integration design and test.
+- Fix: synchronous in-flight guards disable repeats and keep dialogs open until completion; paired fields stack on mobile. Tenant onboarding now atomically claims the normalized admin phone in the audited tenant row before Auth side effects, rejects a second in-flight/incomplete claim, and releases the claim only after settings and platform context setup succeed. Uncertain Auth outcomes retain the claim for operator inspection; no blind retry or compensation is attempted.
+- Verification: a tenant creation regression rejects a second claim for the same phone under a different workspace name; `usersPasswordAuthorization.test.ts` verifies the claim arguments and completion-stage behavior. Hosted Convex OCC and Auth outcome semantics remain unverified.
+- Remaining: no in-product resume/repair workflow exists for a retained incomplete claim. Operators must inspect the user directory and workspace before deciding on recovery or tenant deletion.
 
 ## P1 — AI OCR output became billable without human review (fixed)
 
@@ -937,6 +1090,7 @@
 - Tests: `clientBalanceReconciliation.test.ts` covers derived values, read-only preview, explicit apply/audit, stale cache/source denial, cross-tenant denial, role denial, and bounded-history failure.
 - WhatsApp queued reminders now render `{{balance}}` at dispatch from non-void bills and approved payments, not the client cache. They fail closed when the client/tenant association is invalid or the bounded history limit is exceeded; the audit row keeps a placeholder and the provider is not called.
 - WhatsApp audience selection previously collected every tenant client before applying the 200-send cap. It now queries active clients with the `(tenantId,status)` index and reads only 201 to reject oversized all-active runs before inserting audit rows; filtered IDs are capped, deduplicated, and checked for tenant ownership before writes. UI copy communicates the per-run limit. Larger campaigns remain unsupported until a resumable design can preserve auditable per-recipient delivery state.
+- Follow-up (2026-10-31): the capped flow is replaced in source by durable tenant-scoped cursor runs and 10-recipient scheduled batches, with per-client deduplication for name/family search and a reactive status query. The UI no longer imposes a recipient limit and reports exact processed/queued/sent/skipped/failed counts as work advances. Large filtered audience preview stays a lower bound before starting because an exact 100k search count must itself be paginated; the completed run supplies the exact processed total. Runtime tests cover >200 sends in simulation. Hosted Convex scheduling throughput, provider quotas, and provider-accepted/lost-response duplicates remain unresolved; schema/function rollout has not been deployed.
 - The dialog's single-recipient template preview now also reads the scoped canonical balance query, showing loading/unavailable rather than the cached list field. The preview is illustrative for one recipient; each dispatched message continues to recalculate independently at send time.
 - AI Analyst overview outstanding totals now use the canonical bill/payment calculation over its already-collected tenant dataset; it no longer sums cached client amounts. Its month-payment join now uses a bill-ID map rather than a repeated linear search.
 - Customer Overview now reads the canonical balance through a tenant/ownership-scoped query; invalid or over-limit source history is shown unavailable rather than falling back to the cache.
@@ -1069,6 +1223,16 @@
 - Fix: provider query fields now use account/service codes and operational/financial fields; direct identity/contact fields and raw record IDs are rejected. Insights use staff ordinals and cabinet codes, and omit internal insight IDs.
 - Tests: query validation rejects PII, free-text notes/descriptions, precise locations, and internal IDs.
 
+- Follow-up (2026-10-29): review found `expenseCategories._id` remained selectable despite the general internal-ID restriction. Removed it from the provider field allowlist and added a regression case. The insight result mapper already omitted opaque `Insight.id` values before passing tool results to the model; no fix was needed there. Provider retention, tenant key policy, and prompt-injection risks remain separate unresolved reviews.
+- Follow-up: the internal `analyst.runContext` query returned the entire settings document to the action, including unrelated messaging credentials. It now returns only AI provider configuration/credentials and the currency, zone, and VAT context consumed by the analyst. A registered-query regression verifies WhatsApp credentials and unrelated exchange-rate settings are omitted while required AI configuration remains available.
+
+## P2 — AI Analyst insights mixed amounts from different currencies (fixed)
+
+- Evidence: `src/lib/analyst-insights.ts` summed pending collections, overdue balances, collector payment amounts, month-over-month expenses, expense category concentration, and unpaid expenses without grouping by each row's stored currency. The module's formatter interpreted every sum as one minor-unit currency amount.
+- Risk: AI health insights could report an invalid combined amount, a false expense spike/category concentration, or trigger a magnitude threshold based on unlike currencies. Dashboard and ledger totals were not changed; this affected advisory AI insights only.
+- Fix: each amount and comparison is now grouped by row/bill currency, rendered with currency labels, and existing amount thresholds are evaluated separately per currency (using the largest currency bucket, preserving the existing threshold value). Missing currency is explicitly labeled unavailable. Category concentration and month comparisons are computed only within one currency.
+- Tests: `analyst-insights.test.ts` covers cross-currency pending and overdue amounts, month comparison, category concentration, and unpaid-expense threshold behavior. Product policy for the historical thresholds' intended currency remains undocumented; thresholds are unchanged and applied independently per currency.
+
 ## P2 — Uploaded storage IDs were attachable without an ownership workflow (partially fixed)
 
 - Evidence: AI readings, cabinet photos, expense attachments, and task images accepted a storage ID after only metadata validation; upload URLs were not associated with an authenticated purpose.
@@ -1077,6 +1241,7 @@
 - Tests: intent tests cover valid claim, wrong tenant/user/purpose, expiry, replay, creation-time window, MIME and prior claim.
 - Follow-up: consumed intents now retain tenant/purpose provenance while their blob is referenced. Expense reads return a signed URL only when that durable claim matches the expense tenant and `expenseAttachment` purpose; unverified legacy attachments remain in the expense record but display as unavailable. Ownership rows are removed only after no application record references the storage object and blob deletion succeeds. The additive state/expiry index requires normal deployment rollout.
 - Follow-up (2026-10-24): `consumeUploadIntent` now rejects storage IDs already referenced by any cabinet, upload, task, task-completion photo, or expense—even if a legacy row predates upload-intent metadata. These globally indexed checks happen before the intent is consumed. `storageUploads.test.ts` covers each legacy-reference table; the shared reference helper is reused by cleanup.
+- Follow-up (2026-10-31): `consumeUploadIntent` now also requires the server-written `ownershipVerifiedAt` field. A legacy pending intent could otherwise retain a caller-selected `storageId` from the old native-upload flow and satisfy the ID/metadata checks before its 15-minute expiry. Intents without server ownership proof remain unattachable and are revoked by expiry cleanup. `storageUploads.test.ts` covers this denial.
 - Limitation: Convex native upload URLs are bearer capabilities, and the storage API does not provide cryptographic evidence linking a storage ID to the specific generated URL. This reduces unauthorized association paths but is not equivalent to a custom authenticated upload proxy. Failed unassociated uploads lack a discoverable storage ID for cleanup; legacy attachment ownership cannot be safely reconstructed.
 
 ## P1 — Mobile upload callers omitted required intent authorization (fixed)
@@ -1154,7 +1319,7 @@
 - Risk: internal operating costs and receipt metadata were available to tenant roles that have no Expenses workflow access.
 - Fix: all three public read endpoints now use the existing `canManageExpenses` role policy. Tenant-scoped results and the tenant-admin mobile dashboard behavior are unchanged.
 - Tests: `expensesAuthorization.test.ts` verifies field operator, collector, and customer denial before data queries, and verifies tenant admin/office operator reads remain available.
-- Authorization coverage follow-up (2026-10-24): `expensesAuthorization.test.ts` now invokes each category CRUD/restore public handler under field, collector, and customer roles, and checks office operator denial for settings-level category changes. Existing office-allowed initial template seeding remains a separate documented policy. No runtime authorization policy changed.
+- Authorization coverage follow-up (2026-10-31): registered Convex-runtime tests now verify office operators cannot create, rename, archive, delete, or restore expense categories, with no category/expense/event changes. The existing office-allowed initial template seeding remains a separate documented policy. Expense create now also has public-handler coverage proving a foreign-tenant or other-user upload intent cannot be consumed or create an expense/event. No runtime authorization policy changed.
 
 ## P1 — Expense dashboards scanned large tenant history or disclosed protected totals (fixed in code; backfill rollout pending)
 
@@ -1371,7 +1536,7 @@ This is a partial evidence-based audit, not a declaration that all routes, Conve
 
 - Evidence: the Users screen supported creation and password reset only. Removing a customer portal login independently from the customer/ledger would otherwise risk orphaning customer access or deleting financial history.
 - Fix: tenant admins may remove same-tenant non-admin accounts; platform admins may also remove tenant-admin accounts when at least one other tenant admin remains. Platform-admin and self-deletion are denied. Auth sessions are invalidated, bounded auth credentials/verification codes, user notifications and zone assignments are removed, the linked client is unlinked, and an optional choice archives that client. Bills, payments, readings, tasks, and audit history remain untouched.
-- Tests: `usersDelete.test.ts` uses the registered Convex mutation/runtime to verify archive vs unlink behavior, retained bill/history data, account credential cleanup, and cross-tenant denial; action tests verify authorization precedes session invalidation.
+- Tests: `usersDelete.test.ts` uses the registered Convex mutation/runtime to verify archive vs unlink behavior, retained bill/history data, account credential cleanup, bounded auth-session cleanup, and cross-tenant denial; action tests verify authorization precedes account cleanup.
 - Remaining: task/payment/audit rows intentionally retain historical references to the removed user ID; presentation should continue to tolerate missing actors/assignees. No production accounts were modified.
 
 ## P2 — First-admin bootstrap scanned every user (fixed with role index)
@@ -1435,4 +1600,26 @@ This is a partial evidence-based audit, not a declaration that all routes, Conve
 - Risk: repetitive or slow model responses could consume excessive Convex read/action time, memory, and provider context despite each individual request being bounded.
 - Fix: `queryData` now has a 20-call, 5,000-record, and 8-MiB aggregate budget per analysis. Page size is reduced to the remaining row budget plus one detection row; budget overflow invalidates the whole query result and prevents subsequent reads. Analyst runs also stop at seven minutes, reserving 15 seconds for terminal status persistence; provider calls use no more than 120 seconds or the remaining run budget, whichever is smaller. Existing exact-scope tenant indexes and per-query limits remain.
 - Tests: `analyst-query.test.ts` covers cumulative row/byte boundaries and terminal exhaustion; `ai-providers.test.ts` checks explicit provider timeout behavior and `analystOverviewScale.test.ts` checks timeout propagation. Full Vitest, typecheck, build, lint, and diff check passed. Hosted action timing, provider billing, and cancellation remain unverified.
+
+## P2 — Collapsed Full Network over-magnified aggregate feeders (fixed)
+
+- Evidence: browser review of the signed-in 51-cabinet workspace showed `Collapse all` left three top-level feeder bubbles and auto-fit raised zoom to 195%; the large roll-up bubbles dominated the graph viewport.
+- Impact: operators could lose the sense that the visible feeders summarize a larger network and the sparse overview looked awkwardly enlarged.
+- Fix: auto-fit now limits sparse views (eight or fewer visible cabinets) to 135%; larger graphs retain the existing fit range and users can still zoom manually.
+- Verification: local browser displayed three roots at 106%, then all 51 cabinets at 72%; focused regression tests and root typecheck passed. No 575-cabinet authenticated browser run was available.
+
+## P1 — Legacy aggregate bill calculation accepted invalid kWh (fixed in code)
+
+- Evidence: `computeBillLines` accepted fractional or negative values through its legacy aggregate `kwh` input. A negative value could produce a negative consumption line; fractional consumption could be rounded by money multiplication instead of rejected.
+- Risk: malformed legacy callers could create incorrect consumption charges even though meter readings are restricted to non-negative safe-integer kWh.
+- Fix: the calculator rejects any non-null aggregate kWh that is negative, fractional, non-finite, or outside the safe-integer range before calculating lines. Existing tariff and rounding behavior is unchanged.
+- Tests: `billing.test.ts` covers negative, fractional, NaN, Infinity, and unsafe aggregate kWh values.
+- Remaining: public bill generation uses per-switch reading lines; hosted Convex transaction behavior and production records were not exercised.
+
+## P2 — Expenses table/filter wrappers were unbalanced (fixed)
+
+- Evidence: the filter row remained open through the table and its card wrapper was not closed before the following dialogs; full ESLint reported a JSX parsing error in `src/pages/app/Expenses.tsx`.
+- Risk: lint could not validate the repository, and the filter/table panel structure was fragile during the recent responsive toolbar adjustment.
+- Fix: closed the filter row before the table and preserved the existing card boundary and bulk-selection controls.
+- Verification: full ESLint now completes with 0 errors; production build and typecheck also pass.
 - **P1 — Task notifications trusted stored recipient links (fixed in code, 2026-10-23):** `notifyTaskEvent` previously converted helper-produced strings to user IDs and inserted notifications without checking whether the recipient still existed or belonged to the task tenant. A stale/corrupt cross-tenant creator reference could disclose a task title/status to a foreign account; a same-tenant customer link could disclose staff task content. The shared writer now normalizes recipient IDs and requires an existing same-tenant staff user. Runtime regression verifies foreign and customer recipients are skipped. Existing task assignment authorization remains the primary write policy; hosted legacy-data prevalence and runtime verification remain outstanding.

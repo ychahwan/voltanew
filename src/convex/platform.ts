@@ -3,7 +3,6 @@ import {
   internalAction,
   internalQuery,
 } from "./_generated/server";
-import { internalMutation as aggregateInternalMutation } from "./overviewAggregates";
 import { internalMutation } from "./_generated/server";
 import { anyApi } from "convex/server";
 import {
@@ -13,6 +12,7 @@ import {
 import { normalizePhone } from "./auth/phonePassword";
 import { ROLES } from "./schema";
 import { deleteStorageIfUnreferenced } from "./storageReferences";
+import { removeFinancialAggregatesForPurge } from "./financialAggregates";
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
 const api = anyApi;
@@ -130,6 +130,7 @@ export const PURGE_TABLES = [
   "taskTemplates",
   "messageTemplates",
   "messageLog",
+  "reminderRuns",
   "notifications",
   "analystRuns",
   "jobLogs",
@@ -161,7 +162,12 @@ function requirePurgeTable(table: string): (typeof PURGE_TABLES)[number] {
  * Delete up to (limit / #tables) rows per table, per invocation. Called in a
  * loop by purgeAllData until every table reports 0 deleted.
  */
-export const purgeChunkInternal = aggregateInternalMutation({
+// Raw internalMutation (NOT the triggers-wrapped one): a full purge deletes
+// payments and bills in independent chunks, so per-row financial-analytics
+// triggers would see momentarily inconsistent payment/bill pairs and abort
+// the wipe. Financial aggregate contributions are explicitly removed below
+// before each source row is deleted, without running cross-record validators.
+export const purgeChunkInternal = internalMutation({
   args: { limit: v.number() },
   handler: async (ctx, args): Promise<Record<string, number>> => {
     const perTable = Math.max(1, Math.floor(args.limit / PURGE_TABLES.length));
@@ -169,6 +175,9 @@ export const purgeChunkInternal = aggregateInternalMutation({
     for (const table of PURGE_TABLES) {
       const rows = await ctx.db.query(table).take(perTable);
       for (const row of rows) {
+        if (table === "payments" || table === "bills" || table === "expenses") {
+          await removeFinancialAggregatesForPurge(ctx, table, row._id);
+        }
         const storageId =
           "storageId" in row ? row.storageId
             : "attachmentId" in row ? row.attachmentId

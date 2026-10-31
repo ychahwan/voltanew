@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   MESSAGE_PLACEHOLDERS,
-  REMINDER_BULK_CAP,
   assertValidTemplateBody,
   claimReminderSend,
   fmtBalance,
   placeholdersIn,
-  planBulkSend,
   releaseReminderSend,
   reminderBalanceFields,
   reminderPreviewBalance,
@@ -145,49 +143,6 @@ describe("MESSAGE_PLACEHOLDERS", () => {
   it("exposes the documented placeholder list", () => {
     expect(MESSAGE_PLACEHOLDERS).toContain("fullname");
     expect(MESSAGE_PLACEHOLDERS).toHaveLength(8);
-  });
-});
-
-describe("planBulkSend", () => {
-  const n = (count: number, canMessage: boolean) =>
-    Array.from({ length: count }, () => ({ canMessage }));
-
-  it("queues every messageable recipient below the cap", () => {
-    const plan = planBulkSend([...n(3, true), ...n(2, false), ...n(2, true)]);
-    expect(plan.queueIndices).toEqual([0, 1, 2, 5, 6]);
-    expect(plan.skippedNoPhone).toBe(2);
-    expect(plan.skippedOverCap).toBe(0);
-  });
-
-  it("caps dispatched sends — cap counts queued, not skipped rows", () => {
-    const plan = planBulkSend(n(250, true));
-    expect(plan.queueIndices).toHaveLength(REMINDER_BULK_CAP);
-    expect(plan.skippedOverCap).toBe(250 - REMINDER_BULK_CAP);
-  });
-
-  it("no-phone rows never consume cap slots", () => {
-    // 190 no-phone + 150 with phones = 140 dispatched, 0 over cap.
-    const plan = planBulkSend([...n(190, false), ...n(150, true)]);
-    expect(plan.queueIndices).toHaveLength(150);
-    expect(plan.skippedNoPhone).toBe(190);
-    expect(plan.skippedOverCap).toBe(0);
-  });
-
-  it("keeps original ordering for queued indices", () => {
-    const plan = planBulkSend([
-      { canMessage: true },
-      { canMessage: false },
-      { canMessage: true },
-    ]);
-    expect(plan.queueIndices).toEqual([0, 2]);
-  });
-
-  it("handles the empty audience", () => {
-    expect(planBulkSend([])).toEqual({
-      queueIndices: [],
-      skippedNoPhone: 0,
-      skippedOverCap: 0,
-    });
   });
 });
 

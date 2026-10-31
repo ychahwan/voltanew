@@ -223,4 +223,4 @@ it("reconciles a client history above the fallback cap after rollups are validat
   await t.run(async (ctx) => {
     expect((await ctx.db.get(clientId))?.balanceDue).toBe(800_100);
   });
-}, 120_000);
+}, 1_200_000);

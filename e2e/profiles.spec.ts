@@ -47,12 +47,22 @@ test.describe("Tenant Admin profile", () => {
     await signIn(page, TENANT_ADMIN.phone, TENANT_ADMIN.password);
     await page.getByRole("link", { name: "Cabinets", exact: true }).click();
     await page.getByRole("button", { name: /new cabinet/i }).click();
-    await page.getByPlaceholder("TV-A").fill(`E2E-${Date.now() % 100000}`);
+    const cabinetCode = `E2E-${Date.now() % 100000}`;
+    await page.getByPlaceholder("TV-A").fill(cabinetCode);
     await page.getByPlaceholder("TV Cabinet A").fill("E2E Cabinet");
     await page.getByPlaceholder("Main street, bldg 12").fill("E2E location");
     await page.getByRole("button", { name: /create cabinet/i }).click();
     await expect(page.getByText("Cabinet created")).toBeVisible();
     await expect(page.getByText("E2E Cabinet").first()).toBeVisible();
+
+    // The suite uses a shared demo tenant. Remove this isolated test fixture
+    // so every run does not leave another E2E-* cabinet in the real directory.
+    await page.getByPlaceholder("Search cabinet code or name…").fill(cabinetCode);
+    const createdRow = page.getByRole("row").filter({ hasText: cabinetCode });
+    await expect(createdRow).toHaveCount(1);
+    await createdRow.getByRole("button", { name: "Delete cabinet" }).click();
+    await page.getByTestId("delete-cabinet-confirm").click();
+    await expect(createdRow).toHaveCount(0);
   });
 
   test("creates a client and sees it in the list", async ({ page }) => {

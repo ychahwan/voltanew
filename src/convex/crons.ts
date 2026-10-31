@@ -12,4 +12,14 @@ crons.interval(
   {},
 );
 
+// Recover pending outbound messages after a worker interruption. Dispatch
+// claims prevent overlapping workers; provider acceptance followed by a lost
+// response remains at-least-once and is documented as a delivery limitation.
+crons.interval(
+  "recover pending WhatsApp reminders",
+  { minutes: 1 },
+  internal.whatsapp.retryPendingSweep,
+  {},
+);
+
 export default crons;

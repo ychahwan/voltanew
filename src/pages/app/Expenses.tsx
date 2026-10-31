@@ -1,4 +1,5 @@
-import { usePaginatedQuery, useQuery, useMutation, useAction } from "convex/react";
+import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
+import { useAuthToken } from "@convex-dev/auth/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -6,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { LIMITS } from "@/lib/limits";
-import { isStorageIdResponse } from "@/lib/storage-upload";
+import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -166,6 +167,7 @@ function CategoryIcon({ icon, color }: { icon: string; color: string }) {
 }
 
 export default function Expenses() {
+  const accessToken = useAuthToken();
   const { t } = useLanguage();
   const { user } = useAuth();
   // Office operators record expenses; only admins manage the category list —
@@ -342,7 +344,6 @@ export default function Expenses() {
   const [attachment, setAttachment] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const generateUploadUrl = useMutation(api.expenses.generateUploadUrl);
-  const verifyUploadContent = useAction(api.storageUploads.verifyContent);
   const abandonUpload = useMutation(api.storageUploads.abandon);
   const handleAttachmentChange = (file: File | null) => {
     if (!file) {
@@ -416,27 +417,22 @@ export default function Expenses() {
       return;
     }
     setSaving(true);
-    let orphanedUpload: { intentId: Id<"uploadIntents">; storageId: string } | undefined;
+    let orphanedUpload: { intentId: Id<"uploadIntents">; storageId?: string } | undefined;
     try {
       // Upload attachment first (if a new file was chosen)
       let attachmentId: string | undefined;
       let attachmentIntentId: Id<"uploadIntents"> | undefined;
       if (attachment) {
         const upload = await generateUploadUrl({});
-        const res = await fetch(upload.uploadUrl, {
-          method: "POST",
-          headers: { "Content-Type": attachment.type || "application/octet-stream" },
-          body: attachment,
-        });
-        if (!res.ok) throw new Error(t("Attachment upload failed"));
-        const body: unknown = await res.json();
-        if (!isStorageIdResponse(body)) {
-          throw new Error(t("Attachment upload failed"));
-        }
-        attachmentId = body.storageId;
         attachmentIntentId = upload.intentId;
-        orphanedUpload = { intentId: upload.intentId, storageId: body.storageId };
-        await verifyUploadContent({ intentId: upload.intentId, storageId: body.storageId });
+        orphanedUpload = { intentId: upload.intentId };
+        const stored = await uploadAuthenticatedFile(
+          attachment,
+          upload.intentId,
+          accessToken,
+        );
+        attachmentId = stored.storageId;
+        orphanedUpload.storageId = stored.storageId;
       }
       const payload = {
         categoryId: form.categoryId,
@@ -810,13 +806,13 @@ export default function Expenses() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
             <Wallet className="size-6 text-primary" /> {t("Expenses")}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {t("Operating costs of your distribution business — fuel, maintenance, replacements and more.")}
           </p>
         </div>
@@ -852,22 +848,22 @@ export default function Expenses() {
             </p>
           )}
           {/* KPI cards */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {totals.length > 0 ? (
               totals.map((tt) => (
                 <Card key={tt.currency} className="border shadow-sm">
-                  <CardContent className="flex items-center gap-3 p-4">
-                    <div className="flex size-10 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
-                      <TrendingDown className="size-5" />
+                  <CardContent className="flex min-w-0 items-center gap-2.5 p-3">
+                    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
+                      <TrendingDown className="size-4" />
                     </div>
-                    <div>
-                      <p className="text-xs font-medium text-muted-foreground">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-muted-foreground">
                         {t(expensePages.status === "Exhausted" ? "Total expenses" : "Loaded expenses")} · {tt.currency}
                       </p>
-                      <p className="text-xl font-semibold tracking-tight">
+                      <p className="whitespace-nowrap text-lg font-semibold tracking-tight tabular-nums">
                         {fmtMoney(tt.total, tt.currency)}
                       </p>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="truncate text-[11px] text-muted-foreground">
                         {t("{count} entry(ies) in view", { count: tt.count })}
                       </p>
                     </div>
@@ -875,7 +871,7 @@ export default function Expenses() {
                 </Card>
               ))
             ) : (
-              <Card className="border shadow-sm sm:col-span-2 lg:col-span-3">
+              <Card className="border shadow-sm sm:col-span-2 xl:col-span-4">
                 <CardContent className="flex items-center gap-3 p-4 text-sm text-muted-foreground">
                   <Receipt className="size-4" />
                   {t("No expenses in the current view yet — adjust filters or add one.")}
@@ -884,14 +880,14 @@ export default function Expenses() {
             )}
             {topCategories.map((topCategory) => (
               <Card key={topCategory.currency} className="border shadow-sm">
-                <CardContent className="flex items-center gap-3 p-4">
-                  <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                    <Tag className="size-5" />
+                <CardContent className="flex min-w-0 items-center gap-2.5 p-3">
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Tag className="size-4" />
                   </div>
-                  <div>
-                    <p className="text-xs font-medium text-muted-foreground">{t("Top category")} · {topCategory.currency}</p>
-                    <p className="text-xl font-semibold tracking-tight">{topCategory.categoryId}</p>
-                    <p className="text-[11px] text-muted-foreground">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium text-muted-foreground">{t("Top category")} · {topCategory.currency}</p>
+                    <p className="truncate text-lg font-semibold tracking-tight" title={topCategory.categoryId}>{topCategory.categoryId}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">
                       {fmtMoney(topCategory.total, topCategory.currency)} · {t("{count} entry(ies)", { count: topCategory.count })}
                     </p>
                   </div>
@@ -922,7 +918,7 @@ export default function Expenses() {
                 </SelectContent>
               </Select>
               <Select value={currencyFilter} onValueChange={setCurrencyFilter}>
-                <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t("All currencies")}</SelectItem>
                   <SelectItem value="USD">USD</SelectItem>
@@ -937,18 +933,17 @@ export default function Expenses() {
                   <SelectItem value="paid">{t("Paid")}</SelectItem>
                 </SelectContent>
               </Select>
-            </div>
-            {canManage && selectedIds.length > 0 && (
-              <div className="mb-3 flex items-center justify-end gap-2">
-                <span className="text-sm text-muted-foreground">
-                  {t("{count} selected", { count: selectedIds.length })}
-                </span>
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button variant="destructive" size="sm" disabled={bulkDeleting}>
-                      <Trash2 className="size-4" /> {t("Delete selected ({count})", { count: selectedIds.length })}
-                    </Button>
-                  </AlertDialogTrigger>
+              {canManage && selectedIds.length > 0 && (
+                <div className="ml-auto flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">
+                    {t("{count} selected", { count: selectedIds.length })}
+                  </span>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button variant="destructive" size="sm" disabled={bulkDeleting}>
+                        <Trash2 className="size-4" /> {t("Delete selected ({count})", { count: selectedIds.length })}
+                      </Button>
+                    </AlertDialogTrigger>
                   <AlertDialogContent>
                     <AlertDialogHeader>
                       <AlertDialogTitle>
@@ -971,6 +966,7 @@ export default function Expenses() {
                 </AlertDialog>
               </div>
             )}
+            </div>
             <DataTable
               columns={columns}
               rows={filtered}

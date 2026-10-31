@@ -125,6 +125,36 @@ describe("expense authorization through public Convex endpoints", () => {
     }
   });
 
+  it("denies field operators from creating, editing, or deleting expenses through registered mutations", async () => {
+    const { t, fieldA, categoryA, localExpense } = await setup();
+    const fieldOperator = t.withIdentity({ subject: fieldA });
+
+    await expect(
+      fieldOperator.mutation(api.expenses.create, {
+        categoryId: categoryA,
+        amount: 500,
+        currency: "USD",
+        date: "2026-10-12",
+      }),
+    ).rejects.toThrow(/Forbidden/);
+    await expect(
+      fieldOperator.mutation(api.expenses.update, {
+        id: localExpense,
+        amount: 2_000,
+      }),
+    ).rejects.toThrow(/Forbidden/);
+    await expect(
+      fieldOperator.mutation(api.expenses.remove, { id: localExpense }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      t.run(async (ctx) => ctx.db.query("expenses").collect()),
+    ).resolves.toHaveLength(2);
+    await expect(
+      t.run(async (ctx) => ctx.db.get(localExpense)),
+    ).resolves.toMatchObject({ amount: 1_250, currency: "USD" });
+  });
+
   it("creates an expense upload intent bound to the authenticated tenant and user", async () => {
     const { t, tenantA, adminA } = await setup();
     const admin = t.withIdentity({ subject: adminA });
@@ -132,12 +162,81 @@ describe("expense authorization through public Convex endpoints", () => {
     const result = await admin.mutation(api.expenses.generateUploadUrl, {});
     const intent = await t.run(async (ctx) => ctx.db.get(result.intentId));
 
-    expect(result.uploadUrl).toEqual(expect.any(String));
+    expect(result).toHaveProperty("intentId");
+    expect(result).not.toHaveProperty("uploadUrl");
     expect(intent).toMatchObject({
       userId: adminA,
       tenantId: tenantA,
       kind: "expenseAttachment",
       state: "pending",
+    });
+  });
+
+  it("rejects expense attachments claimed by another tenant or user without consuming the intent", async () => {
+    const { t, tenantA, tenantB, adminA, adminB, officeA, categoryA } = await setup();
+    const now = Date.now();
+    const claims = await t.run(async (ctx) => {
+      const foreignFile = await ctx.storage.store(
+        new Blob(["%PDF-1.4 foreign tenant receipt"], { type: "application/pdf" }),
+      );
+      const otherUserFile = await ctx.storage.store(
+        new Blob(["%PDF-1.4 other user receipt"], { type: "application/pdf" }),
+      );
+      const foreignIntent = await ctx.db.insert("uploadIntents", {
+        tenantId: tenantB,
+        userId: adminB,
+        kind: "expenseAttachment",
+        createdAt: now - 1_000,
+        expiresAt: now + 60_000,
+        storageId: foreignFile,
+        ownershipVerifiedAt: now - 500,
+        state: "pending",
+      });
+      const otherUserIntent = await ctx.db.insert("uploadIntents", {
+        tenantId: tenantA,
+        userId: officeA,
+        kind: "expenseAttachment",
+        createdAt: now - 1_000,
+        expiresAt: now + 60_000,
+        storageId: otherUserFile,
+        ownershipVerifiedAt: now - 500,
+        state: "pending",
+      });
+      return { foreignFile, foreignIntent, otherUserFile, otherUserIntent };
+    });
+    const admin = t.withIdentity({ subject: adminA });
+
+    await expect(admin.mutation(api.expenses.create, {
+      categoryId: categoryA,
+      amount: 500,
+      currency: "USD",
+      date: "2026-10-12",
+      attachmentId: claims.foreignFile,
+      attachmentIntentId: claims.foreignIntent,
+    })).rejects.toThrow(/Upload authorization expired or does not match this file/);
+    await expect(admin.mutation(api.expenses.create, {
+      categoryId: categoryA,
+      amount: 500,
+      currency: "USD",
+      date: "2026-10-12",
+      attachmentId: claims.otherUserFile,
+      attachmentIntentId: claims.otherUserIntent,
+    })).rejects.toThrow(/Upload authorization expired or does not match this file/);
+
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(claims.foreignIntent)).toMatchObject({
+        tenantId: tenantB,
+        state: "pending",
+      });
+      expect((await ctx.db.get(claims.foreignIntent))?.consumedAt).toBeUndefined();
+      expect(await ctx.db.get(claims.otherUserIntent)).toMatchObject({
+        tenantId: tenantA,
+        userId: officeA,
+        state: "pending",
+      });
+      expect((await ctx.db.get(claims.otherUserIntent))?.consumedAt).toBeUndefined();
+      expect(await ctx.db.query("expenses").collect()).toHaveLength(2);
+      expect(await ctx.db.query("events").collect()).toEqual([]);
     });
   });
 
@@ -247,5 +346,56 @@ describe("expense authorization through public Convex endpoints", () => {
     await expect(
       t.run(async (ctx) => ctx.db.get(localExpense)),
     ).resolves.toMatchObject({ amount: 1_250, tenantId: expect.any(String) });
+  });
+
+  it("rejects cross-tenant category management through registered public mutations", async () => {
+    const { t, adminA, categoryB } = await setup();
+    const tenantAdmin = t.withIdentity({ subject: adminA });
+
+    await expect(
+      tenantAdmin.mutation(api.expenses.updateCategory, {
+        id: categoryB,
+        name: "Renamed by another tenant",
+      }),
+    ).rejects.toThrow(/wrong tenant|different tenant|Forbidden/i);
+    await expect(
+      tenantAdmin.mutation(api.expenses.archiveCategory, { id: categoryB }),
+    ).rejects.toThrow(/wrong tenant|different tenant|Forbidden/i);
+    await expect(
+      tenantAdmin.mutation(api.expenses.deleteCategory, { id: categoryB }),
+    ).rejects.toThrow(/wrong tenant|different tenant|Forbidden/i);
+
+    await expect(t.run(async (ctx) => ctx.db.get(categoryB))).resolves.toMatchObject({
+      name: "Foreign",
+      status: "active",
+    });
+  });
+
+  it("denies office operators settings-level category changes without writes", async () => {
+    const { t, officeA, categoryA } = await setup();
+    const office = t.withIdentity({ subject: officeA });
+
+    await expect(office.mutation(api.expenses.createCategory, { name: "New category" }))
+      .rejects.toThrow(/Forbidden/);
+    await expect(office.mutation(api.expenses.updateCategory, {
+      id: categoryA,
+      name: "Renamed category",
+    })).rejects.toThrow(/Forbidden/);
+    await expect(office.mutation(api.expenses.archiveCategory, { id: categoryA }))
+      .rejects.toThrow(/Forbidden/);
+    await expect(office.mutation(api.expenses.deleteCategory, { id: categoryA }))
+      .rejects.toThrow(/Forbidden/);
+    await expect(office.mutation(api.expenses.restoreTemplate, {}))
+      .rejects.toThrow(/Forbidden/);
+
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(categoryA)).toMatchObject({
+        name: "Local",
+        status: "active",
+      });
+      expect(await ctx.db.query("expenseCategories").collect()).toHaveLength(2);
+      expect(await ctx.db.query("expenses").collect()).toHaveLength(2);
+      expect(await ctx.db.query("events").collect()).toEqual([]);
+    });
   });
 });

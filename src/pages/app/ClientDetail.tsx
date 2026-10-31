@@ -64,6 +64,10 @@ import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
 import { updateClientAsset } from "@/lib/client-asset-actions";
 import { InternalNotesPanel } from "@/components/InternalNotesPanel";
+import {
+  StatusTaskPrompt,
+  type StatusTaskContext,
+} from "@/components/StatusTaskPrompt";
 
 const STATUS_STYLE: Record<string, string> = {
   active: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
@@ -137,6 +141,10 @@ export default function ClientDetail() {
   const { user } = useAuth();
   const { t: tr } = useLanguage();
   const isAdmin = user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+  const canManageNetwork =
+    user?.role === ROLES.OFFICE_OPERATOR ||
+    user?.role === ROLES.TENANT_ADMIN ||
+    user?.role === ROLES.PLATFORM_ADMIN;
   const canManageNotes = user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN || user?.role === ROLES.OFFICE_OPERATOR;
   const [tab, setTab] = useState("bills");
 
@@ -172,6 +180,7 @@ export default function ClientDetail() {
   const deleteClientNote = useMutation(api.notes.deleteClient);
   const [notesSaving, setNotesSaving] = useState(false);
   const [mapKind, setMapKind] = useState<"cable" | "switch" | null>(null);
+  const [taskCtx, setTaskCtx] = useState<StatusTaskContext | null>(null);
   // Switch details popup — opened by clicking a switch's code (not navigation).
   // Bill status override (same flow as the Bills screen): mark paid in full,
   // mark partially paid with a collected amount, or reopen.
@@ -524,6 +533,13 @@ export default function ClientDetail() {
         { status: next }, updateCable, updateSwitch,
       );
       toast.success(tr("{code} {state}", { code: row.code, state: next === "active" ? tr("enabled") : tr("disabled") }));
+      if (user?.tenantId) {
+        setTaskCtx({
+          entityLabel: `${target.kind === "cable" ? tr("TV cable") : tr("Switch")} ${row.code}`,
+          status: next,
+          tenantId: user.tenantId,
+        });
+      }
     } catch (e) {
       toast.error(friendlyError(e, tr("Update failed")));
     }
@@ -574,26 +590,31 @@ export default function ClientDetail() {
     ) },
     { key: "actions", header: "", sortable: false, align: "right", render: (c) => (
       <div className="flex items-center justify-end gap-0.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => toggleWaived({ kind: "cable", row: c })}
-          disabled={clientArchived}
-          className={c.waived ? "text-violet-600 dark:text-violet-300" : ""}
-          title={c.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
-          aria-label={c.waived ? tr("Remove waiver from cable {code}", { code: c.code }) : tr("Waive cable {code} from billing", { code: c.code })}
-        >
-          <BadgePercent className="size-3.5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => toggleStatus({ kind: "cable", row: c })}
-          title={c.status === "active" ? tr("Disable cable") : tr("Enable cable")}
-          aria-label={c.status === "active" ? tr("Disable cable {code}", { code: c.code }) : tr("Enable cable {code}", { code: c.code })}
-        >
-          {c.status === "active" ? <PowerOff className="size-3.5" /> : <Power className="size-3.5" />}
-        </Button>
+        {canManageNetwork && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => toggleWaived({ kind: "cable", row: c })}
+            disabled={clientArchived}
+            className={c.waived ? "text-violet-600 dark:text-violet-300" : ""}
+            title={c.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
+            aria-label={c.waived ? tr("Remove waiver from cable {code}", { code: c.code }) : tr("Waive cable {code} from billing", { code: c.code })}
+          >
+            <BadgePercent className="size-3.5" />
+          </Button>
+        )}
+        {canManageNetwork && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={c.status === "archived"}
+            onClick={() => toggleStatus({ kind: "cable", row: c })}
+            title={c.status === "active" ? tr("Disable cable") : tr("Enable cable")}
+            aria-label={c.status === "active" ? tr("Disable cable {code}", { code: c.code }) : tr("Enable cable {code}", { code: c.code })}
+          >
+            {c.status === "active" ? <PowerOff className="size-3.5" /> : <Power className="size-3.5" />}
+          </Button>
+        )}
       </div>
     ) },
   ];
@@ -619,26 +640,31 @@ export default function ClientDetail() {
     ) },
     { key: "actions", header: "", sortable: false, align: "right", render: (s) => (
       <div className="flex items-center justify-end gap-0.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => toggleWaived({ kind: "switch", row: s })}
-          disabled={clientArchived}
-          className={s.waived ? "text-violet-600 dark:text-violet-300" : ""}
-          title={s.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
-          aria-label={s.waived ? tr("Remove waiver from switch {code}", { code: s.code }) : tr("Waive switch {code} from billing", { code: s.code })}
-        >
-          <BadgePercent className="size-3.5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => toggleStatus({ kind: "switch", row: s })}
-          title={s.status === "active" ? tr("Disable switch") : tr("Enable switch")}
-          aria-label={s.status === "active" ? tr("Disable switch {code}", { code: s.code }) : tr("Enable switch {code}", { code: s.code })}
-        >
-          {s.status === "active" ? <PowerOff className="size-3.5" /> : <Power className="size-3.5" />}
-        </Button>
+        {canManageNetwork && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => toggleWaived({ kind: "switch", row: s })}
+            disabled={clientArchived}
+            className={s.waived ? "text-violet-600 dark:text-violet-300" : ""}
+            title={s.waived ? tr("Remove waiver (resume billing)") : tr("Waive from billing")}
+            aria-label={s.waived ? tr("Remove waiver from switch {code}", { code: s.code }) : tr("Waive switch {code} from billing", { code: s.code })}
+          >
+            <BadgePercent className="size-3.5" />
+          </Button>
+        )}
+        {canManageNetwork && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={s.status === "archived"}
+            onClick={() => toggleStatus({ kind: "switch", row: s })}
+            title={s.status === "active" ? tr("Disable switch") : tr("Enable switch")}
+            aria-label={s.status === "active" ? tr("Disable switch {code}", { code: s.code }) : tr("Enable switch {code}", { code: s.code })}
+          >
+            {s.status === "active" ? <PowerOff className="size-3.5" /> : <Power className="size-3.5" />}
+          </Button>
+        )}
       </div>
     ) },
   ];
@@ -958,6 +984,13 @@ export default function ClientDetail() {
           )}
         </DialogContent>
       </Dialog>
+
+      <StatusTaskPrompt
+        ctx={taskCtx}
+        onOpenChange={(open) => {
+          if (!open) setTaskCtx(null);
+        }}
+      />
 
       {/* Switch details popup — opened by clicking a switch's code above */}
 

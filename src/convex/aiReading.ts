@@ -45,7 +45,7 @@ const VISION_SYSTEM_PROMPT =
 
 // ── Public API ───────────────────────────────────────────────────────────────
 
-/** Short-lived upload URL for direct browser → Convex storage upload. */
+/** Create a short-lived intent for the authenticated storage upload endpoint. */
 export const generateUploadUrl = mutation({
   args: { kind: v.union(v.literal("meterPhoto"), v.literal("cabinetPhoto")) },
   handler: async (ctx, args) => {

@@ -1,4 +1,5 @@
-import { useQuery, useMutation, usePaginatedQuery, useAction } from "convex/react";
+import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
+import { useAuthToken } from "@convex-dev/auth/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -48,7 +49,7 @@ import {
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { TRIGGER_GROUPS, triggerMeta, triggerSummary } from "@/lib/triggers";
 import { LIMITS } from "@/lib/limits";
-import { isStorageIdResponse } from "@/lib/storage-upload";
+import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import { useAuth } from "@/hooks/use-auth";
 import { useLanguage } from "@/lib/i18n";
 import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
@@ -144,6 +145,7 @@ function DueChip({ due, status }: { due?: string; status: TaskStatus }) {
 }
 
 export default function Tasks() {
+  const accessToken = useAuthToken();
   const { user } = useAuth();
   const { t: tr } = useLanguage();
   const role = user?.role;
@@ -303,7 +305,6 @@ export default function Tasks() {
     }
   };
   const generateUploadUrl = useMutation(api.tasks.generateUploadUrl);
-  const verifyUploadContent = useAction(api.storageUploads.verifyContent);
   const abandonUpload = useMutation(api.storageUploads.abandon);
   const createTemplate = useMutation(api.tasks.createTemplate);
   const updateTemplateMut = useMutation(api.tasks.updateTemplate);
@@ -436,7 +437,7 @@ export default function Tasks() {
     }
     setSaving(true);
     let orphanedUpload:
-      | { intentId: Id<"uploadIntents">; storageId: string }
+      | { intentId: Id<"uploadIntents">; storageId?: string }
       | undefined;
     try {
       // Upload the image first (if a new file was picked) so create can
@@ -444,22 +445,18 @@ export default function Tasks() {
       let imageStorageId: string | undefined;
       let imageUploadIntentId: Id<"uploadIntents"> | undefined;
       if (image) {
-        const upload = await generateUploadUrl({});
-        const res = await fetch(upload.uploadUrl, {
-          method: "POST",
-          headers: { "Content-Type": image.type || "application/octet-stream" },
-          body: image,
+        const upload = await generateUploadUrl({
+          taskId: editing?._id,
         });
-        if (!res.ok) throw new Error(tr("Image upload failed"));
-        const uploadResult: unknown = await res.json();
-        if (!isStorageIdResponse(uploadResult)) {
-          throw new Error(tr("Image upload failed"));
-        }
-        const { storageId } = uploadResult;
+        orphanedUpload = { intentId: upload.intentId };
+        const { storageId } = await uploadAuthenticatedFile(
+          image,
+          upload.intentId,
+          accessToken,
+        );
         imageStorageId = storageId;
         imageUploadIntentId = upload.intentId;
-        orphanedUpload = { intentId: upload.intentId, storageId };
-        await verifyUploadContent({ intentId: upload.intentId, storageId });
+        orphanedUpload.storageId = storageId;
       }
       if (editing) {
         // A newly picked file replaces the old one; the × removal clears it.
@@ -880,13 +877,13 @@ export default function Tasks() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
             <KanbanSquare className="size-6 text-primary" /> {tr("Tasks")}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {mayCreate
               ? tr("Create, assign and track work across your team.")
               : tr("Your assigned tasks — move them as you work.")}
@@ -968,8 +965,8 @@ export default function Tasks() {
       <>
         {/* Mini stats */}
         <div className="grid gap-3 sm:grid-cols-3">
-          <Card className="border shadow-sm">
-            <CardContent className="flex items-center gap-3 p-4">
+          <Card className="gap-0 border py-3 shadow-sm">
+            <CardContent className="flex items-center gap-3 p-3">
               <div className="flex size-10 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300">
                 <ListTodo className="size-5" />
               </div>
@@ -983,8 +980,8 @@ export default function Tasks() {
               </div>
             </CardContent>
           </Card>
-          <Card className="border shadow-sm">
-            <CardContent className="flex items-center gap-3 p-4">
+          <Card className="gap-0 border py-3 shadow-sm">
+            <CardContent className="flex items-center gap-3 p-3">
               <div className="flex size-10 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
                 <CalendarClock className="size-5" />
               </div>
@@ -998,8 +995,8 @@ export default function Tasks() {
               </div>
             </CardContent>
           </Card>
-          <Card className="border shadow-sm">
-            <CardContent className="flex items-center gap-3 p-4">
+          <Card className="gap-0 border py-3 shadow-sm">
+            <CardContent className="flex items-center gap-3 p-3">
               <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400">
                 <CheckCircle2 className="size-5" />
               </div>

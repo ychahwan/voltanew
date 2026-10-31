@@ -22,29 +22,29 @@
  *   bill total).
  */
 
-export type PaymentRef = { id: string; amount: number };
+export type PaymentRef<TId extends string = string> = { id: TId; amount: number };
 
-export type ReconcilePlan = {
+export type ReconcilePlan<TId extends string = string> = {
   /** pending payment ids that fit the target — approve them */
-  approveIds: string[];
+  approveIds: TId[];
   /** payment ids to reject (overshooting pendings + removed adjustments) */
-  rejectIds: string[];
+  rejectIds: TId[];
   /** adjustments to shrink: patch amount down to newAmount (> 0) */
-  trim: { id: string; newAmount: number }[];
+  trim: { id: TId; newAmount: number }[];
   /** amount for one new Office adjustment payment (0 = none needed) */
   insertAdjustment: number;
 };
 
-export function reconcileOverridePayments(opts: {
+export function reconcileOverridePayments<TId extends string>(opts: {
   /** desired final approved total, in cents */
   target: number;
   /** approved non-adjustment payments (never modified) */
-  realApproved: PaymentRef[];
+  realApproved: PaymentRef<TId>[];
   /** approved "Office adjustment" payments, newest first */
-  adjustments: PaymentRef[];
+  adjustments: PaymentRef<TId>[];
   /** pending payments, oldest first */
-  pendings: PaymentRef[];
-}): ReconcilePlan {
+  pendings: PaymentRef<TId>[];
+}): ReconcilePlan<TId> {
   const { target, realApproved, adjustments, pendings } = opts;
 
   if (!Number.isSafeInteger(target) || target < 0) {
@@ -52,8 +52,8 @@ export function reconcileOverridePayments(opts: {
   }
 
   let approved = sumPaymentRefs(realApproved, "Approved payment history");
-  const approveIds: string[] = [];
-  const rejectIds: string[] = [];
+  const approveIds: TId[] = [];
+  const rejectIds: TId[] = [];
 
   // Phase 1 — settle pendings against the target.
   for (const p of pendings) {
@@ -70,7 +70,7 @@ export function reconcileOverridePayments(opts: {
   const needed = Math.max(0, target - approved);
   const adjSum = sumPaymentRefs(adjustments, "Office adjustment history");
   const insertAdjustment = Math.max(0, needed - adjSum);
-  const trim: { id: string; newAmount: number }[] = [];
+  const trim: { id: TId; newAmount: number }[] = [];
 
   let excess = adjSum - needed;
   for (const a of adjustments) {

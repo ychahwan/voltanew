@@ -62,11 +62,28 @@ describe("demo data access affordance", () => {
     expect(ctx.runMutation).not.toHaveBeenCalled();
   });
 
+  it("does not append a second dataset to an already seeded tenant", async () => {
+    authMocks.getAuthUserId.mockResolvedValue("platform-admin");
+    const ctx = {
+      runQuery: vi.fn()
+        .mockResolvedValueOnce(ROLES.PLATFORM_ADMIN)
+        .mockResolvedValueOnce(true),
+      runMutation: vi.fn(),
+    };
+
+    await expect(
+      (createDummyData as unknown as ActionHandler)._handler(ctx, {}),
+    ).resolves.toMatchObject({ skipped: true, users: [], paymentId: null });
+    expect(ctx.runQuery).toHaveBeenCalledTimes(2);
+    expect(ctx.runMutation).not.toHaveBeenCalled();
+  });
+
   it("rejects a demo phone already owned by another tenant before seeding assets", async () => {
     authMocks.getAuthUserId.mockResolvedValue("platform-admin");
     const ctx = {
       runQuery: vi.fn()
         .mockResolvedValueOnce(ROLES.PLATFORM_ADMIN)
+        .mockResolvedValueOnce(false)
         .mockResolvedValueOnce({
           _id: "users:existing",
           tenantId: "tenants:other",

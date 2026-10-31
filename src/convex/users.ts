@@ -6,7 +6,6 @@ import {
   createAccount,
   modifyAccountCredentials,
   retrieveAccount,
-  invalidateSessions,
 } from "@convex-dev/auth/server";
 import { internalMutation as aggregateInternalMutation } from "./overviewAggregates";
 import { normalizePhone } from "./auth/phonePassword";
@@ -22,6 +21,8 @@ const MAX_USER_PAGE_SIZE = 50;
 const MAX_EXACT_USER_DIRECTORY_COUNT = 5_000;
 const LEGACY_USER_LIST_LIMIT = 1_000;
 const MAX_USER_AUTH_ACCOUNTS = 10;
+const MAX_USER_SESSIONS_FOR_DELETION = 50;
+const MAX_USER_REFRESH_TOKENS_FOR_DELETION = 500;
 const MAX_USER_VERIFICATION_CODES = 500;
 const MAX_USER_ZONE_ASSIGNMENTS = 100;
 const MAX_USER_NOTIFICATIONS = 1_000;
@@ -374,12 +375,28 @@ export const deleteUserInternal = aggregateInternalMutation({
       throw new Error("A non-customer account is linked to a customer record; resolve the link first");
     }
 
-    // Preflight every auth/operational child collection before writing. This
-    // keeps the mutation atomic and bounded even for corrupted auth history.
+    // Preflight every auth/operational child collection before writing. The
+    // Auth SDK's invalidateSessions helper collects all sessions and all
+    // refresh tokens without a bound. Delete the same rows here under explicit
+    // limits so account removal remains one atomic, retryable mutation.
     const sessions = await ctx.db.query("authSessions")
       .withIndex("userId", (q) => q.eq("userId", target._id))
-      .take(1);
-    if (sessions.length) throw new Error("Sessions remain active; retry account deletion");
+      .take(MAX_USER_SESSIONS_FOR_DELETION + 1);
+    if (sessions.length > MAX_USER_SESSIONS_FOR_DELETION) {
+      throw new Error("This account has too many active sessions for one-step deletion; contact support");
+    }
+    const refreshTokens: Doc<"authRefreshTokens">[] = [];
+    let remainingRefreshTokens = MAX_USER_REFRESH_TOKENS_FOR_DELETION;
+    for (const session of sessions) {
+      const tokens = await ctx.db.query("authRefreshTokens")
+        .withIndex("sessionId", (q) => q.eq("sessionId", session._id))
+        .take(remainingRefreshTokens + 1);
+      if (tokens.length > remainingRefreshTokens) {
+        throw new Error("This account has too much session history for one-step deletion; contact support");
+      }
+      refreshTokens.push(...tokens);
+      remainingRefreshTokens -= tokens.length;
+    }
     const accounts = await ctx.db.query("authAccounts")
       .withIndex("userIdAndProvider", (q) => q.eq("userId", target._id))
       .take(MAX_USER_AUTH_ACCOUNTS + 1);
@@ -425,6 +442,8 @@ export const deleteUserInternal = aggregateInternalMutation({
       }
     }
 
+    for (const token of refreshTokens) await ctx.db.delete(token._id);
+    for (const session of sessions) await ctx.db.delete(session._id);
     for (const code of verificationCodes) await ctx.db.delete(code._id);
     for (const account of accounts) await ctx.db.delete(account._id);
     for (const assignment of assignments) await ctx.db.delete(assignment._id);
@@ -723,6 +742,7 @@ export const createTenant = action({
     const tenantId = await ctx.runMutation(api.tenants.createForAdminInternal, {
       name: tenantName,
       actorId: caller.userId,
+      adminPhone: phone,
     });
     let adminUser: Awaited<ReturnType<typeof createAccount>>["user"];
     try {
@@ -756,6 +776,10 @@ export const createTenant = action({
           tenantId,
         });
       }
+      await ctx.runMutation(api.tenants.completeAdminProvisioningInternal, {
+        actorId: caller.userId,
+        tenantId,
+      });
     } catch {
       // The Auth user and tenant now exist. Avoid reporting a total failure
       // that could lead to a blind duplicate retry.
@@ -818,7 +842,7 @@ export const createUser = action({
       profile: {
         phone,
         phoneVerificationTime: Date.now(),
-        name: args.name,
+        name: trimmedName,
         role: args.role,
         tenantId,
         mustChangePassword: true,
@@ -957,9 +981,8 @@ export const deleteUser = action({
       throw new Error("Cannot delete the last tenant administrator");
     }
 
-    // Revoke all refreshable sessions before removing the user row; the final
-    // mutation verifies that no session remains before deleting credentials.
-    await invalidateSessions(ctx, { userId: args.userId });
+    // The internal mutation removes sessions and refresh tokens atomically
+    // with credentials and the user row, using explicit read/write bounds.
     return await ctx.runMutation(api.users.deleteUserInternal, {
       userId: args.userId,
       actorId: caller.userId,

@@ -359,6 +359,7 @@ describe("tenant creation action", () => {
     expect(runMutation.mock.calls[0]![1]).toEqual({
       name: "New workspace",
       actorId: "platform-admin",
+      adminPhone: "+10000000003",
     });
     expect(auth.createAccount).toHaveBeenCalledWith(ctx, expect.objectContaining({
       profile: expect.objectContaining({ name: "New admin", tenantId: "tenant-new" }),
@@ -469,6 +470,19 @@ describe("user creation action authorization", () => {
 
     expect(auth.createAccount).toHaveBeenCalledWith(ctx, expect.objectContaining({
       profile: expect.objectContaining({ role: "collector", tenantId: "tenant-a" }),
+    }));
+  });
+
+  it("stores the trimmed user name in the Auth profile", async () => {
+    const { ctx } = actionContext({ role: "tenant_admin", tenantId: "tenant-a" });
+
+    await (createUser as unknown as Handler)._handler(ctx, {
+      ...createUserArgs,
+      name: "  New operator  ",
+    });
+
+    expect(auth.createAccount).toHaveBeenCalledWith(ctx, expect.objectContaining({
+      profile: expect.objectContaining({ name: "New operator" }),
     }));
   });
 

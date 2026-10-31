@@ -2478,7 +2478,10 @@ export const overrideStatus = aggregateMutation({
     }
 
     const targetCollected =
-      args.status === "paid" ? bill.total : (args.collected as number);
+      args.status === "paid" ? bill.total : args.collected;
+    if (targetCollected === undefined) {
+      throw new Error("Collected amount is required for a partial status override");
+    }
     const realApproved = payments.filter(
       (p) => p.status === "approved" && p.note !== OFFICE_ADJUSTMENT_NOTE,
     );
@@ -2515,7 +2518,7 @@ export const overrideStatus = aggregateMutation({
     });
 
     for (const id of plan.approveIds) {
-      await ctx.db.patch(id as Id<"payments">, {
+      await ctx.db.patch(id, {
         status: "approved",
         reviewedBy: user._id,
         reviewedAt: now,
@@ -2525,14 +2528,14 @@ export const overrideStatus = aggregateMutation({
         bill.tenantId,
         "payment.approved",
         "payments",
-        id as Id<"payments">,
+        id,
         bill.clientId,
         `Approved by status override`,
         user._id,
       );
     }
     for (const id of plan.rejectIds) {
-      await ctx.db.patch(id as Id<"payments">, {
+      await ctx.db.patch(id, {
         status: "rejected",
         reviewedBy: user._id,
         reviewedAt: now,
@@ -2542,20 +2545,20 @@ export const overrideStatus = aggregateMutation({
         bill.tenantId,
         "payment.rejected",
         "payments",
-        id as Id<"payments">,
+        id,
         bill.clientId,
         `Auto-rejected by status override`,
         user._id,
       );
     }
     for (const t of plan.trim) {
-      await ctx.db.patch(t.id as Id<"payments">, { amount: t.newAmount });
+      await ctx.db.patch(t.id, { amount: t.newAmount });
       await logEvent(
         ctx,
         bill.tenantId,
         "payment.adjusted",
         "payments",
-        t.id as Id<"payments">,
+        t.id,
         bill.clientId,
         `Office adjustment trimmed to ${(t.newAmount / 100).toFixed(2)} ${bill.currency} by status override`,
         user._id,

@@ -8,12 +8,18 @@ type Handler = {
 const invoke = (ctx: unknown, args: Record<string, unknown>) =>
   (abandon as unknown as Handler)._handler(ctx, args);
 
-function fixture(options: { ownerId?: string; consumed?: boolean } = {}) {
+function fixture(options: {
+  ownerId?: string;
+  consumed?: boolean;
+  ownershipVerified?: boolean;
+} = {}) {
   const intent = {
     _id: "intent-a",
     userId: options.ownerId ?? "user-a",
     tenantId: "tenant-a",
     kind: "expenseAttachment",
+    storageId: options.ownershipVerified ? "storage-a" : undefined,
+    ownershipVerifiedAt: options.ownershipVerified ? Date.now() - 500 : undefined,
     state: options.consumed ? "consumed" : "pending",
     createdAt: Date.now() - 1_000,
     expiresAt: Date.now() + 60_000,
@@ -29,7 +35,7 @@ function fixture(options: { ownerId?: string; consumed?: boolean } = {}) {
     db: {
       get: async (id: string) =>
         id === "user-a"
-          ? { _id: "user-a", role: "office_operator" }
+          ? { _id: "user-a", tenantId: "tenant-a", role: "office_operator" }
           : id === "intent-a"
             ? intent
             : null,
@@ -41,6 +47,14 @@ function fixture(options: { ownerId?: string; consumed?: boolean } = {}) {
       delete: async (id: string) => {
         deletedRows.push(id);
       },
+      query: (table: string) => ({
+        withIndex: (index: string) => ({
+          first: async () => null,
+          take: async () => table === "uploadIntents" && index === "by_storage"
+            ? [intent]
+            : [],
+        }),
+      }),
     },
     storage: { delete: deleteBlob },
   };
@@ -83,6 +97,18 @@ describe("abandoning unattached uploads", () => {
 
     expect(deletedRows).toEqual([]);
     expect(deleteBlob).not.toHaveBeenCalled();
+  });
+
+  it("deletes an unreferenced blob only when the server bound its ownership", async () => {
+    const { ctx, deletedRows, deleteBlob } = fixture({ ownershipVerified: true });
+
+    await expect(invoke(ctx, { intentId: "intent-a" })).resolves.toEqual({
+      deleted: true,
+      intentRevoked: true,
+    });
+
+    expect(deleteBlob).toHaveBeenCalledWith("storage-a");
+    expect(deletedRows).toEqual(["intent-a"]);
   });
 
   it("does not revoke an already attached upload", async () => {

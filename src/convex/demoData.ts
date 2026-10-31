@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { internalMutation as aggregateInternalMutation } from "./overviewAggregates";
-import { internalMutation } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { anyApi, type FunctionReference } from "convex/server";
 import {
   createAccount,
@@ -15,6 +15,8 @@ import { MAX_BILL_GENERATION_CLIENT_PAGE } from "./bills";
 import { normalizeClientProfile, reserveClientCodes } from "./clients";
 
 const MAX_ZONE_ASSIGNMENTS_PER_TENANT = 1_000;
+/** Upper bound for scanning a bill's reserved payments during demo seeding. */
+const MAX_RESERVED_PAYMENTS_SCAN = 200;
 
 /** Untyped api reference — avoids circular type inference between backend modules. */
 const api = anyApi;
@@ -32,6 +34,9 @@ const typedInternal = {
   createTenant: api.tenants.createInternal,
   ensureSettings: api.settings.ensure,
   insertClientBatch: api.demoData.insertClientBatch,
+  firstOpenBills: api.bills.firstOpenBills,
+  billRemainingDue: api.demoData.billRemainingDueInternal,
+  customerLinkedInTenant: api.demoData.customerLinkedInTenantInternal,
 } as unknown as {
   userByPhone: FunctionReference<
     "query",
@@ -56,6 +61,24 @@ const typedInternal = {
     "internal",
     { rows: ClientSeedRow[] },
     Id<"clients">[]
+  >;
+  firstOpenBills: FunctionReference<
+    "query",
+    "internal",
+    { tenantId: Id<"tenants">; limit: number },
+    Id<"bills">[]
+  >;
+  billRemainingDue: FunctionReference<
+    "query",
+    "internal",
+    { billId: Id<"bills"> },
+    number
+  >;
+  customerLinkedInTenant: FunctionReference<
+    "query",
+    "internal",
+    { userId: Id<"users">; tenantId: Id<"tenants"> },
+    boolean
   >;
 };
 
@@ -154,6 +177,11 @@ function pick<T>(rng: () => number, arr: readonly T[]): T {
   return arr[Math.floor(rng() * arr.length) % arr.length];
 }
 
+/** Round a coordinate to 6 decimals (~0.1 m precision) for tidy demo GPS values. */
+function round6(n: number): number {
+  return Math.round(n * 1e6) / 1e6;
+}
+
 // ── Tenant specs ─────────────────────────────────────────────────────────────
 
 type TenantSpec = {
@@ -250,14 +278,15 @@ export const resyncDemoPasswords = internalAction({
 });
 
 /**
- * Recreate the full demo dataset:
+ * Recreation of the demo dataset:
  * - Platform admin (+96176683661 / qqqq1111) is re-ensured first.
- * - Two tenants: "Dora, Lebanon" (Zone A/B/C) and "Jounieh, Lebanon"
- *   (Sahel Nord/Sud), each with: a tenant admin, an office operator,
- *   2–5 collectors + field operators assigned to zones, 40–50 electricity
- *   cabinets (+ TV cabinets), 1000+ clients with +961 phones, TV cables and
- *   switches, current-period readings for consumption switches, generated
- *   bills, a few pending + approved collections, and seeded expenses/tasks.
+ * - One tenant: "Dora, Lebanon" (Zone A/B/C) with: a tenant admin, an office
+ *   operator, 3 collectors + 3 field operators assigned to zones, 45
+ *   electricity cabinets + 6 TV cabinets — each with GPS coordinates and an
+ *   upstream feed-tree link (Network Map topology) — 1000+ clients with +961
+ *   phones, TV cables and switches, current-period readings for consumption
+ *   switches, generated bills, a few pending + approved collections, and
+ *   seeded expenses/tasks.
  *
  * Dora keeps the exact e2e credentials (+9613111101..1105 / temp-XXXX-demo).
  *
@@ -270,13 +299,25 @@ export const resyncDemoPasswords = internalAction({
  */
 export const createAll = internalAction({
   args: {
-    /** purge first (default true) — set false to add demo data on top */
+    /** purge first (default true); additive seeding is refused for a populated demo tenant */
     reset: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const reset = args.reset ?? true;
     if (reset) {
       await ctx.runAction(api.platform.purgeAllData, {});
+    } else if (
+      await ctx.runQuery(api.demoData.demoTenantHasSeedDataInternal, {
+        name: TENANT_SPECS[0].name,
+      })
+    ) {
+      // This seeder is not safe to append: it generates a fresh set of
+      // clients, bills, payments, and asset records on each invocation.
+      // Refuse a second non-reset run instead of silently duplicating them.
+      return {
+        skipped: true,
+        reason: "Demo tenant already contains seeded records; no rows were added.",
+      };
     }
     // 0. Platform admin (tenant-less; its only capability is creating tenants).
     await ctx.runAction(api.platform.ensurePlatformAdmin, {});
@@ -361,29 +402,70 @@ export const createAll = internalAction({
       }
 
       // 4. Cabinets: N electricity + ceil(N/8) TV cabinets across zones.
+      //
+      // GPS positions are deterministic but scattered (jitter, not the old
+      // repeating lattice) around real demo-area coordinates for Dora, Beirut.
+      // Upstream links form a feed tree per zone that the Network Map
+      // topology renders: the first electricity cabinet of a zone is its
+      // main-feed root, the first few electric cabinets and TV cabinets attach
+      // to that root, and later cabinets form shallow branches below it.
       const rng = makeRng(spec.name.length * 7919);
-      void rng;
+      // Zone centers (Dora / Beirut suburbs, spaced so zones don't overlap).
+      const zoneCenter = (zi: number) => ({
+        lat: 33.9138 + zi * 0.0022,
+        lng: 35.5081 + zi * 0.0026,
+      });
+      const jitter = (span: number) => Math.round((rng() - 0.5) * span * 1e6) / 1e6;
       const elecIds: string[] = [];
       const tvIds: string[] = [];
       const tvCount = Math.ceil(spec.elecCabinets / 8);
-      for (let i = 0; i < spec.elecCabinets; i++) {
-        const zone = spec.zones[i % spec.zones.length];
-        elecIds.push(
-          (await ctx.runMutation(api.cabinets.createInternal, {
-            tenantId,
-            kind: "electricity",
-            name: `Electricity Cabinet ${i + 1}`,
-            code: `EL-${String(i + 1).padStart(3, "0")}`,
-            location: `Bldg ${10 + (i % 40)}, ${zone}`,
-            zone,
-            gpsLat: 33.88 + (i % 50) * 0.001,
-            gpsLng: 35.49 + (i % 50) * 0.0013,
-            status: i % 13 === 5 ? "maintenance" : "operational",
-          })) as string,
-        );
+      const zoneMainElec: string[] = [];
+
+      const perZone = Math.ceil(spec.elecCabinets / spec.zones.length);
+      let seq = 0;
+      for (let zi = 0; zi < spec.zones.length && seq < spec.elecCabinets; zi++) {
+        const zone = spec.zones[zi];
+        const center = zoneCenter(zi);
+        let previous: string | null = null;
+        for (
+          let k = 0;
+          k < perZone && seq < spec.elecCabinets;
+          k++, seq++
+        ) {
+          // k=0 is the zone main root; k=1..5 star off it; deeper groups
+          // mostly chain off the previous cabinet, occasionally re-branching
+          // to the main so the tree stays shallow.
+          const parent =
+            k === 0
+              ? undefined
+              : k <= 5
+                ? zoneMainElec[zi]
+                : previous && rng() < 0.7
+                  ? previous
+                  : zoneMainElec[zi];
+          const status = k % 12 === 5 ? "maintenance" : "operational";
+          elecIds.push(
+            (await ctx.runMutation(api.cabinets.createInternal, {
+              tenantId,
+              kind: "electricity",
+              name: `Electricity Cabinet ${seq + 1}`,
+              code: `EL-${String(seq + 1).padStart(3, "0")}`,
+              location: `Bldg ${10 + ((seq * 7) % 40)}, ${zone}`,
+              zone,
+              parentCabinetId: parent,
+              gpsLat: round6(center.lat + jitter(0.0024)),
+              gpsLng: round6(center.lng + jitter(0.0024)),
+              status,
+            })) as string,
+          );
+          if (k === 0) zoneMainElec[zi] = elecIds[elecIds.length - 1]!;
+          previous = elecIds[elecIds.length - 1]!;
+        }
       }
       for (let i = 0; i < tvCount; i++) {
-        const zone = spec.zones[i % spec.zones.length];
+        const zi = i % spec.zones.length;
+        const zone = spec.zones[zi];
+        const center = zoneCenter(zi);
         tvIds.push(
           (await ctx.runMutation(api.cabinets.createInternal, {
             tenantId,
@@ -392,8 +474,9 @@ export const createAll = internalAction({
             code: `TV-${String(i + 1).padStart(3, "0")}`,
             location: `Main feed, ${zone}`,
             zone,
-            gpsLat: 33.885 + (i % 20) * 0.001,
-            gpsLng: 35.495 + (i % 20) * 0.0013,
+            parentCabinetId: zoneMainElec[zi],
+            gpsLat: round6(center.lat + jitter(0.0016)),
+            gpsLng: round6(center.lng + jitter(0.0016)),
             status: "operational",
           })) as string,
         );
@@ -491,21 +574,28 @@ export const createAll = internalAction({
       }
 
       // 7. A few collections: mostly pending, every third approved.
-      const openBillIds = (await ctx.runQuery(api.bills.firstOpenBills, {
+      const openBillIds = await ctx.runQuery(typedInternal.firstOpenBills, {
         tenantId,
         limit: 12,
-      })) as string[];
+      });
       let paymentCount = 0;
       for (let i = 0; i < openBillIds.length; i++) {
         const bill = (await ctx.runQuery(api.bills.getPublicForAction, {
           billId: openBillIds[i],
         })) as { clientId: string; total: number; currency: string };
         const collector = collectors[i % collectors.length];
+        // Idempotent retry: earlier partial runs may already have reserved
+        // (pending/approved) collections on these bills; only collect the
+        // remaining due instead of failing the whole seeding run.
+        const remainingDue = (await ctx.runQuery(typedInternal.billRemainingDue, {
+          billId: openBillIds[i],
+        })) as number;
+        if (remainingDue <= 0) continue;
         const paymentId = (await ctx.runMutation(api.payments.recordInternal, {
           tenantId,
           billId: openBillIds[i],
           clientId: bill.clientId,
-          amount: bill.total,
+          amount: remainingDue,
           currency: bill.currency,
           method: i % 3 === 0 ? "transfer" : "cash",
           collectedBy: collector,
@@ -524,10 +614,19 @@ export const createAll = internalAction({
         phone: customerPhone,
       });
       if (customerUser && allClientIds[0]) {
-        await ctx.runMutation(api.clients.linkUserInternal, {
-          clientId: allClientIds[0],
-          userId: customerUser._id as string,
-        });
+        // Idempotent retry: skip when the portal demo customer is already
+        // linked to a client of this tenant (linkUserInternal enforces one
+        // client per customer).
+        const alreadyLinked = (await ctx.runQuery(
+          typedInternal.customerLinkedInTenant,
+          { userId: customerUser._id, tenantId },
+        )) as boolean;
+        if (!alreadyLinked) {
+          await ctx.runMutation(api.clients.linkUserInternal, {
+            clientId: allClientIds[0],
+            userId: customerUser._id,
+          });
+        }
       }
 
       // 9. Expenses + tasks (idempotent cores; need the tenant admin to exist).
@@ -559,7 +658,116 @@ export const createAll = internalAction({
   },
 });
 
+/**
+ * Bounded post-seed verification snapshot: tenants + cabinet GPS / upstream
+ * link coverage. Ungps or orphaned cabinets would show up here. Fixture DBs
+ * hold ≤ a few hundred cabinets, so one bounded read is enough.
+ * Run: `bunx convex run demoData:seedSnapshotInternal '{}'`
+ */
+export const seedSnapshotInternal = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const tenants = await ctx.db.query("tenants").take(10);
+    const cabinets = await ctx.db.query("cabinets").take(301);
+    const withGps = cabinets.filter(
+      (c) => typeof c.gpsLat === "number" && typeof c.gpsLng === "number",
+    ).length;
+    const withParent = cabinets.filter((c) => c.parentCabinetId).length;
+    const byCode = new Map(cabinets.map((c) => [c._id, c.code] as const));
+    return {
+      tenants: tenants.map((t) => t.name),
+      cabinets: cabinets.length,
+      withGps,
+      withParent,
+      roots: cabinets.length - withParent,
+      brokenParentLinks: cabinets.filter(
+        (c) => c.parentCabinetId && !byCode.has(c.parentCabinetId),
+      ).length,
+      sample: cabinets.slice(0, 5).map((c) => ({
+        code: c.code,
+        kind: c.kind,
+        zone: c.zone,
+        gpsLat: c.gpsLat,
+        gpsLng: c.gpsLng,
+        parentCode: c.parentCabinetId
+          ? (byCode.get(c.parentCabinetId) ?? null)
+          : null,
+      })),
+    };
+  },
+});
+
+/** Prevent additive demo seeding from duplicating a populated demo tenant. */
+export const demoTenantHasSeedDataInternal = internalQuery({
+  args: { name: v.string() },
+  handler: async (ctx, { name }): Promise<boolean> => {
+    const tenant = await ctx.db
+      .query("tenants")
+      .withIndex("by_name", (q) => q.eq("name", name.trim()))
+      .first();
+    if (!tenant) return false;
+    const [cabinet, client] = await Promise.all([
+      ctx.db
+        .query("cabinets")
+        .withIndex("by_tenant_code", (q) => q.eq("tenantId", tenant._id))
+        .first(),
+      ctx.db
+        .query("clients")
+        .withIndex("by_tenant_code", (q) => q.eq("tenantId", tenant._id))
+        .first(),
+    ]);
+    return cabinet !== null || client !== null;
+  },
+});
+
 // ── Internal helpers (batched writes for the seeder above) ──────────────────
+
+/**
+ * Whether a user is already linked to a client of the given tenant — used by
+ * demo seeding to keep the portal-link step idempotent across retried runs.
+ */
+export const customerLinkedInTenantInternal = internalQuery({
+  args: { userId: v.id("users"), tenantId: v.id("tenants") },
+  handler: async (ctx, args): Promise<boolean> => {
+    const linked = await ctx.db
+      .query("clients")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .take(2);
+    return linked.length > 0 && linked[0].tenantId === args.tenantId;
+  },
+});
+
+/**
+ * Sum of pending + approved payment reservations against a bill — the same
+ * rule recordInternal enforces — so demo seeding only ever collects the
+ * remaining due and stays idempotent across retried runs.
+ */
+export const billRemainingDueInternal = internalQuery({
+  args: { billId: v.id("bills") },
+  handler: async (ctx, args): Promise<number> => {
+    const bill = await ctx.db.get(args.billId);
+    if (!bill || !Number.isSafeInteger(bill.total) || bill.total <= 0) return 0;
+    let reserved = 0;
+    for (const status of ["pending", "approved"] as const) {
+      const rows = await ctx.db
+        .query("payments")
+        .withIndex("by_bill_status", (q) =>
+          q.eq("billId", args.billId).eq("status", status),
+        )
+        .take(MAX_RESERVED_PAYMENTS_SCAN + 1);
+      if (rows.length > MAX_RESERVED_PAYMENTS_SCAN) return 0; // conservative skip
+      for (const row of rows) {
+        if (row.tenantId !== bill.tenantId || row.currency !== bill.currency) {
+          throw new Error("Demo bill payment reservation is inconsistent");
+        }
+        if (Number.isSafeInteger(row.amount) && row.amount > 0) {
+          reserved += row.amount;
+        }
+      }
+    }
+    return bill.total > reserved ? bill.total - reserved : 0;
+  },
+});
 
 /** Configure the tenant's distribution zones on its settings row. */
 export const setZonesInternal = internalMutation({

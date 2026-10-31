@@ -9,81 +9,171 @@ import { modules } from "../test.setup";
 describe("network pagination and client option search", () => {
   it("filters cable and switch directories before cursor paging without crossing tenants", async () => {
     const t = convexTest(schema, modules);
-    const { adminId, matchingSwitchIds, foreignSwitchId } = await t.run(async (ctx) => {
-      const tenantId = await ctx.db.insert("tenants", { name: "Filtered network tenant", createdAt: 1 });
-      const foreignTenantId = await ctx.db.insert("tenants", { name: "Foreign filtered network tenant", createdAt: 2 });
-      const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
-      const clientId = await ctx.db.insert("clients", {
-        tenantId, name: "Filtered client", address: "Test", code: "CL-FILTERED",
-        status: "active", balanceDue: 0, createdAt: 1,
-      });
-      const cabinetId = await ctx.db.insert("cabinets", {
-        tenantId, kind: "electricity", name: "Filtered cabinet", code: "EL-FILTERED",
-        location: "Test", status: "operational",
-      });
-      const foreignClientId = await ctx.db.insert("clients", {
-        tenantId: foreignTenantId, name: "Foreign client", address: "Other", code: "CL-FOREIGN",
-        status: "active", balanceDue: 0, createdAt: 2,
-      });
-      const foreignCabinetId = await ctx.db.insert("cabinets", {
-        tenantId: foreignTenantId, kind: "electricity", name: "Foreign cabinet", code: "EL-FOREIGN",
-        location: "Other", status: "operational",
-      });
-      for (let index = 0; index < 53; index += 1) {
-        await ctx.db.insert("switches", {
-          tenantId, clientId, cabinetId, code: `SW-MATCH-${String(index).padStart(3, "0")}`,
-          cableCode: `EL-${index}`, type: "Custom 10A", billingMode: "consumption", status: "active",
+    const { adminId, matchingSwitchIds, foreignSwitchId } = await t.run(
+      async (ctx) => {
+        const tenantId = await ctx.db.insert("tenants", {
+          name: "Filtered network tenant",
+          createdAt: 1,
         });
-      }
-      for (let index = 0; index < 60; index += 1) {
-        await ctx.db.insert("switches", {
-          tenantId, clientId, cabinetId, code: `SW-OTHER-${String(index).padStart(3, "0")}`,
-          cableCode: `OT-${index}`, type: "Legacy 5A", billingMode: "fixed", status: "active",
+        const foreignTenantId = await ctx.db.insert("tenants", {
+          name: "Foreign filtered network tenant",
+          createdAt: 2,
         });
-      }
-      for (let index = 0; index < 7; index += 1) {
+        const adminId = await ctx.db.insert("users", {
+          role: "tenant_admin",
+          tenantId,
+        });
+        const clientId = await ctx.db.insert("clients", {
+          tenantId,
+          name: "Filtered client",
+          address: "Test",
+          code: "CL-FILTERED",
+          status: "active",
+          balanceDue: 0,
+          createdAt: 1,
+        });
+        const cabinetId = await ctx.db.insert("cabinets", {
+          tenantId,
+          kind: "electricity",
+          name: "Filtered cabinet",
+          code: "EL-FILTERED",
+          location: "Test",
+          status: "operational",
+        });
+        const foreignClientId = await ctx.db.insert("clients", {
+          tenantId: foreignTenantId,
+          name: "Foreign client",
+          address: "Other",
+          code: "CL-FOREIGN",
+          status: "active",
+          balanceDue: 0,
+          createdAt: 2,
+        });
+        const foreignCabinetId = await ctx.db.insert("cabinets", {
+          tenantId: foreignTenantId,
+          kind: "electricity",
+          name: "Foreign cabinet",
+          code: "EL-FOREIGN",
+          location: "Other",
+          status: "operational",
+        });
+        for (let index = 0; index < 53; index += 1) {
+          await ctx.db.insert("switches", {
+            tenantId,
+            clientId,
+            cabinetId,
+            code: `SW-MATCH-${String(index).padStart(3, "0")}`,
+            cableCode: `EL-${index}`,
+            type: "Custom 10A",
+            billingMode: "consumption",
+            status: "active",
+          });
+        }
+        for (let index = 0; index < 60; index += 1) {
+          await ctx.db.insert("switches", {
+            tenantId,
+            clientId,
+            cabinetId,
+            code: `SW-OTHER-${String(index).padStart(3, "0")}`,
+            cableCode: `OT-${index}`,
+            type: "Legacy 5A",
+            billingMode: "fixed",
+            status: "active",
+          });
+        }
+        for (let index = 0; index < 7; index += 1) {
+          await ctx.db.insert("tvCables", {
+            tenantId,
+            clientId,
+            cabinetId,
+            code: `TV-SUSP-${index}`,
+            status: "suspended",
+          });
+        }
         await ctx.db.insert("tvCables", {
-          tenantId, clientId, cabinetId, code: `TV-SUSP-${index}`, status: "suspended",
+          tenantId: foreignTenantId,
+          clientId: foreignClientId,
+          cabinetId: foreignCabinetId,
+          code: "TV-SUSP-FOREIGN",
+          status: "suspended",
         });
-      }
-      await ctx.db.insert("tvCables", {
-        tenantId: foreignTenantId, clientId: foreignClientId, cabinetId: foreignCabinetId,
-        code: "TV-SUSP-FOREIGN", status: "suspended",
-      });
-      const foreignSwitchId = await ctx.db.insert("switches", {
-        tenantId: foreignTenantId, clientId: foreignClientId, cabinetId: foreignCabinetId,
-        code: "SW-MATCH-FOREIGN", cableCode: "EL-FOREIGN", type: "Custom 10A",
-        billingMode: "consumption", status: "active",
-      });
-      const matchingSwitchIds = await ctx.db.query("switches")
-        .withIndex("by_tenant_type_code", (q) => q.eq("tenantId", tenantId).eq("type", "Custom 10A"))
-        .take(60);
-      return { adminId, matchingSwitchIds: matchingSwitchIds.map(({ _id }) => _id), foreignSwitchId };
-    });
+        const foreignSwitchId = await ctx.db.insert("switches", {
+          tenantId: foreignTenantId,
+          clientId: foreignClientId,
+          cabinetId: foreignCabinetId,
+          code: "SW-MATCH-FOREIGN",
+          cableCode: "EL-FOREIGN",
+          type: "Custom 10A",
+          billingMode: "consumption",
+          status: "active",
+        });
+        const matchingSwitchIds = await ctx.db
+          .query("switches")
+          .withIndex("by_tenant_type_code", (q) =>
+            q.eq("tenantId", tenantId).eq("type", "Custom 10A"),
+          )
+          .take(60);
+        return {
+          adminId,
+          matchingSwitchIds: matchingSwitchIds.map(({ _id }) => _id),
+          foreignSwitchId,
+        };
+      },
+    );
     const admin = t.withIdentity({ subject: adminId });
     const cablePage = await admin.query(api.network.tvCablePage, {
-      status: "suspended", search: "TV-SUSP",
+      status: "suspended",
+      search: "TV-SUSP",
       paginationOpts: { numItems: 50, cursor: null },
     });
     expect(cablePage.page).toHaveLength(7);
-    expect(cablePage.page.every((row) => row.status === "suspended")).toBe(true);
+    expect(cablePage.page.every((row) => row.status === "suspended")).toBe(
+      true,
+    );
     expect(cablePage.isDone).toBe(true);
 
     const firstSwitchPage = await admin.query(api.network.switchPage, {
-      type: "Custom 10A", billingMode: "consumption", status: "active", search: "SW-MATCH",
+      type: "Custom 10A",
+      billingMode: "consumption",
+      status: "active",
+      search: "SW-MATCH",
       paginationOpts: { numItems: 50, cursor: null },
     });
     expect(firstSwitchPage.page).toHaveLength(50);
-    expect(firstSwitchPage.page.every((row) => row.type === "Custom 10A" && row.billingMode === "consumption" && row.status === "active")).toBe(true);
-    expect(firstSwitchPage.page.some((row) => row._id === foreignSwitchId)).toBe(false);
+    expect(
+      firstSwitchPage.page.every(
+        (row) =>
+          row.type === "Custom 10A" &&
+          row.billingMode === "consumption" &&
+          row.status === "active",
+      ),
+    ).toBe(true);
+    expect(
+      firstSwitchPage.page.some((row) => row._id === foreignSwitchId),
+    ).toBe(false);
     const secondSwitchPage = await admin.query(api.network.switchPage, {
-      type: "Custom 10A", billingMode: "consumption", status: "active", search: "SW-MATCH",
+      type: "Custom 10A",
+      billingMode: "consumption",
+      status: "active",
+      search: "SW-MATCH",
       paginationOpts: { numItems: 50, cursor: firstSwitchPage.continueCursor },
     });
     expect(secondSwitchPage.page).toHaveLength(3);
     expect(secondSwitchPage.isDone).toBe(true);
-    expect(new Set([...firstSwitchPage.page, ...secondSwitchPage.page].map((row) => row._id)).size).toBe(53);
-    expect(new Set([...firstSwitchPage.page, ...secondSwitchPage.page].map((row) => row._id))).toEqual(new Set(matchingSwitchIds));
+    expect(
+      new Set(
+        [...firstSwitchPage.page, ...secondSwitchPage.page].map(
+          (row) => row._id,
+        ),
+      ).size,
+    ).toBe(53);
+    expect(
+      new Set(
+        [...firstSwitchPage.page, ...secondSwitchPage.page].map(
+          (row) => row._id,
+        ),
+      ),
+    ).toEqual(new Set(matchingSwitchIds));
   });
 
   it("bounds asset pages, labels rows from the same tenant, and advances cursors", async () => {
@@ -293,6 +383,15 @@ describe("network pagination and client option search", () => {
     expect(first.page.some((cabinet) => cabinet.code === "CAB-FOREIGN")).toBe(
       false,
     );
+    expect(first.page[0]).not.toHaveProperty("tenantId");
+    expect(first.page[0]).not.toHaveProperty("photoStorageId");
+    expect(first.page[0]).toMatchObject({
+      kind: expect.any(String),
+      name: expect.any(String),
+      code: expect.any(String),
+      location: expect.any(String),
+      status: expect.any(String),
+    });
     const second = await asAdmin.query(api.cabinets.topologyPage, {
       paginationOpts: { numItems: 50, cursor: first.continueCursor },
     });
@@ -761,6 +860,94 @@ describe("network pagination and client option search", () => {
         selectedIds: [],
       }),
     ).rejects.toThrow(/Forbidden/);
+  });
+
+  it("finds cable and switch codes by suffix while preserving tenant and filter scope", async () => {
+    const t = convexTest(schema, modules);
+    const { adminId, cableId, switchId } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", {
+        name: "Code suffix tenant",
+        createdAt: 1,
+      });
+      const otherTenantId = await ctx.db.insert("tenants", {
+        name: "Foreign code suffix tenant",
+        createdAt: 2,
+      });
+      const adminId = await ctx.db.insert("users", {
+        role: "tenant_admin",
+        tenantId,
+      });
+      const clientId = await ctx.db.insert("clients", {
+        tenantId,
+        name: "Local client",
+        address: "Site",
+        code: "CL-1",
+        status: "active",
+        balanceDue: 0,
+        createdAt: 1,
+      });
+      const cabinetId = await ctx.db.insert("cabinets", {
+        tenantId,
+        kind: "tv",
+        name: "Local cabinet",
+        code: "TV-1",
+        location: "Site",
+        status: "operational",
+      });
+      const cableId = await ctx.db.insert("tvCables", {
+        tenantId,
+        cabinetId,
+        clientId,
+        code: "TVC 000777",
+        status: "active",
+      });
+      const switchId = await ctx.db.insert("switches", {
+        tenantId,
+        cabinetId,
+        clientId,
+        code: "SW 000777",
+        cableCode: "CB-1",
+        type: "10A",
+        billingMode: "consumption",
+        status: "active",
+      });
+      await ctx.db.insert("tvCables", {
+        tenantId: otherTenantId,
+        cabinetId,
+        clientId,
+        code: "TVC 000777",
+        status: "active",
+      });
+      await ctx.db.insert("switches", {
+        tenantId: otherTenantId,
+        cabinetId,
+        clientId,
+        code: "SW 000777",
+        cableCode: "CB-2",
+        type: "10A",
+        billingMode: "consumption",
+        status: "active",
+      });
+      return { adminId, cableId, switchId };
+    });
+    const asAdmin = t.withIdentity({ subject: adminId });
+
+    const cablePage = await asAdmin.query(api.network.tvCablePage, {
+      search: "000777",
+      status: "active",
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    const switchPage = await asAdmin.query(api.network.switchPage, {
+      search: "000777",
+      status: "active",
+      type: "10A",
+      billingMode: "consumption",
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    expect(cablePage.page.map((row) => row._id)).toEqual([cableId]);
+    expect(switchPage.page.map((row) => row._id)).toEqual([switchId]);
+    expect(cablePage.isDone).toBe(true);
+    expect(switchPage.isDone).toBe(true);
   });
 
   it("fails closed on oversized legacy tenant-wide asset lists and suspended counts", async () => {

@@ -20,6 +20,10 @@ export type TreeCabinet = {
   zone?: string;
   parentCabinetId?: string;
   status: "operational" | "maintenance" | "offline";
+  /** Bounded tenant-authorized summaries; null means unavailable/over bound. */
+  amperage?: number | null;
+  switchCount?: number | null;
+  customerCount?: number | null;
   /** count of suspended (not-functioning) switches attached to this cabinet */
   alertSwitches?: number;
 };
@@ -165,6 +169,9 @@ export function buildForest(
         kind: c.kind,
         status: c.status,
         zone: c.zone ?? "",
+        amperage: c.amperage == null ? "—" : Math.round(c.amperage).toLocaleString(),
+        switchCount: c.switchCount == null ? "—" : Math.round(c.switchCount).toLocaleString(),
+        customerCount: c.customerCount == null ? "—" : Math.round(c.customerCount).toLocaleString(),
         childCount: kids.length,
         collapsed: isCollapsed,
         alertSwitches: c.alertSwitches ?? 0,

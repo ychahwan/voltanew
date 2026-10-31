@@ -72,6 +72,12 @@ export function billServiceTypeFromLines(
 }
 
 export function computeBillLines(input: ComputeBillInput): ComputedBill {
+  if (
+    input.kwh !== null &&
+    (!Number.isSafeInteger(input.kwh) || input.kwh < 0)
+  ) {
+    throw new Error("Consumption must be a non-negative safe integer kWh value");
+  }
   for (const line of input.lines) {
     if (!Number.isFinite(line.quantity) || line.quantity < 0) {
       throw new Error("Bill line quantity must be finite and non-negative");

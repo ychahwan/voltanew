@@ -91,6 +91,7 @@ export default function Clients() {
   const familySearchEnabled =
     !exactNetworkSearchEnabled &&
     debouncedDirectorySearch.length >= 2 &&
+    !/^\d{3,6}$/.test(debouncedDirectorySearch) &&
     !isExactClientIdentifierSearch(debouncedDirectorySearch);
   const clientPages = usePaginatedQuery(
     api.clients.directoryPage,
@@ -611,13 +612,13 @@ export default function Clients() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
             <UserRound className="size-6 text-primary" /> {t("Clients")}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {t(
               "Manage customer accounts — name, family, address, building, street. Click a code for the full detail view.",
             )}
@@ -961,14 +962,22 @@ export default function Clients() {
         />
       </div>
 
-      {/* WhatsApp bill reminders (bulk + individual). filteredClients is
-          what the table shows after its filters, so "Filtered clients" in
-          the dialog matches what the user sees. */}
+      {/* Bulk audience counts and selection are resolved server-side so lazy
+          table pagination never truncates a filtered reminder run. */}
       <NotifyClientsDialog
         open={notifyOpen}
         onOpenChange={setNotifyOpen}
         clients={clients}
         filteredClients={filteredVisibleClients}
+        filteredSearch={debouncedDirectorySearch}
+        filteredStatus={clientStatusFilter}
+        filteredAudienceUnavailable={Boolean(
+          zoneFilter ||
+            cabinetFilter ||
+            (directorySearch.trim().length > 0 &&
+              directorySearch.trim().length < 2 &&
+              !isExactClientIdentifierSearch(directorySearch.trim())),
+        )}
         initialClientId={notifyTarget?._id ?? null}
       />
     </div>

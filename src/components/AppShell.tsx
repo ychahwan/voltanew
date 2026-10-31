@@ -149,11 +149,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex min-h-dvh bg-background">
       {/* Sidebar */}
       <aside
         className={cn(
-          "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 lg:flex",
+          "sticky top-0 z-40 hidden h-dvh min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 lg:flex relative",
           sidebarCollapsed ? "w-16" : "w-[272px]",
         )}
       >
@@ -180,35 +180,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </Link>
-          {!sidebarCollapsed && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="ml-auto text-sidebar-foreground/70 hover:bg-sidebar-accent"
-              onClick={toggleSidebar}
-              aria-label={t("Collapse menu")}
-              title={t("Collapse menu")}
-            >
-              <PanelLeftClose className="size-4" />
-            </Button>
-          )}
-          {sidebarCollapsed && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="absolute left-1/2 top-[4.5rem] -translate-x-1/2 text-sidebar-foreground/70 hover:bg-sidebar-accent"
-              onClick={toggleSidebar}
-              aria-label={t("Expand menu")}
-              title={t("Expand menu")}
-            >
-              <PanelLeftOpen className="size-4" />
-            </Button>
-          )}
         </div>
 
+        <Button
+          variant="ghost"
+          size="icon"
+          className="absolute end-0 top-14 z-40 size-7 translate-x-1/2 rounded-full border border-sidebar-border bg-background p-0 text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring rtl:-translate-x-1/2"
+          onClick={toggleSidebar}
+          aria-label={t(sidebarCollapsed ? "Expand menu" : "Collapse menu")}
+          aria-expanded={!sidebarCollapsed}
+          aria-controls="primary-navigation"
+          title={t(sidebarCollapsed ? "Expand menu" : "Collapse menu")}
+          data-testid="sidebar-collapse-toggle"
+        >
+          {sidebarCollapsed ? (
+            <PanelLeftOpen className="size-4" aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className="size-4" aria-hidden="true" />
+          )}
+        </Button>
+
         <nav
+          id="primary-navigation"
           className={cn(
-            "volta-sidebar-scrollbar flex-1 overscroll-contain overflow-y-auto py-3",
+            "volta-sidebar-scrollbar min-h-0 flex-1 overscroll-contain overflow-y-auto py-3",
             sidebarCollapsed ? "px-2 pt-10" : "px-3",
           )}
           aria-label={t("Main menu")}
@@ -278,11 +273,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 min-w-0 items-center justify-between gap-2 border-b border-border/70 bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4">
+        {/* Padding matches <main> (px-4/sm:px-6/lg:px-8) so the topbar edge
+            items — right-aligned via ms-auto, which keeps working when the
+            mobile-only logo item is hidden at desktop — line up with the
+            content edge. The workspace (location) selector and notification
+            bell sit on the left; the profile chip sits on the far right. */}
+        <header
+          className="sticky top-0 z-30 flex h-16 min-w-0 items-center gap-2 border-b border-border/70 bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-6 lg:px-8"
+        >
           <div className="flex shrink-0 items-center gap-2 lg:hidden">
             <LogoDropdown />
           </div>
-          <div className="flex min-w-0 items-center justify-end gap-1 sm:gap-2">
+          {/* Left: workspace (location) selector + notifications. */}
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <WorkspaceSwitcher />
+            <NotificationBell />
+          </div>
+          {/* Right: tenant badge + account chip, pushed to the far edge. */}
+          <div className="ms-auto flex min-w-0 items-center justify-end gap-1 sm:gap-2">
             {!isPlatformAdmin && myTenant?.name && (
               <Badge
                 variant="secondary"
@@ -293,8 +301,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="truncate">{myTenant.name}</span>
               </Badge>
             )}
-            <WorkspaceSwitcher />
-            <NotificationBell />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button

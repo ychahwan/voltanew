@@ -8,7 +8,6 @@ import { modules } from "../test.setup";
 
 const authMocks = vi.hoisted(() => ({
   getAuthUserId: vi.fn(),
-  invalidateSessions: vi.fn(),
 }));
 
 vi.mock("@convex-dev/auth/server", async (importOriginal) => ({
@@ -47,10 +46,21 @@ async function accountFixture() {
       userId: customerUserId, provider: "phonepassword", providerAccountId: "+96170000001",
       secret: "hashed-secret",
     });
+    const sessionId = await ctx.db.insert("authSessions", {
+      userId: customerUserId,
+      expirationTime: 20_000,
+    });
+    const refreshTokenId = await ctx.db.insert("authRefreshTokens", {
+      sessionId,
+      expirationTime: 20_000,
+    });
     const verificationCodeId = await ctx.db.insert("authVerificationCodes", {
       accountId: authAccountId, provider: "phonepassword", code: "hashed-code", expirationTime: 10_000,
     });
-    return { tenantId, adminId, customerUserId, clientId, billId, authAccountId, verificationCodeId };
+    return {
+      tenantId, adminId, customerUserId, clientId, billId, authAccountId,
+      sessionId, refreshTokenId, verificationCodeId,
+    };
   });
   return { t, ids };
 }
@@ -71,6 +81,8 @@ describe("user account deletion", () => {
       client: await ctx.db.get(ids.clientId),
       bill: await ctx.db.get(ids.billId),
       authAccount: await ctx.db.get(ids.authAccountId),
+      session: await ctx.db.get(ids.sessionId),
+      refreshToken: await ctx.db.get(ids.refreshTokenId),
       verificationCode: await ctx.db.get(ids.verificationCodeId),
       events: await ctx.db.query("events").withIndex("by_tenant_recent", (q) => q.eq("tenantId", ids.tenantId)).collect(),
     }));
@@ -79,6 +91,8 @@ describe("user account deletion", () => {
     expect(rows.client).not.toHaveProperty("userId");
     expect(rows.bill).toMatchObject({ total: 100, status: "open" });
     expect(rows.authAccount).toBeNull();
+    expect(rows.session).toBeNull();
+    expect(rows.refreshToken).toBeNull();
     expect(rows.verificationCode).toBeNull();
     expect(rows.events.map((event) => event.type)).toEqual(expect.arrayContaining([
       "client.status_changed", "user.deleted",
@@ -100,15 +114,19 @@ describe("user account deletion", () => {
       client: await ctx.db.get(ids.clientId),
       bill: await ctx.db.get(ids.billId),
       account: await ctx.db.get(ids.authAccountId),
+      session: await ctx.db.get(ids.sessionId),
+      refreshToken: await ctx.db.get(ids.refreshTokenId),
     }));
     expect(rows.user).toBeNull();
     expect(rows.client).toMatchObject({ status: "archived" });
     expect(rows.client).not.toHaveProperty("userId");
     expect(rows.bill).toMatchObject({ total: 100, status: "open" });
     expect(rows.account).toBeNull();
+    expect(rows.session).toBeNull();
+    expect(rows.refreshToken).toBeNull();
   });
 
-  it("denies a cross-tenant request through the public action before session invalidation", async () => {
+  it("denies a cross-tenant request through the public action before account cleanup", async () => {
     const { t, ids } = await accountFixture();
     const foreignUserId = await t.run(async (ctx) => {
       const tenantId = await ctx.db.insert("tenants", { name: "Tenant B", createdAt: 2 });
@@ -121,7 +139,6 @@ describe("user account deletion", () => {
       archiveCustomer: false,
     })).rejects.toThrow(/another tenant/);
 
-    expect(authMocks.invalidateSessions).not.toHaveBeenCalled();
     await expect(t.run((ctx) => ctx.db.get(foreignUserId))).resolves.not.toBeNull();
   });
 
@@ -138,7 +155,6 @@ describe("user account deletion", () => {
       archiveCustomer: false,
     })).rejects.toThrow(/workspace is being permanently deleted/);
 
-    expect(authMocks.invalidateSessions).not.toHaveBeenCalled();
     await expect(t.run((ctx) => ctx.db.get(ids.customerUserId))).resolves.not.toBeNull();
   });
 
@@ -167,6 +183,60 @@ describe("user account deletion", () => {
     expect(client).not.toHaveProperty("userId");
   });
 
+  it("fails closed before writes when one session exceeds the refresh-token budget", async () => {
+    const { t, ids } = await accountFixture();
+    await t.run(async (ctx) => {
+      for (let index = 0; index < 501; index++) {
+        await ctx.db.insert("authRefreshTokens", {
+          sessionId: ids.sessionId,
+          expirationTime: 20_000,
+        });
+      }
+    });
+
+    await expect(t.mutation(deleteInternal, {
+      userId: ids.customerUserId,
+      actorId: ids.adminId,
+      archiveCustomer: true,
+    })).rejects.toThrow(/too much session history/);
+
+    const rows = await t.run(async (ctx) => ({
+      user: await ctx.db.get(ids.customerUserId),
+      client: await ctx.db.get(ids.clientId),
+      session: await ctx.db.get(ids.sessionId),
+      account: await ctx.db.get(ids.authAccountId),
+      tokens: await ctx.db.query("authRefreshTokens")
+        .withIndex("sessionId", (q) => q.eq("sessionId", ids.sessionId))
+        .take(600),
+    }));
+    expect(rows.user).not.toBeNull();
+    expect(rows.client).toMatchObject({ status: "active", userId: ids.customerUserId });
+    expect(rows.session).not.toBeNull();
+    expect(rows.account).not.toBeNull();
+    expect(rows.tokens).toHaveLength(502);
+  });
+
+  it("fails closed before writes when the account has too many sessions", async () => {
+    const { t, ids } = await accountFixture();
+    await t.run(async (ctx) => {
+      for (let index = 0; index < 50; index++) {
+        await ctx.db.insert("authSessions", {
+          userId: ids.customerUserId,
+          expirationTime: 20_000,
+        });
+      }
+    });
+
+    await expect(t.mutation(deleteInternal, {
+      userId: ids.customerUserId,
+      actorId: ids.adminId,
+      archiveCustomer: false,
+    })).rejects.toThrow(/too many active sessions/);
+
+    await expect(t.run((ctx) => ctx.db.get(ids.customerUserId))).resolves.not.toBeNull();
+    await expect(t.run((ctx) => ctx.db.get(ids.clientId))).resolves.toMatchObject({ status: "active" });
+  });
+
   it("rejects cross-tenant deletion without changing the target", async () => {
     const { t, ids } = await accountFixture();
     const foreignUserId = await t.run(async (ctx) => {
@@ -181,7 +251,7 @@ describe("user account deletion", () => {
     await expect(t.run((ctx) => ctx.db.get(foreignUserId))).resolves.not.toBeNull();
   });
 
-  it("checks action authorization before invalidating the target sessions", async () => {
+  it("checks action authorization before delegating deletion", async () => {
     authMocks.getAuthUserId.mockResolvedValue("admin");
     const ctx = {
       runQuery: async (ref: Parameters<typeof getFunctionName>[0]) => {
@@ -196,11 +266,10 @@ describe("user account deletion", () => {
       userId: "foreign",
       archiveCustomer: false,
     })).rejects.toThrow(/another tenant/);
-    expect(authMocks.invalidateSessions).not.toHaveBeenCalled();
     expect(ctx.runMutation).not.toHaveBeenCalled();
   });
 
-  it("invalidates sessions and delegates authorized deletion", async () => {
+  it("delegates authorized deletion to the bounded transactional mutation", async () => {
     authMocks.getAuthUserId.mockResolvedValue("admin");
     const actionCtx = {
       runQuery: async (ref: Parameters<typeof getFunctionName>[0]) => {
@@ -221,11 +290,10 @@ describe("user account deletion", () => {
       userId: "customer-user",
       archiveCustomer: true,
     });
-    expect(authMocks.invalidateSessions).toHaveBeenCalledWith(actionCtx, { userId: "customer-user" });
     expect(result).toEqual({ deleted: true, customerArchived: true });
   });
 
-  it("does not invalidate the last tenant administrator's sessions", async () => {
+  it("does not delegate deletion of the last tenant administrator", async () => {
     authMocks.getAuthUserId.mockResolvedValue("platform-admin");
     const actionCtx = {
       runQuery: async (ref: Parameters<typeof getFunctionName>[0]) => {
@@ -244,7 +312,6 @@ describe("user account deletion", () => {
       userId: "only-tenant-admin",
       archiveCustomer: false,
     })).rejects.toThrow(/last tenant administrator/);
-    expect(authMocks.invalidateSessions).not.toHaveBeenCalled();
     expect(actionCtx.runMutation).not.toHaveBeenCalled();
   });
 

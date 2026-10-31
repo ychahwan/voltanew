@@ -95,4 +95,4 @@ it("lists exact bill periods beyond the legacy history cap and tracks bill chang
   await expect(asAdmin.query(api.bills.listPeriods, {})).resolves.toMatchObject({
     periods: [{ year: 2026, month: 10, count: 1 }, { year: 2026, month: 9, count: 500 }],
   });
-}, 90_000);
+}, 600_000);

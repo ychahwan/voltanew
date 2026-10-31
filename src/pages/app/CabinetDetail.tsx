@@ -1,4 +1,5 @@
-import { usePaginatedQuery, useQuery, useMutation, useAction } from "convex/react";
+import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
+import { useAuthToken } from "@convex-dev/auth/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -74,7 +75,7 @@ import { MONTH_NAMES, fmtMoney, parseMoneyToCents } from "@/lib/format";
 import { switchTypeLabels } from "@/lib/switch-types";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
-import { isStorageIdResponse } from "@/lib/storage-upload";
+import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import { InternalNotesPanel } from "@/components/InternalNotesPanel";
 
 type SwitchRow = FunctionReturnType<
@@ -123,6 +124,7 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function CabinetDetail() {
+  const accessToken = useAuthToken();
   const { t } = useLanguage();
   const { id } = useParams();
   const { user } = useAuth();
@@ -209,7 +211,6 @@ export default function CabinetDetail() {
   const setPhoto = useMutation(api.cabinets.setPhoto);
   const clearPhotoMut = useMutation(api.cabinets.clearPhoto);
   const generateUploadUrl = useMutation(api.aiReading.generateUploadUrl);
-  const verifyUploadContent = useAction(api.storageUploads.verifyContent);
   const abandonUpload = useMutation(api.storageUploads.abandon);
   const addCabinetNote = useMutation(api.notes.addCabinet);
   const updateCabinetNote = useMutation(api.notes.updateCabinet);
@@ -280,25 +281,16 @@ export default function CabinetDetail() {
     }
     setPhotoBusy(true);
     let orphanedUpload:
-      | { intentId: Id<"uploadIntents">; storageId: string }
+      | { intentId: Id<"uploadIntents">; storageId?: string }
       | undefined;
     try {
       // Browser → Convex storage directly, then attach the storage id.
-      const { uploadUrl, intentId } = await generateUploadUrl({
+      const { intentId } = await generateUploadUrl({
         kind: "cabinetPhoto",
       });
-      const res = await fetch(uploadUrl, {
-        method: "POST",
-        headers: { "Content-Type": file.type || "application/octet-stream" },
-        body: file,
-      });
-      if (!res.ok) throw new Error(t("Image upload failed"));
-      const uploadResult: unknown = await res.json();
-      if (!isStorageIdResponse(uploadResult))
-        throw new Error(t("Image upload failed"));
-      const { storageId } = uploadResult;
-      orphanedUpload = { intentId, storageId };
-      await verifyUploadContent({ intentId, storageId });
+      orphanedUpload = { intentId };
+      const { storageId } = await uploadAuthenticatedFile(file, intentId, accessToken);
+      orphanedUpload.storageId = storageId;
       const cabinetId = data?.cabinet._id;
       if (!cabinetId) throw new Error(t("Cabinet not found."));
       await setPhoto({ id: cabinetId, storageId, uploadIntentId: intentId });

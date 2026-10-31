@@ -42,6 +42,7 @@ describe("validateSpec", () => {
       ["users", "phone"],
       ["tasks", "title"],
       ["bills", "_id"],
+      ["expenseCategories", "_id"],
     ]) {
       expect(validateSpec({ resource, select: [`${resource}.${field}`] })).toMatch(/unknown field/);
     }

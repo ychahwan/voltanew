@@ -256,7 +256,7 @@ describe("payment total aggregate at tenant scale", () => {
     ]));
   });
 
-  it("skips foreign-tenant payment IDs in a mixed approval request", async () => {
+  it("rejects a mixed-tenant approval request before changing local payments", async () => {
     const t = convexTest(schema, modules);
     aggregate.register(t, "clientCounts");
     aggregate.register(t, "cabinetCounts");
@@ -299,7 +299,7 @@ describe("payment total aggregate at tenant scale", () => {
 
     await expect(t.withIdentity({ subject: ids.adminId }).mutation(api.payments.approveMany, {
       ids: [ids.foreignPaymentId, ids.localPaymentId],
-    })).resolves.toEqual({ approved: 1, rejected: 0, total: 100 });
+    })).rejects.toThrow(/unavailable or no longer pending/i);
 
     await expect(t.run(async (ctx) => ({
       localPayment: await ctx.db.get(ids.localPaymentId),
@@ -314,7 +314,7 @@ describe("payment total aggregate at tenant scale", () => {
         )
         .collect(),
     }))).resolves.toMatchObject({
-      localPayment: { status: "approved" },
+      localPayment: { status: "pending" },
       foreignPayment: { status: "pending" },
       foreignBill: { status: "open" },
       foreignClient: { balanceDue: 100 },
@@ -417,7 +417,7 @@ describe("payment total aggregate at tenant scale", () => {
         { currency: "USD", pending: 8_000, approved: 0, total: 8_000 },
       ],
     });
-  }, 30_000);
+  }, 600_000);
 
   it("backfills tenant-isolated totals and tracks payment creation and approval", async () => {
     const t = convexTest(schema, modules);

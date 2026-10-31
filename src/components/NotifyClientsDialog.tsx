@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
@@ -10,7 +11,6 @@ import {
   reminderPreviewBody,
   reminderPreviewFields,
   renderTemplate,
-  REMINDER_BULK_CAP,
 } from "@/lib/messages";
 import { useLanguage } from "@/lib/i18n";
 import {
@@ -64,9 +64,12 @@ type NotifyClientsDialogProps = {
   clients: Client[];
   /** When set, the dialog opens in individual mode for this client. */
   initialClientId?: string | null;
-  /** Clients currently visible in the host table after its filters — the
-   *  "Filtered clients" audience sends to exactly these. */
+  /** Loaded clients support previews and individual recipient selection. */
   filteredClients?: Client[];
+  filteredSearch?: string;
+  filteredStatus?: "active" | "suspended" | "archived";
+  /** Zone/cabinet filters currently affect loaded grid pages only. */
+  filteredAudienceUnavailable?: boolean;
 };
 
 export function NotifyClientsDialog(props: NotifyClientsDialogProps) {
@@ -105,6 +108,9 @@ function NotifyClientsDialogContent({
   onOpenChange,
   initialClientId,
   filteredClients,
+  filteredSearch,
+  filteredStatus,
+  filteredAudienceUnavailable = false,
   sending,
   beginSend,
   finishSend,
@@ -128,29 +134,36 @@ function NotifyClientsDialogContent({
   const [audience, setAudience] = useState<Audience>(() =>
     initialClientId
       ? "individual"
-      : filteredClients && filteredClients.length < clients.length
+      : !filteredAudienceUnavailable && filteredClients && filteredClients.length < clients.length
         ? "filtered"
         : "all",
   );
-  const [statusFilter, setStatusFilter] = useState("");
   const [individualId, setIndividualId] = useState(initialClientId ?? "");
   const [templateId, setTemplateId] = useState("");
+  const [runId, setRunId] = useState<Id<"reminderRuns"> | null>(null);
+  const runStatus = useQuery(
+    api.whatsapp.reminderRunStatus,
+    runId ? { runId } : "skip",
+  );
 
   // Template editor state.
   const [editingId, setEditingId] = useState<Template["_id"] | null>(null);
   const [tplForm, setTplForm] = useState({ name: "", body: DEFAULT_BODY });
 
   const active = clients.filter((c) => c.status === "active");
-  // "Filtered clients" mirrors the host table's visible rows when the page
-  // supplies them (via DataTable onVisibleRowsChange); the in-dialog status
-  // dropdown is the fallback for hosts that don't (and still refines
-  // table-filtered rows by status when both are in play).
   const filteredTargets = useMemo(() => {
-    const base = filteredClients ?? clients;
-    return statusFilter
-      ? base.filter((c) => c.status === statusFilter)
-      : base;
-  }, [filteredClients, clients, statusFilter]);
+    return filteredClients ?? clients;
+  }, [filteredClients, clients]);
+  const audiencePreview = useQuery(
+    api.whatsapp.reminderAudiencePreview,
+    audience === "individual" || (audience === "filtered" && filteredAudienceUnavailable)
+      ? "skip"
+      : {
+          audience,
+          ...(audience === "filtered" && filteredSearch ? { search: filteredSearch } : {}),
+          ...(audience === "filtered" && filteredStatus ? { status: filteredStatus } : {}),
+        },
+  );
   const individual = clients.find((c) => c._id === individualId);
 
   const targets: Client[] = useMemo(() => {
@@ -167,7 +180,7 @@ function NotifyClientsDialogContent({
   const first = withPhone[0] ?? targets[0];
   const authoritativeBalance = useQuery(
     api.clients.balance,
-    mode === "templates" && first ? { clientId: first._id } : "skip",
+    first ? { clientId: first._id } : "skip",
   );
 
   const reminderFields = reminderPreviewFields(authoritativeBalance, settings?.currency ?? "USD");
@@ -238,21 +251,13 @@ function NotifyClientsDialogContent({
             ? individual
               ? [individual._id]
               : []
-            : audience === "filtered"
-              ? targets.map((c) => c._id)
-              : undefined,
+            : undefined,
+        ...(audience === "filtered"
+          ? { resolveFiltered: true, filteredSearch, filteredStatus }
+          : {}),
       });
-      const parts = [
-        t("{count} sent", { count: res.delivered }),
-        res.skipped > 0 ? t("{count} skipped (no phone)", { count: res.skipped }) : null,
-        res.overCap > 0 ? t("{count} over the send cap", { count: res.overCap }) : null,
-        res.failed > 0 ? t("{count} failed", { count: res.failed }) : null,
-      ].filter(Boolean);
-      toast.success(
-        t("Reminders: {summary}", { summary: parts.join(" · ") }) +
-          (res.simulated ? t(" (simulated — add WhatsApp keys to go live)") : ""),
-      );
-      onOpenChange(false);
+      setRunId(res);
+      toast.success(t("Reminder run started. All matching clients will be processed in batches."));
     } catch (e) {
       toast.error(friendlyError(e, t("Failed to send reminders")));
     } finally {
@@ -260,16 +265,34 @@ function NotifyClientsDialogContent({
     }
   };
 
+  const previewCount = audience === "individual" ? (individual ? 1 : 0) : audiencePreview?.count ?? 0;
+  const individualMessageable = individual?.phone && individual.phone.trim().length >= 6;
   const canSend =
     !!template &&
-    (audience === "all"
-      ? withPhone.length > 0
-      : audience === "filtered"
-        ? withPhone.length > 0
-        : !!individual && !!(individual.phone && individual.phone.trim().length >= 6));
+    !runId &&
+    !(audience === "filtered" && filteredAudienceUnavailable) &&
+    (audience === "individual" ? !!individualMessageable : previewCount > 0);
+
+  const sendButtonLabel = sending
+    ? t("Starting…")
+    : !template
+      ? t("Choose a template to continue")
+      : audience === "filtered" && filteredAudienceUnavailable
+        ? t("Clear local filters to continue")
+        : audiencePreview === undefined && audience !== "individual"
+          ? t("Counting matching clients…")
+          : previewCount === 0
+            ? t("No matching active clients")
+            : audience === "individual"
+              ? individualMessageable
+                ? t("Send reminder")
+                : t("Client needs a valid phone number")
+              : t("Send to all {count} matching active clients", {
+                  count: audiencePreview?.exact ? previewCount : `${previewCount}+`,
+                });
 
   return (
-      <DialogContent className="sm:max-w-lg" data-testid="notify-dialog">
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-2xl" data-testid="notify-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <MessageSquareText className="size-5 text-primary" />{" "}
@@ -372,50 +395,27 @@ function NotifyClientsDialogContent({
           </div>
         ) : (
           <div className="space-y-4">
-            <p className="text-xs text-muted-foreground">
-              {t("For safety, each reminder run is limited to {count} clients. Use the filtered audience to send smaller groups.", { count: REMINDER_BULK_CAP })}
+            <p className="rounded-lg border bg-muted/30 px-3 py-2 text-sm leading-5 text-muted-foreground">
+              {t("There is no recipient cap. All matching active clients are processed in background batches; clients without a valid phone number are skipped.")}
             </p>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(12rem,0.7fr)_minmax(0,1.3fr)]">
               <div className="space-y-1.5">
-                <Label>{t("Audience")}</Label>
+                <Label htmlFor="notify-audience">{t("Audience")}</Label>
                 <Select
                   value={audience}
                   onValueChange={(v) => setAudience(v as Audience)}
                 >
-                  <SelectTrigger data-testid="notify-audience">
+                  <SelectTrigger id="notify-audience" data-testid="notify-audience">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">{t("All active clients")}</SelectItem>
-                    <SelectItem value="filtered">{t("Filtered clients")}</SelectItem>
+                    <SelectItem value="filtered" disabled={filteredAudienceUnavailable}>{t("Filtered clients")}</SelectItem>
                     <SelectItem value="individual">{t("One client")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-              {audience === "filtered" ? (
-                <div className="space-y-1.5">
-                  <Label>{t("Status")}</Label>
-                  <Select
-                    value={statusFilter || "any"}
-                    onValueChange={(v) => setStatusFilter(v === "any" ? "" : v)}
-                  >
-                    <SelectTrigger data-testid="notify-status-filter">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="any">{t("Any (table filter)")}</SelectItem>
-                      <SelectItem value="active">{t("Active")}</SelectItem>
-                      <SelectItem value="suspended">{t("Suspended")}</SelectItem>
-                      <SelectItem value="archived">{t("Archived")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {filteredClients && (
-                    <p className="text-[11px] text-muted-foreground">
-                      {t("Mirrors the {count} client(s) currently visible in the table.", { count: filteredClients.length })}
-                    </p>
-                  )}
-                </div>
-              ) : audience === "individual" ? (
+              {audience === "individual" ? (
                 <div className="space-y-1.5">
                   <Label>{t("Client")}</Label>
                   <SearchCombobox
@@ -431,15 +431,40 @@ function NotifyClientsDialogContent({
                   />
                 </div>
               ) : (
-                <div className="flex items-end">
-                  <Badge variant="secondary" data-testid="notify-count">
-                    {t("{count} recipient(s)", { count: withPhone.length })}
-                  </Badge>
+                <div className="flex min-w-0 items-start gap-2.5 rounded-lg border bg-muted/30 px-3 py-2.5" data-testid="notify-count">
+                  <Users aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <p className="min-w-0 break-words text-sm font-medium leading-5 tabular-nums">
+                    {filteredAudienceUnavailable
+                      ? t("Clear local-only filters")
+                      : audiencePreview === undefined
+                      ? t("Counting clients…")
+                      : audiencePreview.exact
+                        ? t("{count} matching active client(s)", { count: previewCount })
+                        : t("At least {count} matching active client(s); all matches will be processed", { count: previewCount })}
+                  </p>
                 </div>
               )}
             </div>
 
-            {audience !== "all" && (
+            {audience === "filtered" && !filteredAudienceUnavailable && (
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t("The search applies to the whole tenant, not just the rows currently loaded.")}
+              </p>
+            )}
+
+            {audience === "filtered" && filteredAudienceUnavailable && (
+              <p className="text-sm text-destructive" role="status">
+                {t("Clear zone/cabinet filters and use a search of at least 2 characters to target the full filtered audience. Some table filters currently apply only to loaded pages.")}
+              </p>
+            )}
+
+            {audience === "filtered" && !filteredAudienceUnavailable && filteredStatus !== "active" && (
+              <p className="text-xs text-muted-foreground">
+                {t("Bulk WhatsApp reminders include active clients only.")}
+              </p>
+            )}
+
+            {audience !== "all" && audience !== "filtered" && (
               <p className="text-sm text-muted-foreground" data-testid="notify-count">
                 {t("{count} of {total} selected client(s) can be messaged (phone on file)", { count: withPhone.length, total: targets.length })}
                 {targets.length - withPhone.length > 0
@@ -492,7 +517,7 @@ function NotifyClientsDialogContent({
             </div>
 
             {targets[0] && (
-              <div className="rounded-lg border bg-muted/30 p-3">
+              <div className="min-w-0 rounded-lg border bg-muted/30 p-3">
                 <p className="mb-1 text-xs font-medium text-muted-foreground">
                   {t("Preview for {name}", { name: targets[0].name })}
                 </p>
@@ -512,17 +537,39 @@ function NotifyClientsDialogContent({
           </div>
         )}
 
+        {runId && (
+          <section className="rounded-lg border border-primary/20 bg-primary/5 p-4" aria-live="polite" data-testid="notify-progress">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-medium">{t("Reminder delivery progress")}</h3>
+              <Badge variant={runStatus?.status === "completed" ? "secondary" : "outline"}>
+                {t(runStatus?.status ?? "Starting")}
+              </Badge>
+            </div>
+            {runStatus ? (
+              <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+                <div><span className="block text-muted-foreground">{t("Clients processed")}</span><strong>{runStatus.queued + runStatus.skipped}</strong></div>
+                <div><span className="block text-muted-foreground">{t("Queued")}</span><strong>{runStatus.queued}</strong></div>
+                <div><span className="block text-muted-foreground">{t("Sent")}</span><strong>{runStatus.delivered}</strong></div>
+                <div><span className="block text-muted-foreground">{t("Skipped / failed")}</span><strong>{runStatus.skipped + runStatus.failed}</strong></div>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-muted-foreground">{t("Preparing the first batch…")}</p>
+            )}
+            {runStatus?.error && <p className="mt-2 text-sm text-destructive">{runStatus.error}</p>}
+          </section>
+        )}
+
         {mode === "send" && (
           <DialogFooter>
-            <Button variant="outline" onClick={startNewTemplate}>
+            {!runId && <Button variant="outline" onClick={startNewTemplate}>
               {t("Manage templates")}
-            </Button>
-            <Button onClick={send} disabled={!canSend || sending} data-testid="notify-send">
+            </Button>}
+            {runId ? (
+              <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Close")}</Button>
+            ) : <Button onClick={send} disabled={!canSend || sending} data-testid="notify-send">
               <Send className="size-4" />
-              {sending
-                ? t("Sending…")
-                : t("Send to {count} client(s)", { count: withPhone.length })}
-            </Button>
+              <span className="min-w-0 whitespace-normal text-start">{sendButtonLabel}</span>
+            </Button>}
           </DialogFooter>
         )}
       </DialogContent>

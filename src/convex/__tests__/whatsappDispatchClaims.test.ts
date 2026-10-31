@@ -4,12 +4,13 @@ import { makeFunctionReference } from "convex/server";
 import { describe, expect, it, vi } from "vitest";
 import schema from "../schema";
 import { modules } from "../test.setup";
-import { retryPendingSweep, sendRemindersAction } from "../whatsapp";
+import { processReminderRun, retryPendingSweep } from "../whatsapp";
 
 const claimForDispatch = makeFunctionReference<"mutation">("whatsapp:claimForDispatch");
 const markDispatched = makeFunctionReference<"mutation">("whatsapp:markDispatched");
 const getLogForDispatch = makeFunctionReference<"query">("whatsapp:getLogForDispatch");
 const canDispatchClaim = makeFunctionReference<"query">("whatsapp:canDispatchClaim");
+const pendingLogIds = makeFunctionReference<"query">("whatsapp:pendingLogIds");
 
 async function fixture() {
   const t = convexTest(schema, modules);
@@ -116,8 +117,9 @@ describe("WhatsApp dispatch claims", () => {
 
   it("does not call the provider when archival happens between payload resolution and dispatch", async () => {
     const runMutation = vi.fn()
-      .mockResolvedValueOnce({ logIds: ["messageLogs:1"], skipped: 0, overCap: 0 })
-      .mockResolvedValueOnce(true);
+      .mockResolvedValueOnce({ logIds: ["messageLogs:1"], sequence: 1 })
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(undefined);
     const runQuery = vi.fn()
       .mockResolvedValueOnce({ to: "+96170000000", body: "Reminder", tenantId: "tenants:1" })
       .mockResolvedValueOnce(true)
@@ -125,16 +127,13 @@ describe("WhatsApp dispatch claims", () => {
       .mockResolvedValueOnce(false);
     const runAction = vi.fn();
     const ctx = { runMutation, runQuery, runAction };
-    const handler = sendRemindersAction as unknown as {
-      _handler: (context: unknown, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    const handler = processReminderRun as unknown as {
+      _handler: (context: unknown, args: Record<string, unknown>) => Promise<unknown>;
     };
 
-    await expect(handler._handler(ctx, {
-      templateId: "templates:1",
-      audience: "all",
-    })).resolves.toMatchObject({ queued: 1, delivered: 0, failed: 0 });
+    await expect(handler._handler(ctx, { runId: "reminderRuns:1" })).resolves.toBeNull();
     expect(runAction).not.toHaveBeenCalled();
-    expect(runMutation).toHaveBeenCalledTimes(2); // queue, then acquire claim
+    expect(runMutation).toHaveBeenCalledTimes(3); // prepare, claim, then finalize batch
   });
 
   it("reports only successfully claimed work as retried", async () => {
@@ -148,5 +147,37 @@ describe("WhatsApp dispatch claims", () => {
     };
 
     await expect(handler._handler(ctx, {})).resolves.toEqual({ retried: 0, delivered: 0, failed: 0 });
+  });
+
+  it("finds old pending messages even when newer pending rows exceed the sweep page", async () => {
+    const t = convexTest(schema, modules);
+    const { tenantId, senderId } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", { name: "Sweep tenant", createdAt: 1 });
+      const senderId = await ctx.db.insert("users", { role: "office_operator", tenantId });
+      // Insert newer messages first so a bounded status-only read can be
+      // filled by recent rows before the older stuck row is reached.
+      for (let index = 0; index < 51; index += 1) {
+        await ctx.db.insert("messageLog", {
+          tenantId, to: `+961700000${String(index).padStart(2, "0")}`,
+          body: "Recent", status: "pending", provider: "none", sentBy: senderId,
+          createdAt: 900,
+        });
+      }
+      await ctx.db.insert("messageLog", {
+        tenantId, to: "+96179999999", body: "Stuck", status: "pending",
+        provider: "none", sentBy: senderId, createdAt: 100,
+      });
+      return { tenantId, senderId };
+    });
+
+    const staleIds = await t.query(pendingLogIds, { olderThan: 500, limit: 50 });
+    expect(staleIds).toHaveLength(1);
+    await t.run(async (ctx) => {
+      const stale = await ctx.db.query("messageLog")
+        .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+        .collect();
+      expect(stale.find((row) => row._id === staleIds[0])?.body).toBe("Stuck");
+      expect(stale.every((row) => row.sentBy === senderId)).toBe(true);
+    });
   });
 });

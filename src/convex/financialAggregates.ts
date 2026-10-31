@@ -393,7 +393,8 @@ export const expenseAnalyticsTrigger = async (
   if (newDoc) await validateExpenseForAnalytics(ctx, newDoc);
   if (oldDoc && newDoc && oldDoc.tenantId === newDoc.tenantId &&
     oldDoc.categoryId === newDoc.categoryId && oldDoc.amount === newDoc.amount &&
-    oldDoc.currency === newDoc.currency && oldDoc.date === newDoc.date) return;
+    oldDoc.currency === newDoc.currency && oldDoc.date === newDoc.date &&
+    (oldDoc.status ?? "pending") === (newDoc.status ?? "pending")) return;
 
   for (const expense of oldDoc ? [oldDoc] : []) {
     for (const key of expenseAnalyticsKeys(expense)) {
@@ -916,6 +917,71 @@ function requireSafeAggregateTotal(values: number[]) {
 }
 
 export const paymentTotalsTrigger = paymentsByCurrencyAndStatus.idempotentTrigger();
+
+/** Remove financial rollup entries while the internal full-data purge deletes
+ * source rows without normal triggers. Source-table deletion order is
+ * payments → bills → expenses, so each entry can be cleared while its source
+ * document (and, for payments, bill period) is still available. */
+export async function removeFinancialAggregatesForPurge(
+  ctx: MutationCtx,
+  table: "payments" | "bills" | "expenses",
+  rowId: string,
+) {
+  if (table === "payments") {
+    const id = ctx.db.normalizeId("payments", rowId);
+    const payment = id ? await ctx.db.get(id) : null;
+    if (!payment) return;
+    await paymentsByCurrencyAndStatus.deleteIfExists(ctx, payment);
+    const bill = await ctx.db.get(payment.billId);
+    if (!bill) return;
+    const keys: PeriodAnalyticsKey[] = [
+      ["payment", bill.year, bill.month, payment.currency, payment.method],
+      ["billPayment", bill._id],
+      ["clientPayment", payment.clientId, payment.currency],
+    ];
+    for (const key of keys) {
+      await periodAnalytics.deleteIfExists(ctx, {
+        namespace: payment.tenantId,
+        key,
+        id: payment._id,
+      });
+    }
+    return;
+  }
+
+  if (table === "bills") {
+    const id = ctx.db.normalizeId("bills", rowId);
+    const bill = id ? await ctx.db.get(id) : null;
+    if (!bill) return;
+    const keys = [
+      billPeriodKey(bill),
+      billDirectoryKey(bill),
+      clientBillKey(bill),
+      overdueBillKey(bill),
+    ];
+    for (const key of keys) {
+      if (key) {
+        await periodAnalytics.deleteIfExists(ctx, {
+          namespace: bill.tenantId,
+          key,
+          id: bill._id,
+        });
+      }
+    }
+    return;
+  }
+
+  const id = ctx.db.normalizeId("expenses", rowId);
+  const expense = id ? await ctx.db.get(id) : null;
+  if (!expense) return;
+  for (const key of expenseAnalyticsKeys(expense)) {
+    await periodAnalytics.deleteIfExists(ctx, {
+      namespace: expense.tenantId,
+      key,
+      id: expense._id,
+    });
+  }
+}
 
 export async function indexPaymentForBackfill(
   ctx: Parameters<typeof paymentsByCurrencyAndStatus.insertIfDoesNotExist>[0],

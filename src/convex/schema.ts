@@ -110,6 +110,13 @@ const schema = defineSchema(
     tenants: defineTable({
       name: v.string(),
       createdAt: v.number(),
+      // Temporary phone claim prevents concurrent tenant onboarding from
+      // creating multiple workspaces for the same administrator identity.
+      // Kept after uncertain Auth outcomes until an operator inspects the
+      // workspace; cleared only after setup completes.
+      provisioningAdminPhone: v.optional(v.string()),
+      provisioningActorId: v.optional(v.id("users")),
+      provisioningStartedAt: v.optional(v.number()),
       // Soft-archive flag (platform admin only). Non-platform members are
       // blocked by requireTenantId/assertTenantActive; platform admins retain
       // access so they can inspect or restore the workspace.
@@ -118,7 +125,9 @@ const schema = defineSchema(
       // Set before chunked permanent deletion so tenant members and platform
       // workspace contexts cannot write new rows while cleanup is in flight.
       deletionStartedAt: v.optional(v.number()),
-    }).index("by_name", ["name"]),
+    })
+      .index("by_name", ["name"])
+      .index("by_provisioning_admin_phone", ["provisioningAdminPhone"]),
 
     // ── Settings (one row per tenant) ────────────────────────────────────────
     settings: defineTable({
@@ -221,6 +230,10 @@ const schema = defineSchema(
         searchField: "name",
         filterFields: ["tenantId", "kind", "status"],
       })
+      .searchIndex("search_code", {
+        searchField: "code",
+        filterFields: ["tenantId", "kind", "status"],
+      })
       .index("by_parent", ["parentCabinetId"])
       .index("by_storage", ["photoStorageId"]),
 
@@ -275,6 +288,10 @@ const schema = defineSchema(
       .searchIndex("search_family", {
         searchField: "family",
         filterFields: ["tenantId", "status"],
+      })
+      .searchIndex("search_code", {
+        searchField: "code",
+        filterFields: ["tenantId", "status"],
       }),
 
     // Private operational notes. Notes are separate, appendable records so
@@ -322,7 +339,11 @@ const schema = defineSchema(
       .index("by_client", ["clientId"])
       .index("by_client_status", ["clientId", "status"])
       .index("by_tenant_code", ["tenantId", "code"])
-      .index("by_tenant_status_code", ["tenantId", "status", "code"]),
+      .index("by_tenant_status_code", ["tenantId", "status", "code"])
+      .searchIndex("search_code", {
+        searchField: "code",
+        filterFields: ["tenantId", "status"],
+      }),
 
     // Electricity switches assigned to a client, attached to an electricity cabinet
     switches: defineTable({
@@ -382,7 +403,11 @@ const schema = defineSchema(
         "type",
         "status",
         "code",
-      ]),
+      ])
+      .searchIndex("search_code", {
+        searchField: "code",
+        filterFields: ["tenantId", "type", "status", "billingMode"],
+      }),
 
     // Monthly kWh readings taken by field operators
     readings: defineTable({
@@ -641,9 +666,13 @@ const schema = defineSchema(
         v.literal("expenseAttachment"),
         v.literal("taskImage"),
       ),
+      taskId: v.optional(v.id("tasks")),
       createdAt: v.number(),
       expiresAt: v.number(),
       storageId: v.optional(v.id("_storage")),
+      // Set only by the authenticated HTTP upload action after it stores the
+      // request body itself. Legacy native upload IDs have no such proof.
+      ownershipVerifiedAt: v.optional(v.number()),
       consumedAt: v.optional(v.number()),
       // Keep consumed ownership metadata while its storage object is in use;
       // only pending intents expire on the short-lived cleanup path.
@@ -854,6 +883,35 @@ const schema = defineSchema(
       .index("by_tenant", ["tenantId"])
       .index("by_tenant_name", ["tenantId", "name"]),
 
+    // Durable, cursor-based WhatsApp sends. Each transaction handles one
+    // bounded client page; the requested audience itself has no row cap.
+    reminderRuns: defineTable({
+      tenantId: v.id("tenants"),
+      startedBy: v.id("users"),
+      templateId: v.id("messageTemplates"),
+      audience: v.union(v.literal("all"), v.literal("filtered"), v.literal("individual")),
+      clientId: v.optional(v.id("clients")),
+      search: v.optional(v.string()),
+      statusFilter: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+      filterKind: v.optional(v.union(v.literal("code"), v.literal("phone"), v.literal("text"))),
+      stream: v.union(v.literal("primary"), v.literal("family"), v.literal("complete")),
+      cursor: v.optional(v.union(v.string(), v.null())),
+      familyCursor: v.optional(v.union(v.string(), v.null())),
+      status: v.union(v.literal("queued"), v.literal("processing"), v.literal("completed"), v.literal("failed")),
+      scanned: v.number(),
+      queued: v.number(),
+      skipped: v.number(),
+      delivered: v.number(),
+      failed: v.number(),
+      batchSequence: v.optional(v.number()),
+      finishedBatchSequence: v.optional(v.number()),
+      error: v.optional(v.string()),
+      createdAt: v.number(),
+      updatedAt: v.number(),
+    })
+      .index("by_tenant_created", ["tenantId", "createdAt"])
+      .index("by_tenant_status_updated", ["tenantId", "status", "updatedAt"]),
+
     // One row per send (individual or one recipient of a bulk send) for
     // auditing and rate awareness. provider: "whatsapp" | "simulated" | "none".
     // status includes "pending": rows are created pending and flipped on
@@ -861,6 +919,8 @@ const schema = defineSchema(
     messageLog: defineTable({
       tenantId: v.id("tenants"),
       clientId: v.optional(v.id("clients")),
+      reminderRunId: v.optional(v.id("reminderRuns")),
+      runBatchSequence: v.optional(v.number()),
       to: v.string(),
       body: v.string(),
       /** Original template for queued balance reminders; rendered at dispatch. */
@@ -882,7 +942,12 @@ const schema = defineSchema(
     })
       .index("by_tenant", ["tenantId"])
       .index("by_tenant_time", ["tenantId", "createdAt"])
-      .index("by_status", ["status"]),
+      .index("by_status", ["status"])
+      .index("by_status_createdAt", ["status", "createdAt"])
+      .index("by_reminder_run", ["reminderRunId"])
+      .index("by_reminder_run_client", ["reminderRunId", "clientId"])
+      .index("by_reminder_run_batch", ["reminderRunId", "runBatchSequence"])
+      .index("by_reminder_run_status", ["reminderRunId", "status"]),
 
     // In-app notifications (bell). One row per recipient per event.
     notifications: defineTable({
@@ -933,7 +998,9 @@ const schema = defineSchema(
       // Heartbeat, touched by the ask action between agent rounds so the
       // stale-run reaper can distinguish "still working" from "crashed".
       updatedAt: v.optional(v.number()),
-    }).index("by_tenant_recent", ["tenantId"]),
+    })
+      .index("by_tenant_recent", ["tenantId"])
+      .index("by_tenant_user_status", ["tenantId", "startedBy", "status"]),
 
     // ── Background-job telemetry (cron observability) ────────────────────────
     // Background workers (AI meter reading, …) append one row per run so

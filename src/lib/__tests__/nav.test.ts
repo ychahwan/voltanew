@@ -84,6 +84,26 @@ describe("nav ↔ router consistency", () => {
     expect(WORKSPACE_SWITCHER_TSX).toContain('t("Operating as tenant")');
   });
 
+  it("keeps an accessible collapse control attached to the sidebar edge", () => {
+    const toggle = APP_SHELL_TSX.match(
+      /<Button(?=[^>]*data-testid="sidebar-collapse-toggle")[^>]*>([\s\S]*?)<\/Button>/,
+    )?.[0];
+
+    expect(toggle).toBeDefined();
+    expect(toggle).toContain('aria-expanded={!sidebarCollapsed}');
+    expect(toggle).toContain('aria-controls="primary-navigation"');
+    expect(toggle).toContain('t(sidebarCollapsed ? "Expand menu" : "Collapse menu")');
+    expect(toggle).toContain("absolute end-0 top-14");
+    expect(APP_SHELL_TSX).toContain('id="primary-navigation"');
+  });
+
+  it("keeps the desktop sidebar viewport-sized with an independently scrollable menu", () => {
+    expect(APP_SHELL_TSX).toContain("h-dvh min-h-0 shrink-0 flex-col");
+    expect(APP_SHELL_TSX).toContain(
+      "volta-sidebar-scrollbar min-h-0 flex-1 overscroll-contain overflow-y-auto",
+    );
+  });
+
   it("every nav item points at a registered route", () => {
     const paths = routerPaths();
     const missing = NAV_ITEMS.filter((i) => !paths.has(i.to));

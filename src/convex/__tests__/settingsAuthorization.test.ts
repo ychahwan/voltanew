@@ -126,6 +126,19 @@ describe("settings and zone staffing authorization", () => {
     expect(result.currency).toBe("LBP");
   });
 
+  it("normalizes legacy settings rows without an AI provider to the existing default", async () => {
+    const { ctx, tables } = fixture(undefined, "tenant_admin");
+    delete tables.settings[0]!.aiProvider;
+    const handler = getSettings as unknown as {
+      _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    };
+
+    const result = await handler._handler(ctx, {});
+
+    expect(result._id).toBe("settings-a");
+    expect(result.aiProvider).toBe("gemini");
+  });
+
   it.each(["office_operator", "field_operator", "collector", "customer"])(
     "denies %s from changing settings before any write",
     async (role) => {

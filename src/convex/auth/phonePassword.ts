@@ -52,8 +52,7 @@ export const PhonePassword = ConvexCredentials({
     // "TooManyFailedAttempts", "InvalidSecret"). Map them to friendly
     // messages so the UI shows a clean error instead of an Uncaught
     // server-error dump.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let retrieved: any;
+    let retrieved: Awaited<ReturnType<typeof retrieveAccount>>;
     try {
       retrieved = await retrieveAccount(ctx, {
         provider: "phonepassword",
@@ -66,9 +65,6 @@ export const PhonePassword = ConvexCredentials({
           "Too many failed attempts. Please try again in a few minutes.",
         );
       }
-      throw new Error("Invalid phone number or password");
-    }
-    if (retrieved === null) {
       throw new Error("Invalid phone number or password");
     }
     // ARCHIVED TENANT: block sign-in for non-platform-admin members of an

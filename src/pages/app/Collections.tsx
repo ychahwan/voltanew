@@ -517,13 +517,13 @@ export default function Collections() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
             <HandCoins className="size-6 text-primary" /> {t("Collections")}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {canReview
               ? t(
                   "Review collected payments and approve them. Bills flip to paid automatically.",
@@ -643,7 +643,9 @@ export default function Collections() {
           </p>
         )}
         {totals.length > 0 && (
-          <div className="grid gap-3 lg:grid-cols-2">
+          <div
+            className={`grid gap-3 ${totals.length > 1 ? "lg:grid-cols-2" : ""}`}
+          >
             {totals.map((tt) => (
               <Card key={tt.currency} className="border shadow-sm">
                 <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">

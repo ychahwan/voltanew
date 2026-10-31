@@ -92,6 +92,11 @@ export const get = query({
     }
     return {
       ...safe,
+      // Older settings rows predate the optional provider field. The UI uses
+      // this value to distinguish the full admin settings shape from the
+      // intentionally redacted customer projection, so normalize legacy rows
+      // to the same Gemini default already used by SettingsForm and AI calls.
+      aiProvider: safe.aiProvider ?? "gemini",
       hasGeminiKey: !!geminiApiKey,
       hasOpenaiKey: !!openaiApiKey,
       openaiBaseUrl: openaiBaseUrl ?? "",
