@@ -681,6 +681,44 @@ export const AR: Record<string, string> = {
   "fed from": "تُغذّى من",
   "grid-fed root cabinet": "خزنة جذرية من الشبكة",
   feeds: "تُغذّي",
+  "{count} switch(es) not functioning": "{count} مفتاح غير عامل",
+  "This cabinet is offline": "هذه الخزنة متوقفة عن العمل",
+  "A cabinet or switch deeper in this branch needs attention":
+    "توجد خزنة أو مفتاح في مستوى أعمق من هذا الفرع يحتاج إلى الانتباه",
+  "{code}, {status}, zone {zone}": "{code}، {status}، المنطقة {zone}",
+  "{label} ({code}) — click for cabinet details":
+    "{label} ({code}) — انقر لعرض تفاصيل الخزنة",
+  "under maintenance": "قيد الصيانة",
+  clients: "العملاء",
+  "Show {count} connected cabinets": "إظهار {count} خزائن متصلة",
+  "Hide {count} connected cabinets": "إخفاء {count} خزائن متصلة",
+  "No cabinets yet — create cabinets and set “Connected from” to see the feed hierarchy here.":
+    "لا توجد خزائن بعد — أنشئ خزائن وحدد «متصل من» لعرض تسلسل التغذية هنا.",
+  cabinets: "الخزائن",
+  "grid feeds": "تغذية الشبكة",
+  "in maintenance": "قيد الصيانة",
+  Legend: "مفتاح الخريطة",
+  "active path": "المسار النشط",
+  "Hide minimap": "إخفاء الخريطة المصغرة",
+  Minimap: "الخريطة المصغرة",
+  "Show all types": "إظهار كل الأنواع",
+  "0 of {total}": "0 من {total}",
+  "{index} of {total}": "{index} من {total}",
+  "Previous match": "النتيجة السابقة",
+  "Next match": "النتيجة التالية",
+  "Fit all cabinets in view": "احتواء كل الخزائن في العرض",
+  "Exit full screen (Esc)": "الخروج من ملء الشاشة (Esc)",
+  "Check cabinet {code}": "فحص الخزنة {code}",
+  "Create a task": "إنشاء مهمة",
+  "The task is created for this tenant and can be assigned from the Tasks page.":
+    "ستُنشأ المهمة لهذا المستأجر ويمكن تعيينها من صفحة المهام.",
+  "Created from the network map for cabinet {code} ({zone}).":
+    "أُنشئت من خريطة الشبكة للخزنة {code} ({zone}).",
+  "Close panel": "إغلاق اللوحة",
+  Capacity: "السعة",
+  "Linked clients": "العملاء المرتبطون",
+  "No downstream cabinets": "لا توجد خزائن لاحقة",
+  "View cabinet": "عرض الخزنة",
 
   // ── Clients / ClientDetail ────────────────────────────────────────────────
   "Client created — portal account ready, share the password now (it must be changed at first sign-in)":
@@ -2052,6 +2090,11 @@ export const AR: Record<string, string> = {
   "no zone": "بدون منطقة",
   "No switches match the filters.": "لا مفاتيح تطابق الفلاتر.",
   "No cabinets match the filters.": "لا خزائن تطابق الفلاتر.",
+  "Search cabinets": "ابحث عن الخزائن",
+  "Search name, code, zone or location…":
+    "ابحث بالاسم أو الرمز أو المنطقة أو الموقع…",
+  "Clear search": "مسح البحث",
+  "{matching} of {count} cabinets match": "{matching} من {count} خزنة مطابقة",
   "Missing GPS": "بلا إحداثيات GPS",
   "Every cabinet in this filter is mapped.":
     "كل خزنة في هذا التصفية مرسومة على الخريطة.",

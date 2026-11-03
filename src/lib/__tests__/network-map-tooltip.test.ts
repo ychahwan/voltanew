@@ -35,6 +35,7 @@ it.each(["parent", "child"])("renders %s cabinet markup as literal tooltip text 
       resolveId(source) {
         if (source === "local-map-entry") return "\0local-map-entry.jsx";
         if (source === "convex/react") return "\0local-convex-results";
+        if (source === "@convex-dev/auth/react") return "\0local-convex-auth";
       },
       load(id) {
         if (id === "\0local-map-entry.jsx") return `
@@ -53,10 +54,16 @@ it.each(["parent", "child"])("renders %s cabinet markup as literal tooltip text 
             const empty = [];
             const settings = { zones: [] };
             const loadMore = () => {};
+            export function useConvexAuth() { return { isLoading: false, isAuthenticated: false }; }
+            export function useMutation() { return async () => undefined; }
             export function useQuery() { return settings; }
             export function usePaginatedQuery(ref) {
               return { results: getFunctionName(ref) === 'cabinets:topologyPage' ? cabinets : empty, status: 'Exhausted', loadMore };
              }`;
+        if (id === "\0local-convex-auth") return `
+            export function useAuthActions() {
+              return { signIn: async () => undefined, signOut: async () => undefined };
+            }`;
       },
     }],
   });

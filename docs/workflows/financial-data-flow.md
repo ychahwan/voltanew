@@ -16,6 +16,8 @@
 
 ## Confirmed sequence
 
+Settings saves record billing currency, bill due days, and USD→LBP rate changes in the same transaction as the setting update, including explicit rate removal. Unchanged or omitted values do not add events. These records use the tenant-scoped settings History feed and retain the acting administrator, including platform-admin workspace overrides. This improves audit coverage without changing pricing or issued bill snapshots.
+
 `client + active service assets + period reading + current tenant tariff settings` → bill lines/total → pending collection (cash/transfer) → admin approval/rejection → bill state and client balance → event history.
 
 TV line prices, fixed switch price, per-service overrides, consumption rates, fixed infrastructure cost, and optional VAT are composed by `src/lib/bill-draft.ts` and `src/lib/bill-math.ts`. The amount representation is integer minor currency units; decimal VAT percentages use exact decimal-rational arithmetic with positive half-up cent rounding. The Overview's period billed/paid summaries are grouped by each bill's stored currency; they fail closed above 8,000 period bills instead of adding unlike currencies or returning partial aggregates.

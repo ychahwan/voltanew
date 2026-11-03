@@ -73,6 +73,23 @@ export function mobileAllowed(role: unknown): boolean {
     role === ROLES.CUSTOMER;
 }
 
+/**
+ * The role's primary action — rendered as the raised tab in the middle of the
+ * floating tab bar. It must already be one of the role's own tabs; `null`
+ * means the bar has no raised button (single-purpose roles, and collectors,
+ * whose three tabs read better as one flat row).
+ */
+export function centerTabForRole(role: Role | undefined): string | null {
+  switch (role) {
+    case ROLES.TENANT_ADMIN:
+      return "approvals";
+    case ROLES.FIELD_OPERATOR:
+      return "scan";
+    default:
+      return null;
+  }
+}
+
 /** Human labels for roles (used on the login screen / profile chip). */
 export function roleLabel(role: Role | undefined): string {
   switch (role) {

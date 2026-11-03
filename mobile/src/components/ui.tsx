@@ -15,6 +15,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
+import { ScreenHeader as SharedScreenHeader } from "@/ui/ScreenHeader";
 
 // ── Icon ────────────────────────────────────────────────────────────────────
 export type IconName = React.ComponentProps<typeof Ionicons>["name"];
@@ -49,7 +50,7 @@ export function Logo({ size = 64 }: { size?: number }) {
         justifyContent: "center",
       }}
     >
-      <Ionicons name="flash" size={size * 0.55} color={t.night} />
+      <Ionicons name="flash" size={size * 0.55} color={t.onPrimary} />
     </LinearGradient>
   );
 }
@@ -71,8 +72,9 @@ export function Screen({
     padding: padded ? 16 : 0,
     // Clear the status bar on every screen.
     paddingTop: (padded ? 16 : 0) + insets.top,
-    // Clear the floating tab bar so lists/cards never hide behind it.
-    paddingBottom: (padded ? 16 : 0) + insets.bottom + 72,
+    // The tab layout's `sceneStyle` already reserves room for the floating
+    // bar; adding 72 here too left ~90px of dead scroll on every screen.
+    paddingBottom: (padded ? 16 : 0) + insets.bottom,
   };
   if (scroll) {
     return (
@@ -90,9 +92,9 @@ export function Screen({
 
 // ── ScreenHeader ────────────────────────────────────────────────────────────
 /**
- * Native-feeling screen title bar. Sits at the top of the scroll content:
- * 22px bold title (optional subtitle) left, optional action right. Right
- * padding clears the floating profile chip so long titles never collide.
+ * Legacy name kept for the screens written before the ui/ design system.
+ * Delegates to the ONE shared header so the title, caption and top-right
+ * account avatar are pixel-identical on every screen.
  */
 export function ScreenHeader({
   title,
@@ -103,18 +105,7 @@ export function ScreenHeader({
   subtitle?: string;
   right?: React.ReactNode;
 }) {
-  const { t } = useTheme();
-  return (
-    <View style={s.headerRow}>
-      <View style={{ flexShrink: 1 }}>
-        <Text style={[s.headerTitle, { color: t.text }]}>{title}</Text>
-        {subtitle ? (
-          <Text style={[s.headerSub, { color: t.textMuted }]}>{subtitle}</Text>
-        ) : null}
-      </View>
-      {right}
-    </View>
-  );
+  return <SharedScreenHeader title={title} caption={subtitle} right={right} />;
 }
 
 // ── Card ────────────────────────────────────────────────────────────────────
@@ -304,7 +295,7 @@ export function TextField({
 }) {
   const { t } = useTheme();
   return (
-    <View style={style as StyleProp<ViewStyle>}>
+    <View style={[s.fieldWrap, style as StyleProp<ViewStyle>]}>
       {label ? (
         <Text style={[s.fieldLabel, { color: t.textMuted }]}>{label}</Text>
       ) : null}
@@ -510,18 +501,9 @@ const s = StyleSheet.create({
   },
   emptyText: { fontSize: typeScale.sm, textAlign: "center" },
   errorText: { fontSize: typeScale.sm, marginTop: 4 },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    // Clears the floating profile chip (38px wide + 16px right margin) even
-    // when the right slot holds chip-sized controls (see Tasks header).
-    paddingRight: 58,
-    marginBottom: 12,
-  },
-  headerTitle: { fontSize: typeScale.xl, fontWeight: "800", letterSpacing: -0.3 },
-  headerSub: { fontSize: typeScale.xs, marginTop: 2 },
+  // Every field fills its column so stacked inputs line up exactly, even
+  // inside a centered container (change-password card).
+  fieldWrap: { width: "100%" },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 40 },
   loadingText: { fontSize: typeScale.sm },
   rowLine: {

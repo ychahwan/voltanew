@@ -6,52 +6,56 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { useConvex, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { useAuthToken } from "@convex-dev/auth/react";
 import * as ImagePicker from "expo-image-picker";
-import {
-  Button,
-  Card,
-  Chip,
-  Empty,
-  ErrorText,
-  Loading,
-  priorityTone,
-  statusTone,
-  ScreenHeader,
-  TextField,
-} from "@/components/ui";
+import { Button, ErrorText, TextField } from "@/components/ui";
+import { QueryBoundary } from "@/components/QueryBoundary";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyError } from "@/lib/errors";
 import { api, type Id } from "@/lib/api";
 import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
-import { timeAgo } from "@/lib/money";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 import { prepareMeterImage, uploadTaskImage, type PreparedImage } from "@/lib/upload";
+import { ScreenHeader } from "@/ui/ScreenHeader";
+import { Segmented } from "@/ui/Segmented";
+import { space } from "@/ui/theme";
+import { parseLocalDay, TaskCard, type TaskRow } from "@/features/tasks/components/TaskCard";
+import { TaskFilters } from "@/features/tasks/components/TaskFilters";
+import { TasksEmpty } from "@/features/tasks/components/TasksEmpty";
+import { TasksSkeleton } from "@/features/tasks/components/TasksSkeleton";
 
 type TaskStatus = "todo" | "in_progress" | "done";
 type Filter = "open" | "done";
 type Priority = "low" | "medium" | "high" | "urgent";
 
-/**
- * Row shape of the paginated task feed (server injects display names + image URL).
- */
-type TaskRow = import("convex/server").FunctionReturnType<typeof api.tasks.listPage>["page"][number];
-
 const PRIORITIES: Priority[] = ["low", "medium", "high", "urgent"];
+
+const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 
 /**
  * Task queue. The server pages admin tenant feeds and the caller's assigned /
  * created feeds separately, enforcing the role and tenant scope.
  */
-export default function Tasks() {
+export default function TasksRoute() {
+  // A regressed task query must not blank the whole app.
+  return (
+    <QueryBoundary>
+      <Tasks />
+    </QueryBoundary>
+  );
+}
+
+function Tasks() {
   const insets = useSafeAreaInsets();
+  const client = useConvex();
   const { t } = useTheme();
   const { user } = useCurrentUser();
   const isAdmin = user?.role === "tenant_admin" || user?.role === "platform_admin";
@@ -77,6 +81,11 @@ export default function Tasks() {
   const [assigneeFilter, setAssigneeFilter] = useState("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
+  const [refreshError, setRefreshError] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  // Optimistic removal: the card leaves the list the moment the completion
+  // mutation resolves, before the realtime page re-renders.
+  const [recentlyDone, setRecentlyDone] = useState<readonly string[]>([]);
   const [editTask, setEditTask] = useState<TaskRow | null>(null);
   const [completionTask, setCompletionTask] = useState<TaskRow | null>(null);
 
@@ -112,13 +121,80 @@ export default function Tasks() {
     return [...new Map(rows.map((task) => [task._id, task])).values()]
       .sort((left, right) => right.createdAt - left.createdAt);
   }, [isAdmin, tenantTaskPage.results, assignedTaskPage.results, createdTaskPage.results]);
-  const visible = useMemo(() => {
-    return taskRows
-      .filter((task) => filter === "open" ? task.status !== "done" : task.status === "done")
-      .filter((task) => assigneeFilter === "all" || (assigneeFilter === "unassigned" ? !task.assigneeId : task.assigneeId === assigneeFilter));
-  }, [taskRows, filter, assigneeFilter]);
+  // Assignee filter first: the segmented counts describe THAT subset.
+  const byAssignee = useMemo(
+    () =>
+      taskRows
+        .filter((task) => !recentlyDone.includes(task._id))
+        .filter((task) =>
+          assigneeFilter === "all"
+            ? true
+            : assigneeFilter === "unassigned"
+              ? !task.assigneeId
+              : task.assigneeId === assigneeFilter,
+        ),
+    [taskRows, assigneeFilter, recentlyDone],
+  );
 
-  if (tasksLoading) return <Loading label="Loading tasks…" />;
+  const counts = useMemo(() => {
+    const open = byAssignee.filter((task) => task.status !== "done");
+    const today = new Date();
+    const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    const overdue = open.filter((task) => {
+      const due = task.dueDate ? parseLocalDay(task.dueDate) : null;
+      return due !== null && due.getTime() < startOfToday;
+    }).length;
+    return { open: open.length, done: byAssignee.length - open.length, overdue };
+  }, [byAssignee]);
+
+  const visible = useMemo(() => {
+    const rows = byAssignee.filter((task) =>
+      filter === "open" ? task.status !== "done" : task.status === "done",
+    );
+    if (filter === "done") {
+      return rows.sort(
+        (a, b) =>
+          (b.completedAt ?? b.updatedAt ?? b.createdAt) -
+          (a.completedAt ?? a.updatedAt ?? a.createdAt),
+      );
+    }
+    // Open: overdue first, then soonest due, then highest priority.
+    const dueValue = (task: TaskRow) =>
+      task.dueDate ? (parseLocalDay(task.dueDate)?.getTime() ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+    return rows.sort(
+      (a, b) =>
+        dueValue(a) - dueValue(b) ||
+        (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9),
+    );
+  }, [byAssignee, filter]);
+
+  const headerCaption = counts.overdue > 0
+    ? `${counts.open} open · ${counts.overdue} overdue`
+    : `${counts.open} open`;
+
+  const refresh = async () => {
+    setRefreshing(true);
+    setRefreshError(false);
+    try {
+      await client.query(api.tasks.dashboardSummary, {});
+    } catch {
+      setRefreshError(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const moveTo = async (task: TaskRow, status: TaskStatus) => {
+    await move(task._id, status);
+  };
+
+  if (tasksLoading) {
+    return (
+      <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
+        <TasksSkeleton />
+      </View>
+    );
+  }
 
   const tasksLoadingMore = isAdmin
     ? tenantTaskPage.status === "LoadingMore"
@@ -154,18 +230,36 @@ export default function Tasks() {
       <FlatList
         data={visible}
         keyExtractor={(task) => task._id}
-        contentContainerStyle={{ padding: 16, paddingTop: 16 + insets.top, gap: 10, paddingBottom: 120 }}
-        ListHeaderComponent={<>
-          <ScreenHeader title="Tasks" right={<View style={s.filters}><FilterBtn label="Open" active={filter === "open"} onPress={() => setFilter("open")} /><FilterBtn label="Done" active={filter === "done"} onPress={() => setFilter("done")} /></View>} />
-          {isAdmin && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.assigneeFilters}>
-            <FilterBtn label="Everyone" active={assigneeFilter === "all"} onPress={() => setAssigneeFilter("all")} />
-            <FilterBtn label="Unassigned" active={assigneeFilter === "unassigned"} onPress={() => setAssigneeFilter("unassigned")} />
-            {filterRoster.map((person) => <FilterBtn key={person._id} label={person.name} active={assigneeFilter === person._id} onPress={() => setAssigneeFilter(person._id)} />)}
-          </ScrollView>}
-        </>}
-        ListEmptyComponent={
-          <Empty text={filter === "open" ? "No open tasks. 🎉" : "Nothing completed yet."} />
+        contentContainerStyle={{ padding: space.lg, paddingTop: space.lg + insets.top, gap: space.md, paddingBottom: 120 }}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={t.primary} colors={[t.primary]} />
         }
+        ListHeaderComponent={<View style={{ gap: space.lg, marginBottom: space.xs }}>
+          <ScreenHeader title="Tasks" caption={headerCaption} />
+          <Segmented
+            options={[
+              { key: "open" as Filter, label: `Open · ${counts.open}` },
+              { key: "done" as Filter, label: `Done · ${counts.done}` },
+            ]}
+            value={filter}
+            onChange={setFilter}
+            accessibilityLabel="Task status"
+          />
+          {isAdmin ? (
+            <TaskFilters people={filterRoster} value={assigneeFilter} onChange={setAssigneeFilter} />
+          ) : null}
+          {refreshError ? (
+            <Pressable
+              onPress={() => void refresh()}
+              accessibilityRole="button"
+              accessibilityLabel="Could not refresh. Tap to retry."
+              style={[s.banner, { backgroundColor: t.dangerSoft, borderColor: t.danger }]}
+            >
+              <Text style={[s.bannerText, { color: t.danger }]}>Couldn&apos;t refresh. Tap to retry.</Text>
+            </Pressable>
+          ) : null}
+        </View>}
+        ListEmptyComponent={<TasksEmpty mode={filter} />}
         ListFooterComponent={tasksCanLoadMore || tasksLoadingMore ? (
           <View style={s.footer}>
             <Text style={[s.footerText, { color: t.textMuted }]}>Showing loaded tasks; older tasks may be available.</Text>
@@ -179,77 +273,19 @@ export default function Tasks() {
           </View>
         ) : null}
         renderItem={({ item: task }) => (
-          <Card>
-            {task.imageUrl ? (
-              <Image
-                source={{ uri: task.imageUrl }}
-                style={[s.thumb, { backgroundColor: t.surfaceAlt }]}
-                resizeMode="cover"
-              />
-            ) : null}
-            {task.completionPhotoUrls.length > 0 ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.completionPhotos}>
-                {task.completionPhotoUrls.map((url, index) => (
-                  <Image key={`${task._id}-completion-${index}`} source={{ uri: url }} style={s.completionThumb} resizeMode="cover" />
-                ))}
-              </ScrollView>
-            ) : null}
-            <View style={s.cardTop}>
-              <Text style={[s.taskTitle, { color: t.text }]}>{task.title}</Text>
-              <Chip label={task.priority} tone={priorityTone(task.priority)} />
-            </View>
-            {task.description ? (
-              <Text style={[s.desc, { color: t.textMuted }]}>{task.description}</Text>
-            ) : null}
-            <View style={s.metaRow}>
-              {task.status !== "done" ? (
-                <Chip label={task.status === "todo" ? "To do" : "In progress"} tone={statusTone(task.status)} />
-              ) : (
-                <Chip label="Done" tone="success" />
-              )}
-              {task.dueDate ? <Text style={[s.due, { color: t.warning }]}>Due {task.dueDate}</Text> : null}
-              <Text style={[s.ago, { color: t.textMuted }]}>{timeAgo(task.createdAt)}</Text>
-            </View>
-            <View style={s.metaRow}>
-              <Text style={[s.byline, { color: t.textMuted }]}>
-                from {task.creatorName}
-                {task.assigneeName ? ` · for ${task.assigneeName}` : ""}
-              </Text>
-            </View>
-            {error?.id === task._id ? <ErrorText>{error.message}</ErrorText> : null}
-            {task.status !== "done" || canEdit(task) ? (
-              <View style={s.actions}>
-                {task.status === "todo" ? (
-                  <Button
-                    title="Start"
-                    variant="outline"
-                    small
-                    loading={busyId === task._id}
-                    onPress={() => void move(task._id, "in_progress")}
-                  />
-                ) : null}
-                {task.status !== "done" ? (
-                  <Button
-                    title="Mark done"
-                    small
-                    loading={busyId === task._id}
-                    onPress={() => setCompletionTask(task)}
-                  />
-                ) : null}
-                {canEdit(task) ? (
-                  <Button
-                    title="Edit"
-                    variant="ghost"
-                    small
-                    icon="create-outline"                  onPress={() => {
-                    setError(null);
-                    setEditTask(task);
-                  }}
-                  />
-                ) : null}
-              </View>
-            ) : null}
-          </Card>
+          <TaskCard
+            task={task}
+            busy={busyId === task._id}
+            errorText={error?.id === task._id ? error.message : undefined}
+            canEdit={canEdit(task)}
+            onStart={() => void moveTo(task, "in_progress")}
+            onReopen={() => void moveTo(task, "todo")}
+            onMarkDone={() => setCompletionTask(task)}
+            onEdit={() => {
+              setError(null);
+              setEditTask(task);
+            }}
+          />
         )}
       />
 
@@ -257,13 +293,29 @@ export default function Tasks() {
         <EditTaskModal task={editTask} onClose={() => setEditTask(null)} />
       ) : null}
       {completionTask ? (
-        <CompleteTaskModal task={completionTask} onClose={() => setCompletionTask(null)} />
+        <CompleteTaskModal
+          task={completionTask}
+          onClose={() => setCompletionTask(null)}
+          onCompleted={() =>
+            setRecentlyDone((current) =>
+              current.includes(completionTask._id) ? current : [...current, completionTask._id],
+            )
+          }
+        />
       ) : null}
     </View>
   );
 }
 
-function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => void }) {
+function CompleteTaskModal({
+  task,
+  onClose,
+  onCompleted,
+}: {
+  task: TaskRow;
+  onClose: () => void;
+  onCompleted?: () => void;
+}) {
   const accessToken = useAuthToken();
   const { t } = useTheme();
   const setStatus = useMutation(api.tasks.updateStatus);
@@ -326,6 +378,7 @@ function CompleteTaskModal({ task, onClose }: { task: TaskRow; onClose: () => vo
         status: "done",
         completionImages,
       });
+      onCompleted?.();
       close();
     } catch (err) {
       setError(friendlyError(err));
@@ -621,30 +674,6 @@ function EditTaskModal({
   );
 }
 
-function FilterBtn({
-  label,
-  active,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-}) {
-  const { t } = useTheme();
-  return (
-    <Text
-      onPress={onPress}
-      style={[
-        s.filterBtn,
-        { color: t.textMuted, borderColor: t.border },
-        active && { color: t.primary, borderColor: t.primary },
-      ]}
-    >
-      {label}
-    </Text>
-  );
-}
-
 /** Selectable pill used for priority + assignee in the edit sheet. */
 function PickChip({
   label,
@@ -672,7 +701,15 @@ function PickChip({
 }
 
 const s = StyleSheet.create({
-  filters: { flexDirection: "row", gap: 8 },
+  banner: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    minHeight: 44,
+    justifyContent: "center",
+  },
+  bannerText: { fontSize: 13 },
   footer: { gap: 8, paddingTop: 6, paddingBottom: 16 },
   footerText: { fontSize: typeScale.xs, textAlign: "center" },
   assigneeFilters: { gap: 8, paddingBottom: 14, paddingRight: 16 },

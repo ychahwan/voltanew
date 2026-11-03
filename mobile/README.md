@@ -9,9 +9,15 @@ changes were required.
 | Role | Tabs |
 |---|---|
 | Field operator | Tasks, Meter scan |
-| Collector | Collect, Tasks |
-| Tenant / platform admin | Approvals, Tasks, Meter scan |
-| Office operator | Tasks, Approvals |
+| Collector | Collect, Search, Tasks |
+| Tenant admin | Home, Search, Approvals, Tasks, Meter scan |
+| Office operator | Tasks |
+| Customer | My bills |
+| Platform admin | Web only; mobile access blocked |
+
+The source of truth is `src/lib/roles.ts`. Hidden/unsupported deep links
+redirect to the role's landing screen. Backend handlers independently
+enforce data permissions.
 
 All permissions are enforced **server-side** by the existing Convex functions;
 the app only renders what each role is allowed to do.

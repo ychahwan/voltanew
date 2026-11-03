@@ -90,26 +90,40 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const items = navItemsForRole(role);
   const sections = navSectionsForRole(role);
   const { t, dir } = useLanguage();
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+  const [sidebarPreference, setSidebarPreference] = useState(() => {
     try {
       return localStorage.getItem("Volta.sidebar.collapsed") === "true";
     } catch {
       return false;
     }
   });
+  /**
+   * A manual toggle only applies to the page it was made on, so the canvas
+   * pages can keep their own default without overriding the user's choice
+   * everywhere else (or pinning the sidebar open on later visits).
+   */
+  const [sidebarOverride, setSidebarOverride] = useState<{
+    path: string;
+    collapsed: boolean;
+  } | null>(null);
+  // The network map is a canvas: open it with the sidebar collapsed so the
+  // graph gets the full width. The user can still expand it at any time.
+  const sidebarCollapsed =
+    sidebarOverride?.path === location.pathname
+      ? sidebarOverride.collapsed
+      : location.pathname === "/app/map" || sidebarPreference;
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const toggleSidebar = () => {
-    setSidebarCollapsed((collapsed) => {
-      const next = !collapsed;
-      try {
-        localStorage.setItem("Volta.sidebar.collapsed", String(next));
-      } catch {
-        // The sidebar remains usable when storage is unavailable.
-      }
-      return next;
-    });
+    const next = !sidebarCollapsed;
+    setSidebarOverride({ path: location.pathname, collapsed: next });
+    setSidebarPreference(next);
+    try {
+      localStorage.setItem("Volta.sidebar.collapsed", String(next));
+    } catch {
+      // The sidebar remains usable when storage is unavailable.
+    }
   };
 
   // Tenant appearance theme (Settings → Appearance) → <html data-theme>.

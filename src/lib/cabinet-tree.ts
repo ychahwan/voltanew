@@ -40,11 +40,39 @@ export const TRUNCATE_N = 8;
 
 export type BuildOpts = {
   kindFilter: string;
+  /**
+   * Multi-select form of `kindFilter`; wins when non-empty. Lets the graph
+   * filter to several cabinet kinds at once (e.g. electricity + TV).
+   */
+  kinds?: string[];
   /** parent cabinet ids whose full child list is expanded (vs truncated) */
   expandedGroups: Set<string>;
   /** parent cabinet ids manually collapsed — children hidden entirely */
   collapsed: Set<string>;
 };
+
+/**
+ * Ancestor chain of a cabinet, nearest-parent first and including the cabinet
+ * itself. Drives the active-path highlight and the hover dimming: everything
+ * outside this set fades to 30%. Root cabinets (and the grid anchor) end the
+ * walk; a parent cycle cannot loop forever thanks to the depth guard.
+ */
+export function ancestorPathIds(
+  cabinets: TreeCabinet[],
+  id: string,
+): string[] {
+  const byId = new Map(cabinets.map((c) => [c._id, c]));
+  const path = [id];
+  let cursor = byId.get(id)?.parentCabinetId;
+  let guard = 0;
+  while (cursor && guard < 100) {
+    path.push(cursor);
+    if (path.length > cabinets.length + 1) break;
+    cursor = byId.get(cursor)?.parentCabinetId;
+    guard++;
+  }
+  return path;
+}
 
 /**
  * Scope the flat cabinet list to one cabinet's neighborhood: its upstream
@@ -99,10 +127,13 @@ export function buildForest(
   cabinets: TreeCabinet[],
   opts: BuildOpts,
 ): TreeNode[] {
-  const visible =
-    opts.kindFilter === "all"
-      ? cabinets
-      : cabinets.filter((c) => c.kind === opts.kindFilter);
+  const kinds =
+    opts.kinds && opts.kinds.length > 0
+      ? new Set(opts.kinds)
+      : opts.kindFilter === "all"
+        ? null
+        : new Set([opts.kindFilter]);
+  const visible = kinds ? cabinets.filter((c) => kinds.has(c.kind)) : cabinets;
   const byParent = new Map<string, TreeCabinet[]>();
   const roots: TreeCabinet[] = [];
   const ids = new Set(visible.map((c) => c._id));

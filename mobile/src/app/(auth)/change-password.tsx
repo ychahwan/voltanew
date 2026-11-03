@@ -80,7 +80,8 @@ export default function ChangePassword() {
             continue.
           </Text>
           <TextField
-            label="Current (temporary) password"
+            label="Temporary password"
+            placeholder="The one you signed in with"
             secureTextEntry
             value={current}
             onChangeText={setCurrent}
@@ -98,6 +99,7 @@ export default function ChangePassword() {
           />
           <TextField
             label="Confirm new password"
+            placeholder="Repeat the new password"
             secureTextEntry
             value={confirm}
             onChangeText={setConfirm}
@@ -136,10 +138,13 @@ const s = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     padding: 28,
-    alignItems: "center",
+    // Stretch, not center: fields and the primary button share one width so
+    // every input box is exactly the same size and left-aligned.
+    alignItems: "stretch",
     gap: 16,
   },
   iconWrap: {
+    alignSelf: "center",
     width: 64,
     height: 64,
     borderRadius: 18,

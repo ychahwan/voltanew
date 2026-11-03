@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Appearance } from "react-native";
 import { paletteFor, type Theme, type ThemeMode } from "./theme";
 import { secureKV } from "./secureStorage";
 
@@ -33,7 +34,11 @@ interface ThemeCtx {
 const Ctx = createContext<ThemeCtx | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<ThemeMode>("dark");
+  // app.json sets userInterfaceStyle "automatic": follow the OS until the
+  // user picks a mode on this device.
+  const [mode, setModeState] = useState<ThemeMode>(
+    Appearance.getColorScheme() === "light" ? "light" : "dark",
+  );
 
   // Restore the saved choice once on mount.
   useEffect(() => {

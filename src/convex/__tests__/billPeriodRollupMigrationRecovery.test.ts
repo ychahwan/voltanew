@@ -9,6 +9,9 @@ import { api } from "../_generated/api";
 import { modules } from "../test.setup";
 
 it("keeps period analytics unavailable after a partial backfill fails and resumes after repair", async () => {
+  const currentPeriod = new Date();
+  const currentYear = currentPeriod.getFullYear();
+  const currentMonth = currentPeriod.getMonth() + 1;
   const t = convexTest(schema, modules);
   aggregate.register(t, "clientCounts");
   aggregate.register(t, "cabinetCounts");
@@ -41,8 +44,8 @@ it("keeps period analytics unavailable after a partial backfill fails and resume
       await ctx.db.insert("bills", {
         tenantId,
         clientId: validClientId,
-        year: 2026,
-        month: 10,
+        year: currentYear,
+        month: currentMonth,
         currency: "USD",
         lines: [],
         total: 10,
@@ -54,8 +57,8 @@ it("keeps period analytics unavailable after a partial backfill fails and resume
     const invalidBillId = await ctx.db.insert("bills", {
       tenantId,
       clientId: foreignClientId,
-      year: 2026,
-      month: 10,
+      year: currentYear,
+      month: currentMonth,
       currency: "USD",
       lines: [],
       total: 10,

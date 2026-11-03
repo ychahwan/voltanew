@@ -1,5 +1,37 @@
 # Audit findings
 
+## P2 — Mobile Search offered already-reserved collection amounts (fixed, 2026-11-02)
+
+- Reproduced with the demo Collector: client CL-000016 had a $15.50 bill fully reserved by pending payments. Collect showed $0 available, while Search offered another $15.50 Record payment action. Search had reused canonical outstanding debt, which intentionally excludes only approved payments, as collection capacity.
+- Search now derives available capacity from total less approved and pending amounts, hides the action when fully reserved, and prefills only the unreserved amount for partial reservations. Outstanding balance, approvals, and backend financial rules are unchanged. Malformed/unsafe payment state disables collection rather than suggesting an unverified amount.
+- Two regression assertions failed before the fix; all seven new tests passed afterward. Native admin and collector sessions both showed no duplicate-collection button for the reserved bill. Focused payment/amount tests passed (33 tests), mobile TypeScript and scoped lint passed, and the complete suite passed (219 files / 1,583 tests).
+
+## Mobile multi-profile scenario check (2026-11-02; three logins blocked)
+
+- Android emulator, current-source Expo development build, 411×914 dp. Tenant Admin and Collector sign-in worked. Admin: role tabs, completed-task filter, cabinet code search, bulk-approval confirmation/cancel, and unsupported customer-Bills deep-link redirect. Collector: assigned-zone worklist, no-match/client-code search, client bill state, approval/scan deep-link denial, and completion-photo prompt cancellation. No payment, approval, reading, task-status, password, or role changes were submitted.
+- Demo Customer (+9613111105), Field Operator (+9613111103), and Office Operator (+9613111102) each rejected both supplied password variants. Correctly entered phone values and masked password lengths were checked. Current credentials are required to complete their live UI scenarios; no password reset was attempted. Ninety local role/backend checks passed, but those do not establish that the three blocked accounts can sign in or render their screens against the hosted deployment.
+
+## P1 — Mobile tab switching could enter a navigator update loop (fixed, 2026-11-02)
+
+- The Android development build reproduced `Maximum update depth exceeded` when switching from Collect to Tasks. The segment-subscribing role guard also owned the navigator configuration. Moving the navigator into a memoized `WorkspaceTabs` component isolates it from segment-only updates while retaining session, role, archive, and deep-link checks in the guard.
+- After the change, the collector Tasks screen and all five tenant-admin tabs rendered successfully. Native theme switching also passed. This is emulator regression evidence, not a full React Navigation concurrency or iOS test.
+
+## P2 — Remaining mobile fixed colors were inconsistent in white theme (fixed, 2026-11-02)
+
+- Preserved existing in-progress palette integration, then replaced remaining dark-only collection sheet/input surfaces, task refresh text, home/scan status backgrounds, and white KPI baselines with the current theme's roles. Logo and account-gradient foregrounds now use `onPrimary` for readable contrast.
+- Native Android checks at 411×914 dp (1080×2400 pixels) covered login, collector Collect/Tasks, tenant-admin Home/Tasks/Approvals/Meter Scan/Search results, account theme controls, dark→light repainting, and retained light preference after force-stop/relaunch. The first supplied password worked once the emulator handwriting input was disabled; an earlier malformed input attempt produced the expected generic login error. No financial, reading, or task mutation was submitted.
+- Mobile TypeScript passed; the existing mobile color tests passed (3 tests, using a temporary config because the root suite includes only `src/`). Focused role/settings tests passed (17 tests), and full ESLint reports 0 errors / 27 warnings. iOS, real-device font scaling, customer Bills, and replacement release APK verification remain open. Screenshots contain the development-menu overlay, which is not a production control.
+
+## P2 — Settings changes omitted financial configuration history (fixed, 2026-11-02)
+
+- Rate clears assigned `undefined` to the patch but the audit condition required a defined new value. Billing currency and due-day edits also had no history entries. Settings updates now record actual changes, including rate removal, in the existing tenant-scoped History feed with the acting administrator. Pricing and issued bill snapshots are unchanged.
+- Registered-handler regressions cover two tenants, platform-admin overrides, administrator attribution, unauthorized/archived-workspace denial, and no-op saves. Three new assertions failed before the fix; all 37 focused settings tests and the complete suite (218 files / 1,576 tests) passed afterward. Chromium requires execution outside the macOS sandbox.
+
+## P2 — Shared dialogs could extend outside the viewport (fixed, 2026-11-02)
+
+- Tall Dialog and AlertDialog content had no height ceiling or internal scrolling. A local fixture using the real shared components reproduced negative top coordinates and clipped final controls at all seven requested widths.
+- Both shared components now cap height to the dynamic viewport minus 2rem and scroll internally. The local Chromium fixture passed all 14 combinations of dialog type and width (320, 375, 768, 1024, 1280, 1440, 1920), with keyboard activation of the final button and restored trigger focus. Screenshots at 375 and 1440 support the clipping fix. This is shared-component fixture verification, not authenticated Users/Clients/Collections end-to-end coverage.
+
 ## P2 — WhatsApp recovery endpoints lacked runtime return validation (fixed, 2026-10-31)
 
 - Evidence: the cron-driven `retryPendingSweep` action and its indexed `pendingLogIds` query were registered without `returns` validators, so Convex did not validate their response shapes at the function boundary.

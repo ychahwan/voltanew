@@ -2,6 +2,10 @@
 
 Routes are declared in `src/main.tsx` and application role-aware navigation/layout is under `src/components/` and `src/lib/`. Pages use generated `api.*` references with Convex React hooks; forms, tables, dialogs, toasts, and translations are shared selectively rather than through a centralized feature framework.
 
+Shared web Dialog and AlertDialog content is limited to the dynamic viewport height minus 2rem and scrolls internally. Keep consumer-specific height/overflow overrides intentional so long forms and confirmation controls remain reachable on short screens.
+
+The separate Expo client resolves both legacy and redesigned screen colors from its persisted `ThemeProvider`. Redesigned components use `useUiTheme` / `colorsFor`, while older components use `useTheme`; fixed dark colors must not bypass either palette except for camera-preview overlays. The mobile route/role guard subscribes to segments outside a memoized `WorkspaceTabs` navigator, preventing route notifications from repeatedly recreating navigator configuration. Auth, role, and archive checks remain in the guard and backend.
+
 `AppShell` keys the routed page subtree by the authenticated user's active tenant ID (or a platform-overview key). Switching a platform admin's workspace therefore discards tenant-local cursors, selections, forms, and open dialogs before rendering the next scope. This is a UI-state boundary only; every Convex handler continues to enforce authorization and tenant ownership.
 
 The desktop navigation model in `src/lib/nav.ts` groups role-filtered routes into collapsible sections. `AppShell` provides a remembered icon-only/expanded width preference controlled by a persistent, keyboard-accessible edge toggle; its desktop sidebar fills the dynamic viewport while the menu scrolls independently. Mobile retains its existing grouped drawer navigation. Section disclosure is keyboard-operable and omitted when the current role has no routes in that section. Navigation visibility remains presentation only; route and Convex authorization remain authoritative.

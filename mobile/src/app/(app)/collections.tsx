@@ -1,18 +1,47 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Alert,
+  FlatList,
+  Linking,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, Card, Chip, Empty, ErrorText, Loading, ScreenHeader, SectionTitle, statusTone, TextField } from "@/components/ui";
+import { LinearGradient } from "expo-linear-gradient";
+import Animated, {
+  runOnUI,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, type Id } from "@/lib/api";
 import { convex } from "@/lib/convex";
-import { typeScale, radius } from "@/lib/theme";
-import { useTheme } from "@/lib/useTheme";
 import { formatMoney, monthLabel, parseAmountToCents } from "@/lib/money";
 import { friendlyError } from "@/lib/errors";
 import { paymentReceiptHtml, printReceiptsHtml } from "@/lib/receipt";
+import { ScreenHeader } from "@/ui/ScreenHeader";
+import { Button } from "@/ui/Button";
+import { Chip } from "@/ui/Chip";
+import { ChoiceChip } from "@/ui/ChoiceChip";
+import { useUiTheme, space, surface, type, withAlpha, type UiColors } from "@/ui/theme";
 
 const PAGE_SIZE = 25;
+
+/** "$0.00 due" — a zero balance still states its unit and cents. */
+function zeroDueLabel(currency: string): string {
+  const money = formatMoney(0, currency);
+  return `${money.includes(".") ? money : `${money}.00`} due`;
+}
 
 /**
  * Collector workflow: pick a billing period → see open/partial bills →
@@ -24,8 +53,8 @@ const PAGE_SIZE = 25;
  * (server-enforced) — the collector never handles approval.
  */
 export default function Collections() {
+  const { color, styles } = useUiTheme(createStyles);
   const insets = useSafeAreaInsets();
-  const { t } = useTheme();
   const periodResult = useQuery(api.bills.listPeriods, {});
   const [periodIdx, setPeriodIdx] = useState(0);
   const [manualPeriod, setManualPeriod] = useState(() => {
@@ -79,7 +108,14 @@ export default function Collections() {
   const [error, setError] = useState<string | null>(null);
 
   if (periodResult === undefined || (period && bills.status === "LoadingFirstPage")) {
-    return <Loading label="Loading billing periods…" />;
+    return (
+      <View style={{ flex: 1, backgroundColor: color.bg }}>
+        <View style={{ padding: space.lg, paddingTop: space.lg + insets.top }}>
+          <ScreenHeader title="Collect" caption="Loading bills…" />
+        </View>
+        <CollectSkeleton />
+      </View>
+    );
   }
 
   const openCollect = (billId: string, dueCents: number) => {
@@ -165,8 +201,18 @@ export default function Collections() {
     billRows.length === 0
   );
 
+  // ONE summary line under the title: the zones this collector covers and
+  // how many bills are in scope for the selected period.
+  const countLabel = worklistUnavailable
+    ? "list unavailable"
+    : totalInScope === null
+      ? `${billRows.length} bill${billRows.length === 1 ? "" : "s"}`
+      : `${totalInScope} bill${totalInScope === 1 ? "" : "s"}`;
+  const zoneLabel = scopedZones.length > 0 ? scopedZones.join(" · ") : "All zones";
+  const headerCaption = `${zoneLabel} · ${countLabel}`;
+
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg }}>
+    <View style={{ flex: 1, backgroundColor: color.bg }}>
       <FlatList
         data={billRows}
         keyExtractor={(b) => b._id}
@@ -174,146 +220,225 @@ export default function Collections() {
           if (bills.status === "CanLoadMore") bills.loadMore(PAGE_SIZE);
         }}
         onEndReachedThreshold={0.4}
-        contentContainerStyle={{ padding: 16, paddingTop: 16 + insets.top, gap: 10, paddingBottom: 120 }}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          padding: space.lg,
+          paddingTop: space.lg + insets.top,
+          gap: space.md,
+          // Floating nav: its 16px offset + 68px height + 24px of breathing room.
+          paddingBottom: 16 + 68 + 24,
+        }}
         ListHeaderComponent={
-          <View style={{ gap: 12, marginBottom: 6 }}>
-            <ScreenHeader title="Collect" />
-            {/* Search by client name or phone */}
-            <TextField
-              label="Search"
-              placeholder="Client name, family, or phone…"
-              value={search}
-              onChangeText={setSearch}
-              autoCorrect={false}
-              autoCapitalize="none"
-              clearButtonMode="while-editing"
-            />
+          <View style={styles.header}>
+            <ScreenHeader title="Collect" caption={headerCaption} />
+
+            {/* Search by client name, family or phone */}
+            <View style={styles.searchField}>
+              <Ionicons name="search" size={18} color={color.textDim} />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Client name, family, or phone…"
+                placeholderTextColor={color.textDim}
+                style={styles.searchInput}
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+                accessibilityLabel="Search open bills"
+              />
+              {search ? (
+                <Pressable
+                  onPress={() => setSearch("")}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  hitSlop={10}
+                  style={styles.clearBtn}
+                >
+                  <Ionicons name="close-circle" size={18} color={color.textDim} />
+                </Pressable>
+              ) : null}
+            </View>
+
             {/* Period switcher */}
             {periodResult.available === false ? (
-              <View style={{ gap: 8, borderWidth: 1, borderColor: t.border, borderRadius: radius.md, padding: 12, backgroundColor: t.surface }}>
-                <Text style={[s.muted, { color: t.textMuted }]}>
+              <View style={styles.manualCard}>
+                <Text style={styles.caption}>
                   Billing history is too large to list every period. Browse a month directly.
                 </Text>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => shiftManualPeriod(-1)} style={[s.chip, { borderColor: t.border, backgroundColor: t.surfaceAlt }]}>
-                    <Text style={{ color: t.text }}>‹</Text>
+                <View style={styles.manualRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous month"
+                    onPress={() => shiftManualPeriod(-1)}
+                    style={styles.manualBtn}
+                  >
+                    <Ionicons name="chevron-back" size={20} color={color.text} />
                   </Pressable>
-                  <Text style={[s.chip, { color: t.onPrimary, backgroundColor: t.primary, borderColor: t.primary }]}>
+                  <Text style={styles.manualValue}>
                     {monthLabel(manualPeriod.year, manualPeriod.month)}
                   </Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={() => shiftManualPeriod(1)} style={[s.chip, { borderColor: t.border, backgroundColor: t.surfaceAlt }]}>
-                    <Text style={{ color: t.text }}>›</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Next month"
+                    onPress={() => shiftManualPeriod(1)}
+                    style={styles.manualBtn}
+                  >
+                    <Ionicons name="chevron-forward" size={20} color={color.text} />
                   </Pressable>
                 </View>
               </View>
-            ) : (
-              <View style={s.chipWrap}>
+            ) : periods.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.periodRow}
+              >
                 {periods.slice(0, 12).map((p, i) => (
-                  <Text
+                  <ChoiceChip
                     key={`${p.year}-${p.month}`}
+                    label={monthLabel(p.year, p.month)}
+                    selected={i === periodIdx}
                     onPress={() => setPeriodIdx(i)}
-                    style={[
-                      s.chip,
-                      { color: t.text, borderColor: t.border, backgroundColor: t.surfaceAlt },
-                      i === periodIdx && { color: t.onPrimary, backgroundColor: t.primary, borderColor: t.primary },
-                    ]}
-                  >
-                    {monthLabel(p.year, p.month)}
-                  </Text>
+                    tone="neutral"
+                  />
                 ))}
-                {periods.length === 0 ? (
-                  <Text style={[s.muted, { color: t.textMuted }]}>No billing periods yet — the office generates bills monthly.</Text>
-                ) : null}
-              </View>
-            )}
-            {scopedZones.length > 0 ? (
-              <Text style={[s.zoneNote, { color: t.textMuted }]} numberOfLines={2}>
-                Your zones: {scopedZones.join(" · ")}
+              </ScrollView>
+            ) : (
+              <Text style={styles.caption}>
+                No billing periods yet — the office generates bills monthly.
               </Text>
-            ) : null}
-            <SectionTitle right={<Text style={[s.count, { color: t.textMuted }]}>
-              {worklistUnavailable
-                ? "Unavailable"
-                : totalInScope === null
-                  ? `${billRows.length} loaded`
-                  : `${billRows.length} of ${totalInScope} open`}
-            </Text>}>
-              Open bills
-            </SectionTitle>
+            )}
+
           </View>
         }
         ListEmptyComponent={
           bills.status !== "LoadingFirstPage" ? (
-            <Empty
-              text={
+            <CollectEmpty
+              title={searchQuery ? "No matching bills" : "Nothing to collect"}
+              body={
                 worklistUnavailable
                   ? "This collection list exceeds the safe data limit. Narrow the billing period or contact an administrator."
                   : (bills.status === "CanLoadMore" || bills.status === "LoadingMore")
-                  ? "No matching open bills in the loaded portion. Load more to continue."
-                  : searchQuery
-                  ? `No open bills match “${searchQuery}”.`
-                  : "No open bills in this period."
+                    ? "No matching open bills in the loaded portion. Load more to continue."
+                    : searchQuery
+                      ? `No open bills match “${searchQuery}”.`
+                      : "No open bills in this period."
               }
             />
           ) : null
         }
         ListFooterComponent={
           bills.status === "LoadingMore" ? (
-            <Text style={[s.footer, { color: t.textMuted }]}>Loading more…</Text>
+            <Text style={styles.footer}>Loading more…</Text>
           ) : bills.status === "CanLoadMore" ? (
-            <Button title="Load more" small variant="outline" onPress={() => bills.loadMore(PAGE_SIZE)} />
+            <Button title="Load more" variant="outline" onPress={() => bills.loadMore(PAGE_SIZE)} />
           ) : bills.status === "Exhausted" && billRows.length > 0 ? (
-            <Text style={[s.footer, { color: t.textMuted }]}>End of list ({billRows.length} shown).</Text>
+            <Text style={styles.footer}>End of list ({billRows.length} shown).</Text>
           ) : null
         }
         renderItem={({ item: bill }) => {
           const due = bill.dueAmount;
+          const clientName = bill.client
+            ? `${bill.client.name}${bill.client.family ? ` ${bill.client.family}` : ""}`
+            : "Client unknown";
+          // Client name is the card title; the reference line carries the
+          // client code and the bill number (no month heading, no zone).
+          const reference = [
+            bill.client?.code,
+            bill.number ? `Bill #${bill.number}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          const phone = bill.client?.phone ?? null;
+
           return (
-            <Card>
-              <View style={s.cardTop}>
-                <View style={{ flexShrink: 1, gap: 2 }}>
-                  <Text style={[s.billNumber, { color: t.text }]} numberOfLines={1}>
-                    {bill.number ? `#${bill.number}` : "Bill"} · {monthLabel(bill.year, bill.month)}
-                  </Text>
-                  <Text style={[s.muted, { color: t.text }]} numberOfLines={1}>
-                    {bill.client
-                      ? `${bill.client.name}${bill.client.family ? ` ${bill.client.family}` : ""}`
-                      : "Client unknown"}
-                  </Text>
-                  <Text style={[s.muted, { color: t.textMuted }]} numberOfLines={1}>
-                    {bill.client?.code ? `${bill.client.code}` : ""}
-                    {bill.client?.phone ? ` · ${bill.client.phone}` : ""}
-                    {bill.zone ? ` · ${bill.zone}` : ""}
-                  </Text>
-                </View>
-                <Chip label={bill.status} tone={statusTone(bill.status)} />
-              </View>
-              <View style={s.amountRow}>
-                <Text style={[s.amount, { color: t.primary }]}>{formatMoney(due, bill.currency)}</Text>
-                <Text style={[s.dueLabel, { color: t.textMuted }]}>due</Text>
-              </View>
-              {bill.pendingAmount > 0 ? (
-                <Text style={[s.pendingNote, { color: t.warning }]}>
-                  {formatMoney(bill.pendingAmount, bill.currency)} pending approval
+            <View style={styles.card}>
+              <View style={styles.cardHead}>
+                <Text style={styles.clientName} numberOfLines={1}>
+                  {clientName}
                 </Text>
+                {due > 0 ? null : (
+                  <Text style={styles.zeroDue}>{zeroDueLabel(bill.currency)}</Text>
+                )}
+              </View>
+
+              <View style={styles.metaRow}>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {reference}
+                </Text>
+                {phone ? (
+                  <Button
+                    title="Call"
+                    variant="icon"
+                    icon="call-outline"
+                    accessibilityLabel={`Call ${clientName}`}
+                    onPress={() => {
+                      void Linking.openURL(`tel:${phone}`).catch(() => {});
+                    }}
+                  />
+                ) : null}
+              </View>
+
+              {bill.pendingAmount > 0 ? (
+                <View style={styles.badgeRow}>
+                  <Chip
+                    label={`${formatMoney(bill.pendingAmount, bill.currency)} awaiting approval`}
+                    tone={color.amber}
+                  />
+                </View>
               ) : null}
-              <Button
-                title="Record cash payment"
-                small
-                onPress={() => openCollect(bill._id, due)}
-              />
-            </Card>
+
+              {/* Nothing to collect when the remaining due is zero (fully
+                  paid, or already covered by a pending collection). */}
+              {due > 0 ? (
+                <>
+                  <View style={styles.amountRow}>
+                    <Text style={styles.amount}>{formatMoney(due, bill.currency)}</Text>
+                    <Text style={styles.dueLabel}>due</Text>
+                  </View>
+                  <Button
+                    title="Record cash payment"
+                    icon="cash-outline"
+                    onPress={() => openCollect(bill._id, due)}
+                  />
+                </>
+              ) : null}
+            </View>
           );
         }}
       />
 
+      {/* Soft fade under the floating nav so cards never cut off abruptly. */}
+      <LinearGradient
+        pointerEvents="none"
+            colors={[withAlpha(color.bg, 0), color.bg]}
+        style={styles.navFade}
+      />
+
       {/* Collect sheet */}
-      <Modal visible={!!collecting} transparent animationType="slide" onRequestClose={() => setCollecting(null)}>
-        <View style={[s.sheetBackdrop, { backgroundColor: t.modalBackdrop }]}>
-          <View style={[s.sheet, { backgroundColor: t.surface, borderColor: t.border }]}>
-            <Text style={[s.sheetTitle, { color: t.text }]}>Record cash payment</Text>
+      <Modal
+        visible={!!collecting}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCollecting(null)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={styles.sheet}>
+            <View style={styles.sheetHead}>
+              <Text style={styles.sheetTitle}>Record cash payment</Text>
+              <Pressable
+                onPress={() => setCollecting(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                hitSlop={10}
+                style={styles.clearBtn}
+              >
+                <Ionicons name="close" size={20} color={color.textDim} />
+              </Pressable>
+            </View>
+
             {collectingBill ? (
-              <Text style={[s.sheetSub, { color: t.textMuted }]}>
+              <Text style={styles.sheetSub}>
                 {collectingBill.client
                   ? `${collectingBill.client.name}${collectingBill.client.family ? ` ${collectingBill.client.family}` : ""} · `
                   : ""}
@@ -321,38 +446,74 @@ export default function Collections() {
                 {formatMoney(collectingDue, collectingBill.currency)}
               </Text>
             ) : null}
-            <TextField
-              label={`Amount (${collectingBill?.currency ?? "USD"})`}
-              keyboardType="decimal-pad"
-              value={amount}
-              onChangeText={setAmount}
-              autoFocus
-            />
-            <TextField
-              label="Note (optional)"
-              value={note}
-              onChangeText={setNote}
-              placeholder="e.g. collected at client shop"
-              maxLength={140}
-            />
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>
+                Amount ({collectingBill?.currency ?? "USD"})
+              </Text>
+              <TextInput
+                keyboardType="decimal-pad"
+                value={amount}
+                onChangeText={setAmount}
+                autoFocus
+                style={styles.input}
+                placeholderTextColor={color.textDim}
+                accessibilityLabel={`Amount in ${collectingBill?.currency ?? "USD"}`}
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Note (optional)</Text>
+              <TextInput
+                value={note}
+                onChangeText={setNote}
+                placeholder="e.g. collected at client shop"
+                placeholderTextColor={color.textDim}
+                maxLength={140}
+                style={styles.input}
+                accessibilityLabel="Collection note"
+              />
+            </View>
+
             <Pressable
-              style={s.printToggle}
+              style={styles.printToggle}
               onPress={() => setPrintAfterCollect((v) => !v)}
-              hitSlop={6}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: printAfterCollect }}
+              accessibilityLabel="Print part-payment receipt"
             >
               <Ionicons
                 name={printAfterCollect ? "checkbox" : "square-outline"}
-                size={18}
-                color={printAfterCollect ? t.primary : t.textMuted}
+                size={19}
+                color={printAfterCollect ? color.accent : color.textDim}
               />
-              <Text style={[s.printToggleText, { color: t.textMuted }]}>Print part-payment receipt</Text>
+              <Text style={styles.printToggleText}>Print part-payment receipt</Text>
             </Pressable>
-            {error ? <ErrorText>{error}</ErrorText> : null}
-            <View style={{ flexDirection: "row", gap: 10, marginTop: 6 }}>
-              <Button title="Cancel" variant="outline" onPress={() => setCollecting(null)} disabled={busy} />
-              <Button title="Record" onPress={() => void submitCollect()} loading={busy} disabled={busy} />
+
+            {error ? (
+              <Text style={styles.error} accessibilityRole="alert">
+                {error}
+              </Text>
+            ) : null}
+
+            <View style={styles.sheetActions}>
+              <Button
+                title="Cancel"
+                variant="outline"
+                onPress={() => setCollecting(null)}
+                disabled={busy}
+                style={{ flex: 1 }}
+              />
+              <Button
+                title="Record"
+                onPress={() => void submitCollect()}
+                loading={busy}
+                disabled={busy}
+                style={{ flex: 1 }}
+              />
             </View>
-            <Text style={[s.fine, { color: t.textMuted }]}>
+
+            <Text style={styles.fine}>
               Payments need admin approval before the bill is marked paid.
             </Text>
           </View>
@@ -362,38 +523,208 @@ export default function Collections() {
   );
 }
 
-const s = StyleSheet.create({
-  count: { fontSize: typeScale.sm, fontWeight: "600" },
-  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: {
-    fontSize: typeScale.sm,
-    fontWeight: "700",
+function CollectEmpty({ title, body }: { title: string; body: string }) {
+  const { color, styles } = useUiTheme(createStyles);
+  return (
+    <View style={styles.empty}>
+      <View style={styles.emptyIcon}>
+        <Ionicons name="cash-outline" size={28} color={color.accent} />
+      </View>
+      <Text style={styles.emptyTitle}>{title}</Text>
+      <Text style={styles.emptyBody}>{body}</Text>
+    </View>
+  );
+}
+
+/** Same shimmer language as the Home/Tasks skeletons — no spinner over content. */
+function startShimmer(opacity: SharedValue<number>, animated: boolean) {
+  "worklet";
+  opacity.value = animated
+    ? withRepeat(withTiming(0.8, { duration: 700 }), -1, true)
+    : 0.6;
+}
+
+function Block({
+  height,
+  width,
+  radius = surface.card,
+}: {
+  height: number;
+  width?: number;
+  radius?: number;
+}) {
+  const { color } = useUiTheme();
+  const reduced = useReducedMotion();
+  const opacity = useSharedValue(0.4);
+
+  useEffect(() => {
+    runOnUI(startShimmer)(opacity, !reduced);
+  }, [opacity, reduced]);
+
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+
+  return (
+    <Animated.View
+      style={[
+        {
+          height,
+          width,
+          borderRadius: radius,
+          backgroundColor: color.card,
+          borderWidth: 1,
+          borderColor: color.border,
+        },
+        style,
+      ]}
+    />
+  );
+}
+
+function CollectSkeleton() {
+  const { styles } = useUiTheme(createStyles);
+  return (
+    <View style={styles.skeletonWrap}>
+      <Block height={48} radius={surface.field} />
+      <Block height={44} width={140} radius={surface.pill} />
+      <Block height={172} />
+      <Block height={172} />
+    </View>
+  );
+}
+
+function createStyles(color: UiColors) {
+  return StyleSheet.create({
+  header: { gap: space.lg, marginBottom: space.xs },
+  caption: { ...type.body, color: color.textDim, flexShrink: 1 },
+
+  // Search
+  searchField: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
+    minHeight: 48,
+    borderRadius: surface.field,
     borderWidth: 1,
-    borderRadius: radius.full,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    overflow: "hidden",
+    borderColor: color.border,
+    backgroundColor: color.inputBg,
+    paddingHorizontal: space.lg,
   },
-  zoneNote: { fontSize: typeScale.xs, fontWeight: "600" },
-  muted: { fontSize: typeScale.sm },
-  cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
-  billNumber: { fontSize: typeScale.lg, fontWeight: "700" },
-  amountRow: { flexDirection: "row", alignItems: "baseline", gap: 8 },
-  amount: { fontSize: 26, fontWeight: "800" },
-  dueLabel: { fontSize: typeScale.sm },
-  pendingNote: { fontSize: typeScale.xs, fontWeight: "600" },
-  footer: { fontSize: typeScale.sm, textAlign: "center", paddingVertical: 8 },
-  sheetBackdrop: { flex: 1, justifyContent: "flex-end" },
+  searchInput: { flex: 1, minWidth: 0, ...type.label, color: color.text, paddingVertical: 12 },
+  clearBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+
+  // Period
+  periodRow: { gap: space.sm },
+  manualCard: {
+    borderRadius: surface.card,
+    borderWidth: 1,
+    borderColor: color.border,
+    backgroundColor: color.card,
+    padding: space.lg,
+    gap: space.md,
+  },
+  manualRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  manualBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: color.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  manualValue: { ...type.rowTitle, color: color.text },
+
+  zeroDue: { fontSize: 18, fontWeight: "600", color: color.textDim },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  badgeRow: { flexDirection: "row" },
+  navFade: { position: "absolute", left: 0, right: 0, bottom: 0, height: 120 },
+
+  // Bill card
+  card: {
+    backgroundColor: color.card,
+    borderRadius: surface.card,
+    borderWidth: 1,
+    borderColor: color.border,
+    padding: space.lg,
+    gap: space.sm,
+  },
+  cardHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.sm,
+  },
+  clientName: { ...type.cardTitle, color: color.text, flex: 1, minWidth: 0 },
+  meta: { ...type.caption, color: color.textDim, flex: 1, minWidth: 0 },
+  amountRow: { flexDirection: "row", alignItems: "baseline", gap: 6 },
+  amount: { ...type.kpiValue, color: color.text },
+  dueLabel: { ...type.caption, color: color.textDim },
+
+  footer: { ...type.caption, color: color.textDim, textAlign: "center", paddingVertical: space.sm },
+
+  // Empty
+  empty: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 48,
+    gap: space.sm,
+    paddingHorizontal: space.lg,
+  },
+  emptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: withAlpha(color.accent, 0.15),
+    marginBottom: space.xs,
+  },
+  emptyTitle: { ...type.cardTitle, color: color.text },
+  emptyBody: { ...type.body, color: color.textDim, textAlign: "center", lineHeight: 20 },
+
+  // Sheet
+  sheetBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: color.modalBackdrop },
   sheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 22,
-    gap: 12,
+    backgroundColor: color.card,
+    borderTopLeftRadius: surface.hero,
+    borderTopRightRadius: surface.hero,
     borderWidth: 1,
+    borderColor: color.border,
+    padding: space.xl,
+    gap: space.md,
   },
-  sheetTitle: { fontSize: typeScale.xl, fontWeight: "800" },
-  sheetSub: { fontSize: typeScale.sm, marginTop: -6 },
-  printToggle: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: -2 },
-  printToggleText: { fontSize: typeScale.sm, fontWeight: "600" },
-  fine: { fontSize: typeScale.xs, textAlign: "center" },
-});
+  sheetHead: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  sheetTitle: { ...type.cardTitle, color: color.text, flex: 1, minWidth: 0 },
+  sheetSub: { ...type.caption, color: color.textDim, marginTop: -space.xs },
+  field: { gap: 6 },
+  fieldLabel: { ...type.label, color: color.textDim, fontWeight: "600" },
+  input: {
+    minHeight: 48,
+    borderRadius: surface.field,
+    borderWidth: 1,
+    borderColor: color.border,
+    backgroundColor: color.inputBg,
+    color: color.text,
+    ...type.label,
+    paddingHorizontal: space.lg,
+    paddingVertical: 12,
+  },
+  printToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
+    minHeight: 44,
+  },
+  printToggleText: { ...type.label, color: color.textDim, fontWeight: "600" },
+  error: { ...type.caption, color: color.rose, lineHeight: 18 },
+  sheetActions: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.xs },
+  fine: { ...type.caption, color: color.textDim, textAlign: "center", lineHeight: 18 },
+
+  // Skeleton
+  skeletonWrap: { padding: space.lg, paddingTop: 0, gap: space.md },
+  });
+}

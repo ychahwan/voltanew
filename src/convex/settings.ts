@@ -344,6 +344,26 @@ export const update = mutation({
     // ── Audit the billing-relevant price changes for the History page ────
     // Only changed values are logged, once per save, with old → new.
     const money = (c: number) => `${(c / 100).toFixed(2)}`;
+    if (patch.currency !== undefined && patch.currency !== existing.currency) {
+      await audit(ctx, {
+        tenantId,
+        type: "settings.price_changed",
+        entity: "settings",
+        entityId: existing._id,
+        actorId: user._id,
+        summary: `Billing currency: ${existing.currency} → ${patch.currency}`,
+      });
+    }
+    if (patch.billDueDays !== undefined && patch.billDueDays !== existing.billDueDays) {
+      await audit(ctx, {
+        tenantId,
+        type: "settings.price_changed",
+        entity: "settings",
+        entityId: existing._id,
+        actorId: user._id,
+        summary: `Bill due days: ${existing.billDueDays ?? "—"} → ${patch.billDueDays}`,
+      });
+    }
     if (patch.kwhRate !== undefined && patch.kwhRate !== (existing.kwhRate ?? null)) {
       await audit(ctx, {
         tenantId,
@@ -397,14 +417,17 @@ export const update = mutation({
         });
       }
     }
-    if (patch.usdToLbpRate !== undefined && patch.usdToLbpRate !== (existing.usdToLbpRate ?? null)) {
+    if (
+      Object.prototype.hasOwnProperty.call(patch, "usdToLbpRate") &&
+      patch.usdToLbpRate !== existing.usdToLbpRate
+    ) {
       await audit(ctx, {
         tenantId,
         type: "settings.price_changed",
         entity: "settings",
         entityId: existing._id,
         actorId: user._id,
-        summary: `USD → LBP rate: ${existing.usdToLbpRate ?? "—"} → ${patch.usdToLbpRate} LBP per USD`,
+        summary: `USD → LBP rate: ${existing.usdToLbpRate ?? "—"} → ${patch.usdToLbpRate ?? "—"} LBP per USD`,
       });
     }
     if (patch.vatRatePercent !== undefined && patch.vatRatePercent !== (existing.vatRatePercent ?? null)) {

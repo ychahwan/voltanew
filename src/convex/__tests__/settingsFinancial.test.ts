@@ -121,7 +121,7 @@ describe("settings mutation financial invariants", () => {
       zones: ["North", "South"],
       switchTypes: [{ capacity: 20, kind: "triphase", fixedCost: 350 }],
     });
-    expect(tables.events).toHaveLength(3);
+    expect(tables.events).toHaveLength(4);
     expect(tables.events.map((event) => event.summary)).toEqual(
       expect.arrayContaining([
         expect.stringContaining("Default cable price"),

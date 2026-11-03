@@ -1,5 +1,15 @@
 # Remediation plan
 
+## 2026-11-02 — Test demo mobile profiles and correct Search collection capacity
+
+- Admin and collector native scenario checks exposed Search offering a new collection on a fully reserved bill. Added a shared, safe-integer collection-capacity helper and seven regressions, then verified the fixed action in both roles. Full suite passed (219 files / 1,583 tests); mobile TypeScript, scoped lint, and focused role/payment suites passed. Updated the mobile role table to match the existing source policy.
+- Customer, field-operator, and office-operator live scenarios remain blocked after both user-supplied password variants were rejected. Correct credentials were requested; no accounts, passwords, roles, or business records were changed. Continue their native tests once credentials are available. Payment/task state-transition success and denial cases run only in isolated Convex test fixtures during this batch.
+
+## 2026-11-02 — Settings history, viewport-safe dialogs, and mobile white theme
+
+- Settings history now includes explicit USD→LBP rate removal, billing currency, and due-day changes. Registered-handler regressions exercise two tenants, administrator attribution, platform overrides, no-op saves, and denied writes. Full suite passed (218 files / 1,576 tests); root typecheck/build passed. Shared Dialog/AlertDialog now constrain height and scroll internally; a local real-component Chromium fixture passed both types at all seven requested widths and verified final-button keyboard access and focus return.
+- Preserved existing in-progress mobile palette work and repaired remaining fixed colors in collection sheets, task/home error banners, scan success feedback, KPI baselines, account initials, and the logo. Isolated the segment guard from the memoized tab navigator after reproducing a maximum-update-depth crash during tab switching. Android development-build checks covered collector Collect/Tasks and tenant-admin Home, Tasks, Approvals, Meter Scan, Search results, and dark→light switching. No collection, approval, task, or reading writes were submitted. Mobile TypeScript and color tests passed; iOS and replacement release APK verification remain open. See audit findings for exact scope and remaining limitations.
+
 ## 2026-10-31 — Claim tenant administrator phone during onboarding
 
 - `tenants.createForAdminInternal` now atomically rejects an existing provisioning claim for the normalized admin phone and writes the claim together with the tenant and audit event. `users.createTenant` clears it only after account creation, settings setup, and platform context setup all succeed. An uncertain Auth result leaves the claim on the tenant so a retry cannot create a second workspace; tenant deletion removes the claim with its owning row. Tenant list responses omit claim metadata. `tenantCreation.test.ts` and `usersPasswordAuthorization.test.ts` cover duplicate claims and action stages. In-product repair for incomplete claims and hosted OCC/Auth semantics remain open.

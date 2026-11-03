@@ -1,1 +1,2 @@
 public/assets/volta-dev.apk filter=lfs diff=lfs merge=lfs -text
+public/assets/volta-prod.apk filter=lfs diff=lfs merge=lfs -text
