@@ -42,3 +42,11 @@ export function resolveDeploymentConfig(target, env = process.env) {
     renderApiKey: required(env, "RENDER_API_KEY"),
   };
 }
+
+/** Render wraps route rows as `{ route: ... }`; accept both wrapped and raw forms. */
+export function hasSinglePageRewrite(routes) {
+  return routes.some(({ route, ...rest }) => {
+    const rule = route ?? rest;
+    return rule.type === "rewrite" && rule.source === "/*" && rule.destination === "/index.html";
+  });
+}

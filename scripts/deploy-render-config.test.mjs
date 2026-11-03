@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { resolveDeploymentConfig } from "./deploy-render-config.mjs";
+import { hasSinglePageRewrite, resolveDeploymentConfig } from "./deploy-render-config.mjs";
 
 const scriptPath = fileURLToPath(new URL("./deploy-render.mjs", import.meta.url));
 const validEnv = {
@@ -25,6 +25,19 @@ test("deployment configuration resolves both targets without mutating services",
   });
   assert.equal(resolveDeploymentConfig("prod", validEnv).appEnvironment, "prod");
   assert.equal(resolveDeploymentConfig("prod", validEnv).serviceId, "srv-prod");
+});
+
+test("SPA fallback detection recognizes Render route responses and avoids duplicate rules", () => {
+  assert.equal(hasSinglePageRewrite([]), false);
+  assert.equal(hasSinglePageRewrite([
+    { route: { type: "rewrite", source: "/*", destination: "/index.html" } },
+  ]), true);
+  assert.equal(hasSinglePageRewrite([
+    { type: "rewrite", source: "/*", destination: "/index.html" },
+  ]), true);
+  assert.equal(hasSinglePageRewrite([
+    { route: { type: "redirect", source: "/*", destination: "/index.html" } },
+  ]), false);
 });
 
 test("deployment configuration rejects every missing required value before execution", () => {

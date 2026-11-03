@@ -1,4 +1,4 @@
-import { resolveDeploymentConfig } from "./deploy-render-config.mjs";
+import { hasSinglePageRewrite, resolveDeploymentConfig } from "./deploy-render-config.mjs";
 
 async function main() {
   const command = process.argv[2];
@@ -28,6 +28,15 @@ async function main() {
     method: "PATCH",
     body: JSON.stringify({ serviceDetails: { buildCommand: "pnpm run build", publishPath: "dist" } }),
   });
+
+  const routes = await request(`${api}/routes`);
+  if (!hasSinglePageRewrite(routes)) {
+    await request(`${api}/routes`, {
+      method: "POST",
+      body: JSON.stringify({ type: "rewrite", source: "/*", destination: "/index.html" }),
+    });
+    console.log(`Render ${target} SPA refresh rewrite configured`);
+  }
 
   for (const [name, value] of [
     ["VITE_APP_ENV", config.appEnvironment],
