@@ -1,5 +1,11 @@
 # Remediation plan
 
+## 2026-11-03 — Complete production Overview aggregate backfills
+
+- Verified Render production's `VITE_CONVEX_URL` and `VITE_CONVEX_SITE_URL` match `.env.render` and the production Convex deployment; the earlier status query had loaded `.env.local` and was correctly identified as dev, so it was not used as production evidence.
+- Staged on dev, then ran the five Overview prerequisites on production: `backfillClients` (3,604), `backfillCabinets` (647), `backfillPeriodBills` (1,078), `backfillPeriodPayments` (2), and `validatePeriodPaymentTotals` (1,078). All report `success` and `isDone: true`.
+- Backfills wrote aggregate contributions and migration progress only; they did not rewrite clients, cabinets, bills, or payments. The Overview counts and financial charts should be available after the production page refreshes. Production UI readout after an authenticated browser reload remains unverified.
+
 ## 2026-11-02 — Test demo mobile profiles and correct Search collection capacity
 
 - Admin and collector native scenario checks exposed Search offering a new collection on a fully reserved bill. Added a shared, safe-integer collection-capacity helper and seven regressions, then verified the fixed action in both roles. Full suite passed (219 files / 1,583 tests); mobile TypeScript, scoped lint, and focused role/payment suites passed. Updated the mobile role table to match the existing source policy.
