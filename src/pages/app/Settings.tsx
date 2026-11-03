@@ -27,7 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Download, Plus, Save, Sparkles, UserCog, Wrench, X, MessageSquareText, Palette } from "lucide-react";
-import { DEV_ANDROID_APK_URL } from "@/lib/mobile-download";
+import { getMobileAndroidDownload } from "@/lib/mobile-download";
 import { useLanguage } from "@/lib/i18n";
 import { BalanceReconciliationCard } from "@/components/BalanceReconciliationCard";
 
@@ -77,6 +77,9 @@ function SettingsForm({
   const { user: me } = useAuth();
   const { t } = useLanguage();
   const isPlatformAdmin = me?.role === "platform_admin";
+  const mobileAppDownload = getMobileAndroidDownload(
+    import.meta.env.VITE_APP_ENV ?? (import.meta.env.DEV ? "dev" : ""),
+  );
 
   // Tenant context comes from the platform admin's ACTIVE WORKSPACE
   // (header switcher) — every page re-scopes automatically, no per-page
@@ -352,19 +355,21 @@ function SettingsForm({
         </p>
       </div>
 
-      <Card className="card-layered rounded-2xl">
-        <CardHeader>
-          <CardTitle className="text-base">{t("Mobile app")}</CardTitle>
-          <CardDescription>{t("Android development build connected to the Volta development environment.")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button asChild variant="outline">
-            <a href={DEV_ANDROID_APK_URL} download="volta-dev.apk">
-              <Download className="size-4" /> {t("Download Android app (dev)")}
-            </a>
-          </Button>
-        </CardContent>
-      </Card>
+      {mobileAppDownload && (
+        <Card className="card-layered rounded-2xl">
+          <CardHeader>
+            <CardTitle className="text-base">{t("Mobile app")}</CardTitle>
+            <CardDescription>{t(mobileAppDownload.descriptionKey)}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild variant="outline">
+              <a href={mobileAppDownload.href} download={mobileAppDownload.filename}>
+                <Download className="size-4" /> {t(mobileAppDownload.labelKey)}
+              </a>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="card-layered rounded-2xl">
         <CardHeader>

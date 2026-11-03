@@ -35,6 +35,7 @@ export function resolveDeploymentConfig(target, env = process.env) {
   const keys = TARGETS[target];
   return {
     target,
+    appEnvironment: target,
     serviceId: required(env, keys.serviceIdKey),
     convexUrl: requiredHttpsUrl(env, "VITE_CONVEX_URL"),
     convexSiteUrl: requiredHttpsUrl(env, "VITE_CONVEX_SITE_URL"),

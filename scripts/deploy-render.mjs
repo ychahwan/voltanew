@@ -29,7 +29,11 @@ async function main() {
     body: JSON.stringify({ serviceDetails: { buildCommand: "pnpm run build", publishPath: "dist" } }),
   });
 
-  for (const [name, value] of [["VITE_CONVEX_URL", config.convexUrl], ["VITE_CONVEX_SITE_URL", config.convexSiteUrl]]) {
+  for (const [name, value] of [
+    ["VITE_APP_ENV", config.appEnvironment],
+    ["VITE_CONVEX_URL", config.convexUrl],
+    ["VITE_CONVEX_SITE_URL", config.convexSiteUrl],
+  ]) {
     await request(`${api}/env-vars/${name}`, { method: "PUT", body: JSON.stringify({ value }) });
   }
 

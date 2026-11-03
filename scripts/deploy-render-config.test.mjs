@@ -17,11 +17,13 @@ const validEnv = {
 test("deployment configuration resolves both targets without mutating services", () => {
   assert.deepEqual(resolveDeploymentConfig("dev", validEnv), {
     target: "dev",
+    appEnvironment: "dev",
     serviceId: "srv-dev",
     convexUrl: "https://example.convex.cloud",
     convexSiteUrl: "https://example.convex.site",
     renderApiKey: "render-key",
   });
+  assert.equal(resolveDeploymentConfig("prod", validEnv).appEnvironment, "prod");
   assert.equal(resolveDeploymentConfig("prod", validEnv).serviceId, "srv-prod");
 });
 

@@ -1,8 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { DEV_ANDROID_APK_URL } from "./mobile-download";
+import { getMobileAndroidDownload } from "./mobile-download";
 
-describe("DEV_ANDROID_APK_URL", () => {
-  it("points settings at the static development APK", () => {
-    expect(DEV_ANDROID_APK_URL).toBe("/assets/volta-dev.apk");
+describe("getMobileAndroidDownload", () => {
+  it("points dev Settings at the development APK", () => {
+    expect(getMobileAndroidDownload("dev")).toMatchObject({
+      href: "/assets/volta-dev.apk",
+      filename: "volta-dev.apk",
+      labelKey: "Download Android app (dev)",
+    });
+  });
+
+  it("points production Settings at the production APK", () => {
+    expect(getMobileAndroidDownload("prod")).toMatchObject({
+      href: "/assets/volta-prod.apk",
+      filename: "volta-prod.apk",
+      labelKey: "Download Android app (production)",
+    });
+  });
+
+  it("fails closed when the deployment environment is missing or unknown", () => {
+    expect(getMobileAndroidDownload("")).toBeNull();
+    expect(getMobileAndroidDownload("staging")).toBeNull();
   });
 });

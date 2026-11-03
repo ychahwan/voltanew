@@ -41,7 +41,10 @@ export const AR: Record<string, string> = {
   "Mobile app": "تطبيق الهاتف",
   "Android development build connected to the Volta development environment.":
     "نسخة تطوير أندرويد متصلة ببيئة تطوير فولتا.",
+  "Android production build connected to the Volta production environment.":
+    "نسخة أندرويد للإنتاج متصلة ببيئة فولتا الإنتاجية.",
   "Download Android app (dev)": "تنزيل تطبيق أندرويد (تطوير)",
+  "Download Android app (production)": "تنزيل تطبيق أندرويد (الإنتاج)",
   "Leave empty for the official OpenAI API. Custom gateways are disabled for security.":
     "اتركه فارغًا لاستخدام واجهة OpenAI الرسمية. البوابات المخصصة معطلة لأسباب أمنية.",
   Settings: "الإعدادات",
