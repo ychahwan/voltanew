@@ -30,6 +30,7 @@ import { Download, Plus, Save, Sparkles, UserCog, Wrench, X, MessageSquareText, 
 import { getMobileAndroidDownload } from "@/lib/mobile-download";
 import { useLanguage } from "@/lib/i18n";
 import { BalanceReconciliationCard } from "@/components/BalanceReconciliationCard";
+import { appPageContainerClass } from "@/lib/app-shell-layout";
 
 type Settings = Extract<
   NonNullable<FunctionReturnType<typeof api.settings.get>>,
@@ -293,7 +294,7 @@ function SettingsForm({
 
   if (settings === undefined) {
     return (
-      <div className="mx-auto w-full max-w-3xl space-y-6" aria-busy="true" aria-label={t("Loading settings") }>
+      <div className={appPageContainerClass} aria-busy="true" aria-label={t("Loading settings") }>
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -314,7 +315,7 @@ function SettingsForm({
   if (settings === null) {
     if (isPlatformAdmin && !me?.tenantId) {
       return (
-        <div className="mx-auto w-full max-w-3xl space-y-6">
+        <div className={appPageContainerClass}>
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -330,7 +331,7 @@ function SettingsForm({
       );
     }
     return (
-      <div className="mx-auto w-full max-w-3xl space-y-6">
+      <div className={appPageContainerClass}>
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -347,7 +348,7 @@ function SettingsForm({
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6">
+    <div className={appPageContainerClass}>
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
         <p className="mt-1 text-sm text-muted-foreground">

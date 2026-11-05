@@ -41,6 +41,7 @@ import {
   Trash2,
   Users as UsersIcon,
 } from "lucide-react";
+import { appPageContainerClass } from "@/lib/app-shell-layout";
 
 type TenantRow = FunctionReturnType<
   typeof api.tenants.listPage
@@ -153,7 +154,7 @@ export default function Tenants() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className={appPageContainerClass}>
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">

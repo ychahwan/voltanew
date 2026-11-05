@@ -38,6 +38,7 @@ import {
   runLogCleanupBatches,
   STALE_AFTER_MS,
 } from "@/lib/job-status";
+import { appPageContainerClass } from "@/lib/app-shell-layout";
 
 type JobView = FunctionReturnType<typeof api.jobLogs.jobStatus>["jobs"][number];
 type LogView = FunctionReturnType<typeof api.jobLogs.jobStatus>["logs"][number];
@@ -103,7 +104,7 @@ export default function JobStatus() {
   const withLogs = jobs.filter((j) => j.total > 0);
 
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-6 p-4 md:p-6" dir={dir}>
+    <div className={appPageContainerClass} dir={dir}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight lg:text-[30px] lg:leading-9">
