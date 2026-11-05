@@ -28,4 +28,6 @@ On mobile Home, show KPI trend lines only when the query provides trend data; un
 
 The Users directory lets tenant admins manage accounts inside their own tenant and platform admins manage tenant accounts across workspaces. Both can create tenant-admin accounts with temporary passwords and change a tenant user's role; platform-admin roles remain bootstrap-only. Role edits exclude the signed-in account and platform-admin accounts, preserve at least one tenant admin per tenant, and are audited by Convex. Backend checks enforce these rules regardless of visible row actions.
 
+The expanded desktop navigation uses a 240px rail; long labels truncate within the link, and the account chip may shrink within the top bar. Keep the desktop shell's sidebar and profile actions inside the viewport at reduced effective widths and increased browser zoom.
+
 Use backend authorization as the security boundary. Keep page loading/undefined states distinct from not-found/error states, use generated Convex types, and preserve translations including Arabic/RTL behavior. Avoid generic abstractions without a stable shared domain contract.

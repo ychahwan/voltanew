@@ -4,7 +4,13 @@
 
 - Evidence: the Users form only offered office, field, collector, and customer roles; the `users.createUser` action rejected tenant-admin creation; no role-change action existed.
 - Fix: added tenant-admin creation for tenant/platform admins, and an audited `users.changeRole` mutation with tenant scoping, self/platform-admin protection, archive/deletion checks, and last-admin protection. The Users grid now exposes an accessible role-edit dialog.
-- Verification: registered Convex tests cover same/cross-tenant authorization, platform-admin limits, self and last-admin safeguards, role audit, and tenant-admin provisioning. Dev deployment and authenticated browser verification are in progress.
+- Verification: registered Convex tests cover same/cross-tenant authorization, platform-admin limits, self and last-admin safeguards, role audit, and tenant-admin provisioning. Focused tests (38), typecheck, build, and diff check passed. Dev branch `codex/users-role-admin-20261105` is live; the served Users bundle contains the role editor and tenant-admin creation UI. Authenticated browser screenshots could not be captured because computer-use permission is unavailable.
+
+## P2 — Expanded desktop navigation and account chip crowded the shell (fixed, 2026-11-05)
+
+- Evidence: the supplied 2,048px screenshot showed a wide expanded sidebar and the account label clipped at the right edge.
+- Fix: reduce expanded desktop navigation from 272px to 240px, truncate long navigation labels, and allow the account chip to shrink within its header container.
+- Verification: sidebar width regression passed; web build and typecheck passed. The change is included in the live dev branch. A browser screenshot after deployment remains unavailable because computer-use permission was not granted.
 
 ## P2 — Mobile home and task/search orientation (fixed, 2026-11-05)
 

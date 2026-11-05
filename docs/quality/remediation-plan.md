@@ -9,7 +9,8 @@
 ## 2026-11-05 — Add Users role management and tenant-admin creation
 
 - Added an audited role-change mutation and tenant-admin account creation for tenant/platform admins. Tenant scope, self/platform-admin protection, last-admin preservation, and required password rotation are enforced at the backend.
-- TDD tests cover role mutation authorization/audit, tenant-admin provisioning, and account audit behavior. Deploy and authenticated visual checks are limited to the dev environment by user instruction.
+- TDD tests cover role mutation authorization/audit, tenant-admin provisioning, and account audit behavior. The dev Render service now tracks the isolated `codex/users-role-admin-20261105` branch; deployment commit `df53e97` is live and the served Users bundle was checked for the new controls. No production service was tested or deployed. Authenticated browser screenshot verification could not run because computer-use permission is unavailable.
+- The supplied Settings screenshot also showed an expanded sidebar taking excess space and a clipped account label. Reduced desktop sidebar width to 240px, truncated long menu labels, and constrained the account chip. Focused layout test, typecheck, lint, production build, and diff check passed; deployed with the same dev-only change.
 
 ## 2026-11-05 — Mobile Cabinets field hub, GPS capture, and Android packaging
 
