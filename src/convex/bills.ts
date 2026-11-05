@@ -654,6 +654,7 @@ export const listCollect = query({
     let total: number | null;
 
     const clientsById = new Map<Id<"clients">, Doc<"clients">>();
+    const zonesByClient = new Map<Id<"clients">, string | undefined>();
     if (!search) {
       // A single indexed period cursor replaces the old full-period collect.
       // Convex permits only one paginate() call per function execution, so
@@ -676,14 +677,24 @@ export const listCollect = query({
       page = [];
       for (const bill of sourcePage.page) {
         if (bill.status !== "open" && bill.status !== "partial") continue;
-        const client = await ctx.db.get(bill.clientId);
-        if (!client || client.tenantId !== tenantId) {
-          return { ...empty, available: false as const, zones };
+        let client = clientsById.get(bill.clientId);
+        if (!client) {
+          client = await ctx.db.get(bill.clientId) ?? undefined;
+          if (!client || client.tenantId !== tenantId) {
+            return { ...empty, available: false as const, zones };
+          }
+          clientsById.set(client._id, client);
         }
-        clientsById.set(client._id, client);
-        const zone = zones.length > 0
-          ? await firstClientCollectionZone(ctx, tenantId, client._id)
-          : undefined;
+        let zone: string | undefined;
+        if (zones.length > 0) {
+          if (!zonesByClient.has(client._id)) {
+            zonesByClient.set(
+              client._id,
+              await firstClientCollectionZone(ctx, tenantId, client._id),
+            );
+          }
+          zone = zonesByClient.get(client._id);
+        }
         if (zones.length > 0 && (!zone || !zones.includes(zone))) continue;
         page.push({ bill, zone });
       }

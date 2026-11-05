@@ -31,6 +31,13 @@
       "skillPath": "skills/engineering/code-review/SKILL.md",
       "computedHash": "57cfd4ceb011f05e58a1a4f4cad3b2e03419d371f8990f4bcb32ff0d435a039f"
     },
+    "codebase-architecture": {
+      "source": "mblode/agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/codebase-architecture/SKILL.md",
+      "computedHash": "7de2de1bc68935a1f307417cbb14079dfbb6258cd8351794d2ab4783fd16708e",
+      "installMode": "copy"
+    },
     "codebase-design": {
       "source": "mattpocock/skills",
       "sourceType": "github",
@@ -133,11 +140,25 @@
       "skillPath": "skills/engineering/retro/SKILL.md",
       "computedHash": "b8d55851a2909e26c2dbb2e8563719c87b3b700559f604e4df344f8c27e21047"
     },
+    "review-performance": {
+      "source": "jeffabailey/skills",
+      "sourceType": "github",
+      "skillPath": "skills/review-performance/SKILL.md",
+      "computedHash": "8b26f8ca0b5882be7f42947f580858a02ab047a27c679740ad8307587acd0546",
+      "installMode": "copy"
+    },
     "scaffold-exercises": {
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/misc/scaffold-exercises/SKILL.md",
       "computedHash": "354c91f6dbc9b058632f30594aacb4edc6d25012596585abb00402af8d7ec5e9"
+    },
+    "secure-code-review": {
+      "source": "woohyun212/security-skill",
+      "sourceType": "github",
+      "skillPath": "secure-code-review/SKILL.md",
+      "computedHash": "0bc53e43122b0eff4c3e812b5567874f22e91219ff0eb6bfcaefbfa24dbe9a5a",
+      "installMode": "copy"
     },
     "setup-matt-pocock-skills": {
       "source": "mattpocock/skills",

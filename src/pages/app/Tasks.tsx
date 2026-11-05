@@ -6,6 +6,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useMemo, useRef, useState, useEffect } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
+import { revokeObjectUrl } from "@/lib/object-url";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -346,6 +347,7 @@ export default function Tasks() {
   // comes from the task row for edit/view.
   const [image, setImage] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState("");
+  useEffect(() => () => revokeObjectUrl(imagePreview), [imagePreview]);
   // Edit mode: explicit "remove existing image" intent (the × on the preview).
   const [removeImage, setRemoveImage] = useState(false);
 

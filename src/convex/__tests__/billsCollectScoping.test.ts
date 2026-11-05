@@ -147,6 +147,16 @@ describe("bills.listCollect — collector worklist", () => {
     expect(result.page[0].client?.name).toBe("Ahmad");
   });
 
+  it("resolves a shared client's identity and zone once per collection page", async () => {
+    const { ctx } = fixture("collector", "collector-north");
+
+    const result = await invoke(listCollect, ctx) as Result;
+
+    expect(result.page.map((row) => row._id)).toEqual(["bill-a1", "bill-a2"]);
+    expect(ctx.db.get.mock.calls.filter(([id]) => id === "client-a")).toHaveLength(1);
+    expect(ctx.db.get.mock.calls.filter(([id]) => id === "cab-north")).toHaveLength(1);
+  });
+
   it("shows the whole tenant to staff without zone assignments", async () => {
     const { ctx } = fixture("tenant_admin", "user-a");
     const result = await invoke(listCollect, ctx) as Result;

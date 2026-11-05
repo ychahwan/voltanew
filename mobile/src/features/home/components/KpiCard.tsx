@@ -7,6 +7,7 @@ import { PressableScale } from "@/ui/PressableScale";
 import { Sparkline } from "@/ui/Sparkline";
 import { useCountUp } from "@/ui/useCountUp";
 import { useUiTheme, space, surface, type, withAlpha, type UiColors } from "@/ui/theme";
+import { kpiTrendLayout } from "../layout";
 import type { CurrencyTotal, TrendSeries } from "../types";
 
 interface Props {
@@ -39,6 +40,7 @@ export const KpiCard = memo(function KpiCard({
 }: Props) {
   const { color, styles } = useUiTheme(createStyles);
   const [chartWidth, setChartWidth] = useState(0);
+  const chartLayout = kpiTrendLayout(trend.available);
   const isCount = typeof count === "number";
   const primary = totals?.[0];
   const animated = useCountUp(isCount ? count : (primary?.total ?? 0), animate);
@@ -78,22 +80,20 @@ export const KpiCard = memo(function KpiCard({
           {restText}
         </Text>
       ) : null}
-      <View
-        style={styles.chart}
-        onLayout={(event) => setChartWidth(event.nativeEvent.layout.width)}
-      >
-        {trend.available ? (
+      {chartLayout.visible ? (
+        <View
+          style={[styles.chart, { height: chartLayout.height }]}
+          onLayout={(event) => setChartWidth(event.nativeEvent.layout.width)}
+        >
           <Sparkline
             points={trend.points}
             width={chartWidth}
-            height={32}
+            height={chartLayout.height}
             color={tone}
             areaOpacity={0.2}
           />
-        ) : (
-          <View style={styles.baseline} />
-        )}
-      </View>
+        </View>
+      ) : null}
     </>
   );
 
@@ -158,7 +158,6 @@ function createStyles(color: UiColors) {
   value: { ...type.kpiValue },
   label: { ...type.label, color: color.textDim },
   rest: { fontSize: 11, color: color.textDim },
-  chart: { height: 32, marginTop: space.sm, justifyContent: "flex-end" },
-  baseline: { height: 2, borderRadius: 1, backgroundColor: color.track },
+  chart: { marginTop: space.sm, justifyContent: "flex-end" },
   });
 }

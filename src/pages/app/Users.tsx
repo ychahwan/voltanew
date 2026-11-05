@@ -1,4 +1,4 @@
-import { useAction, usePaginatedQuery, useQuery } from "convex/react";
+import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
@@ -30,7 +30,7 @@ import { DataTable, type Column } from "@/components/DataTable";
 import { useAuth } from "@/hooks/use-auth";
 import { ROLES, type Role } from "@/convex/schema";
 import { ROLE_LABELS } from "@/lib/nav";
-import { KeyRound, Phone, Plus, Trash2, UserCog, Users as UsersIcon } from "lucide-react";
+import { KeyRound, Pencil, Phone, Plus, Trash2, UserCog, Users as UsersIcon } from "lucide-react";
 import { LIMITS } from "@/lib/limits";
 import { generateTemporaryPassword } from "@/lib/temporary-password";
 import { useLanguage } from "@/lib/i18n";
@@ -43,12 +43,13 @@ import {
 
 type AppUser = FunctionReturnType<typeof api.users.listPage>["page"][number];
 const ASSIGNABLE_ROLES = [
+  ROLES.TENANT_ADMIN,
   ROLES.OFFICE_OPERATOR,
   ROLES.FIELD_OPERATOR,
   ROLES.COLLECTOR,
   ROLES.CUSTOMER,
 ] as const;
-const DIRECTORY_FILTER_ROLES = [ROLES.TENANT_ADMIN, ...ASSIGNABLE_ROLES] as const satisfies readonly Role[];
+const DIRECTORY_FILTER_ROLES = ASSIGNABLE_ROLES satisfies readonly Role[];
 type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
 
 export default function Users() {
@@ -109,6 +110,7 @@ export default function Users() {
   const users = userPage?.page ?? [];
 
   const createUser = useAction(api.users.createUser);
+  const changeRole = useMutation(api.users.changeRole);
   const resetPassword = useAction(api.users.resetPassword);
   const deleteUser = useAction(api.users.deleteUser);
 
@@ -119,7 +121,11 @@ export default function Users() {
   const resettingRef = useRef(false);
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
+  const [changingRole, setChangingRole] = useState(false);
+  const changingRoleRef = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<AppUser | null>(null);
+  const [roleTarget, setRoleTarget] = useState<AppUser | null>(null);
+  const [roleValue, setRoleValue] = useState<AssignableRole>(ROLES.OFFICE_OPERATOR);
   const [archiveLinkedCustomer, setArchiveLinkedCustomer] = useState(false);
   const [form, setForm] = useState<{
     name: string;
@@ -230,6 +236,21 @@ export default function Users() {
           >
             <KeyRound className="size-4" />
           </Button>
+          {u._id !== me?._id && u.role !== ROLES.PLATFORM_ADMIN && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              onClick={() => {
+                setRoleTarget(u);
+                setRoleValue(ASSIGNABLE_ROLES.find((role) => role === u.role) ?? ROLES.OFFICE_OPERATOR);
+              }}
+              title={t("Change role")}
+              aria-label={t("Change role for {name}", { name: u.name ?? u.phone ?? "" })}
+            >
+              <Pencil className="size-4" />
+            </Button>
+          )}
           {u._id !== me?._id && u.role !== ROLES.PLATFORM_ADMIN &&
             (u.role !== ROLES.TENANT_ADMIN || isPlatformAdmin) && (
               <Button
@@ -257,7 +278,7 @@ export default function Users() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">{t("Users")}</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {t("Create accounts with phone numbers and temporary passwords. Users change their password at first login.")}
+            {t("Create tenant users, including tenant admins, with a temporary password. Users change it at first login.")}
           </p>
         </div>
         <div className="flex gap-2">
@@ -477,6 +498,62 @@ export default function Users() {
               }}
             >
               {t("Reset password")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!roleTarget} onOpenChange={(next) => {
+        if (!next && !changingRoleRef.current) setRoleTarget(null);
+      }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("Change user role")}</DialogTitle>
+            <DialogDescription>
+              {t("Changes access for {name} immediately. The last tenant admin cannot be demoted.", {
+                name: roleTarget?.name ?? roleTarget?.phone ?? "",
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label>{t("Role")}</Label>
+            <Select value={roleValue} onValueChange={(value) => {
+              const role = ASSIGNABLE_ROLES.find((candidate) => candidate === value);
+              if (role) setRoleValue(role);
+            }}>
+              <SelectTrigger aria-label={t("Role")}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {ASSIGNABLE_ROLES.map((role) => (
+                  <SelectItem key={role} value={role}>{t(ROLE_LABELS[role])}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={changingRole} onClick={() => setRoleTarget(null)}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              disabled={changingRole || !roleTarget || roleValue === roleTarget.role}
+              onClick={async () => {
+                if (!roleTarget || changingRoleRef.current) return;
+                changingRoleRef.current = true;
+                setChangingRole(true);
+                try {
+                  const result = await changeRole({ userId: roleTarget._id, role: roleValue });
+                  toast.success(result.changed
+                    ? t("Role updated to {role}", { role: t(ROLE_LABELS[result.role]) })
+                    : t("Role unchanged"));
+                  setRoleTarget(null);
+                } catch (error) {
+                  toast.error(friendlyError(error, t("Failed to update user role")));
+                } finally {
+                  changingRoleRef.current = false;
+                  setChangingRole(false);
+                }
+              }}
+            >
+              {changingRole ? t("Saving…") : t("Save role")}
             </Button>
           </DialogFooter>
         </DialogContent>

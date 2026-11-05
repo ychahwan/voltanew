@@ -53,6 +53,31 @@ describe("admin account audit events", () => {
     expect(JSON.stringify(events)).not.toContain("password");
   });
 
+  it("audits creation of a tenant-admin account", async () => {
+    const { t, ids } = await fixture();
+    const tenantAdmin = await t.run((ctx) => ctx.db.insert("users", {
+      role: "tenant_admin",
+      tenantId: ids.tenantA,
+    }));
+
+    await t.mutation(recordAdminAccountEvent, {
+      actorId: ids.adminA,
+      targetId: tenantAdmin,
+      operation: "created",
+    });
+
+    const events = await t.run((ctx) => ctx.db
+      .query("events")
+      .withIndex("by_tenant_recent", (q) => q.eq("tenantId", ids.tenantA))
+      .collect());
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "user.created",
+      entityId: tenantAdmin,
+      actorId: ids.adminA,
+      summary: "User account created (role tenant_admin)",
+    }));
+  });
+
   it("records password reset with no credential data", async () => {
     const { t, ids } = await fixture();
 

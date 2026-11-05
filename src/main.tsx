@@ -2,6 +2,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { RequireAuth } from "@/components/RequireAuth";
 import { AppShell } from "@/components/AppShell";
 import { LanguageProvider } from "@/lib/i18n";
+import { runtimeErrorPresentation } from "@/lib/runtime-error";
 import { ConvexAuthProvider } from "@convex-dev/auth/react";
 import { ConvexReactClient } from "convex/react";
 import React, { StrictMode, useEffect, lazy, Suspense } from "react";
@@ -87,10 +88,10 @@ class RootErrorBoundary extends React.Component<
 > {
   state = { hasError: false, message: "", stack: "" };
   static getDerivedStateFromError(error: Error) {
+    const presentation = runtimeErrorPresentation(error, import.meta.env.DEV);
     return {
       hasError: true,
-      message: error.message || "Unknown runtime error",
-      stack: error.stack || "",
+      ...presentation,
     };
   }
   componentDidCatch(err: Error) {

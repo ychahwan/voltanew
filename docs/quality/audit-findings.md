@@ -1,5 +1,52 @@
 # Audit findings
 
+## P1 — Users page could not manage roles or provision tenant admins (fixed, 2026-11-05)
+
+- Evidence: the Users form only offered office, field, collector, and customer roles; the `users.createUser` action rejected tenant-admin creation; no role-change action existed.
+- Fix: added tenant-admin creation for tenant/platform admins, and an audited `users.changeRole` mutation with tenant scoping, self/platform-admin protection, archive/deletion checks, and last-admin protection. The Users grid now exposes an accessible role-edit dialog.
+- Verification: registered Convex tests cover same/cross-tenant authorization, platform-admin limits, self and last-admin safeguards, role audit, and tenant-admin provisioning. Dev deployment and authenticated browser verification are in progress.
+
+## P2 — Mobile home and task/search orientation (fixed, 2026-11-05)
+
+- Evidence: Tenant Admin emulator screenshots showed KPI cards with placeholder baselines despite unavailable trends, an unlabeled horizontal assignee filter, and Search opening with the keyboard covering empty-state guidance and navigation.
+- Fix: render KPI sparklines only when trend data exists; label the task assignee filter; defer Search keyboard focus until user action.
+- Verification: focused layout tests (5 tests), mobile TypeScript, and `git diff --check` passed. Updated Tenant Admin emulator screenshots confirm the Home, Tasks, and Search states.
+
+## P2 — Cabinet rows rendered behind the floating mobile tab bar (fixed, 2026-11-05)
+
+- Evidence: Android emulator screenshot showed the next cabinet card beginning underneath the absolute-positioned tab bar on both Cabinets routes.
+- Root cause: scroll-content padding allowed end-of-list scrolling, but the list viewport itself still extended beneath the overlay.
+- Fix: add a small viewport clearance in the Cabinets and cabinet-location screens, while retaining scroll padding for the final rows.
+- Verification: layout regression test, mobile TypeScript check, and emulator screenshot after rebuilding/reinstalling the development APK.
+
+## P1 — Mobile cabinet GPS edits lacked a field workflow (fixed, 2026-11-04)
+
+- Evidence: cabinet documents already stored optional GPS coordinates, but the mobile app had no tenant-admin/field-operator workflow to set them from the device.
+- Fix: added a role-guarded Cabinets field hub where users select an electricity cabinet and choose either meter-photo capture or location editing. The selected ID follows both flows. The list is paginated and skips unused per-cabinet device-count reads. Location editing requests foreground permission only after a tap, previews device coordinates, and saves through a dedicated Convex mutation enforcing tenant-admin/field-operator roles, tenant ownership, and finite coordinate ranges; actor history is written only when coordinates change. The app config adds only location-while-in-use permission.
+- TDD/verification: Convex runtime tests cover light directory projections, both allowed roles, denied roles, unauthenticated/cross-tenant access, invalid coordinates, actor history, and no-op saves. The pure location helper tests permission-before-read, denial, and coordinate validation. Root/mobile typechecks, full suite/build/lint, AAB/APK builds, and emulator UI checks are recorded in the remediation plan. Live location preview and field-operator sign-in remain limited by emulator/device location availability and the supplied credentials.
+
+## P2 — Mobile download package had no Android App Bundle command (fixed, 2026-11-04)
+
+- Added dev/prod AAB packaging scripts using Gradle `bundleRelease`, restoring the previous environment file after builds. Android App Bundles let Google Play generate device-specific downloads. The repository release build currently uses the debug keystore, so these generated bundles are not signed for Play production publishing; signing configuration remains an owner-managed requirement.
+
+## P2 — Task image previews retained blob URLs (fixed, 2026-11-04)
+
+- Evidence: `Tasks.tsx` created a browser object URL for each selected local image, but did not revoke the previous URL when the selection changed or the page/dialog unmounted.
+- Fix: the preview lifecycle now revokes only `blob:` URLs on replacement and unmount. Remote Convex storage URLs are left untouched.
+- TDD/verification: cleanup helper tests failed before the helper existed and pass for local and remote URLs (2 tests); focused i18n tests, typecheck, and scoped ESLint passed. The combined full suite passed (222 files / 1,593 tests), production build passed, and `git diff --check` passed.
+
+## P2 — Readings Worksheet eagerly loaded the spreadsheet library (fixed, 2026-11-04)
+
+- Evidence: a production build emitted a 509.39 KB `ReadingsWorksheet` chunk because the page statically imported SheetJS for import/export, even when the user only viewed or edited readings.
+- Fix: import and export now dynamically load SheetJS on demand through `src/lib/readings-xlsx.ts`; spreadsheet file parsing has a regression test for numeric and formatted readings.
+- TDD/verification: the new parser test failed before the helper existed and passed after implementation. The full suite then caught a missing Arabic translation for the export error; the translation was added and the focused i18n/spreadsheet/tenant-state suites passed (31 tests). Typecheck passed. Production build reduced the route chunk from 509.39 KB to 17.66 KB; the 499.55 KB XLSX chunk is now loaded on demand.
+
+## P2 — Page state could persist when accounts changed within the same tenant (fixed, 2026-11-04)
+
+- Evidence: `AppShell` keyed routed page state by active tenant only. Signing into another account in the same workspace did not change that key, so local selections, cursors, and open forms could remain mounted across identities.
+- Fix: the page subtree key now includes both authenticated user ID and active tenant ID. Backend authorization remains authoritative; this only resets client-local state.
+- TDD/verification: three new identity/tenant/fallback assertions failed before the fix and all four helper tests passed after it. Root typecheck passed. A live same-tenant account-switch UI scenario was not run.
+
 ## P2 — Mobile Search offered already-reserved collection amounts (fixed, 2026-11-02)
 
 - Reproduced with the demo Collector: client CL-000016 had a $15.50 bill fully reserved by pending payments. Collect showed $0 available, while Search offered another $15.50 Record payment action. Search had reused canonical outstanding debt, which intentionally excludes only approved payments, as collection capacity.
@@ -82,12 +129,12 @@
 - Fix: individual sends now reject a missing or cross-tenant client before queueing any message. The public `sendRemindersAction` path has registered Convex-runtime coverage for unauthenticated/limited-role denial and foreign template/client rejection with no message-log writes.
 - Verification: the new action-boundary test and existing bounded-audience/dispatch suites passed (3 files / 14 tests); root typecheck, scoped ESLint, production build, and `git diff --check` passed.
 
-## P2 — Phone/password abuse throttling is account-keyed only (open, 2026-10-31)
+## P2 — Phone/password abuse throttling is account-keyed only (open, 2026-11-04)
 
 - Evidence: `src/convex/auth/phonePassword.ts` delegates credential verification to the installed `@convex-dev/auth` provider. Its installed default in `node_modules/@convex-dev/auth/src/server/types.ts` is 10 failed attempts per hour; `implementation/rateLimit.ts` keys the counter by the existing auth-account ID and replenishes one attempt per six minutes. Unknown account IDs do not receive a counter, and no IP/device-wide limiter is configured in this repository.
 - Risk: generic errors reduce account enumeration, but an attacker who knows a phone number can consume that account's failed-attempt budget and temporarily deny sign-in. The current control is not sufficient evidence of deployment-wide abuse protection.
-- Disposition: no custom limiter was added because the current credential action does not establish a trusted client IP/device identity, and an invented lockout policy could create avoidable denial of service. Verify the hosting edge's request throttling and select an abuse-control design that can use a trusted signal before changing auth behavior.
-- Verification: source and the installed Auth implementation were inspected. Existing phone normalization and auth-error tests do not exercise hosted throttling; no live sign-in or hosted abuse test was run.
+- Disposition: no phone-keyed custom limiter was added because the credential action does not establish a trusted client IP/device identity, and another per-account limit would worsen targeted denial of service. Repository configuration confirms web and mobile clients point directly to Convex `*.convex.cloud` and `*.convex.site` endpoints; no Cloudflare Worker/WAF config or edge-auth proxy exists in this repo. A custom-domain edge design must cover both realtime/auth requests and HTTP actions, and the direct default Convex host must not remain an unprotected bypass. The owner must confirm the Cloudflare zone/domain and Convex plan before configuring this infrastructure; no hosted settings were changed.
+- Verification: inspected the credential provider, installed Auth implementation, web/mobile endpoint configuration, and deployment manifests. Existing phone normalization and auth-error tests do not exercise hosted throttling; no live sign-in or hosted abuse test was run.
 
 ## P1 — User account deletion delegated unbounded session cleanup to Auth (fixed, 2026-10-31)
 

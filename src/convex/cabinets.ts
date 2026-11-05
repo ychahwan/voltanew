@@ -222,9 +222,10 @@ export const directoryPage = query({
     search: v.optional(v.string()),
     kind: v.optional(cabinetKind),
     status: v.optional(cabinetStatus),
+    includeDeviceCounts: v.optional(v.boolean()),
   },
   returns: paginationResultValidator(cabinetDirectoryRowValidator),
-  handler: async (ctx, { paginationOpts, search, kind, status }) => {
+  handler: async (ctx, { paginationOpts, search, kind, status, includeDeviceCounts = true }) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId || user.role === ROLES.CUSTOMER) {
       return { page: [], isDone: true, continueCursor: "" };
@@ -339,7 +340,8 @@ export const directoryPage = query({
         .order("asc")
         .paginate({ ...paginationOpts, numItems: pageSize });
     }
-    const page = await Promise.all(
+    const page = includeDeviceCounts
+      ? await Promise.all(
       result.page.map(async (cabinet) => {
         const assets =
           cabinet.kind === "tv"
@@ -362,7 +364,13 @@ export const directoryPage = query({
           deviceCountAvailable: available,
         };
       }),
-    );
+    )
+      : result.page.map((cabinet) => ({
+          ...cabinet,
+          deviceCount: null,
+          deviceCountExact: false,
+          deviceCountAvailable: false,
+        }));
     return { ...result, page };
   },
 });
@@ -1042,6 +1050,55 @@ export const clearPhoto = mutation({
       actorId: user._id,
       summary: `Photo removed from cabinet ${cabinet.code}`,
     });
+  },
+});
+
+/** Set a cabinet's coordinates from an authorized tenant field visit. */
+export const setGpsLocation = aggregateMutation({
+  args: {
+    id: v.id("cabinets"),
+    gpsLat: v.number(),
+    gpsLng: v.number(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const { tenantId, user } = await requireTenantId(ctx);
+    if (
+      user.role !== ROLES.TENANT_ADMIN &&
+      user.role !== ROLES.FIELD_OPERATOR
+    ) {
+      throw new Error("Forbidden: only tenant admins and field operators can set cabinet GPS locations");
+    }
+    if (!tenantId) throw new Error("No tenant assigned to this account");
+    if (
+      !Number.isFinite(args.gpsLat) ||
+      args.gpsLat < -90 ||
+      args.gpsLat > 90 ||
+      !Number.isFinite(args.gpsLng) ||
+      args.gpsLng < -180 ||
+      args.gpsLng > 180
+    ) {
+      throw new Error("Enter a valid latitude and longitude");
+    }
+
+    const cabinet = await ctx.db.get(args.id);
+    if (!cabinet || cabinet.tenantId !== tenantId) {
+      throw new Error("Cabinet not found in your tenant");
+    }
+    if (cabinet.gpsLat === args.gpsLat && cabinet.gpsLng === args.gpsLng) {
+      return false;
+    }
+
+    await ctx.db.patch(args.id, { gpsLat: args.gpsLat, gpsLng: args.gpsLng });
+    await audit(ctx, {
+      tenantId,
+      type: "cabinet.gps_updated",
+      entity: "cabinets",
+      entityId: args.id,
+      actorId: user._id,
+      summary: `GPS location updated for cabinet ${cabinet.code}`,
+    });
+    return true;
   },
 });
 

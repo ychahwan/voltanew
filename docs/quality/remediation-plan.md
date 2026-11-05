@@ -1,5 +1,33 @@
 # Remediation plan
 
+## 2026-11-05 — Keep cabinet lists clear of floating mobile navigation
+
+- The emulator screenshot showed cabinet cards partly underneath the floating tab bar. Safe-area padding alone made rows scrollable to the end but did not shorten the list viewport.
+- Added a small viewport clearance in both Cabinets routes and kept the larger scroll-content inset for comfortable scrolling past the last row.
+- Added `cabinetTabBarInset` regression coverage. Focused layout tests, mobile TypeScript, and diff whitespace checks passed before the final emulator rebuild and screenshot.
+
+## 2026-11-05 — Add Users role management and tenant-admin creation
+
+- Added an audited role-change mutation and tenant-admin account creation for tenant/platform admins. Tenant scope, self/platform-admin protection, last-admin preservation, and required password rotation are enforced at the backend.
+- TDD tests cover role mutation authorization/audit, tenant-admin provisioning, and account audit behavior. Deploy and authenticated visual checks are limited to the dev environment by user instruction.
+
+## 2026-11-05 — Mobile Cabinets field hub, GPS capture, and Android packaging
+
+- Replaced the Meter scan tab entry with a theme-aware Cabinets hub: staff search/select an electricity cabinet once, then choose Take meter photo or Update location. The tab uses a server/cabinet icon; the selected cabinet is passed into either flow. The bounded directory skips unneeded device-count reads.
+- Added foreground-only current-location capture and the `cabinets.setGpsLocation` Convex mutation. It limits writes to tenant admins and field operators, validates finite latitude/longitude ranges, verifies same-tenant cabinet ownership, attributes history to the actor, and avoids duplicate events for unchanged coordinates. No location was saved during emulator testing.
+- Updated the development Convex deployment only, after the first emulator run proved it was still using the previous `directoryPage` validator. Production Convex and Render were not changed.
+- TDD/verification: new Convex role/tenant/range/history/no-op tests and location permission/coordinate tests pass; the full suite passed (224 files / 1,610 tests), root and mobile TypeScript checks passed, Vite build passed, ESLint had 0 errors / 27 existing Fast Refresh/generated-file warnings, and `git diff --check` passed. A later icon assertion first failed, then passed after the server-icon change (focused suite: 25 tests).
+- Built and installed the dev APK on `emulator-5554`. Tenant-admin emulator checks verified the Cabinets hub, both action buttons, preselection into GPS editing and meter-photo flow, and an unsaved GPS preview of 33.893798, 35.501800 (±5 m). Field-operator sign-in could not be verified because both supplied password variants were rejected; backend tests cover its authorization. After the final rebuild, the Cabinets title and server icon rendered, but the directory remained in its loading state during the last screenshot; the earlier APK build rendered the directory and both action flows successfully. No meter upload or coordinate save was submitted.
+- Artifacts: `artifacts/volta-dev.apk` (132.3 MB) and `artifacts/volta-dev.aab` (86.9 MB). The AAB is the Play distribution format and allows device-specific APK delivery. Both artifacts use the repository's debug keystore; a production Play-signed bundle requires the organization release key and was not produced. See [Android's app bundle documentation](https://developer.android.com/guide/app-bundle).
+
+## 2026-11-04 — Continue performance and tenant-state audit
+
+- Preserved the account-keyed Convex Auth throttle; no Cloudflare/domain setup is configured or requested now, so source-aware sign-in throttling remains open. The finding records the verified default Convex hosts and required infrastructure boundary.
+- Reduced the Readings Worksheet production route chunk from 509.39 KB to 17.66 KB by loading SheetJS only after import/export; its 499.55 KB chunk is on demand. Added parser and Arabic error-translation coverage.
+- `AppShell` now resets page-local state when either authenticated user or workspace changes. Task image previews release local blob URLs on replacement/unmount without touching remote storage URLs.
+- TDD regressions were added before fixes. The latest full suite passed (222 files / 1,593 tests); root typecheck and production build passed; full ESLint had 0 errors / 27 existing Fast Refresh and generated-file warnings; `git diff --check` passed. No hosted deployment, payment, production data, or migration was run.
+- The full authorization matrix, policy-dependent retention/numbering decisions, staged Convex rollouts, and hosted workload verification remain open; see `audit-findings.md` and `docs/history/known-issues.md`.
+
 ## 2026-11-03 — Complete production Overview aggregate backfills
 
 - Verified Render production's `VITE_CONVEX_URL` and `VITE_CONVEX_SITE_URL` match `.env.render` and the production Convex deployment; the earlier status query had loaded `.env.local` and was correctly identified as dev, so it was not used as production evidence.
@@ -385,6 +413,8 @@ The whole-repository Deep Security Scan did not complete because the scan provid
 42. Expense analytics triggers now compare normalized status as well as financial/category/date fields before treating an update as a no-op. Status-only edits therefore refresh the exact pending/paid directory rollups after backfill. `expensesAggregateScale.test.ts` covers the status-only transition. Full suite (215 files / 1,562 tests), root typecheck, build, and diff check pass; lint has 0 errors / 24 warnings. Hosted Convex OCC and deployment resource behavior remain unverified.
 
 Production migration/deployment/payment actions remain out of scope absent explicit approval.
+
+- Mobile UI follow-up (2026-11-05): Tenant Admin Home, Tasks, and Search screenshots exposed misleading unavailable-trend baselines, a context-free assignee chip row, and autofocus hiding Search guidance. Added trend-aware compact KPI rendering, an assignee label/accessibility description, and user-initiated Search focus. Focused layout tests (2 files / 5 tests), mobile TypeScript, dev and prod APK builds, and diff check passed. Dev APK was installed and the Tenant Admin session verified on the emulator. Prod APK installed, but the supplied Tenant Admin credentials were rejected in the production environment; production login could not be verified. The attached Galaxy was not available in ADB, so installation was performed on emulator-5554.
 
 - Task notification tenancy follow-up (2026-10-23): the shared notification writer now revalidates each stored recipient ID, tenant, and staff role before including task details. Runtime regression covers stale foreign-tenant creator links and corrupt customer recipients. Focused tests, typecheck, targeted lint, and diff check passed; broader task workflow tests are included in the next suite run. No task records were modified.
 - Client archive authorization follow-up (2026-10-23): added schema-aware runtime checks that `clients.remove` rejects office-operator access and cross-tenant IDs, while a tenant-admin archive retains bill/payment rows and emits an audit event. The implementation was already scoped correctly; this closes a regression-coverage gap. Focused test passed (1 file/3 tests); full suite passed (156 files/1,113 tests), root typecheck passed, full lint completed with 0 errors/86 warnings, production build and diff check passed. Hosted authorization/OCC behavior remains unverified.

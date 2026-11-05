@@ -58,6 +58,12 @@
         {
           "photosPermission": "Photo library access lets you attach an existing meter photo to a reading upload."
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Volta uses your current location only when you tap Use current location to set a cabinet's position."
+        }
       ]
     ],
     "experiments": {

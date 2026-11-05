@@ -219,7 +219,6 @@ export default function ClientSearch() {
             placeholder="Name, family, phone or code…"
             placeholderTextColor={color.textDim}
             style={styles.searchInput}
-            autoFocus
             autoCorrect={false}
             autoCapitalize="none"
             returnKeyType="search"

@@ -18,7 +18,7 @@ export interface ScanPhoto {
  * pipeline is unchanged (`lib/upload.ts`); this hook only owns the form
  * around it so the screen can stay declarative.
  */
-export function useMeterScanForm() {
+export function useMeterScanForm(initialCabinetId?: Id<"cabinets">) {
   const accessToken = useAuthToken();
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -26,7 +26,7 @@ export function useMeterScanForm() {
   const [preparing, setPreparing] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
 
-  const [cabinetId, setCabinetId] = useState<Id<"cabinets"> | null>(null);
+  const [cabinetId, setCabinetId] = useState<Id<"cabinets"> | null>(initialCabinetId ?? null);
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const year = useMemo(() => new Date().getFullYear(), []);
 

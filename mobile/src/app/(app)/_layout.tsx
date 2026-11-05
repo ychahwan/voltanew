@@ -30,6 +30,7 @@ const ICONS: Record<TabDef["icon"], { active: IconName; idle: IconName }> = {
   home: { active: "home", idle: "home-outline" },
   clipboard: { active: "clipboard", idle: "clipboard-outline" },
   camera: { active: "camera", idle: "camera-outline" },
+  server: { active: "server", idle: "server-outline" },
   cash: { active: "cash", idle: "cash-outline" },
   check: { active: "checkmark-done", idle: "checkmark-done-outline" },
   receipt: { active: "receipt", idle: "receipt-outline" },
@@ -40,7 +41,8 @@ const ICONS: Record<TabDef["icon"], { active: IconName; idle: IconName }> = {
 const ROUTE_ICON: Record<string, TabDef["icon"]> = {
   home: "home",
   tasks: "clipboard",
-  scan: "camera",
+  scan: "server",
+  "meter-scan": "camera",
   collections: "cash",
   approvals: "check",
   bills: "receipt",

@@ -21,8 +21,10 @@ describe("mobile role route policy", () => {
     expect([...ALL_APP_ROUTES].sort()).toEqual([
       "approvals",
       "bills",
+      "cabinet-locations",
       "collections",
       "home",
+      "meter-scan",
       "scan",
       "search",
       "tasks",
@@ -34,7 +36,12 @@ describe("mobile role route policy", () => {
     (role, allowedRoutes) => {
       expect(tabsForRole(role).map((tab) => tab.href.split("/").pop())).toEqual(allowedRoutes);
       for (const route of ALL_APP_ROUTES) {
-        expect(isRouteAllowed(route, role)).toBe(allowedRoutes.includes(route));
+        const isHiddenCabinetToolRoute =
+          (route === "cabinet-locations" || route === "meter-scan") &&
+          (role === ROLES.TENANT_ADMIN || role === ROLES.FIELD_OPERATOR);
+        expect(isRouteAllowed(route, role)).toBe(
+          allowedRoutes.includes(route) || isHiddenCabinetToolRoute,
+        );
       }
       expect(isRouteAllowed("unregistered-screen", role)).toBe(false);
     },
@@ -45,5 +52,28 @@ describe("mobile role route policy", () => {
     expect(mobileAllowed("unexpected_role")).toBe(false);
     expect(mobileAllowed(undefined)).toBe(false);
     expect(isRouteAllowed("approvals", undefined)).toBe(false);
+  });
+
+  it("allows cabinet GPS editing to field operators and tenant admins only", () => {
+    expect(isRouteAllowed("cabinet-locations", ROLES.FIELD_OPERATOR)).toBe(true);
+    expect(isRouteAllowed("cabinet-locations", ROLES.TENANT_ADMIN)).toBe(true);
+    expect(isRouteAllowed("cabinet-locations", ROLES.OFFICE_OPERATOR)).toBe(false);
+    expect(isRouteAllowed("cabinet-locations", ROLES.COLLECTOR)).toBe(false);
+    expect(isRouteAllowed("cabinet-locations", ROLES.CUSTOMER)).toBe(false);
+    expect(isRouteAllowed("cabinet-locations", ROLES.PLATFORM_ADMIN)).toBe(false);
+    expect(tabsForRole(ROLES.FIELD_OPERATOR).some((tab) => tab.href.includes("cabinet-locations"))).toBe(false);
+    expect(tabsForRole(ROLES.TENANT_ADMIN).some((tab) => tab.href.includes("cabinet-locations"))).toBe(false);
+  });
+
+  it("labels the role tab Cabinets while keeping photo capture as a hidden screen", () => {
+    for (const role of [ROLES.TENANT_ADMIN, ROLES.FIELD_OPERATOR]) {
+      const cabinets = tabsForRole(role).find((tab) => tab.href.endsWith("/scan"));
+      expect(cabinets?.label).toBe("Cabinets");
+      expect(cabinets?.icon).toBe("server");
+      expect(isRouteAllowed("meter-scan", role)).toBe(true);
+    }
+    expect(isRouteAllowed("meter-scan", ROLES.OFFICE_OPERATOR)).toBe(false);
+    expect(isRouteAllowed("meter-scan", ROLES.COLLECTOR)).toBe(false);
+    expect(isRouteAllowed("meter-scan", ROLES.CUSTOMER)).toBe(false);
   });
 });

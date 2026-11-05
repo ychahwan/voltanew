@@ -520,9 +520,8 @@ export const recordAdminAccountEventInternal = internalMutation({
     }
     const tenant = await ctx.db.get(target.tenantId);
     if (!tenant) throw new Error("Account tenant is unavailable");
-    if (args.operation === "created" &&
-      (target.role === ROLES.TENANT_ADMIN || target.role === ROLES.PLATFORM_ADMIN)) {
-      throw new Error("Tenant administrator accounts must be created through tenant onboarding");
+    if (args.operation === "created" && target.role === ROLES.PLATFORM_ADMIN) {
+      throw new Error("Platform administrator accounts cannot be created here");
     }
 
     await audit(ctx, {
@@ -553,6 +552,68 @@ export const updateProfile = mutation({
       throw new Error(`Name must be ${LIMITS.name} characters or fewer`);
     }
     await ctx.db.patch(userId, { name });
+  },
+});
+
+/** Tenant/platform admins manage tenant roles; platform-admin grants stay bootstrap-only. */
+export const changeRole = mutation({
+  args: {
+    userId: v.id("users"),
+    role: roleValidator,
+  },
+  handler: async (ctx, args) => {
+    const actorId = await getAuthUserId(ctx);
+    if (!actorId) throw new Error("Not authenticated");
+    const actor = await ctx.db.get(actorId);
+    if (!actor) throw new Error("Not authenticated");
+    assertPasswordReady(actor);
+    if (actor.role !== ROLES.TENANT_ADMIN && actor.role !== ROLES.PLATFORM_ADMIN) {
+      throw new Error("Forbidden: only admins can change user roles");
+    }
+    await assertTenantActive(ctx, actor);
+
+    const target = await ctx.db.get(args.userId);
+    if (!target) throw new Error("Tenant user not found");
+    if (target._id === actor._id) throw new Error("You cannot change your own role");
+    if (target.role === ROLES.PLATFORM_ADMIN) {
+      throw new Error("Platform administrator accounts cannot be changed here");
+    }
+    if (!target.tenantId) throw new Error("Tenant user not found");
+    if (args.role === ROLES.PLATFORM_ADMIN) {
+      throw new Error("The platform administrator role cannot be assigned here");
+    }
+    if (actor.role === ROLES.TENANT_ADMIN && actor.tenantId !== target.tenantId) {
+      throw new Error("Forbidden: that user belongs to another tenant");
+    }
+
+    const tenant = await ctx.db.get(target.tenantId);
+    if (!tenant) throw new Error("User's workspace no longer exists");
+    if (tenant.deletionStartedAt !== undefined) {
+      throw new Error("This workspace is being permanently deleted. User accounts cannot be changed.");
+    }
+
+    if (target.role === args.role) return { changed: false, role: args.role };
+    if (target.role === ROLES.TENANT_ADMIN && args.role !== ROLES.TENANT_ADMIN) {
+      const tenantAdmins = await ctx.db.query("users")
+        .withIndex("by_tenant_role", (q) =>
+          q.eq("tenantId", target.tenantId).eq("role", ROLES.TENANT_ADMIN),
+        )
+        .take(2);
+      if (tenantAdmins.length < 2) {
+        throw new Error("Cannot remove the last tenant administrator");
+      }
+    }
+
+    await ctx.db.patch(target._id, { role: args.role });
+    await audit(ctx, {
+      tenantId: target.tenantId,
+      type: "user.role_changed",
+      entity: "users",
+      entityId: target._id,
+      actorId: actor._id,
+      summary: `User role changed from ${target.role ?? "unassigned"} to ${args.role}`,
+    });
+    return { changed: true, role: args.role };
   },
 });
 
@@ -828,8 +889,8 @@ export const createUser = action({
     if (args.tempPassword.length < 8) {
       throw new Error("Temporary password must be at least 8 characters");
     }
-    if (args.role === ROLES.PLATFORM_ADMIN || args.role === ROLES.TENANT_ADMIN) {
-      throw new Error("Use Create tenant to add tenant admins");
+    if (args.role === ROLES.PLATFORM_ADMIN) {
+      throw new Error("The platform administrator role cannot be assigned here");
     }
 
     const phone = normalizePhone(args.phone);

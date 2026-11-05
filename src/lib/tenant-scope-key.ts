@@ -1,4 +1,7 @@
-/** Stable React key for page state that is scoped to the active workspace. */
-export function tenantScopeKey(tenantId: string | null | undefined): string {
-  return tenantId ?? "platform-overview";
+/** Stable React key for page state scoped to the authenticated user and workspace. */
+export function tenantScopeKey(
+  userId: string | null | undefined,
+  tenantId: string | null | undefined,
+): string {
+  return `${userId ?? "anonymous"}:${tenantId ?? "platform-overview"}`;
 }

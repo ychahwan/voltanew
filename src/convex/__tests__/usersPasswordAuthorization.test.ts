@@ -445,20 +445,35 @@ describe("user creation action authorization", () => {
     expect(mutated).toEqual([]);
   });
 
-  it.each(["tenant_admin", "platform_admin"])(
-    "rejects direct assignment of the privileged %s role",
-    async (role) => {
-      const { ctx, queried } = actionContext({ role: "tenant_admin" });
+  it("rejects direct assignment of the platform administrator role", async () => {
+    const { ctx, queried } = actionContext({ role: "tenant_admin" });
 
-      await expect((createUser as unknown as Handler)._handler(ctx, {
-        ...createUserArgs,
-        role,
-      })).rejects.toThrow(/Use Create tenant/);
+    await expect((createUser as unknown as Handler)._handler(ctx, {
+      ...createUserArgs,
+      role: "platform_admin",
+    })).rejects.toThrow(/platform administrator role/);
 
-      expect(queried).not.toContain("users:byPhone");
-      expect(auth.createAccount).not.toHaveBeenCalled();
-    },
-  );
+    expect(queried).not.toContain("users:byPhone");
+    expect(auth.createAccount).not.toHaveBeenCalled();
+  });
+
+  it("allows an authorized tenant admin to create a tenant admin in the same tenant", async () => {
+    const { ctx } = actionContext({ role: "tenant_admin", tenantId: "tenant-a" });
+
+    await (createUser as unknown as Handler)._handler(ctx, {
+      ...createUserArgs,
+      role: "tenant_admin",
+    });
+
+    expect(auth.createAccount).toHaveBeenCalledWith(ctx, expect.objectContaining({
+      account: { id: "+10000000003", secret: "temporary-password" },
+      profile: expect.objectContaining({
+        role: "tenant_admin",
+        tenantId: "tenant-a",
+        mustChangePassword: true,
+      }),
+    }));
+  });
 
   it("keeps tenant-admin account creation in their own workspace despite a foreign tenant argument", async () => {
     const { ctx } = actionContext({ role: "tenant_admin", tenantId: "tenant-a" });

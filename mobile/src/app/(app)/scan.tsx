@@ -1,193 +1,138 @@
-import { useEffect, useRef, useState } from "react";
-import { Linking, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { usePaginatedQuery } from "convex/react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { QueryBoundary } from "@/components/QueryBoundary";
-import { Loading } from "@/components/ui";
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { api, type Id } from "@/lib/api";
+import { cabinetListInsets, cabinetTabBarInset } from "@/features/cabinet-locations/layout";
+import { Button } from "@/ui/Button";
 import { ScreenHeader } from "@/ui/ScreenHeader";
-import { Section } from "@/ui/Section";
-import { useUiTheme, space, surface, type, withAlpha, type UiColors } from "@/ui/theme";
-import { useMeterScanForm } from "@/features/meter-scan/useMeterScanForm";
-import { StepCard } from "@/features/meter-scan/components/StepCard";
-import { PhotoStep } from "@/features/meter-scan/components/PhotoStep";
-import { TagStep } from "@/features/meter-scan/components/TagStep";
-import { SubmitStep } from "@/features/meter-scan/components/SubmitStep";
-import { UploadRow, UploadsEmpty } from "@/features/meter-scan/components/UploadRow";
-import { CabinetPicker } from "@/features/meter-scan/components/CabinetPicker";
-import { CameraCapture } from "@/features/meter-scan/components/CameraCapture";
+import { useUiTheme, space, surface, type, type UiColors } from "@/ui/theme";
 
-/**
- * Meter scan — photo → cabinet + month → upload. Camera capture, on-device
- * compression, cabinet search and the Convex upload pipeline are unchanged
- * (`lib/upload.ts`); this screen only composes the new step UI.
- */
-export default function ScanRoute() {
-  return (
-    <QueryBoundary>
-      <MeterScan />
-    </QueryBoundary>
-  );
-}
+const PAGE_SIZE = 25;
 
-function MeterScan() {
+/** Cabinet hub for field teams: choose once, then scan a meter or edit location. */
+export default function CabinetsRoute() {
   const { color, styles } = useUiTheme(createStyles);
-  const form = useMeterScanForm();
   const insets = useSafeAreaInsets();
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const router = useRouter();
+  const [search, setSearch] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<Id<"cabinets"> | null>(null);
 
-  useEffect(
-    () => () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    },
-    [],
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const cabinets = usePaginatedQuery(
+    api.cabinets.directoryPage,
+    { search: searchQuery || undefined, kind: "electricity", includeDeviceCounts: false },
+    { initialNumItems: PAGE_SIZE },
   );
-
-  const openCamera = () => {
-    if (form.permissionState === "denied") {
-      void Linking.openSettings();
-      return;
-    }
-    setCameraOpen(true);
-  };
-
-  const submit = async () => {
-    const ok = await form.submit();
-    if (!ok) return;
-    setToast("Upload queued — the office will review it.");
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2600);
-  };
-
-  if (form.permissionState === "unknown") {
-    return (
-      <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
-        <Loading label="Preparing scanner…" />
-      </View>
-    );
-  }
-
-  const recent = (form.uploads ?? []).slice(0, 8);
+  const selected = cabinets.results.find((cabinet) => cabinet._id === selectedId);
 
   return (
-    <View style={{ flex: 1, backgroundColor: color.bg }}>
-      <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          { paddingTop: space.lg + insets.top },
-        ]}
+    <View style={[styles.screen, { paddingBottom: cabinetTabBarInset() }]}>
+      <FlatList
+        data={cabinets.results}
+        keyExtractor={(item) => item._id}
         keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <ScreenHeader title="Meter scan" caption="Photo in, readings out" />
-
-        {toast ? (
-          <View style={styles.toast} accessibilityRole="alert">
-            <Text style={styles.toastText}>{toast}</Text>
-          </View>
-        ) : null}
-
-        <StepCard
-          step={1}
-          title="Photo"
-          caption="Frame the meter panel so every switch label and number is legible."
-          complete={Boolean(form.photo)}
-        >
-          <PhotoStep
-            photo={form.photo}
-            preparing={form.preparing}
-            photoError={form.photoError}
-            permission={form.permissionState}
-            onOpenCamera={openCamera}
-            onLibrary={() => void form.pickFromLibrary()}
-            onRetake={openCamera}
-            onRequestPermission={() => void form.requestPermission()}
-          />
-        </StepCard>
-
-        <StepCard
-          step={2}
-          title="Tag"
-          caption="Which cabinet is this, and for which billing month?"
-          complete={Boolean(form.cabinetId)}
-        >
-          <TagStep
-            selected={form.selectedCabinet}
-            month={form.month}
-            year={form.year}
-            onOpenPicker={() => setPickerOpen(true)}
-            onClear={() => form.setCabinetId(null)}
-            onMonthChange={form.setMonth}
-          />
-        </StepCard>
-
-        <StepCard
-          step={3}
-          title="Submit"
-          caption="Send the photo for AI reading extraction."
-          complete={false}
-        >
-          <SubmitStep
-            hasPhoto={Boolean(form.photo)}
-            hasCabinet={Boolean(form.cabinetId)}
-            busy={form.busy}
-            error={form.error}
-            onSubmit={() => void submit()}
-          />
-        </StepCard>
-
-        <Section title="Recent uploads">
-          <View style={styles.uploads}>
-            {recent.length === 0 ? (
-              <UploadsEmpty />
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[styles.content, cabinetListInsets(insets.top, insets.bottom)]}
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <ScreenHeader title="Cabinets" caption="Search a cabinet, then choose an action." />
+            <View style={styles.searchWrap}>
+              <Ionicons name="search" size={18} color={color.textDim} />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search cabinet code or name"
+                placeholderTextColor={color.textDim}
+                style={styles.search}
+                accessibilityLabel="Search cabinets"
+                autoCorrect={false}
+                autoCapitalize="none"
+              />
+              {search ? <Pressable onPress={() => setSearch("")} accessibilityRole="button" accessibilityLabel="Clear search"><Text style={styles.clear}>Clear</Text></Pressable> : null}
+            </View>
+            {selected ? (
+              <View style={styles.selectedCard}>
+                <Text style={styles.sectionTitle}>Selected cabinet</Text>
+                <Text style={styles.cabinetName}>{selected.code} · {selected.name}</Text>
+                <Text style={styles.caption}>{[selected.zone, selected.location].filter(Boolean).join(" — ") || "No address recorded"}</Text>
+                <View style={styles.actions}>
+                  <Button
+                    title="Take meter photo"
+                    icon="camera"
+                    onPress={() => router.push({ pathname: "./meter-scan", params: { cabinetId: selected._id } })}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    title="Update location"
+                    icon="location"
+                    variant="outline"
+                    onPress={() => router.push({ pathname: "./cabinet-locations", params: { cabinetId: selected._id } })}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+              </View>
             ) : (
-              recent.map((upload) => <UploadRow key={upload._id} upload={upload} />)
+              <View style={styles.hint}><Text style={styles.caption}>Select a cabinet to choose an action.</Text></View>
             )}
+            <Text style={styles.sectionTitle}>Electricity cabinets</Text>
+            {cabinets.status === "LoadingFirstPage" ? <Text style={styles.caption}>Loading cabinets…</Text> : null}
           </View>
-        </Section>
-      </ScrollView>
-
-      <CabinetPicker
-        visible={pickerOpen}
-        selectedId={form.cabinetId}
-        onSelect={(id) => {
-          form.setCabinetId(id);
-          setPickerOpen(false);
+        }
+        renderItem={({ item }) => {
+          const active = item._id === selectedId;
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={`${item.code}, ${item.name}${item.gpsLat !== undefined && item.gpsLng !== undefined ? ", location set" : ", location not set"}`}
+              onPress={() => setSelectedId(item._id)}
+              style={[styles.row, active && styles.rowSelected]}
+            >
+              <View style={styles.rowText}>
+                <Text style={styles.cabinetName} numberOfLines={1}>{item.code} · {item.name}</Text>
+                <Text style={styles.caption} numberOfLines={1}>{[item.zone, item.location].filter(Boolean).join(" — ") || "No address recorded"}</Text>
+              </View>
+              <Ionicons name={active ? "checkmark-circle" : "chevron-forward"} size={20} color={active ? color.accent : color.textDim} />
+            </Pressable>
+          );
         }}
-        onClose={() => setPickerOpen(false)}
+        ListEmptyComponent={cabinets.status !== "LoadingFirstPage" ? <Text style={styles.empty}>No matching cabinets.</Text> : null}
+        onEndReached={() => { if (cabinets.status === "CanLoadMore") cabinets.loadMore(PAGE_SIZE); }}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={cabinets.status === "LoadingMore" ? <Text style={styles.footer}>Loading more…</Text> : null}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
       />
-
-      <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
-        <CameraCapture
-          open={cameraOpen}
-          onCancel={() => setCameraOpen(false)}
-          onCapture={(uri) => {
-            setCameraOpen(false);
-            void form.adoptPhoto(uri);
-          }}
-        />
-      </Modal>
     </View>
   );
 }
 
 function createStyles(color: UiColors) {
   return StyleSheet.create({
-  content: {
-    padding: space.lg,
-    gap: space.lg,
-    paddingBottom: 120,
-  },
-  uploads: { gap: space.md },
-  toast: {
-    borderRadius: surface.card,
-    borderWidth: 1,
-    borderColor: withAlpha(color.green, 0.3),
-    backgroundColor: withAlpha(color.green, 0.12),
-    paddingVertical: space.md,
-    paddingHorizontal: space.lg,
-  },
-  toastText: { ...type.label, color: color.green, fontWeight: "600" },
+    screen: { flex: 1, backgroundColor: color.bg },
+    content: { paddingHorizontal: space.lg, gap: space.sm },
+    header: { gap: space.md, marginBottom: space.md },
+    searchWrap: { minHeight: 48, borderRadius: surface.field, borderWidth: 1, borderColor: color.border, backgroundColor: color.inputBg, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.sm },
+    search: { flex: 1, minWidth: 0, color: color.text, ...type.body, paddingVertical: space.sm },
+    clear: { color: color.accent, ...type.caption, fontWeight: "700" },
+    selectedCard: { backgroundColor: color.card, borderWidth: 1, borderColor: color.border, borderRadius: surface.card, padding: space.lg, gap: space.sm },
+    hint: { borderRadius: surface.field, backgroundColor: color.card, padding: space.md },
+    sectionTitle: { ...type.sectionTitle, color: color.text },
+    cabinetName: { ...type.rowTitle, color: color.text, fontWeight: "700", flexShrink: 1 },
+    caption: { ...type.caption, color: color.textDim },
+    actions: { flexDirection: "row", gap: space.sm, marginTop: space.xs },
+    row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 64, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: surface.field, backgroundColor: color.card },
+    rowSelected: { borderWidth: 1, borderColor: color.accent },
+    rowText: { flex: 1, minWidth: 0, gap: space.xs },
+    separator: { height: space.sm },
+    empty: { ...type.body, color: color.textDim, textAlign: "center", padding: space.xl },
+    footer: { ...type.caption, color: color.textDim, textAlign: "center", padding: space.md },
   });
 }

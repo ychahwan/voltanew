@@ -11,6 +11,7 @@ import {
 import { normalizeTheme } from "@/lib/themes";
 import { useLanguage } from "@/lib/i18n";
 import { tenantScopeKey } from "@/lib/tenant-scope-key";
+import { desktopSidebarWidthClass } from "@/lib/app-shell-layout";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { ROLES, type Role } from "@/convex/schema";
 import { cn } from "@/lib/utils";
@@ -168,7 +169,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside
         className={cn(
           "sticky top-0 z-40 hidden h-dvh min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 lg:flex relative",
-          sidebarCollapsed ? "w-16" : "w-[272px]",
+          desktopSidebarWidthClass(sidebarCollapsed),
         )}
       >
         <div
@@ -274,7 +275,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         }
                       >
                         <Icon className="size-4 shrink-0" />
-                        {!sidebarCollapsed && t(item.label)}
+                        {!sidebarCollapsed && (
+                          <span className="min-w-0 truncate">{t(item.label)}</span>
+                        )}
                       </NavLink>
                     );
                   })}
@@ -304,7 +307,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <NotificationBell />
           </div>
           {/* Right: tenant badge + account chip, pushed to the far edge. */}
-          <div className="ms-auto flex min-w-0 items-center justify-end gap-1 sm:gap-2">
+          <div className="ms-auto flex min-w-0 max-w-full items-center justify-end gap-1 sm:gap-2">
             {!isPlatformAdmin && myTenant?.name && (
               <Badge
                 variant="secondary"
@@ -320,7 +323,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-9 min-w-9 gap-1.5 px-1.5 sm:px-2"
+                  className="h-9 min-w-9 max-w-full shrink gap-1.5 px-1.5 sm:px-2"
                   aria-label={`${t("Account")}: ${identityLabel}`}
                   title={identityLabel}
                   data-testid="header-account-menu"
@@ -451,11 +454,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Sheet>
         </div>
 
-        {/* Reset page-local cursors, selections, dialogs, and form state whenever
-            a platform admin changes tenant context. Backend guards remain the
-            authorization boundary; this prevents stale UI state crossing workspaces. */}
+        {/* Reset page-local state whenever identity or workspace context changes.
+            Backend guards remain the authorization boundary. */}
         <main
-          key={tenantScopeKey(user?.tenantId)}
+          key={tenantScopeKey(user?._id, user?.tenantId)}
           className="flex-1 px-4 py-6 sm:px-6 lg:px-8"
         >
           {children}

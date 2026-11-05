@@ -13,6 +13,8 @@
     "deploy:render:prod": "node --env-file=.env.render scripts/deploy-render.mjs preflight prod && convex deploy --env-file .env.render --typecheck disable --codegen disable && node --env-file=.env.render scripts/deploy-render.mjs prod",
     "apk:dev": "node scripts/build-mobile-apk.mjs dev",
     "apk:prod": "node scripts/build-mobile-apk.mjs prod",
+    "aab:dev": "node scripts/build-mobile-aab.mjs dev",
+    "aab:prod": "node scripts/build-mobile-aab.mjs prod",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "format": "prettier --write .",

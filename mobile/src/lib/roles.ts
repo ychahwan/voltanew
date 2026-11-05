@@ -3,6 +3,8 @@ import { ROLES, type Role } from "./api";
 /** Every route file inside (app)/ — expo-router registers ALL of them. */
 export const ALL_APP_ROUTES = [
   "home",
+  "cabinet-locations",
+  "meter-scan",
   "tasks",
   "scan",
   "collections",
@@ -24,6 +26,9 @@ export const ALL_APP_ROUTES = [
 export function isRouteAllowed(routeName: string | undefined, role: Role | undefined): boolean {
   if (!routeName || routeName === "" || routeName === "(app)") return true;
   if (!(ALL_APP_ROUTES as readonly string[]).includes(routeName)) return false;
+  if (routeName === "cabinet-locations" || routeName === "meter-scan") {
+    return role === ROLES.TENANT_ADMIN || role === ROLES.FIELD_OPERATOR;
+  }
   return tabsForRole(role).some((tab) => tab.href === `/(app)/${routeName}`);
 }
 
@@ -114,7 +119,7 @@ export function roleLabel(role: Role | undefined): string {
 export interface TabDef {
   href: string;
   label: string;
-  icon: "home" | "clipboard" | "camera" | "cash" | "check" | "receipt" | "search";
+  icon: "home" | "clipboard" | "camera" | "server" | "cash" | "check" | "receipt" | "search";
 }
 
 export function tabsForRole(role: Role | undefined): TabDef[] {
@@ -122,7 +127,7 @@ export function tabsForRole(role: Role | undefined): TabDef[] {
     case ROLES.FIELD_OPERATOR:
       return [
         { href: "/(app)/tasks", label: "Tasks", icon: "clipboard" },
-        { href: "/(app)/scan", label: "Meter scan", icon: "camera" },
+        { href: "/(app)/scan", label: "Cabinets", icon: "server" },
       ];
     case ROLES.COLLECTOR:
       return [
@@ -136,7 +141,7 @@ export function tabsForRole(role: Role | undefined): TabDef[] {
         { href: "/(app)/search", label: "Search", icon: "search" },
         { href: "/(app)/approvals", label: "Approvals", icon: "check" },
         { href: "/(app)/tasks", label: "Tasks", icon: "clipboard" },
-        { href: "/(app)/scan", label: "Meter scan", icon: "camera" },
+        { href: "/(app)/scan", label: "Cabinets", icon: "server" },
       ];
     case ROLES.OFFICE_OPERATOR:
       return [

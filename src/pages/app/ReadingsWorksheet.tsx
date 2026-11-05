@@ -25,10 +25,6 @@ import {
   kwhFor,
   worksheetProgress,
   isRowEnterable,
-  buildWorksheetAoa,
-  parseWorksheetAoa,
-  worksheetSheetName,
-  worksheetFileName,
   worksheetPrintHtml,
   type WorksheetRow,
 } from "@/lib/readings-worksheet";
@@ -48,10 +44,13 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import { Link } from "react-router";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
+import {
+  downloadReadingsWorksheet,
+  readReadingsWorksheetFile,
+} from "@/lib/readings-xlsx";
 
 type WRow = FunctionReturnType<typeof api.readings.worksheet>["page"][number];
 
@@ -306,36 +305,19 @@ export default function ReadingsWorksheet() {
   }, [saveAll]);
 
   // ── XLSX export / import / print ──────────────────────────────────────────
-  const exportXlsx = () => {
-    const aoa = buildWorksheetAoa(visible);
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [
-      { wch: 12 },
-      { wch: 24 },
-      { wch: 10 },
-      { wch: 16 },
-      { wch: 18 },
-      { wch: 9 },
-      { wch: 12 },
-      { wch: 12 },
-      { wch: 10 },
-    ];
-    XLSX.utils.book_append_sheet(wb, ws, worksheetSheetName(year, month));
-    XLSX.writeFile(wb, worksheetFileName(year, month));
+  const exportXlsx = async () => {
+    try {
+      await downloadReadingsWorksheet(visible, year, month);
+    } catch (e) {
+      toast.error(friendlyError(e, t("Could not export readings worksheet")));
+    }
   };
 
   const importXlsx = async (file: File) => {
     setImporting(true);
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: "array" });
-      const sheet = wb.Sheets[wb.SheetNames[0]];
-      const aoa = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-        header: 1,
-        defval: "",
-      });
-      const { rows: importRows, skipped } = parseWorksheetAoa(aoa);
+      const { rows: importRows, skipped } =
+        await readReadingsWorksheetFile(file);
       if (importRows.length === 0) {
         toast.error(
           t("No usable rows found — expected columns Switch + Current"),

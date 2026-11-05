@@ -73,6 +73,15 @@ export const AR: Record<string, string> = {
   "Full access": "وصول كامل",
   "Platform Admin": "مدير المنصة",
   "Tenant Admin": "مدير المؤسسة",
+  "Change role": "تغيير الدور",
+  "Change role for {name}": "تغيير دور {name}",
+  "Change user role": "تغيير دور المستخدم",
+  "Changes access for {name} immediately. The last tenant admin cannot be demoted.":
+    "سيؤدي ذلك إلى تغيير صلاحيات {name} فورًا. لا يمكن تخفيض رتبة آخر مدير للمؤسسة.",
+  "Role updated to {role}": "تم تحديث الدور إلى {role}",
+  "Role unchanged": "لم يتغير الدور",
+  "Failed to update user role": "تعذر تحديث دور المستخدم",
+  "Save role": "حفظ الدور",
   "Office Operator": "موظف مكتب",
   "Field Operator": "موظف ميداني",
   Collector: "محصل",
@@ -938,6 +947,8 @@ export const AR: Record<string, string> = {
   "Create tenant": "إنشاء المؤسسة",
   "New user": "مستخدم جديد",
   "Create user": "إنشاء مستخدم",
+  "Create tenant users, including tenant admins, with a temporary password. Users change it at first login.":
+    "أنشئ مستخدمي المؤسسة، بما في ذلك مديريها، بكلمة مرور مؤقتة. يغيّر المستخدم كلمة المرور عند أول دخول.",
   "They sign in with their phone number + the temporary password, then set a new one.":
     "يدخلون برقم هاتفهم + كلمة المرور المؤقتة، ثم يضعون كلمة مرور جديدة.",
   "Phone number": "رقم الهاتف",
@@ -1011,6 +1022,7 @@ export const AR: Record<string, string> = {
   "Failed to save {code}": "فشل حفظ {code}",
   "No pending edits": "لا تعديلات معلقة",
   "Saved {count} reading(s)": "تم حفظ {count} قراءة",
+  "Could not export readings worksheet": "تعذّر تصدير ورقة القراءات",
   "No usable rows found — expected columns Switch + Current":
     "لا صفوف صالحة — يُتوقع عمودا Switch + Current",
   "Imported {count} reading(s)": "تم استيراد {count} قراءة",
