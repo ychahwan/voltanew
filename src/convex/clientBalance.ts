@@ -151,7 +151,8 @@ export function calculateTenantOutstandingByBill(
   return [...dueByBill].map(([billId, { currency, due }]) => ({ billId, currency, amount: due }));
 }
 
-const RECONCILIATION_PAGE_SIZE = 1;
+// A page balances usable review throughput with the per-client history reads.
+const RECONCILIATION_PAGE_SIZE = 25;
 const MAX_RECONCILIATION_BATCH_SIZE = 1;
 export const MAX_BALANCE_HISTORY_DOCUMENTS = 8_000;
 
@@ -326,19 +327,25 @@ async function calculateReconciliationBalance(
   ctx: QueryCtx | MutationCtx,
   tenantId: Id<"tenants">,
   clientId: Id<"clients">,
+  budget?: BalanceHistoryReadBudget,
 ): Promise<number> {
   if (await clientBalanceRollupReady(ctx)) {
     const byCurrency = await queryClientBalanceRollup(ctx, tenantId, clientId);
     return requireSafeBalance(byCurrency.reduce((sum, row) => sum + row.amount, 0));
   }
-  const { bills, payments } = await loadBalanceHistory(ctx.db, clientId);
+  const { bills, payments, documentsRead } = await loadBalanceHistory(
+    ctx.db,
+    clientId,
+    budget?.remaining ?? MAX_BALANCE_HISTORY_DOCUMENTS,
+  );
+  if (budget) budget.remaining -= documentsRead;
   return requireSafeBalance(calculateClientBalance(tenantId, bills, payments));
 }
 
 /**
  * Preview legacy cached client balances without writing customer records.
- * Each page is deliberately small because authoritative balances are derived
- * from each client's indexed bill/payment history.
+ * Pages are bounded by both client count and a shared source-history read
+ * budget when rollups are unavailable.
  */
 export const previewReconciliation = query({
   args: {
@@ -370,21 +377,24 @@ export const previewReconciliation = query({
         numItems: RECONCILIATION_PAGE_SIZE,
       });
 
-    const rows = await Promise.all(page.page.map(async (client) => {
+    const budget: BalanceHistoryReadBudget = { remaining: MAX_BALANCE_HISTORY_DOCUMENTS };
+    const rows = [];
+    for (const client of page.page) {
       const authoritativeBalanceDue = await calculateReconciliationBalance(
         ctx,
         tenantId,
         client._id,
+        budget,
       );
-      return {
+      rows.push({
         clientId: client._id,
         code: client.code,
         name: client.name,
         storedBalanceDue: client.balanceDue,
         authoritativeBalanceDue,
         difference: authoritativeBalanceDue - client.balanceDue,
-      };
-    }));
+      });
+    }
 
     return {
       rows,

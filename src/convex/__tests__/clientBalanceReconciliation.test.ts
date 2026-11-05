@@ -76,6 +76,26 @@ async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown>) 
 }
 
 describe("client balance reconciliation", () => {
+  it("previews clients in reviewable batches instead of one client per page", async () => {
+    const { ctx, tables } = fixture();
+    tables.clients.push(...Array.from({ length: 30 }, (_, index) => ({
+      _id: `client-extra-${index}`,
+      tenantId: "tenant-a",
+      code: `CL-${String(index + 10).padStart(5, "0")}`,
+      name: `Client ${index}`,
+      balanceDue: 0,
+    })));
+
+    const result = await invoke(previewReconciliation, ctx, {}) as {
+      rows: Array<Record<string, unknown>>;
+      isDone: boolean;
+    };
+
+    expect(result.rows.length).toBeGreaterThan(1);
+    expect(result.rows.length).toBeLessThanOrEqual(25);
+    expect(result.isDone).toBe(false);
+  });
+
   it("previews authoritative balances without changing client records", async () => {
     const { ctx, tables } = fixture();
     const result = await invoke(previewReconciliation, ctx, {}) as {

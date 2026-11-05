@@ -325,14 +325,28 @@ export const AR: Record<string, string> = {
   Type: "النوع",
   Billing: "الفوترة",
   "Legacy balance review": "مراجعة الأرصدة القديمة",
+  "Use non-void bills minus approved payments to check saved client balances. Corrections are optional, one at a time, and recorded in History.":
+    "تحقق من أرصدة العملاء المحفوظة بطرح الدفعات المعتمدة من الفواتير غير الملغاة. التصحيحات اختيارية وتُجرى عميلًا واحدًا في كل مرة، وتُسجّل في السجل.",
   "Compare cached client balances with non-void bills less approved payments. This does not change bills or payments; corrections require an administrator to review each client and are recorded in history.":
     "قارن أرصدة العملاء المخزنة بالفواتير غير الملغاة بعد طرح الدفعات المعتمدة. لا يؤدي ذلك إلى تغيير الفواتير أو الدفعات؛ يجب أن يراجع المدير كل عميل وتُسجّل التصحيحات في السجل.",
   "Preview balances": "معاينة الأرصدة",
+  "Close preview": "إغلاق المعاينة",
   "Hide review": "إخفاء المراجعة",
   "No clients are available for review.": "لا يوجد عملاء للمراجعة.",
   "Cached: {cached} · From bills/payments: {calculated}":
     "المخزن: {cached} · حسب الفواتير/الدفعات: {calculated}",
   Matches: "متطابق",
+  "Saved balance": "الرصيد المحفوظ",
+  "Calculated balance": "الرصيد المحسوب",
+  "Difference found": "يوجد فرق",
+  "Search this page by name or code…": "ابحث في هذه الصفحة بالاسم أو الرمز…",
+  "Differences only": "الفروقات فقط",
+  "Showing {visible} of {total} clients on this page ({differences} differences).":
+    "عرض {visible} من أصل {total} عميلًا في هذه الصفحة ({differences} فروقات).",
+  "No clients match these filters.": "لا يوجد عملاء مطابقون لهذه عوامل التصفية.",
+  "Review up to 25 clients per page. Corrections are still confirmed individually. Re-preview if source data changes before approval.":
+    "راجع حتى 25 عميلًا في كل صفحة. يظل تأكيد التصحيحات لكل عميل على حدة. أعد المعاينة إذا تغيّرت البيانات قبل الموافقة.",
+  "Next 25 clients": "الـ25 عميلًا التاليين",
   "Review correction": "مراجعة التصحيح",
   "One client per page. Re-preview if bills, payments, or the cached value changes before approval.":
     "عميل واحد في كل صفحة. أعد المعاينة إذا تغيّرت الفواتير أو الدفعات أو الرصيد المخزن قبل الموافقة.",
