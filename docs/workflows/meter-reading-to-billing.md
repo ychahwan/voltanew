@@ -6,6 +6,8 @@ Upload records are stored in `uploads`; OCR/model parsing is in `src/lib/ai-mete
 
 ## Current behavior after this change
 
+AI Meter Photos shows each authorized, verified upload image in an in-page dialog. Opening a photo keeps the reviewer on the upload list; closing the dialog returns focus to that list. The preview uses the existing tenant-checked storage URL from `aiReading.listUploads`.
+
 AI processing stores extracted meter values as upload proposals (`status: review`). Authorized upload managers can approve or reject each proposal. Proposal generation and approval both require an active consumption-billed switch; approval also validates tenant/cabinet/client relationships, rejects an existing switch-period reading, inserts the reading through the shared chronological chain writer, updates proposal/upload state, and writes an event. This mirrors the manual worksheet's active-consumption eligibility, preventing fixed-billing or newly suspended switches from acquiring billable meter reads through stale AI proposals. Rejection creates no reading. Upload periods require an integer month and a year from 1900 through 9999. Existing uploads remain compatible because proposal fields are optional and no migration was run.
 
 Public AI-reading mutations use the same trigger-wrapped mutation builder as the Readings module. AI approval and optional deletion of upload-linked readings therefore update the tenant/year/month reading-count Aggregate in the same transaction. A runtime regression verifies concurrent approval creates one reading/count and that upload removal decrements the count. Hosted component/OCC behavior remains unverified.

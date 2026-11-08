@@ -128,7 +128,13 @@ export const tvCablePage = query({
   args: {
     paginationOpts: paginationOptsValidator,
     search: v.optional(v.string()),
-    status: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+    status: v.optional(
+      v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
+    ),
   },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
@@ -145,27 +151,45 @@ export const tvCablePage = query({
       numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
     };
     const status = args.status;
-    const codeToken = search && !search.includes("-") && /^[A-Z0-9]{2,}$/.test(search)
-      ? search
-      : undefined;
+    const codeToken =
+      search && !search.includes("-") && /^[A-Z0-9]{2,}$/.test(search)
+        ? search
+        : undefined;
     const result = codeToken
       ? await ctx.db
           .query("tvCables")
           .withSearchIndex("search_code", (q) => {
-            const searchQuery = q.search("code", codeToken).eq("tenantId", tenantId);
+            const searchQuery = q
+              .search("code", codeToken)
+              .eq("tenantId", tenantId);
             return status ? searchQuery.eq("status", status) : searchQuery;
           })
           .paginate(pageOptions)
-      : await (status
-      ? ctx.db.query("tvCables").withIndex("by_tenant_status_code", (q) => {
-          const range = q.eq("tenantId", tenantId).eq("status", status);
-          return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
-        }).order("asc")
-      : ctx.db.query("tvCables").withIndex("by_tenant_code", (q) => {
-          const range = q.eq("tenantId", tenantId);
-          return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
-        }).order("asc")
-    ).paginate(pageOptions);
+      : await (
+          status
+            ? ctx.db
+                .query("tvCables")
+                .withIndex("by_tenant_status_code", (q) => {
+                  const range = q.eq("tenantId", tenantId).eq("status", status);
+                  return search
+                    ? range
+                        .gte("code", search)
+                        .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+                    : range;
+                })
+                .order("asc")
+            : ctx.db
+                .query("tvCables")
+                .withIndex("by_tenant_code", (q) => {
+                  const range = q.eq("tenantId", tenantId);
+                  return search
+                    ? range
+                        .gte("code", search)
+                        .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+                    : range;
+                })
+                .order("asc")
+        ).paginate(pageOptions);
     const page = await Promise.all(
       result.page.map(async (cable) => {
         const [client, cabinet] = await Promise.all([
@@ -197,7 +221,13 @@ export const switchPage = query({
     search: v.optional(v.string()),
     type: v.optional(v.string()),
     billingMode: v.optional(switchBillingModeValidator),
-    status: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
+    status: v.optional(
+      v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
+    ),
   },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
@@ -217,54 +247,109 @@ export const switchPage = query({
     const { type, billingMode, status } = args;
     let indexedQuery = switches.withIndex("by_tenant_code", (q) => {
       const range = q.eq("tenantId", tenantId);
-      return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+      return search
+        ? range
+            .gte("code", search)
+            .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+        : range;
     });
     if (type && billingMode && status) {
-      indexedQuery = switches.withIndex("by_tenant_billing_type_status_code", (q) => {
-        const range = q.eq("tenantId", tenantId).eq("billingMode", billingMode).eq("type", type).eq("status", status);
-        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
-      });
+      indexedQuery = switches.withIndex(
+        "by_tenant_billing_type_status_code",
+        (q) => {
+          const range = q
+            .eq("tenantId", tenantId)
+            .eq("billingMode", billingMode)
+            .eq("type", type)
+            .eq("status", status);
+          return search
+            ? range
+                .gte("code", search)
+                .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+            : range;
+        },
+      );
     } else if (type && billingMode) {
       indexedQuery = switches.withIndex("by_tenant_billing_type_code", (q) => {
-        const range = q.eq("tenantId", tenantId).eq("billingMode", billingMode).eq("type", type);
-        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+        const range = q
+          .eq("tenantId", tenantId)
+          .eq("billingMode", billingMode)
+          .eq("type", type);
+        return search
+          ? range
+              .gte("code", search)
+              .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+          : range;
       });
     } else if (type && status) {
       indexedQuery = switches.withIndex("by_tenant_type_status_code", (q) => {
-        const range = q.eq("tenantId", tenantId).eq("type", type).eq("status", status);
-        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+        const range = q
+          .eq("tenantId", tenantId)
+          .eq("type", type)
+          .eq("status", status);
+        return search
+          ? range
+              .gte("code", search)
+              .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+          : range;
       });
     } else if (type) {
       indexedQuery = switches.withIndex("by_tenant_type_code", (q) => {
         const range = q.eq("tenantId", tenantId).eq("type", type);
-        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+        return search
+          ? range
+              .gte("code", search)
+              .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+          : range;
       });
     } else if (billingMode && status) {
-      indexedQuery = switches.withIndex("by_tenant_billing_status_code", (q) => {
-        const range = q.eq("tenantId", tenantId).eq("billingMode", billingMode).eq("status", status);
-        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
-      });
+      indexedQuery = switches.withIndex(
+        "by_tenant_billing_status_code",
+        (q) => {
+          const range = q
+            .eq("tenantId", tenantId)
+            .eq("billingMode", billingMode)
+            .eq("status", status);
+          return search
+            ? range
+                .gte("code", search)
+                .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+            : range;
+        },
+      );
     } else if (billingMode) {
       indexedQuery = switches.withIndex("by_tenant_billing_mode_code", (q) => {
         const range = q.eq("tenantId", tenantId).eq("billingMode", billingMode);
-        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+        return search
+          ? range
+              .gte("code", search)
+              .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+          : range;
       });
     } else if (status) {
       indexedQuery = switches.withIndex("by_tenant_status_code", (q) => {
         const range = q.eq("tenantId", tenantId).eq("status", status);
-        return search ? range.gte("code", search).lt("code", `${search}${String.fromCharCode(0xffff)}`) : range;
+        return search
+          ? range
+              .gte("code", search)
+              .lt("code", `${search}${String.fromCharCode(0xffff)}`)
+          : range;
       });
     }
-    const codeToken = search && !search.includes("-") && /^[A-Z0-9]{2,}$/.test(search)
-      ? search
-      : undefined;
+    const codeToken =
+      search && !search.includes("-") && /^[A-Z0-9]{2,}$/.test(search)
+        ? search
+        : undefined;
     const result = codeToken
       ? await ctx.db
           .query("switches")
           .withSearchIndex("search_code", (q) => {
-            let searchQuery = q.search("code", codeToken).eq("tenantId", tenantId);
+            let searchQuery = q
+              .search("code", codeToken)
+              .eq("tenantId", tenantId);
             if (type) searchQuery = searchQuery.eq("type", type);
-            if (billingMode) searchQuery = searchQuery.eq("billingMode", billingMode);
+            if (billingMode)
+              searchQuery = searchQuery.eq("billingMode", billingMode);
             if (status) searchQuery = searchQuery.eq("status", status);
             return searchQuery;
           })
@@ -378,36 +463,72 @@ export const searchClientOptions = query({
         Boolean(client && client.tenantId === tenantId),
     );
     const search = args.q.trim();
+    const phoneDigits = search.replace(/\D/g, "");
+    const isPhoneQuery = /^[+\d\s().-]+$/.test(search);
+    const phonePrefix = search.startsWith("+")
+      ? `+${phoneDigits}`
+      : phoneDigits.startsWith("961")
+        ? `+${phoneDigits}`
+        : `+961${phoneDigits.replace(/^0+/, "")}`;
     if (search.length < 2 || search.length > 100) {
       return selectedRows.map((client) => ({
         _id: client._id,
         name: client.name,
         family: client.family,
         code: client.code,
+        phone: client.phone,
       }));
     }
-    const [nameMatches, codeMatches] = await Promise.all([
-      ctx.db
-        .query("clients")
-        .withSearchIndex("search_name", (q) =>
-          q.search("name", search).eq("tenantId", tenantId),
-        )
-        .take(15),
-      ctx.db
-        .query("clients")
-        .withIndex("by_tenant_code", (q) =>
-          q
-            .eq("tenantId", tenantId)
-            .gte("code", search.toUpperCase())
-            .lt(
-              "code",
-              `${search.toUpperCase()}${String.fromCharCode(0xffff)}`,
-            ),
-        )
-        .take(15),
-    ]);
+    const [nameMatches, familyMatches, codeMatches, phoneMatches] =
+      await Promise.all([
+        /\p{L}/u.test(search)
+          ? ctx.db
+              .query("clients")
+              .withSearchIndex("search_name", (q) =>
+                q.search("name", search).eq("tenantId", tenantId),
+              )
+              .take(15)
+          : Promise.resolve([]),
+        /\p{L}/u.test(search)
+          ? ctx.db
+              .query("clients")
+              .withSearchIndex("search_family", (q) =>
+                q.search("family", search).eq("tenantId", tenantId),
+              )
+              .take(15)
+          : Promise.resolve([]),
+        ctx.db
+          .query("clients")
+          .withIndex("by_tenant_code", (q) =>
+            q
+              .eq("tenantId", tenantId)
+              .gte("code", search.toUpperCase())
+              .lt(
+                "code",
+                `${search.toUpperCase()}${String.fromCharCode(0xffff)}`,
+              ),
+          )
+          .take(15),
+        isPhoneQuery && phoneDigits.length >= 2
+          ? ctx.db
+              .query("clients")
+              .withIndex("by_tenant_phone", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .gte("phone", phonePrefix)
+                  .lt("phone", `${phonePrefix}${String.fromCharCode(0xffff)}`),
+              )
+              .take(15)
+          : Promise.resolve([]),
+      ]);
     const byId = new Map(
-      [...selectedRows, ...nameMatches, ...codeMatches]
+      [
+        ...selectedRows,
+        ...nameMatches,
+        ...familyMatches,
+        ...codeMatches,
+        ...phoneMatches,
+      ]
         .filter(
           (client): client is Doc<"clients"> => client.tenantId === tenantId,
         )
@@ -418,6 +539,7 @@ export const searchClientOptions = query({
       name: client.name,
       family: client.family,
       code: client.code,
+      phone: client.phone,
     }));
   },
 });
@@ -457,19 +579,46 @@ export const searchCabinetOptions = query({
       }));
     }
 
-    const matches = await ctx.db
-      .query("cabinets")
-      .withIndex("by_tenant_kind_code", (q) =>
-        q
-          .eq("tenantId", tenantId)
-          .eq("kind", args.kind)
-          .gte("code", search)
-          .lt("code", `${search}${String.fromCharCode(0xffff)}`),
-      )
-      .take(20);
+    const isCodeQuery = /^[A-Z0-9-]+$/.test(search);
+    const [codeMatches, nameMatches] = await Promise.all([
+      isCodeQuery
+        ? search.includes("-")
+          ? ctx.db
+              .query("cabinets")
+              .withIndex("by_tenant_kind_code", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .eq("kind", args.kind)
+                  .gte("code", search)
+                  .lt("code", `${search}${String.fromCharCode(0xffff)}`),
+              )
+              .take(20)
+          : ctx.db
+              .query("cabinets")
+              .withSearchIndex("search_code", (q) =>
+                q
+                  .search("code", search)
+                  .eq("tenantId", tenantId)
+                  .eq("kind", args.kind),
+              )
+              .take(20)
+        : Promise.resolve([]),
+      ctx.db
+        .query("cabinets")
+        .withSearchIndex("search_name", (q) =>
+          q
+            .search("name", args.q.trim())
+            .eq("tenantId", tenantId)
+            .eq("kind", args.kind),
+        )
+        .take(20),
+    ]);
     const byId = new Map(
-      [...selectedRows, ...matches]
-        .filter((cabinet) => cabinet.tenantId === tenantId)
+      [...selectedRows, ...codeMatches, ...nameMatches]
+        .filter(
+          (cabinet) =>
+            cabinet.tenantId === tenantId && cabinet.kind === args.kind,
+        )
         .map((cabinet) => [cabinet._id, cabinet] as const),
     );
     return [...byId.values()]
@@ -823,9 +972,10 @@ export const getSwitch = query({
     return {
       ...sw,
       cabinetCode: cabinet?.tenantId === tenantId ? cabinet.code : null,
-      clientName: client?.tenantId === tenantId
-        ? `${client.name} ${client.family ?? ""}`.trim()
-        : null,
+      clientName:
+        client?.tenantId === tenantId
+          ? `${client.name} ${client.family ?? ""}`.trim()
+          : null,
     };
   },
 });
@@ -849,9 +999,10 @@ export const getTvCable = query({
     return {
       ...cable,
       cabinetCode: cabinet?.tenantId === tenantId ? cabinet.code : null,
-      clientName: client?.tenantId === tenantId
-        ? `${client.name} ${client.family ?? ""}`.trim()
-        : null,
+      clientName:
+        client?.tenantId === tenantId
+          ? `${client.name} ${client.family ?? ""}`.trim()
+          : null,
     };
   },
 });
@@ -1441,7 +1592,10 @@ export const clearSwitchHistory = mutation({
     const events = await ctx.db
       .query("events")
       .withIndex("by_tenant_entity_entityId", (q) =>
-        q.eq("tenantId", sw.tenantId).eq("entity", "switches").eq("entityId", switchId),
+        q
+          .eq("tenantId", sw.tenantId)
+          .eq("entity", "switches")
+          .eq("entityId", switchId),
       )
       .take(MAX_SWITCH_HISTORY_EVENTS_TO_CLEAR + 1);
     if (events.length > MAX_SWITCH_HISTORY_EVENTS_TO_CLEAR) {

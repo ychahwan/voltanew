@@ -29,7 +29,6 @@ import { Badge } from "@/components/ui/badge";
 import { Download, Plus, Save, Sparkles, UserCog, Wrench, X, MessageSquareText, Palette } from "lucide-react";
 import { getMobileAndroidDownload } from "@/lib/mobile-download";
 import { useLanguage } from "@/lib/i18n";
-import { BalanceReconciliationCard } from "@/components/BalanceReconciliationCard";
 import { appPageContainerClass } from "@/lib/app-shell-layout";
 
 type Settings = Extract<
@@ -414,14 +413,6 @@ function SettingsForm({
           </div>
         </CardContent>
       </Card>
-
-      {(me?.role === "tenant_admin" || isPlatformAdmin) && settings.tenantId && (
-        <BalanceReconciliationCard
-          key={settings._id ?? settings.tenantId}
-          tenantId={settings.tenantId}
-          currency={currency}
-        />
-      )}
 
       <Card className="card-layered rounded-2xl">
         <CardHeader>

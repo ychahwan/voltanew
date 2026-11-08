@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Link } from "react-router";
 import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import {
-  Camera,
+  Eye,
   Loader2,
   Radio,
   Sparkles,
@@ -59,9 +59,11 @@ type UploadProposal = NonNullable<Upload["proposals"]>[number];
 function StatusBadge({ status }: { status: string }) {
   const { t } = useLanguage();
   const style: Record<string, string> = {
-    pending: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
+    pending:
+      "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
     processing: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-    review: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
+    review:
+      "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
     done: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
     failed: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
   };
@@ -110,6 +112,10 @@ export default function Uploads() {
   const [deleteReadings, setDeleteReadings] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [reviewingKey, setReviewingKey] = useState<string | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{
+    url: string;
+    label: string;
+  } | null>(null);
 
   const cabinetOptions = (cabinetSearchResults ?? []).map((cabinet) => ({
     value: cabinet._id,
@@ -127,11 +133,17 @@ export default function Uploads() {
       return;
     }
     setBusy(true);
-    let orphanedUpload: { intentId: Id<"uploadIntents">; storageId?: string } | undefined;
+    let orphanedUpload:
+      | { intentId: Id<"uploadIntents">; storageId?: string }
+      | undefined;
     try {
       const { intentId } = await generateUploadUrl({ kind: "meterPhoto" });
       orphanedUpload = { intentId };
-      const { storageId } = await uploadAuthenticatedFile(file, intentId, accessToken);
+      const { storageId } = await uploadAuthenticatedFile(
+        file,
+        intentId,
+        accessToken,
+      );
       orphanedUpload.storageId = storageId;
       await createUpload({
         storageId,
@@ -210,7 +222,9 @@ export default function Uploads() {
         t("Photo deleted{readings}", {
           readings:
             deleteReadings && res.readingsDeleted > 0
-              ? t(" — {count} reading(s) removed", { count: res.readingsDeleted })
+              ? t(" — {count} reading(s) removed", {
+                  count: res.readingsDeleted,
+                })
               : "",
         }),
       );
@@ -234,10 +248,16 @@ export default function Uploads() {
       });
       const parts: string[] = [t("{count} deleted", { count: res.deleted })];
       if (res.skipped > 0) {
-        parts.push(t("{count} skipped (processing or already removed)", { count: res.skipped }));
+        parts.push(
+          t("{count} skipped (processing or already removed)", {
+            count: res.skipped,
+          }),
+        );
       }
       if (deleteReadings && res.readingsDeleted > 0) {
-        parts.push(t("{count} reading(s) removed", { count: res.readingsDeleted }));
+        parts.push(
+          t("{count} reading(s) removed", { count: res.readingsDeleted }),
+        );
       }
       toast.success(parts.join(" · "));
       setBulkConfirm(false);
@@ -281,14 +301,23 @@ export default function Uploads() {
       sortable: false,
       render: (u) =>
         u.imageUrl ? (
-          <a
-            href={u.imageUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-primary hover:underline"
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 gap-1.5 px-2 text-primary"
+            onClick={() =>
+              setPhotoPreview({
+                url: u.imageUrl!,
+                label: `${u.cabinetCode ?? t("Cabinet")} · ${MONTH_NAMES[u.month - 1]} ${u.year}`,
+              })
+            }
+            aria-label={t("View photo for {code}", {
+              code: u.cabinetCode ?? t("cabinet"),
+            })}
           >
-            <Camera className="size-3.5" /> {t("View")}
-          </a>
+            <Eye className="size-4" /> {t("View photo")}
+          </Button>
         ) : (
           "—"
         ),
@@ -307,7 +336,12 @@ export default function Uploads() {
           <span className="text-muted-foreground">—</span>
         ),
     },
-    { key: "status", header: t("AI status"), value: (u) => u.status, render: (u) => <StatusBadge status={u.status} /> },
+    {
+      key: "status",
+      header: t("AI status"),
+      value: (u) => u.status,
+      render: (u) => <StatusBadge status={u.status} />,
+    },
     {
       key: "error",
       header: t("Note"),
@@ -323,27 +357,52 @@ export default function Uploads() {
       header: t("AI proposals"),
       sortable: false,
       render: (u) => {
-        const pending = (u.proposals ?? []).filter((p) => p.status === "pending");
-        if (pending.length === 0) return <span className="text-muted-foreground">—</span>;
+        const pending = (u.proposals ?? []).filter(
+          (p) => p.status === "pending",
+        );
+        if (pending.length === 0)
+          return <span className="text-muted-foreground">—</span>;
         return (
           <div className="min-w-56 space-y-2">
             {pending.map((proposal) => {
               const key = `${u._id}:${proposal.switchId}`;
               const busy = reviewingKey === key;
               return (
-                <div key={proposal.switchId} className="flex items-center justify-between gap-2 text-xs">
+                <div
+                  key={proposal.switchId}
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
                   <span className="min-w-0 truncate">
-                    <span className="font-mono font-medium">{proposal.switchCode}</span>
-                    {" · "}{proposal.meterValue.toLocaleString()}
+                    <span className="font-mono font-medium">
+                      {proposal.switchCode}
+                    </span>
+                    {" · "}
+                    {proposal.meterValue.toLocaleString()}
                     {proposal.confidence !== undefined && (
-                      <span className="text-muted-foreground">{" · "}{Math.round(proposal.confidence * 100)}%</span>
+                      <span className="text-muted-foreground">
+                        {" · "}
+                        {Math.round(proposal.confidence * 100)}%
+                      </span>
                     )}
                   </span>
                   <span className="flex shrink-0 gap-1">
-                    <Button size="sm" className="h-7 px-2" disabled={busy} onClick={() => void reviewProposal(u, proposal, "approve")}>
+                    <Button
+                      size="sm"
+                      className="h-7 px-2"
+                      disabled={busy}
+                      onClick={() =>
+                        void reviewProposal(u, proposal, "approve")
+                      }
+                    >
                       {t("Approve")}
                     </Button>
-                    <Button size="sm" variant="outline" className="h-7 px-2" disabled={busy} onClick={() => void reviewProposal(u, proposal, "reject")}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2"
+                      disabled={busy}
+                      onClick={() => void reviewProposal(u, proposal, "reject")}
+                    >
                       {t("Reject")}
                     </Button>
                   </span>
@@ -365,7 +424,7 @@ export default function Uploads() {
       header: t("Actions"),
       sortable: false,
       align: "right",
-      render: (u) => (
+      render: (u) =>
         // rows mid-processing are owned by the worker right now — hide the
         // delete affordance rather than fight the cron for the row
         u.status === "processing" ? null : (
@@ -382,8 +441,7 @@ export default function Uploads() {
           >
             <Trash2 className="size-4" />
           </Button>
-        )
-      ),
+        ),
     },
   ];
 
@@ -392,10 +450,13 @@ export default function Uploads() {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
-            <Sparkles className="size-6 text-primary" /> {t("AI meter readings")}
+            <Sparkles className="size-6 text-primary" />{" "}
+            {t("AI meter readings")}
           </h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {t("Photograph a cabinet and tag the month. AI readings remain suggestions until an authorized operator reviews them.")}
+            {t(
+              "Photograph a cabinet and tag the month. AI readings remain suggestions until an authorized operator reviews them.",
+            )}
           </p>
         </div>
         <div className="flex gap-2">
@@ -406,7 +467,8 @@ export default function Uploads() {
               disabled={deleting}
               data-testid="uploads-delete-selected"
             >
-              <Trash2 className="size-4" /> {t("Delete selected ({count})", { count: selectedIds.length })}
+              <Trash2 className="size-4" />{" "}
+              {t("Delete selected ({count})", { count: selectedIds.length })}
             </Button>
           )}
           <Button variant="outline" onClick={runNow}>
@@ -427,9 +489,13 @@ export default function Uploads() {
                   <Label>{t("Cabinet (electricity)")}</Label>
                   <SearchCombobox
                     value={cabinetId}
-                    onValueChange={(value) => setCabinetId(
-                      cabinetSearchResults?.find((cabinet) => cabinet._id === value)?._id ?? "",
-                    )}
+                    onValueChange={(value) =>
+                      setCabinetId(
+                        cabinetSearchResults?.find(
+                          (cabinet) => cabinet._id === value,
+                        )?._id ?? "",
+                      )
+                    }
                     options={cabinetOptions}
                     placeholder={t("Select cabinet…")}
                     searchPlaceholder={t("Search cabinet…")}
@@ -448,7 +514,10 @@ export default function Uploads() {
                   </div>
                   <div className="space-y-1.5">
                     <Label>{t("Month")}</Label>
-                    <Select value={String(month)} onValueChange={(v) => setMonth(Number(v))}>
+                    <Select
+                      value={String(month)}
+                      onValueChange={(v) => setMonth(Number(v))}
+                    >
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
@@ -482,11 +551,13 @@ export default function Uploads() {
                 <Button onClick={submit} disabled={busy || !file || !cabinetId}>
                   {busy ? (
                     <>
-                      <Loader2 className="mr-2 size-4 animate-spin" /> {t("Uploading…")}
+                      <Loader2 className="mr-2 size-4 animate-spin" />{" "}
+                      {t("Uploading…")}
                     </>
                   ) : (
                     <>
-                      <UploadCloud className="mr-2 size-4" /> {t("Upload & tag")}
+                      <UploadCloud className="mr-2 size-4" />{" "}
+                      {t("Upload & tag")}
                     </>
                   )}
                 </Button>
@@ -499,7 +570,8 @@ export default function Uploads() {
       {!uploads && (
         <Card>
           <CardContent className="flex items-center justify-center p-10 text-sm text-muted-foreground">
-            <Loader2 className="mr-2 size-4 animate-spin" /> {t("Loading uploads…")}
+            <Loader2 className="mr-2 size-4 animate-spin" />{" "}
+            {t("Loading uploads…")}
           </CardContent>
         </Card>
       )}
@@ -519,7 +591,13 @@ export default function Uploads() {
                 {
                   key: "status",
                   label: t("Status"),
-                  options: ["pending", "processing", "review", "done", "failed"].map((s) => ({
+                  options: [
+                    "pending",
+                    "processing",
+                    "review",
+                    "done",
+                    "failed",
+                  ].map((s) => ({
                     value: s,
                     label: t(s),
                   })),
@@ -537,15 +615,38 @@ export default function Uploads() {
         </Card>
       )}
 
+      <Dialog
+        open={photoPreview !== null}
+        onOpenChange={(nextOpen) => !nextOpen && setPhotoPreview(null)}
+      >
+        <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-5xl overflow-hidden p-3 sm:p-5">
+          <DialogHeader>
+            <DialogTitle>{photoPreview?.label ?? t("Meter photo")}</DialogTitle>
+          </DialogHeader>
+          {photoPreview && (
+            <div className="flex min-h-0 items-center justify-center overflow-auto rounded-lg bg-muted/40 p-2">
+              <img
+                src={photoPreview.url}
+                alt={photoPreview.label}
+                className="max-h-[75dvh] max-w-full object-contain"
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* ── Single delete confirm ─────────────────────────────────────────── */}
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete this meter photo?")}
-            </AlertDialogTitle>
+            <AlertDialogTitle>{t("Delete this meter photo?")}</AlertDialogTitle>
             <AlertDialogDescription className="space-y-2">
-              {t("The stored photo and its record are permanently removed. It cannot be undone.")}
+              {t(
+                "The stored photo and its record are permanently removed. It cannot be undone.",
+              )}
               {(deleteTarget?.readingsCreated ?? 0) > 0 && (
                 <span className="mt-3 flex items-center gap-2 text-sm font-normal text-foreground">
                   <Checkbox
@@ -553,10 +654,16 @@ export default function Uploads() {
                     checked={deleteReadings}
                     onCheckedChange={(v) => setDeleteReadings(v === true)}
                   />
-                  <label htmlFor="delete-readings-single" className="cursor-pointer">
-                    {t("Also delete the {count} approved reading(s) from this photo", {
-                      count: deleteTarget?.readingsCreated ?? 0,
-                    })}
+                  <label
+                    htmlFor="delete-readings-single"
+                    className="cursor-pointer"
+                  >
+                    {t(
+                      "Also delete the {count} approved reading(s) from this photo",
+                      {
+                        count: deleteTarget?.readingsCreated ?? 0,
+                      },
+                    )}
                   </label>
                 </span>
               )}
@@ -580,18 +687,29 @@ export default function Uploads() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t("Delete {count} meter photo(s)?", { count: selectedIds.length })}
+              {t("Delete {count} meter photo(s)?", {
+                count: selectedIds.length,
+              })}
             </AlertDialogTitle>
             <AlertDialogDescription className="space-y-2">
-              {t("The stored photos and their records are permanently removed. It cannot be undone.")}
-              {(selectedIds.some((id) => (uploads?.find((u) => u._id === id)?.readingsCreated ?? 0) > 0)) && (
+              {t(
+                "The stored photos and their records are permanently removed. It cannot be undone.",
+              )}
+              {selectedIds.some(
+                (id) =>
+                  (uploads?.find((u) => u._id === id)?.readingsCreated ?? 0) >
+                  0,
+              ) && (
                 <span className="mt-3 flex items-center gap-2 text-sm font-normal text-foreground">
                   <Checkbox
                     id="delete-readings-bulk"
                     checked={deleteReadings}
                     onCheckedChange={(v) => setDeleteReadings(v === true)}
                   />
-                  <label htmlFor="delete-readings-bulk" className="cursor-pointer">
+                  <label
+                    htmlFor="delete-readings-bulk"
+                    className="cursor-pointer"
+                  >
                     {t("Also delete approved readings from these photos")}
                   </label>
                 </span>

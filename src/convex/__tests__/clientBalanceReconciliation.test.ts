@@ -45,11 +45,16 @@ function fixture(role = "tenant_admin") {
             select(q);
             return cursor;
           },
-          paginate: async ({ numItems }: { numItems: number }) => ({
-            page: rows.slice(0, numItems),
-            continueCursor: "next-page",
-            isDone: rows.length <= numItems,
-          }),
+          paginate: async ({ numItems, cursor }: { numItems: number; cursor: string | null }) => {
+            const offset = cursor ? Number(cursor) : 0;
+            const page = rows.slice(offset, offset + numItems);
+            const nextOffset = offset + page.length;
+            return {
+              page,
+              continueCursor: String(nextOffset),
+              isDone: nextOffset >= rows.length,
+            };
+          },
           take: async (count: number) => rows.slice(0, count),
           collect: async () => rows,
         };
@@ -76,24 +81,30 @@ async function invoke(fn: unknown, ctx: unknown, args: Record<string, unknown>) 
 }
 
 describe("client balance reconciliation", () => {
-  it("previews clients in reviewable batches instead of one client per page", async () => {
+  it("returns only clients with balance differences in cursor pages", async () => {
     const { ctx, tables } = fixture();
     tables.clients.push(...Array.from({ length: 30 }, (_, index) => ({
       _id: `client-extra-${index}`,
       tenantId: "tenant-a",
       code: `CL-${String(index + 10).padStart(5, "0")}`,
       name: `Client ${index}`,
-      balanceDue: 0,
+      balanceDue: index === 29 ? 100 : 0,
     })));
 
-    const result = await invoke(previewReconciliation, ctx, {}) as {
+    const first = await invoke(previewReconciliation, ctx, {}) as {
+      rows: Array<Record<string, unknown>>;
+      isDone: boolean;
+      continueCursor: string | null;
+    };
+    expect(first.rows.map((row) => row.clientId)).toEqual(["client-a"]);
+    expect(first.isDone).toBe(false);
+
+    const next = await invoke(previewReconciliation, ctx, { cursor: first.continueCursor }) as {
       rows: Array<Record<string, unknown>>;
       isDone: boolean;
     };
-
-    expect(result.rows.length).toBeGreaterThan(1);
-    expect(result.rows.length).toBeLessThanOrEqual(25);
-    expect(result.isDone).toBe(false);
+    expect(next.rows.map((row) => row.clientId)).toEqual(["client-extra-29"]);
+    expect(next.isDone).toBe(true);
   });
 
   it("previews authoritative balances without changing client records", async () => {

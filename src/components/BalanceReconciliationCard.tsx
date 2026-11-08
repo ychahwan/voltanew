@@ -1,18 +1,16 @@
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { fmtMoney } from "@/lib/format";
 import { useLanguage } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { balanceReviewStatus } from "@/lib/balance-review-layout";
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   ClipboardCheck,
   Eye,
   EyeOff,
@@ -53,7 +51,6 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
   const [selected, setSelected] = useState<PreviewRow | null>(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
-  const [differencesOnly, setDifferencesOnly] = useState(false);
   const preview = useQuery(
     api.clientBalance.previewReconciliation,
     active ? { tenantId, cursor } : "skip",
@@ -61,11 +58,17 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
   const applyReconciliation = useMutation(api.clientBalance.applyReconciliation);
   const pageRows = preview?.rows ?? [];
   const searchTerm = search.trim().toLocaleLowerCase();
-  const differenceCount = pageRows.filter((row) => balanceReviewStatus(row.difference) === "needs_review").length;
-  const filteredRows = pageRows.filter((row) => {
-    const matchesSearch = `${row.name} ${row.code}`.toLocaleLowerCase().includes(searchTerm);
-    return matchesSearch && (!differencesOnly || balanceReviewStatus(row.difference) === "needs_review");
-  });
+  const filteredRows = pageRows.filter((row) =>
+    `${row.name} ${row.code}`.toLocaleLowerCase().includes(searchTerm),
+  );
+
+  useEffect(() => {
+    if (!active || !preview || preview.rows.length > 0 || preview.isDone) return;
+    const nextCursor = preview.continueCursor;
+    if (!nextCursor) return;
+    const timer = window.setTimeout(() => setCursor(nextCursor), 0);
+    return () => window.clearTimeout(timer);
+  }, [active, preview]);
 
   const applySelected = async () => {
     if (!selected || saving) return;
@@ -99,10 +102,10 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
             </span>
             <div className="min-w-0 space-y-1">
               <h3 id="balance-reconciliation-title" className="font-semibold tracking-tight">
-                {t("Legacy balance review")}
+                {t("Client balance review")}
               </h3>
               <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-                {t("Use non-void bills minus approved payments to check saved client balances. Corrections are optional, one at a time, and recorded in History.")}
+                {t("Find saved client balances that differ from non-void bills minus approved payments. Only differences are listed; corrections are confirmed one client at a time and recorded in History.")}
               </p>
             </div>
           </div>
@@ -118,7 +121,6 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
                 setCursor(undefined);
                 setSelected(null);
                 setSearch("");
-                setDifferencesOnly(false);
               } else {
                 setCursor(undefined);
                 setActive(true);
@@ -126,7 +128,7 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
             }}
           >
             {active ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
-            {active ? t("Close preview") : t("Preview balances")}
+            {active ? t("Close review") : t("Find balances needing review")}
           </Button>
         </div>
 
@@ -135,16 +137,21 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
             id="balance-reconciliation-preview"
             className="mt-5 space-y-3 border-t pt-4"
             aria-live="polite"
-            aria-busy={!preview}
+            aria-busy={!preview || (preview.rows.length === 0 && !preview.isDone)}
           >
             {!preview ? (
               <div className="flex items-center gap-2 rounded-xl border bg-muted/20 px-4 py-3 text-sm text-muted-foreground" role="status">
                 <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
                 {t("Loading…")}
               </div>
+            ) : preview.rows.length === 0 && !preview.isDone ? (
+              <div className="flex items-center gap-2 rounded-xl border bg-muted/20 px-4 py-3 text-sm text-muted-foreground" role="status">
+                <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                {t("Checking clients for balance differences…")}
+              </div>
             ) : preview.rows.length === 0 ? (
               <div className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground" role="status">
-                {t("No clients are available for review.")}
+                {t("All client balances match their bills and approved payments. No corrections need review.")}
               </div>
             ) : (
               <>
@@ -154,32 +161,19 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
                     <Input
                       value={search}
                       onChange={(event) => setSearch(event.target.value)}
-                      placeholder={t("Search this page by name or code…")}
-                      aria-label={t("Search this page by name or code…")}
+                      placeholder={t("Search these mismatches by name or code…")}
+                      aria-label={t("Search these mismatches by name or code…")}
                       className="pl-9"
                     />
                   </label>
-                  <label className="flex min-h-10 items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-primary"
-                      checked={differencesOnly}
-                      onChange={(event) => setDifferencesOnly(event.target.checked)}
-                    />
-                    {t("Differences only")}
-                  </label>
                 </div>
                 <p className="text-xs text-muted-foreground" aria-live="polite">
-                  {t("Showing {visible} of {total} clients on this page ({differences} differences).", {
+                  {t("Showing {visible} of {total} balance differences found.", {
                     visible: filteredRows.length,
                     total: preview.rows.length,
-                    differences: differenceCount,
                   })}
                 </p>
-                {filteredRows.map((row) => {
-                  const status = balanceReviewStatus(row.difference);
-                  const matches = status === "matches";
-                  return (
+                {filteredRows.map((row) => (
                     <article
                       key={row.clientId}
                       className="grid gap-4 rounded-xl border bg-background p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center"
@@ -209,33 +203,23 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
                         </dl>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end">
-                        {matches ? (
-                          <Badge className="border-transparent bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                            <CheckCircle2 aria-hidden="true" />
-                            {t("Matches")}
-                          </Badge>
-                        ) : (
-                          <Badge className="border-transparent bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300">
-                            <AlertTriangle aria-hidden="true" />
-                            {t("Difference found")}
-                          </Badge>
-                        )}
-                        {!matches && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="gap-2"
-                            onClick={() => setSelected(row)}
-                          >
-                            <ClipboardCheck className="size-4" aria-hidden="true" />
-                            {t("Review correction")}
-                          </Button>
-                        )}
+                        <Badge className="border-transparent bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300">
+                          <AlertTriangle aria-hidden="true" />
+                          {t("Difference found")}
+                        </Badge>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="gap-2"
+                          onClick={() => setSelected(row)}
+                        >
+                          <ClipboardCheck className="size-4" aria-hidden="true" />
+                          {t("Review correction")}
+                        </Button>
                       </div>
                     </article>
-                  );
-                })}
+                  ))}
                 {filteredRows.length === 0 && (
                   <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground" role="status">
                     {t("No clients match these filters.")}
@@ -243,7 +227,7 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
                 )}
                 <div className="flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-sm leading-5 text-muted-foreground">
-                    {t("Review up to 25 clients per page. Corrections are still confirmed individually. Re-preview if source data changes before approval.")}
+                    {t("Only mismatches are listed. Each correction is confirmed individually, and the server checks current bill and payment data before saving.")}
                   </p>
                   {!preview.isDone && preview.continueCursor && (
                     <Button
@@ -253,7 +237,7 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
                       className="shrink-0 gap-2 sm:self-start"
                       onClick={() => setCursor(preview.continueCursor ?? undefined)}
                     >
-                      {t("Next 25 clients")}
+                      {t("Find more mismatches")}
                       <ArrowRight className="size-4" aria-hidden="true" />
                     </Button>
                   )}

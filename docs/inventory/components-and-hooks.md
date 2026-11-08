@@ -4,7 +4,7 @@ Canonical shared UI lives in `src/components/` and `src/components/ui/`; shared 
 
 Before changing a shared component, use `rg` across `src/` to enumerate consumers and run their relevant tests/build. Keep feature-specific policy out of generic visual primitives.
 
-`BalanceReconciliationCard` (`src/components/BalanceReconciliationCard.tsx`) is Settings-only. It displays up to 25 clients in a bounded, read-only page, with page-local search and mismatch filtering, and uses the shared accessible AlertDialog before the tenant-admin-only correction mutation; it is not a generic balance editor.
+`BalanceReconciliationCard` (`src/components/BalanceReconciliationCard.tsx`) appears on the Clients page for tenant/platform admins. Its bounded preview lists only balance mismatches, automatically advances over empty candidate batches, and uses the shared accessible AlertDialog before the protected one-client correction mutation; it is not a generic balance editor.
 
 `CabinetTree` (`src/components/CabinetTree.tsx`) renders the Full Network hierarchy with search/highlight, branch expand/collapse, zoom, and full-screen controls. Selecting a cabinet scopes the hierarchy to its upstream/downstream neighborhood; its Whole network control returns to the complete hierarchy. `CabinetNetworkSheet` opens the selected cabinet's tenant-scoped cable/switch details. The separate Cabinets view remains a GPS map and the separate Switches map view is intentionally omitted; TV cable and switch management remains on `/app/network`.
 

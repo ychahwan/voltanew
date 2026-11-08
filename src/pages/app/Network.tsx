@@ -1016,15 +1016,15 @@ export default function Network() {
               if (!o) setEditSwitch(null);
             }}
           >
-            <DialogContent className="sm:max-w-md">
+            <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
               <DialogHeader>
                 <DialogTitle>
                   {editSwitch ? t("Edit switch") : t("New electricity switch")}
                 </DialogTitle>
               </DialogHeader>
               <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-1.5">
                     <Label>{t("Client")}</Label>
                     <SearchCombobox
                       value={switchForm.clientId}
@@ -1040,9 +1040,10 @@ export default function Network() {
                       options={(clients ?? []).map((c) => ({
                         value: c._id,
                         label: `${c.name} ${c.family ?? ""} (${c.code})`,
+                        hint: c.phone,
                       }))}
                       placeholder={t("Select client…")}
-                      searchPlaceholder={t("Search client name or code…")}
+                      searchPlaceholder={t("Search name, code, or phone…")}
                       emptyText={
                         clientSearch.trim().length < 2
                           ? t("Type at least 2 characters to search.")
@@ -1050,7 +1051,7 @@ export default function Network() {
                       }
                     />
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label>{t("Electricity cabinet")}</Label>
                     <SearchCombobox
                       value={switchForm.cabinetId}
@@ -1066,9 +1067,10 @@ export default function Network() {
                       options={(electricityCabinets ?? []).map((c) => ({
                         value: c._id,
                         label: `${c.name} (${c.code})`,
+                        hint: c.zone,
                       }))}
                       placeholder={t("Select cabinet…")}
-                      searchPlaceholder={t("Search cabinet code…")}
+                      searchPlaceholder={t("Search name or code…")}
                       emptyText={
                         cabinetSearch.trim().length < 2
                           ? t("Type at least 2 characters to search.")
@@ -1077,8 +1079,8 @@ export default function Network() {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-1.5">
                     <Label>{t("Switch code")}</Label>
                     <Input
                       maxLength={LIMITS.code}
@@ -1090,7 +1092,7 @@ export default function Network() {
                       placeholder="SW-010"
                     />
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label>{t("Cable code")}</Label>
                     <Input
                       maxLength={LIMITS.code}
@@ -1105,8 +1107,8 @@ export default function Network() {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-1.5">
                     <Label>{t("Type")}</Label>
                     <Select
                       value={switchForm.type || undefined}
@@ -1126,7 +1128,7 @@ export default function Network() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label>{t("Billing")}</Label>
                     <Select
                       value={switchForm.billingMode}
@@ -1151,8 +1153,10 @@ export default function Network() {
                   </div>
                 </div>
                 {switchForm.billingMode === "fixed" && (
-                  <div className="space-y-1.5">
-                    <Label>{t("Fixed price (blank = type default)")}</Label>
+                  <div className="min-w-0 space-y-1.5">
+                    <Label className="block whitespace-normal leading-5">
+                      {t("Fixed price (blank = type default)")}
+                    </Label>
                     <Input
                       maxLength={LIMITS.numeric}
                       value={switchForm.price}
@@ -1163,8 +1167,8 @@ export default function Network() {
                     />
                   </div>
                 )}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-1.5">
                     <Label>{t("Pricing")}</Label>
                     <Select
                       value={switchForm.priceMode}
@@ -1193,7 +1197,7 @@ export default function Network() {
                     </Select>
                   </div>
                   {switchForm.priceMode === "percent" && (
-                    <div className="space-y-1.5">
+                    <div className="min-w-0 space-y-1.5">
                       <Label>{t("Percent of official")}</Label>
                       <Input
                         maxLength={LIMITS.numeric}

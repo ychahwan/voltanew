@@ -34,4 +34,12 @@
 - Options: leave stale caches indefinitely; run an automatic backfill; or expose a read-only tenant-scoped preview followed by an explicit, audited correction for each client.
 - Decision: add the admin preview/apply flow. It recomputes from existing non-void bills and approved payments, requires both displayed values to remain current at apply time, and changes only `clients.balanceDue`. It is never scheduled and has not been run against production.
 - Trade-offs: one client is processed per page/action; histories above 8,000 bill/payment rows require a separately reviewed aggregate process. Cached list/messaging values remain unverified until an authorized tenant administrator approves corrections.
-- Affected: `src/convex/clientBalance.ts`, `src/components/BalanceReconciliationCard.tsx`, `src/pages/app/Settings.tsx`, tests, authorization matrix and financial workflow documentation.
+- Affected: `src/convex/clientBalance.ts`, `src/components/BalanceReconciliationCard.tsx`, `src/pages/app/Clients.tsx`, tests, authorization matrix and financial workflow documentation.
+
+## 2026-11-06 — Put balance corrections in the Clients action queue
+
+- Context: the audited balance-cache correction tool was placed among utility configuration in Settings and showed matching clients, making admins inspect unrelated rows to find exceptions.
+- Options: keep it in Settings, place it with bills, or put it beside the client directory. The discrepancy is a client-level cached value reconciled from that client's bills and approved payments.
+- Decision: show it on Clients for tenant/platform admins and return only mismatches from the bounded preview query. The UI advances over empty cursor batches automatically; corrections remain manually confirmed one client at a time.
+- Trade-offs: launching a review still scans clients in bounded batches and may take time on large tenants; it is user-triggered, read-only until an individual correction is confirmed, and retains tenant/role checks in Convex.
+- Affected: `src/convex/clientBalance.ts`, `src/components/BalanceReconciliationCard.tsx`, `src/pages/app/Clients.tsx`, `src/pages/app/Settings.tsx`, tests and client workflow documentation.

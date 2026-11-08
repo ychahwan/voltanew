@@ -29,6 +29,7 @@ import {
 import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { NotifyClientsDialog } from "@/components/NotifyClientsDialog";
+import { BalanceReconciliationCard } from "@/components/BalanceReconciliationCard";
 import { formatAmountsByCurrency, fmtMoney } from "@/lib/format";
 import { selectVisibleRows } from "@/lib/client-table";
 import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
@@ -65,6 +66,7 @@ export default function Clients() {
   const { user } = useAuth();
   const canArchiveClients =
     user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+  const canReviewClientBalances = canArchiveClients;
   const [directorySearch, setDirectorySearch] = useState("");
   const [debouncedDirectorySearch, setDebouncedDirectorySearch] = useState("");
   const [zoneFilter, setZoneFilter] = useState("");
@@ -859,6 +861,14 @@ export default function Clients() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {canReviewClientBalances && settings?.tenantId && (
+        <BalanceReconciliationCard
+          key={settings._id ?? settings.tenantId}
+          tenantId={settings.tenantId}
+          currency={settings.currency ?? "USD"}
+        />
+      )}
 
       <div className="rounded-2xl border bg-card p-4 shadow-sm">
         <DataTable

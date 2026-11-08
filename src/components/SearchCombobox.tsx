@@ -136,7 +136,7 @@ export function SearchCombobox({
                     onValueChange(o.value === value ? "" : o.value);
                     setOpen(false);
                   }}
-                  className="gap-2"
+                  className="min-w-0 gap-2"
                 >
                   <Check
                     className={cn(
@@ -144,7 +144,7 @@ export function SearchCombobox({
                       value === o.value ? "opacity-100" : "opacity-0",
                     )}
                   />
-                  <span className="flex flex-col">
+                  <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate">{o.label}</span>
                     {o.hint && (
                       <span className="truncate text-xs text-muted-foreground">

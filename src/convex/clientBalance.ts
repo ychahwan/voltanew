@@ -343,9 +343,10 @@ async function calculateReconciliationBalance(
 }
 
 /**
- * Preview legacy cached client balances without writing customer records.
- * Pages are bounded by both client count and a shared source-history read
- * budget when rollups are unavailable.
+ * Preview only cached client balances that differ from their bill/payment
+ * balance, without writing client records. Candidate pages are bounded by
+ * client count and a shared source-history read budget when rollups are not
+ * ready; callers advance the cursor when a page contains no mismatches.
  */
 export const previewReconciliation = query({
   args: {
@@ -386,14 +387,17 @@ export const previewReconciliation = query({
         client._id,
         budget,
       );
-      rows.push({
-        clientId: client._id,
-        code: client.code,
-        name: client.name,
-        storedBalanceDue: client.balanceDue,
-        authoritativeBalanceDue,
-        difference: authoritativeBalanceDue - client.balanceDue,
-      });
+      const difference = authoritativeBalanceDue - client.balanceDue;
+      if (difference !== 0) {
+        rows.push({
+          clientId: client._id,
+          code: client.code,
+          name: client.name,
+          storedBalanceDue: client.balanceDue,
+          authoritativeBalanceDue,
+          difference,
+        });
+      }
     }
 
     return {
