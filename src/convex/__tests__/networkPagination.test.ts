@@ -545,6 +545,7 @@ describe("network pagination and client option search", () => {
         name: "Alice Local",
         address: "Test",
         code: "CL-ALICE",
+        phone: "+9613111105",
         status: "active",
         balanceDue: 0,
         createdAt: 1,
@@ -579,6 +580,12 @@ describe("network pagination and client option search", () => {
       selectedIds: [],
     });
     expect(byCode.map((client) => client._id)).toContain(localClientId);
+    const byPhone = await asAdmin.query(api.network.searchClientOptions, {
+      q: "3111105",
+      selectedIds: [],
+    });
+    expect(byPhone.map((client) => client._id)).toContain(localClientId);
+    expect(byPhone[0]).toHaveProperty("phone", "+9613111105");
     const selected = await asAdmin.query(api.network.searchClientOptions, {
       q: "",
       selectedIds: [foreignClientId],
@@ -634,7 +641,9 @@ describe("network pagination and client option search", () => {
             tenantId,
             kind: "electricity",
             name: `Electric Cabinet ${index}`,
-            code: `EL-${String(index).padStart(3, "0")}`,
+            // convex-test full-text search splits on spaces rather than the
+            // punctuation tokenization used by the hosted Convex index.
+            code: `EL ${String(index).padStart(3, "0")}`,
             location: "Local",
             status: "operational",
           });
@@ -669,6 +678,24 @@ describe("network pagination and client option search", () => {
       ),
     ).toBe(true);
     expect(matches.map((cabinet) => cabinet._id)).not.toContain(foreignTvId);
+
+    const byName = await asAdmin.query(api.network.searchCabinetOptions, {
+      q: "electric cabinet 7",
+      kind: "electricity",
+      selectedIds: [],
+    });
+    expect(byName.some((cabinet) => cabinet.code === "EL 007")).toBe(true);
+    const byCodeFragment = await asAdmin.query(
+      api.network.searchCabinetOptions,
+      {
+        q: "007",
+        kind: "electricity",
+        selectedIds: [],
+      },
+    );
+    expect(byCodeFragment.some((cabinet) => cabinet.code === "EL 007")).toBe(
+      true,
+    );
 
     const selected = await asAdmin.query(api.network.searchCabinetOptions, {
       q: "",

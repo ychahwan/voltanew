@@ -1,5 +1,38 @@
 # Engineering changes
 
+## 2026-11-08 — Expand spider nodes by click and correct cabinet detail connections
+
+- Spider nodes now select and expand/collapse on click; the child-count badge remains an explicit keyboard-accessible control. Node scale uses configured switch amperage, and radial spacing was raised to keep the expanded branches readable.
+- Cabinet Detail joins bounded cabinet summaries into the connection tree and advances topology pages until its focused cabinet is loaded. Missing focus data no longer falls back to an unrelated first page; cursor paging remains available for the rest of the network and suspended switches.
+- Verification: focused topology, cabinet-tree, and Convex topology-summary tests passed (3 files / 32 tests); local browser verified spider expansion and Cabinet Detail focus on cabinet TV-006 from the last directory page. The map-tooltip regression now explicitly selects the Leaflet Map tab. Full Vitest passed (230 files / 1,636 tests). Root typecheck still fails on the pre-existing `cabinet-location.test.ts` permission fixture typing.
+
+## 2026-11-08 — Keep photo review in place and improve network pickers
+
+- AI Meter Photos now opens an authorized image URL in a modal dialog instead of a separate tab. The switch dialog is wider, scrollable on short screens, and stacks fields on narrow screens; dropdown labels are constrained to the picker width.
+- Bounded tenant-scoped client options now search family names and normalized phone prefixes. Cabinet pickers accept name and bare code-token searches; mobile meter scan uses the same backend options and mobile client search already supports phone.
+- Added runtime regressions for name/code-fragment cabinet lookup and phone-based client lookup. Focused test and browser verification are recorded in `docs/quality/test-coverage.md`.
+
+## 2026-11-08 — Space spider branches and add canvas hand-pan
+
+- Spider rings now compute radius from the tightest node spacing at each depth, so dense branches have room for cabinet labels; removed the repeated switch/client line in spider mode. Added a Pan canvas toggle: drag the diagram background to navigate without scrollbars, while the off state keeps cabinet nodes draggable.
+- A dense 48-node regression now checks minimum same-ring spacing. Browser interaction and focused test results are recorded in the verification entry below.
+
+## 2026-11-08 — Compact Network Map and add fullscreen navigation
+
+- Replaced the four large count cards with a compact inline summary, reduced cabinet node scaling, constrained the diagram to its page width, and added a fullscreen diagram control. Fullscreen resize now refits after the browser updates the viewport; regular ResizeObserver changes no longer reset manual zoom, fixing spider zoom controls.
+- Browser checked spider zoom-in, fullscreen entry/exit, 51-cabinet expansion, and responsive controls. Focused topology/i18n suites passed (2 files / 17 tests); scoped ESLint had 0 errors / 3 existing warnings. Root typecheck remains blocked by the pre-existing cabinet-location test fixture typing error.
+
+## 2026-11-07 — Improve cabinet topology visibility and navigation
+
+- Network Map now opens on the vertical cabinet topology, with the existing GPS map available as a separate view. Corrected invalid HSL wrapping around the app's OKLCH theme tokens, which made SVG cabinet cards render near-black and unreadable. Horizontal and vertical layouts now fit along their primary flow axis; sparse layouts are centered in the canvas, and the compact inspector remains overlaid on the graph.
+- Added a regression for layout-specific zoom and verified filters, expand-all, and all 51 cabinet nodes in the authenticated local browser. Focused topology/i18n tests passed (2 files / 15 tests); scoped ESLint had 0 errors / 3 existing warnings. Root typecheck remains blocked by an existing `cabinet-location.test.ts` fixture typing error. No deployment was performed.
+
+## 2026-11-06 — Move balance review to a mismatch-only Clients queue
+
+- Removed the legacy balance review card from Settings and placed the admin-only action queue on the Clients page, where client balance exceptions are managed.
+- The preview query omits matching balances. Empty 25-client candidate batches advance automatically; admins see only mismatches that need review and continue with “Find more mismatches”. Corrections remain individually confirmed, recomputed against current bills/payments, tenant-scoped, and audited.
+- Added a cursor regression test proving matching clients are excluded and later mismatches can be reached. No production data or deployments were modified.
+
 ## 2026-10-31 — Prevent duplicate tenant onboarding by administrator phone
 
 - Tenant creation now writes a temporary normalized-phone claim in the same transaction as the tenant and `tenant.created` audit event. Concurrent requests using different workspace names but the same administrator phone cannot both start provisioning. The claim clears after all setup stages succeed and remains when Auth or setup outcomes are uncertain; no blind retry is attempted. Tenant deletion removes retained claims with the tenant row. Tenant APIs do not expose claim metadata. Regression tests and local validation are recorded with the current change; hosted OCC and Auth behavior remain unverified.

@@ -18,7 +18,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CabinetTree } from "@/components/CabinetTree";
+import { NetworkTopologyExplorer } from "@/components/NetworkTopologyExplorer";
+import { type TopologyView } from "@/lib/network-topology-layout";
 import { assessCabinetImpact, assessCabinetOutage } from "@/lib/cabinet-impact";
 import { CABINET_STATUS_STYLE } from "@/lib/format";
 import { useLanguage } from "@/lib/i18n";
@@ -28,7 +29,6 @@ import {
   Radio,
   Tv,
   Zap,
-  Boxes,
   LocateFixed,
   ArrowUpRight,
   GitFork,
@@ -36,6 +36,7 @@ import {
   UsersRound,
   AlertTriangle,
   Search,
+  Network,
   X,
 } from "lucide-react";
 
@@ -99,10 +100,12 @@ export default function NetworkMap() {
   const loadMoreTopologyStats = topologyStatsPages.loadMore;
   const settings = useQuery(api.settings.get, {});
 
-  const [view, setView] = useState<"cabinets" | "topology">("cabinets");
+  const [view, setView] = useState<"map" | TopologyView>("vertical");
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [zoneFilter, setZoneFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
   const [cabinetSearch, setCabinetSearch] = useState<string>("");
+  const [searchOpen, setSearchOpen] = useState(false);
   // Debounced: every applied change rebuilds the Leaflet layer, so typing must
   // not re-create the map on each keystroke.
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -157,8 +160,6 @@ export default function NetworkMap() {
   }, [cabinets]);
   const selectedCabinet = selected ? cabinetById.get(selected) : undefined;
 
-  const treeCabinets = useMemo(() => cabinets ?? [], [cabinets]);
-
   const topologyStatsById = useMemo(
     () => new Map(topologyStatsResults.map((item) => [item.cabinetId, item])),
     [topologyStatsResults],
@@ -177,18 +178,21 @@ export default function NetworkMap() {
     }
   }, [cabinets.length, cabinetPageStatus, topologyStatsStatus, topologyStatsResults.length, loadMoreTopologyStats, pendingSimulationId]);
 
-  const enrichedTreeCabinets = useMemo(
-    () =>
-      treeCabinets.map((cabinet) => {
-        const summary = topologyStatsById.get(cabinet._id);
-        return {
-          ...cabinet,
-          amperage: summary?.amperage,
-          switchCount: summary?.switchCount,
-          customerCount: summary?.customerCount,
-        };
-      }),
-    [treeCabinets, topologyStatsById],
+  const enrichedCabinets = useMemo(
+    () => cabinets.map((cabinet) => ({
+      id: cabinet._id,
+      parentId: cabinet.parentCabinetId,
+      code: cabinet.code,
+      name: cabinet.name,
+      status: cabinet.status,
+      kind: cabinet.kind,
+      zone: cabinet.zone,
+      location: cabinet.location,
+      amperage: topologyStatsById.get(cabinet._id)?.amperage,
+      switchCount: topologyStatsById.get(cabinet._id)?.switchCount,
+      customerCount: topologyStatsById.get(cabinet._id)?.customerCount,
+    })),
+    [cabinets, topologyStatsById],
   );
 
   const impactInputs = useMemo(
@@ -258,12 +262,13 @@ export default function NetworkMap() {
       (cabinets ?? []).filter((c) => {
         if (kindFilter !== "all" && c.kind !== kindFilter) return false;
         if (zoneFilter !== "all" && (c.zone ?? "") !== zoneFilter) return false;
+        if (statusFilter !== "all" && c.status !== statusFilter) return false;
         if (!searchTerm) return true;
         return [c.name, c.code, c.zone ?? "", c.location ?? ""].some((value) =>
           (value ?? "").toLowerCase().includes(searchTerm),
         );
       }),
-    [cabinets, kindFilter, zoneFilter, searchTerm],
+    [cabinets, kindFilter, zoneFilter, statusFilter, searchTerm],
   );
 
   const formatMetric = (value: number | null | undefined, suffix = "") =>
@@ -274,7 +279,7 @@ export default function NetworkMap() {
 
   // Pins to render for the active view.
   const geo = useMemo(() => {
-    if (view === "cabinets" && cabinetPages.status === "Exhausted") {
+    if (view === "map" && cabinetPages.status === "Exhausted") {
       return filteredCabinets
         .filter((c) => c.gpsLat != null && c.gpsLng != null)
         .map((c) => ({ id: c._id, lat: c.gpsLat!, lng: c.gpsLng! }));
@@ -377,7 +382,7 @@ export default function NetworkMap() {
       line.bindTooltip(tooltip, { sticky: true });
     }
 
-    if (view === "cabinets") {
+    if (view === "map") {
       for (const c of filteredCabinets) {
         if (c.gpsLat == null || c.gpsLng == null) continue;
         const marker = L.marker([c.gpsLat, c.gpsLng], {
@@ -467,15 +472,15 @@ export default function NetworkMap() {
           <Navigation className="size-6 text-primary" /> {t("Network map")}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {view === "topology"
-            ? t("Explore a cabinet's direct connections or switch to the complete network.")
-            : t("Every cabinet with GPS coordinates, color-coded by kind and status.")}{" "}
-          {view !== "topology" &&
+          {view !== "map"
+            ? t("Explore cabinet connections in vertical, spider, or horizontal layouts.")
+            : t("View cabinet locations and recorded feed paths on the map.")}{" "}
+          {view === "map" &&
             t("Click a pin to locate it · double-click to open details.")}
         </p>
       </div>
 
-      {selectedCabinet && (
+      {view === "map" && selectedCabinet && (
         <Card className="card-layered">
           <CardContent className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
             <div className="min-w-0">
@@ -520,102 +525,78 @@ export default function NetworkMap() {
         </Card>
       )}
 
-      {/* ── View toggle + filters ── */}
-      <div className="flex flex-wrap items-center gap-3">
-        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
-          <TabsList>
-            <TabsTrigger value="cabinets" className="gap-1.5">
-              <Boxes className="size-3.5" /> {t("Cabinets")}
-            </TabsTrigger>
-            <TabsTrigger value="topology" className="gap-1.5">
-              <GitFork className="size-3.5" /> {t("Full Network")}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        {view === "cabinets" ? (
-          <Select value={kindFilter} onValueChange={setKindFilter}>
-            <SelectTrigger className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("All kinds")}</SelectItem>
-              <SelectItem value="tv">{t("TV cabinets")}</SelectItem>
-              <SelectItem value="electricity">
-                {t("Electricity cabinets")}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        ) : null}
-
-        {view !== "topology" && (
-          <Select value={zoneFilter} onValueChange={setZoneFilter}>
-            <SelectTrigger className="w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("All zones")}</SelectItem>
-              {zoneOptions.map((z) => (
-                <SelectItem key={z} value={z}>
-                  {z}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-
-        {view === "cabinets" && (
-          <div className="relative">
-            <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="text"
-              value={cabinetSearch}
-              onChange={(e) => setCabinetSearch(e.target.value)}
-              aria-label={t("Search cabinets")}
-              placeholder={t("Search name, code, zone or location…")}
-              className="h-9 w-full ps-8 pe-8 sm:w-64"
-            />
-            {cabinetSearch.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setCabinetSearch("")}
-                aria-label={t("Clear search")}
-                className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-
-        {view === "cabinets" && cabinetSearch.trim().length > 0 && (
-          <span className="text-xs text-muted-foreground" role="status" aria-live="polite">
-            {t("{matching} of {count} cabinets match", {
-              matching: filteredCabinets.length,
-              count: cabinets.length,
-            })}
-          </span>
-        )}
-
-        {view === "cabinets" && cabinetPages.status !== "LoadingFirstPage" && (
-          <span className="text-xs text-muted-foreground" role="status" aria-live="polite">
-            {cabinetPages.status === "Exhausted"
-              ? t("{count} tenant cabinets loaded", { count: cabinets.length })
-              : t("Loading all tenant cabinets… {count} loaded", { count: cabinets.length })}
-          </span>
-        )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground" aria-label={t("Network cabinet summary")}>
+        <SummaryItem label={t("Cabinets")} value={cabinets.length} />
+        <SummaryItem label={t("Operational")} value={cabinets.filter((cabinet) => cabinet.status === "operational").length} tone="good" />
+        <SummaryItem label={t("Need attention")} value={cabinets.filter((cabinet) => cabinet.status !== "operational").length} tone="warn" />
+        <SummaryItem label={t("Matching cabinets")} value={filteredCabinets.length} />
       </div>
 
-      {view === "topology" ? (
-        <div className="space-y-3">
-          {cabinetPages.status !== "Exhausted" && (
-            <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
-              {t("Loading network cabinets… {count} loaded", { count: cabinets.length })}
-            </p>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Tabs value={view} onValueChange={(value) => setView(value as typeof view)}>
+          <TabsList className="h-auto flex-wrap">
+            <TabsTrigger value="map" className="gap-1.5"><MapPin className="size-3.5" />{t("Map")}</TabsTrigger>
+            <TabsTrigger value="vertical" className="gap-1.5"><GitFork className="size-3.5" />{t("Vertical")}</TabsTrigger>
+            <TabsTrigger value="radial" className="gap-1.5"><Network className="size-3.5" />{t("Spider")}</TabsTrigger>
+            <TabsTrigger value="horizontal" className="gap-1.5"><GitFork className="size-3.5 rotate-90" />{t("Horizontal")}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {cabinetPages.status !== "Exhausted" && <span className="text-xs text-muted-foreground" role="status">{t("Loading cabinets… {count} loaded", { count: cabinets.length })}</span>}
+      </div>
+
+      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-card p-2">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input type="search" value={cabinetSearch} onFocus={() => setSearchOpen(true)}
+            onChange={(event) => { setCabinetSearch(event.target.value); setSearchOpen(true); }}
+            aria-label={t("Search cabinets")} placeholder={t("Search code, name, or zone…")}
+            className="h-9 w-full ps-8 pe-8" />
+          {cabinetSearch && <button type="button" onClick={() => { setCabinetSearch(""); setSearchOpen(false); }} aria-label={t("Clear search")} className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>}
+          {searchOpen && cabinetSearch.trim().length > 0 && (
+            <div className="absolute inset-x-0 top-11 z-[1000] max-h-72 overflow-auto rounded-xl border bg-popover p-1 shadow-xl">
+              {cabinets.filter((cabinet) => [cabinet.code, cabinet.name, cabinet.zone ?? "", cabinet.location ?? ""].some((value) => value.toLowerCase().includes(cabinetSearch.trim().toLowerCase()))).slice(0, 10).map((cabinet) => (
+                <button key={cabinet._id} type="button" onClick={() => { setSelected(cabinet._id); setCabinetSearch(cabinet.code); setSearchOpen(false); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-accent">
+                  <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: STATUS_COLORS[cabinet.status] }} />
+                  <span className="font-mono font-semibold">{cabinet.code}</span><span className="min-w-0 flex-1 truncate">{cabinet.name}</span><span className="text-xs text-muted-foreground">{cabinet.zone}</span>
+                </button>
+              ))}
+              {cabinets.filter((cabinet) => [cabinet.code, cabinet.name, cabinet.zone ?? "", cabinet.location ?? ""].some((value) => value.toLowerCase().includes(cabinetSearch.trim().toLowerCase()))).length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">{t("No cabinets match that search.")}</p>}
+            </div>
           )}
-          {/* The graph fills the viewport and owns its own summary line,
-              legend, minimap and details panel. */}
-          <CabinetTree cabinets={enrichedTreeCabinets} onSelect={setSelected} fillHeight />
+        </div>
+        <Select value={kindFilter} onValueChange={setKindFilter}>
+          <SelectTrigger className="h-9 w-[155px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All kinds")}</SelectItem>
+            <SelectItem value="electricity">{t("Electricity cabinets")}</SelectItem>
+            <SelectItem value="tv">{t("TV cabinets")}</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={zoneFilter} onValueChange={setZoneFilter}>
+          <SelectTrigger className="h-9 w-[155px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All zones")}</SelectItem>
+            {zoneOptions.map((zone) => <SelectItem key={zone} value={zone}>{zone}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <div className="flex flex-wrap gap-1" role="group" aria-label={t("Filter by cabinet status")}>
+          {[["all", t("All")], ["operational", t("Operational")], ["maintenance", t("Maintenance")], ["offline", t("Offline")]].map(([value, label]) => (
+            <Button key={value} size="sm" variant={statusFilter === value ? "secondary" : "ghost"} className="h-8 px-2.5" aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>{label}</Button>
+          ))}
+        </div>
+      </div>
+
+      {view !== "map" ? (
+        <div className="space-y-2">
+          {cabinetPages.status !== "Exhausted" && <p className="text-xs text-muted-foreground" role="status" aria-live="polite">{t("Loading network cabinets… {count} loaded", { count: cabinets.length })}</p>}
+          <NetworkTopologyExplorer
+            cabinets={enrichedCabinets}
+            filters={{ status: statusFilter, zone: zoneFilter, kind: kindFilter, search: searchTerm }}
+            view={view}
+            selectedId={selected}
+            onSelect={setSelected}
+            onOpenCabinet={(id) => navigate(`/app/cabinets/${id}`)}
+          />
         </div>
       ) : (
         <>
@@ -714,7 +695,7 @@ export default function NetworkMap() {
                     <CardContent className="flex flex-col items-center p-10 text-center">
                       <MapPin className="size-8 text-muted-foreground" />
                       <p className="mt-3 text-sm text-muted-foreground">
-                        {view === "cabinets"
+                        {view === "map"
                           ? t(
                               "No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.",
                             )
@@ -849,4 +830,9 @@ function ImpactMetric({ label, value }: { label: string; value: string }) {
       <p className="font-semibold tabular-nums text-foreground">{value}</p>
     </div>
   );
+}
+
+function SummaryItem({ label, value, tone = "neutral" }: { label: string; value: number; tone?: "neutral" | "good" | "warn" }) {
+  const valueClass = tone === "good" ? "text-emerald-700 dark:text-emerald-300" : tone === "warn" ? "text-amber-700 dark:text-amber-300" : "text-foreground";
+  return <span className="inline-flex items-baseline gap-1.5"><strong className={`font-semibold tabular-nums ${valueClass}`}>{value.toLocaleString()}</strong><span>{label}</span></span>;
 }

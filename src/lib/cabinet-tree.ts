@@ -86,7 +86,9 @@ export function scopeToFocus(
 ): TreeCabinet[] {
   const byId = new Map(cabinets.map((c) => [c._id, c]));
   const focus = byId.get(focusId);
-  if (!focus) return cabinets;
+  // A partial cursor page may not contain the requested cabinet yet. Returning
+  // the unrelated page here makes the detail screen look like the wrong tree.
+  if (!focus) return [];
 
   const keep = new Set<string>([focusId]);
 

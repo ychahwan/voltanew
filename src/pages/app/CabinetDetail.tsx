@@ -4,7 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useParams, Link } from "react-router";
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import {
@@ -177,8 +177,13 @@ export default function CabinetDetail() {
   const uploadRows = uploadPages.results;
   const cabinetPages = usePaginatedQuery(
     api.cabinets.topologyPage,
-    {},
+    activeTab === "connected" ? {} : "skip",
     { initialNumItems: 50 },
+  );
+  const topologyStatsPages = usePaginatedQuery(
+    api.cabinets.topologyStatsPage,
+    activeTab === "connected" ? {} : "skip",
+    { initialNumItems: 8 },
   );
   const suspendedSwitchPages = usePaginatedQuery(
     api.network.suspendedSwitchPage,
@@ -186,6 +191,33 @@ export default function CabinetDetail() {
     { initialNumItems: 50 },
   );
   const allCabinets = cabinetPages.results;
+  const cabinetPageStatus = cabinetPages.status;
+  const loadMoreCabinetPages = cabinetPages.loadMore;
+  const topologyStatsStatus = topologyStatsPages.status;
+  const topologyStatsCount = topologyStatsPages.results.length;
+  const loadMoreTopologyStats = topologyStatsPages.loadMore;
+  const topologyStatsById = useMemo(
+    () => new Map(topologyStatsPages.results.map((summary) => [summary.cabinetId, summary])),
+    [topologyStatsPages.results],
+  );
+  useEffect(() => {
+    if (activeTab !== "connected" || !currentCabinetId) return;
+    if (
+      !allCabinets.some((cabinet) => cabinet._id === currentCabinetId) &&
+      cabinetPageStatus === "CanLoadMore"
+    ) {
+      loadMoreCabinetPages(50);
+    }
+  }, [activeTab, allCabinets, cabinetPageStatus, currentCabinetId, loadMoreCabinetPages]);
+  useEffect(() => {
+    if (
+      activeTab === "connected" &&
+      topologyStatsStatus === "CanLoadMore" &&
+      (topologyStatsCount < allCabinets.length || cabinetPageStatus === "Exhausted")
+    ) {
+      loadMoreTopologyStats(8);
+    }
+  }, [activeTab, allCabinets.length, cabinetPageStatus, loadMoreTopologyStats, topologyStatsCount, topologyStatsStatus]);
   const suspendedSwitchCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const networkSwitch of suspendedSwitchPages.results) {
@@ -200,9 +232,12 @@ export default function CabinetDetail() {
     () =>
       allCabinets.map((cabinet) => ({
         ...cabinet,
+        amperage: topologyStatsById.get(cabinet._id)?.amperage,
+        switchCount: topologyStatsById.get(cabinet._id)?.switchCount,
+        customerCount: topologyStatsById.get(cabinet._id)?.customerCount,
         alertSwitches: suspendedSwitchCounts.get(cabinet._id) ?? 0,
       })),
-    [allCabinets, suspendedSwitchCounts],
+    [allCabinets, suspendedSwitchCounts, topologyStatsById],
   );
   const createCable = useMutation(api.network.createTvCable);
   const createSwitchMut = useMutation(api.network.createSwitch);
@@ -1062,6 +1097,8 @@ export default function CabinetDetail() {
     },
   ];
 
+  const focusCabinetLoaded = allCabinets.some((item) => item._id === cab._id);
+
   return (
     <div className="mx-auto w-full max-w-6xl px-4 space-y-5 py-1 sm:px-6">
       {/* SECTION A — cabinet identity. Compact header strip, not a tall card:
@@ -1273,17 +1310,20 @@ export default function CabinetDetail() {
           <Card className="card-layered rounded-xl">
             <CardContent className="p-3">
               {cabinetPages.status === "LoadingFirstPage" ||
+              topologyStatsPages.status === "LoadingFirstPage" ||
+              (!focusCabinetLoaded && cabinetPages.status === "LoadingMore") ||
               suspendedSwitchPages.status === "LoadingFirstPage" ? (
                 <p className="text-sm text-muted-foreground">
-                  {t("Loading topology…")}
+                  {t(focusCabinetLoaded ? "Loading topology…" : "Loading this cabinet's connections…")}
                 </p>
               ) : (
                 <div className="space-y-3">
                   {(cabinetPages.status !== "Exhausted" ||
-                    suspendedSwitchPages.status !== "Exhausted") && (
+                    suspendedSwitchPages.status !== "Exhausted" ||
+                    topologyStatsPages.results.length < allCabinets.length) && (
                     <p className="text-xs text-muted-foreground" role="status">
                       {t(
-                        "Map and tree data are limited to the loaded pages until more are loaded.",
+                        "Connection and status data are limited to loaded pages. Cabinet capacity and client counts load automatically for the visible pages.",
                       )}
                     </p>
                   )}

@@ -252,9 +252,9 @@ describe("scopeToFocus", () => {
     expect(kept).not.toContain("R2"); // separate root excluded
   });
 
-  it("falls back to the full list when the focus id is unknown", () => {
+  it("does not substitute an unrelated page when the focus id is not loaded", () => {
     const kept = scopeToFocus(net, "nope");
-    expect(kept).toHaveLength(net.length);
+    expect(kept).toEqual([]);
   });
 
   it("handles a cycle-safe walk (corrupt parent chain cannot hang)", () => {

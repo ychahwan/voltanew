@@ -89,6 +89,9 @@ it.each(["parent", "child"])("renders %s cabinet markup as literal tooltip text 
     if (!scriptChunk || scriptChunk.type !== "chunk") throw new Error("Missing page bundle");
     await page.addScriptTag({ content: scriptChunk.code });
     expect(errors).toEqual([]);
+    // The Network Map now opens on topology; this security regression targets
+    // the Leaflet map view explicitly.
+    await page.getByRole("tab", { name: "Map" }).click();
     try {
       await page.locator(".cabinet-flow-line").hover({ force: true });
     } catch (error) {

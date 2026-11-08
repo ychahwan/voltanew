@@ -134,7 +134,7 @@ export const list = query({
   },
 });
 
-/** Bounded tenant-scoped cabinet picker; searches the indexed code prefix. */
+/** Bounded tenant-scoped cabinet picker; searches names and code fragments. */
 export const searchOptions = query({
   args: {
     q: v.string(),
@@ -168,20 +168,52 @@ export const searchOptions = query({
           ]
         : [];
     }
-    const matches = await ctx.db
-      .query("cabinets")
-      .withIndex(kind ? "by_tenant_kind_code" : "by_tenant_code", (range) => {
-        const tenantRange = range.eq("tenantId", tenantId);
-        const kindRange = kind ? tenantRange.eq("kind", kind) : tenantRange;
-        return kindRange
-          .gte("code", prefix)
-          .lt("code", `${prefix}${String.fromCharCode(0xffff)}`);
-      })
-      .take(20);
+    const isCodeQuery = /^[A-Z0-9-]+$/.test(prefix);
+    const [codeMatches, nameMatches] = await Promise.all([
+      isCodeQuery
+        ? prefix.includes("-")
+          ? ctx.db
+              .query("cabinets")
+              .withIndex(
+                kind ? "by_tenant_kind_code" : "by_tenant_code",
+                (range) => {
+                  const tenantRange = range.eq("tenantId", tenantId);
+                  const kindRange = kind
+                    ? tenantRange.eq("kind", kind)
+                    : tenantRange;
+                  return kindRange
+                    .gte("code", prefix)
+                    .lt("code", `${prefix}${String.fromCharCode(0xffff)}`);
+                },
+              )
+              .take(20)
+          : ctx.db
+              .query("cabinets")
+              .withSearchIndex("search_code", (range) => {
+                let query = range
+                  .search("code", prefix)
+                  .eq("tenantId", tenantId);
+                if (kind) query = query.eq("kind", kind);
+                return query;
+              })
+              .take(20)
+        : Promise.resolve([]),
+      ctx.db
+        .query("cabinets")
+        .withSearchIndex("search_name", (range) => {
+          let query = range.search("name", q.trim()).eq("tenantId", tenantId);
+          if (kind) query = query.eq("kind", kind);
+          return query;
+        })
+        .take(20),
+    ]);
     const byId = new Map(
-      [...(selectedRow ? [selectedRow] : []), ...matches].map(
-        (cabinet) => [cabinet._id, cabinet] as const,
-      ),
+      [...(selectedRow ? [selectedRow] : []), ...codeMatches, ...nameMatches]
+        .filter(
+          (cabinet) =>
+            cabinet.tenantId === tenantId && (!kind || cabinet.kind === kind),
+        )
+        .map((cabinet) => [cabinet._id, cabinet] as const),
     );
     return [...byId.values()]
       .slice(0, 20)
@@ -225,7 +257,10 @@ export const directoryPage = query({
     includeDeviceCounts: v.optional(v.boolean()),
   },
   returns: paginationResultValidator(cabinetDirectoryRowValidator),
-  handler: async (ctx, { paginationOpts, search, kind, status, includeDeviceCounts = true }) => {
+  handler: async (
+    ctx,
+    { paginationOpts, search, kind, status, includeDeviceCounts = true },
+  ) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId || user.role === ROLES.CUSTOMER) {
       return { page: [], isDone: true, continueCursor: "" };
@@ -292,7 +327,10 @@ export const directoryPage = query({
                     q
                       .eq("tenantId", tenantId)
                       .gte("code", codePrefix)
-                      .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+                      .lt(
+                        "code",
+                        `${codePrefix}${String.fromCharCode(0xffff)}`,
+                      ),
                   );
         result = await byCode
           .order("asc")
@@ -342,29 +380,35 @@ export const directoryPage = query({
     }
     const page = includeDeviceCounts
       ? await Promise.all(
-      result.page.map(async (cabinet) => {
-        const assets =
-          cabinet.kind === "tv"
-            ? await ctx.db
-                .query("tvCables")
-                .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id))
-                .take(CABINET_DEVICE_COUNT_LIMIT + 1)
-            : await ctx.db
-                .query("switches")
-                .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id))
-                .take(CABINET_DEVICE_COUNT_LIMIT + 1);
-        const available = assets.every((asset) => asset.tenantId === tenantId);
-        const exact = assets.length <= CABINET_DEVICE_COUNT_LIMIT;
-        return {
-          ...cabinet,
-          deviceCount: available
-            ? Math.min(assets.length, CABINET_DEVICE_COUNT_LIMIT)
-            : null,
-          deviceCountExact: available && exact,
-          deviceCountAvailable: available,
-        };
-      }),
-    )
+          result.page.map(async (cabinet) => {
+            const assets =
+              cabinet.kind === "tv"
+                ? await ctx.db
+                    .query("tvCables")
+                    .withIndex("by_cabinet", (q) =>
+                      q.eq("cabinetId", cabinet._id),
+                    )
+                    .take(CABINET_DEVICE_COUNT_LIMIT + 1)
+                : await ctx.db
+                    .query("switches")
+                    .withIndex("by_cabinet", (q) =>
+                      q.eq("cabinetId", cabinet._id),
+                    )
+                    .take(CABINET_DEVICE_COUNT_LIMIT + 1);
+            const available = assets.every(
+              (asset) => asset.tenantId === tenantId,
+            );
+            const exact = assets.length <= CABINET_DEVICE_COUNT_LIMIT;
+            return {
+              ...cabinet,
+              deviceCount: available
+                ? Math.min(assets.length, CABINET_DEVICE_COUNT_LIMIT)
+                : null,
+              deviceCountExact: available && exact,
+              deviceCountAvailable: available,
+            };
+          }),
+        )
       : result.page.map((cabinet) => ({
           ...cabinet,
           deviceCount: null,
@@ -442,7 +486,10 @@ export const topologyStatsPage = query({
       .order("asc")
       .paginate({
         ...paginationOpts,
-        numItems: Math.min(Math.max(1, paginationOpts.numItems), TOPOLOGY_STATS_PAGE_SIZE),
+        numItems: Math.min(
+          Math.max(1, paginationOpts.numItems),
+          TOPOLOGY_STATS_PAGE_SIZE,
+        ),
       });
 
     const page = await Promise.all(
@@ -472,16 +519,20 @@ export const topologyStatsPage = query({
           };
         }
 
-        const clientIds = [...new Set([
-          ...switches.map((asset) => asset.clientId),
-          ...cables.map((asset) => asset.clientId),
-        ])];
-        const clients = await Promise.all(clientIds.map((id) => ctx.db.get(id)));
+        const clientIds = [
+          ...new Set([
+            ...switches.map((asset) => asset.clientId),
+            ...cables.map((asset) => asset.clientId),
+          ]),
+        ];
+        const clients = await Promise.all(
+          clientIds.map((id) => ctx.db.get(id)),
+        );
         const clientsAreTenantScoped = clients.every(
           (client) => client?.tenantId === tenantId,
         );
-        const switchCapacities = switches.map((asset) =>
-          parseSwitchTypeLabel(asset.type)?.capacity,
+        const switchCapacities = switches.map(
+          (asset) => parseSwitchTypeLabel(asset.type)?.capacity,
         );
         const hasUnknownCapacity = switchCapacities.some(
           (capacity) => capacity === undefined,
@@ -491,7 +542,10 @@ export const topologyStatsPage = query({
           cabinetId: cabinet._id,
           amperage: hasUnknownCapacity
             ? null
-            : switchCapacities.reduce<number>((sum, capacity) => sum + (capacity ?? 0), 0),
+            : switchCapacities.reduce<number>(
+                (sum, capacity) => sum + (capacity ?? 0),
+                0,
+              ),
           switchCount: switches.length,
           customerCount: clientsAreTenantScoped ? clientIds.length : null,
         };
@@ -1067,7 +1121,9 @@ export const setGpsLocation = aggregateMutation({
       user.role !== ROLES.TENANT_ADMIN &&
       user.role !== ROLES.FIELD_OPERATOR
     ) {
-      throw new Error("Forbidden: only tenant admins and field operators can set cabinet GPS locations");
+      throw new Error(
+        "Forbidden: only tenant admins and field operators can set cabinet GPS locations",
+      );
     }
     if (!tenantId) throw new Error("No tenant assigned to this account");
     if (
@@ -1234,7 +1290,9 @@ export const createInternal = aggregateInternalMutation({
     if (args.parentCabinetId) {
       const parent = await ctx.db.get(args.parentCabinetId);
       if (!parent || parent.tenantId !== args.tenantId) {
-        throw new Error(`Upstream cabinet ${args.parentCabinetId} not found in this tenant`);
+        throw new Error(
+          `Upstream cabinet ${args.parentCabinetId} not found in this tenant`,
+        );
       }
     }
     return await ctx.db.insert("cabinets", {

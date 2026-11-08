@@ -144,13 +144,15 @@ export const AR: Record<string, string> = {
   "Select all rows": "تحديد كل الصفوف",
   "Select row": "تحديد الصف",
   "Resize column: {column}": "تغيير حجم العمود: {column}",
-  "Drag to resize · double-click to reset": "اسحب لتغيير الحجم · انقر مرتين لإعادة الضبط",
+  "Drag to resize · double-click to reset":
+    "اسحب لتغيير الحجم · انقر مرتين لإعادة الضبط",
   "View bill": "عرض الفاتورة",
   "Clear filters": "مسح عوامل التصفية",
   "View & edit cabinet": "عرض وتعديل الخزنة",
   "Delete cabinet": "حذف الخزنة",
   "Delete cabinet?": "حذف الخزنة؟",
-  "This permanently removes {name} ({code}) from the directory. Cabinets with linked clients, cables, or switches cannot be deleted. This action cannot be undone.": "سيتم حذف {name} ({code}) نهائيًا من الدليل. لا يمكن حذف الخزنات المرتبطة بعملاء أو كابلات أو مفاتيح. لا يمكن التراجع عن هذا الإجراء.",
+  "This permanently removes {name} ({code}) from the directory. Cabinets with linked clients, cables, or switches cannot be deleted. This action cannot be undone.":
+    "سيتم حذف {name} ({code}) نهائيًا من الدليل. لا يمكن حذف الخزنات المرتبطة بعملاء أو كابلات أو مفاتيح. لا يمكن التراجع عن هذا الإجراء.",
   "Edit client": "تعديل العميل",
   "Delete reading": "حذف القراءة",
   "Edit reading": "تعديل القراءة",
@@ -324,33 +326,27 @@ export const AR: Record<string, string> = {
   Switch: "المفتاح",
   Type: "النوع",
   Billing: "الفوترة",
-  "Legacy balance review": "مراجعة الأرصدة القديمة",
-  "Use non-void bills minus approved payments to check saved client balances. Corrections are optional, one at a time, and recorded in History.":
-    "تحقق من أرصدة العملاء المحفوظة بطرح الدفعات المعتمدة من الفواتير غير الملغاة. التصحيحات اختيارية وتُجرى عميلًا واحدًا في كل مرة، وتُسجّل في السجل.",
-  "Compare cached client balances with non-void bills less approved payments. This does not change bills or payments; corrections require an administrator to review each client and are recorded in history.":
-    "قارن أرصدة العملاء المخزنة بالفواتير غير الملغاة بعد طرح الدفعات المعتمدة. لا يؤدي ذلك إلى تغيير الفواتير أو الدفعات؛ يجب أن يراجع المدير كل عميل وتُسجّل التصحيحات في السجل.",
-  "Preview balances": "معاينة الأرصدة",
-  "Close preview": "إغلاق المعاينة",
-  "Hide review": "إخفاء المراجعة",
-  "No clients are available for review.": "لا يوجد عملاء للمراجعة.",
-  "Cached: {cached} · From bills/payments: {calculated}":
-    "المخزن: {cached} · حسب الفواتير/الدفعات: {calculated}",
-  Matches: "متطابق",
+  "Client balance review": "مراجعة أرصدة العملاء",
+  "Find saved client balances that differ from non-void bills minus approved payments. Only differences are listed; corrections are confirmed one client at a time and recorded in History.":
+    "اعثر على أرصدة العملاء المحفوظة التي تختلف عن الفواتير غير الملغاة بعد طرح الدفعات المعتمدة. تُعرض الفروقات فقط، ويُؤكد التصحيح لكل عميل على حدة ويُسجل في السجل.",
+  "Find balances needing review": "العثور على الأرصدة التي تحتاج إلى مراجعة",
+  "Close review": "إغلاق المراجعة",
+  "Checking clients for balance differences…":
+    "جارٍ التحقق من وجود فروقات في أرصدة العملاء…",
+  "All client balances match their bills and approved payments. No corrections need review.":
+    "تتطابق أرصدة جميع العملاء مع فواتيرهم ودفعاتهم المعتمدة. لا توجد تصحيحات للمراجعة.",
   "Saved balance": "الرصيد المحفوظ",
   "Calculated balance": "الرصيد المحسوب",
   "Difference found": "يوجد فرق",
-  "Search this page by name or code…": "ابحث في هذه الصفحة بالاسم أو الرمز…",
-  "Differences only": "الفروقات فقط",
-  "Showing {visible} of {total} clients on this page ({differences} differences).":
-    "عرض {visible} من أصل {total} عميلًا في هذه الصفحة ({differences} فروقات).",
-  "No clients match these filters.": "لا يوجد عملاء مطابقون لهذه عوامل التصفية.",
-  "Review up to 25 clients per page. Corrections are still confirmed individually. Re-preview if source data changes before approval.":
-    "راجع حتى 25 عميلًا في كل صفحة. يظل تأكيد التصحيحات لكل عميل على حدة. أعد المعاينة إذا تغيّرت البيانات قبل الموافقة.",
-  "Next 25 clients": "الـ25 عميلًا التاليين",
+  "Search these mismatches by name or code…":
+    "ابحث في الفروقات بالاسم أو الرمز…",
+  "Showing {visible} of {total} balance differences found.":
+    "عرض {visible} من أصل {total} فرقًا في الأرصدة.",
+  "No clients match these filters.": "لا يوجد عملاء مطابقون لبحثك.",
+  "Only mismatches are listed. Each correction is confirmed individually, and the server checks current bill and payment data before saving.":
+    "تُعرض الفروقات فقط. يُؤكد كل تصحيح على حدة، ويتحقق الخادم من بيانات الفواتير والدفعات الحالية قبل الحفظ.",
+  "Find more mismatches": "العثور على فروقات أخرى",
   "Review correction": "مراجعة التصحيح",
-  "One client per page. Re-preview if bills, payments, or the cached value changes before approval.":
-    "عميل واحد في كل صفحة. أعد المعاينة إذا تغيّرت الفواتير أو الدفعات أو الرصيد المخزن قبل الموافقة.",
-  "Next client": "العميل التالي",
   "Confirm client balance correction": "تأكيد تصحيح رصيد العميل",
   "Set {name} ({code}) from {cached} to {calculated}? The server will verify the preview is still current and record this change in tenant history.":
     "هل تريد تغيير رصيد {name} ({code}) من {cached} إلى {calculated}؟ سيتحقق الخادم من أن المعاينة ما زالت حديثة ويسجل التغيير في سجل المؤسسة.",
@@ -404,6 +400,7 @@ export const AR: Record<string, string> = {
   "Search client name or code…": "ابحث باسم العميل أو رمزه…",
   "Search client name, code or phone…":
     "ابحث باسم العميل أو رمزه أو رقم هاتفه…",
+  "Search name, code, or phone…": "ابحث بالاسم أو الرمز أو رقم الهاتف…",
   "Search exact client code or phone…": "ابحث برمز العميل الكامل أو رقم هاتفه…",
   "Search name, phone or email…":
     "ابحث بالاسم أو رقم الهاتف أو البريد الإلكتروني…",
@@ -412,6 +409,10 @@ export const AR: Record<string, string> = {
   "Search, kind, and status filters apply across all cabinets before pagination.":
     "يُطبّق البحث ومرشّحا النوع والحالة على جميع الخزائن قبل تقسيم النتائج إلى صفحات.",
   "Search cabinet code or name…": "ابحث برمز الخزانة أو اسمها…",
+  "Search name or code…": "ابحث بالاسم أو الرمز…",
+  "View photo": "عرض الصورة",
+  "View photo for {code}": "عرض صورة {code}",
+  "Meter photo": "صورة العداد",
   "Search expense descriptions…": "ابحث في أوصاف المصروفات…",
   "Search cable code…": "ابحث برمز الكابل…",
   "Search and status filters apply across all TV cables before pagination.":
@@ -474,6 +475,8 @@ export const AR: Record<string, string> = {
   "{count} TV cables loaded": "تم تحميل {count} كابل تلفاز",
   "Map and tree data are limited to the loaded pages until more are loaded.":
     "تقتصر بيانات الخريطة والشجرة على الصفحات المحمّلة إلى حين تحميل المزيد.",
+  "Connection and status data are limited to loaded pages. Cabinet capacity and client counts load automatically for the visible pages.":
+    "تقتصر بيانات الاتصال والحالة على الصفحات المحمّلة. تُحمّل سعة الخزائن وأعداد العملاء تلقائيًا للصفحات الظاهرة.",
   "Current meter value": "قراءة العداد الحالية",
   Current: "الحالية",
   kWh: "ك.و.س",
@@ -1872,6 +1875,7 @@ export const AR: Record<string, string> = {
   "AI meter photos": "صور العدادات (ذكاء اصطناعي)",
   "Connected cabinets": "الخزائن المرتبطة",
   "Loading topology…": "جارٍ تحميل الشبكة…",
+  "Loading this cabinet's connections…": "جارٍ تحميل اتصالات هذه الخزانة…",
   "Map existing": "ربط موجود",
   "New switch": "مفتاح جديد",
   "New cable": "كابل جديد",
@@ -1927,7 +1931,8 @@ export const AR: Record<string, string> = {
   "Customer links are summed per cabinet and can repeat across cabinets.":
     "يُجمع عدد ارتباطات العملاء لكل خزانة وقد يتكرر العميل بين الخزائن.",
   "{count} cabinets simulated off": "تمت محاكاة إيقاف {count} خزائن",
-  "{count} cabinets selected for simulation": "تم اختيار {count} خزائن للمحاكاة",
+  "{count} cabinets selected for simulation":
+    "تم اختيار {count} خزائن للمحاكاة",
   "Simulation is active: totals include selected cabinets and their recorded downstream links. This does not represent live supply.":
     "المحاكاة مفعّلة: تشمل الإجماليات الخزائن المحددة وروابط الخزائن التابعة المسجلة. ولا تمثل التغذية الفعلية.",
   "Total rated amperage": "إجمالي سعة التيار الاسمية",
@@ -1939,7 +1944,8 @@ export const AR: Record<string, string> = {
   "Estimate follows this cabinet's recorded downstream links. It does not represent live supply.":
     "يتبع التقدير روابط الخزائن الفرعية المسجلة لهذه الخزانة، ولا يمثل التغذية الفعلية.",
   "{count} tenant cabinets loaded": "تم تحميل {count} من خزائن المؤسسة",
-  "Loading all tenant cabinets… {count} loaded": "جارٍ تحميل كل خزائن المؤسسة… تم تحميل {count}",
+  "Loading all tenant cabinets… {count} loaded":
+    "جارٍ تحميل كل خزائن المؤسسة… تم تحميل {count}",
   "Loading all cabinets and summaries for the simulation…":
     "جارٍ تحميل كل الخزائن وملخصاتها للمحاكاة…",
   "The complete network will load before the simulation is calculated.":
@@ -1962,7 +1968,8 @@ export const AR: Record<string, string> = {
     "حمّل الشبكة كاملة لحساب الأثر الكامل على الخزائن الفرعية.",
   "Impact follows recorded cabinet links only. Customer counts are summed per cabinet and may repeat across cabinets.":
     "يعتمد الأثر على روابط الخزائن المسجلة فقط. تُجمع أعداد العملاء لكل خزانة وقد يتكرر العميل بين الخزائن.",
-  "Rated switch capacity; not measured current": "سعة المفاتيح الاسمية؛ وليست تيارًا مقاسًا",
+  "Rated switch capacity; not measured current":
+    "سعة المفاتيح الاسمية؛ وليست تيارًا مقاسًا",
   "Switch rating total and linked customers for this cabinet.":
     "إجمالي السعة الاسمية للمفاتيح والعملاء المرتبطين بهذه الخزانة.",
   "Explore a cabinet's direct connections or switch to the complete network.":
@@ -2053,7 +2060,8 @@ export const AR: Record<string, string> = {
   "Selected cabinet and direct connections":
     "الخزانة المحددة واتصالاتها المباشرة",
   "Power comes from": "مصدر التغذية",
-  "Cabinet Focus flow. Select an upstream or downstream cabinet to follow its connections.": "عرض مسار الخزانة. اختر خزانة مغذية أو فرعية لمتابعة اتصالاتها.",
+  "Cabinet Focus flow. Select an upstream or downstream cabinet to follow its connections.":
+    "عرض مسار الخزانة. اختر خزانة مغذية أو فرعية لمتابعة اتصالاتها.",
   "No upstream cabinet is recorded.": "لا توجد خزانة مغذية مسجلة.",
   "Show less": "عرض أقل",
   "Show {count} more": "عرض {count} إضافية",
@@ -2064,7 +2072,8 @@ export const AR: Record<string, string> = {
   "Power goes to": "الخزائن التي تتغذى منها",
   "No downstream cabinets are recorded.": "لا توجد خزائن فرعية مسجلة.",
   "connected cabinets": "خزائن متصلة",
-  "Select a cabinet to follow its branch. Branch totals include every connected cabinet below it.": "اختر خزانة لمتابعة فرعها. تشمل مجاميع الفرع كل الخزائن المتصلة أسفلها.",
+  "Select a cabinet to follow its branch. Branch totals include every connected cabinet below it.":
+    "اختر خزانة لمتابعة فرعها. تشمل مجاميع الفرع كل الخزائن المتصلة أسفلها.",
   "Choose a cabinet to focus the network.": "اختر خزانة للتركيز عليها.",
   Fit: "ملاءمة العرض",
   "Full network graph. Drag to move; use zoom controls to explore.":
@@ -2097,6 +2106,60 @@ export const AR: Record<string, string> = {
   "Click a pin to locate it · double-click to open details.":
     "انقر الدبوس لتحديده · نقرة مزدوجة لفتح التفاصيل.",
   Topology: "الهيكل الشبكي",
+  Map: "الخريطة",
+  Vertical: "عمودي",
+  Spider: "شعاعي",
+  Horizontal: "أفقي",
+  "Vertical flow": "تدفق عمودي",
+  "Spider view": "عرض شعاعي",
+  "Horizontal flow": "تدفق أفقي",
+  "Explore cabinet connections in vertical, spider, or horizontal layouts.":
+    "استكشف اتصالات الخزائن بعروض عمودية أو شعاعية أو أفقية.",
+  "View cabinet locations and recorded feed paths on the map.":
+    "اعرض مواقع الخزائن ومسارات التغذية المسجلة على الخريطة.",
+  "Need attention": "تحتاج إلى متابعة",
+  "Matching cabinets": "الخزائن المطابقة",
+  "Loading cabinets… {count} loaded": "جارٍ تحميل الخزائن… تم تحميل {count}",
+  "Search code, name, or zone…": "ابحث بالرمز أو الاسم أو المنطقة…",
+  "Filter by cabinet status": "تصفية حسب حالة الخزانة",
+  "No cabinets match that search.": "لا توجد خزائن تطابق البحث.",
+  "Select to trace the feed. Double-click a cabinet to open its full details. Drag a cabinet to reposition it.":
+    "حدد خزانة لتتبع التغذية. انقر نقرًا مزدوجًا لفتح التفاصيل، واسحبها لتغيير موضعها.",
+  "Degraded feed": "تغذية متأثرة",
+  "Close details": "إغلاق التفاصيل",
+  "Rated capacity": "السعة الاسمية",
+  "Direct downstream": "الخزائن الفرعية المباشرة",
+  "Fit screen": "ملاءمة الشاشة",
+  "Hide details": "إخفاء التفاصيل",
+  "Reset positions": "إعادة ضبط المواضع",
+  "Fullscreen diagram": "عرض المخطط بملء الشاشة",
+  "Exit fullscreen": "الخروج من ملء الشاشة",
+  "Network cabinet summary": "ملخص خزائن الشبكة",
+  "Pan canvas": "تحريك المخطط",
+  "Pan active": "وضع التحريك مفعّل",
+  "Drag the canvas to pan the diagram": "اسحب خلفية المخطط لتحريكه",
+  "Pan mode is active. Drag anywhere in the diagram to move it; turn pan mode off to drag cabinets.":
+    "وضع التحريك مفعّل. اسحب أي مكان في المخطط لتحريكه؛ أوقف الوضع لسحب الخزائن.",
+  "Recorded feed direction": "اتجاه التغذية المسجل",
+  "matching cabinets": "خزائن مطابقة",
+  visible: "مرئية",
+  "No cabinets match these filters.": "لا توجد خزائن تطابق عوامل التصفية.",
+  "Cabinet feed diagram": "مخطط تغذية الخزائن",
+  "Recorded cabinet feed hierarchy": "التسلسل الهرمي لتغذية الخزائن المسجل",
+  "Collapse {code} branch": "طي فرع {code}",
+  "Expand {code} branch": "توسيع فرع {code}",
+  "Connected from · upstream": "متصل من · المنبع",
+  "Connected cabinets · downstream": "الخزائن المتصلة · المصب",
+  "Upstream cabinet": "خزانة المنبع",
+  "Downstream cabinet": "خزانة المصب",
+  "This cabinet is a network root.": "هذه الخزانة نقطة بداية في الشبكة.",
+  "No downstream cabinets are linked.": "لا توجد خزائن متصلة في اتجاه المصب.",
+  "This diagram shows saved cabinet hierarchy, not live electrical supply.":
+    "يعرض هذا المخطط التسلسل الهرمي المحفوظ للخزائن، وليس التغذية الكهربائية الفعلية.",
+  "Drag to arrange nodes; use Expand/Collapse to explore branches. Saved order is not changed.":
+    "اسحب لترتيب العقد واستخدم التوسيع والطي لاستكشاف الفروع. لا يتغير الترتيب المحفوظ.",
+  "Flow follows saved parent → child links":
+    "يتبع التدفق روابط الخزائن المسجلة من الأصل إلى الفرع",
   "All kinds": "كل الأنواع",
   "TV cabinets": "خزائن التلفاز",
   "Electricity cabinets": "خزائن الكهرباء",
