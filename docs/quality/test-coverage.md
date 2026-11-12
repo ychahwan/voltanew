@@ -1,5 +1,7 @@
 # Verification and test coverage
 
+2026-11-12: Bills keeps its table/search controls visible for unmatched client searches and filtered-empty results; the other-period notice appears only for an unfiltered empty period. `bill-period-empty-state.test.ts` covers the conditions; the focused test, changed-file ESLint, and production build passed.
+
 2026-11-12: The cabinet GPS editor now links directly to meter photo capture while preserving the selected cabinet ID. A focused Node regression test verifies the route params; mobile TypeScript and scoped ESLint passed.
 
 2026-11-12: Fixed task details hiding photos captured while completing a task. Mobile upload and Convex completion-photo storage were already wired, but the web detail dialog rendered only the optional task reference `imageUrl`, not `completionPhotoUrls`. The new `TaskPhotoGallery.test.ts` covers showing completion photos without a reference image. Focused verification passed (3 files / 19 tests); production build and scoped ESLint passed with 0 errors. Root typecheck remains blocked by the existing `cabinet-location.test.ts:33` permission-error fixture mismatch.

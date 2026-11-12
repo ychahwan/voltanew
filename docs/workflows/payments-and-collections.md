@@ -1,5 +1,7 @@
 # Payments and collections
 
+The web Bills page keeps its search and filter toolbar mounted when the selected period has no matching bills. The alternate-period notice replaces the table only when the period is empty and no search or table filters are active.
+
 Mobile Search uses the same collection-capacity rule as Collect: the amount available for a new collection excludes both approved and pending payments. An enriched client's bill history still reports canonical outstanding debt before pending approval. Search therefore calculates the separate unreserved amount for action visibility and amount prefilling; a fully reserved bill has no Record payment action. The backend remains authoritative if another payment arrives after the screen loads.
 
 Payment records are implemented in Convex (`src/convex/payments.ts`) and surfaced in Bills/Collections/client views. A gateway SDK or webhook handler was not identified; `cash` and `transfer` are application-recorded collection methods, not verified provider settlement. Do not claim gateway settlement, refunds, or provider reconciliation.

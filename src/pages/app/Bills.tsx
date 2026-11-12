@@ -66,6 +66,7 @@ import {
 import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
 import { billServiceTypeFromLines } from "@/lib/bill-math";
+import { shouldShowBillPeriodNotice } from "@/lib/bill-period-empty-state";
 import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
 import {
   ReceiptText,
@@ -1022,6 +1023,11 @@ export default function Bills() {
         </p>
       ) : bills.length === 0 &&
         billPage.status === "Exhausted" &&
+        shouldShowBillPeriodNotice({
+          searchInput: billSearchInput,
+          search: billSearch,
+          hasFilters: Object.values(billTableFilters).some(Boolean),
+        }) &&
         billPeriods?.available &&
         billPeriods.periods.length > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-900 dark:bg-sky-950/40">
