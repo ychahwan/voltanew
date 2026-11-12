@@ -48,6 +48,7 @@ import {
   CursorPaginationSummary,
 } from "@/components/CursorNextButton";
 import { SearchCombobox } from "@/components/SearchCombobox";
+import { TaskPhotoGallery } from "@/components/TaskPhotoGallery";
 import { TRIGGER_GROUPS, triggerMeta, triggerSummary } from "@/lib/triggers";
 import { LIMITS } from "@/lib/limits";
 import { uploadAuthenticatedFile } from "@/lib/storage-upload";
@@ -1436,20 +1437,13 @@ export default function Tasks() {
                   {viewing.description}
                 </p>
               )}
-              {viewing.imageUrl && (
-                <a
-                  href={viewing.imageUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  data-testid="task-image-link"
-                >
-                  <img
-                    src={viewing.imageUrl}
-                    alt={viewing.title}
-                    className="max-h-64 w-full rounded-lg border object-contain"
-                  />
-                </a>
-              )}
+              <TaskPhotoGallery
+                title={viewing.title}
+                referencePhotoUrl={viewing.imageUrl}
+                completionPhotoUrls={viewing.completionPhotoUrls}
+                referenceLabel={tr("Task image")}
+                completionLabel={tr("Completion photos")}
+              />
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <p className="text-xs text-muted-foreground">

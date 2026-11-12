@@ -244,6 +244,8 @@ export const AR: Record<string, string> = {
   "Edit task": "تعديل المهمة",
   "View task details": "عرض تفاصيل المهمة",
   "Mark done": "تعليم كمكتمل",
+  "Task image": "صورة المهمة",
+  "Completion photos": "صور إنجاز المهمة",
   "Reopen task": "إعادة فتح المهمة",
   "Delete task": "حذف المهمة",
   "Open tasks": "مهام مفتوحة",
