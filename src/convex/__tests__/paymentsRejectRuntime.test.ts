@@ -67,6 +67,74 @@ async function setup(
 }
 
 describe("payment rejection authorization in Convex runtime", () => {
+  it("denies non-admins and foreign-tenant admins from changing approved status", async () => {
+    const unauthorized = await setup("collector");
+    await unauthorized.t.run(async (ctx) =>
+      ctx.db.patch(unauthorized.paymentId, { status: "approved" }),
+    );
+    await expect(
+      unauthorized.t
+        .withIdentity({ subject: unauthorized.userId })
+        .mutation(api.payments.changeApprovedStatus, {
+          id: unauthorized.paymentId,
+          status: "pending",
+        }),
+    ).rejects.toThrow(/Forbidden/);
+    const foreign = await setup("tenant_admin", "foreign");
+    await foreign.t.run(async (ctx) =>
+      ctx.db.patch(foreign.paymentId, { status: "approved" }),
+    );
+    await expect(
+      foreign.t
+        .withIdentity({ subject: foreign.userId })
+        .mutation(api.payments.changeApprovedStatus, {
+          id: foreign.paymentId,
+          status: "rejected",
+        }),
+    ).rejects.toThrow(/wrong tenant/);
+    await expect(
+      foreign.t.run(async (ctx) => ctx.db.get(foreign.paymentId)),
+    ).resolves.toMatchObject({ status: "approved" });
+    await expect(
+      foreign.t.run(async (ctx) => ctx.db.query("events").collect()),
+    ).resolves.toHaveLength(0);
+  });
+
+  it.each(["pending", "rejected"] as const)(
+    "allows an admin to move an approved collection to %s and recalculates financial state",
+    async (status) => {
+      const { t, userId, paymentId, clientId } = await setup("tenant_admin");
+      await t.run(async (ctx) => {
+        const payment = await ctx.db.get(paymentId);
+        if (!payment) throw new Error("Missing payment fixture");
+        await ctx.db.patch(paymentId, { status: "approved" });
+        await ctx.db.patch(payment.billId, { status: "partial" });
+        await ctx.db.patch(clientId, { balanceDue: 50 });
+      });
+
+      await t
+        .withIdentity({ subject: userId })
+        .mutation(api.payments.changeApprovedStatus, { id: paymentId, status });
+      const result = await t.run(async (ctx) => ({
+        payment: await ctx.db.get(paymentId),
+        bill: await ctx.db.get((await ctx.db.get(paymentId))!.billId),
+        client: await ctx.db.get(clientId),
+        events: await ctx.db.query("events").collect(),
+      }));
+      expect(result.payment).toMatchObject({ status, reviewedBy: userId });
+      expect(result.bill?.status).toBe("open");
+      expect(result.client?.balanceDue).toBe(100);
+      expect(result.events).toContainEqual(
+        expect.objectContaining({
+          type: "payment.status_changed",
+          entityId: paymentId,
+          actorId: userId,
+          summary: `Collection status changed from approved to ${status}`,
+        }),
+      );
+    },
+  );
+
   it("allows an authorized tenant admin and records the rejection reason", async () => {
     const { t, userId, paymentId } = await setup("tenant_admin");
 

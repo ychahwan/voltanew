@@ -223,7 +223,9 @@ export const listWithBillPage = query({
     const { tenantId } = await requireTenantId(ctx);
     const ownCollectorView = user.role === ROLES.COLLECTOR;
     if (ownCollectorView && args.collectorId && args.collectorId !== user._id) {
-      throw new Error("Forbidden: collectors can only view their own collections");
+      throw new Error(
+        "Forbidden: collectors can only view their own collections",
+      );
     }
     if (args.collectorId && !ownCollectorView) {
       canApprovePayments(user);
@@ -403,7 +405,12 @@ async function enrichPaymentRows(
       return [
         clientId,
         client?.tenantId === tenantId && client._id === clientId
-          ? { name: client.name, family: client.family, code: client.code, status: client.status }
+          ? {
+              name: client.name,
+              family: client.family,
+              code: client.code,
+              status: client.status,
+            }
           : null,
       ] as const;
     }),
@@ -1086,9 +1093,14 @@ export const approveMany = aggregateMutation({
       return true;
     });
     const targets = await Promise.all(uniqueIds.map((id) => ctx.db.get(id)));
-    if (targets.some((payment) =>
-      !payment || payment.tenantId !== tenantId || payment.status !== "pending",
-    )) {
+    if (
+      targets.some(
+        (payment) =>
+          !payment ||
+          payment.tenantId !== tenantId ||
+          payment.status !== "pending",
+      )
+    ) {
       throw new Error(
         "One or more selected collections are unavailable or no longer pending; refresh and retry",
       );
@@ -1496,6 +1508,88 @@ export const reject = aggregateMutation({
       clientId: payment.clientId,
       at: Date.now(),
       summary: `Collection rejected${args.reason ? `: ${args.reason}` : ""}`,
+    });
+  },
+});
+
+/** Change an approved collection back to a reviewable/rejected state. */
+export const changeApprovedStatus = aggregateMutation({
+  args: {
+    id: v.id("payments"),
+    status: v.union(v.literal("pending"), v.literal("rejected")),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    canApprovePayments(user);
+    const payment = await ctx.db.get(args.id);
+    if (!payment) throw new Error("Payment not found");
+    await requireStaff(ctx, payment.tenantId);
+    if (payment.status !== "approved")
+      throw new Error("Only approved collections can be changed here");
+
+    const bill = await ctx.db.get(payment.billId);
+    if (!bill) throw new Error("Bill no longer exists");
+    await assertPaymentMatchesBill(ctx, payment, bill);
+    if (bill.status === "void")
+      throw new Error(
+        "A void bill cannot be changed through collection review",
+      );
+
+    const historyReadBudget: BalanceHistoryReadBudget = {
+      remaining: MAX_BALANCE_HISTORY_DOCUMENTS,
+    };
+    const history = await paymentsForBill(
+      ctx,
+      bill._id,
+      historyReadBudget.remaining,
+    );
+    historyReadBudget.remaining -= history.length;
+    assertPaymentHistoryMatchesBill(bill, history);
+    const approvedOther = sumPaymentAmounts(
+      history,
+      (row) => row._id !== payment._id && row.status === "approved",
+    );
+    if (args.status === "pending") {
+      const pendingOther = sumPaymentAmounts(
+        history,
+        (row) => row._id !== payment._id && row.status === "pending",
+      );
+      if (approvedOther + pendingOther + payment.amount > bill.total) {
+        throw new Error(
+          "Moving this collection to pending would exceed the bill total",
+        );
+      }
+    }
+
+    const now = Date.now();
+    await ctx.db.patch(args.id, {
+      status: args.status,
+      reviewedBy: user._id,
+      reviewedAt: now,
+    });
+    const nextBillStatus =
+      approvedOther >= bill.total
+        ? "paid"
+        : approvedOther > 0
+          ? "partial"
+          : "open";
+    if (bill.status !== nextBillStatus)
+      await ctx.db.patch(bill._id, { status: nextBillStatus, updatedAt: now });
+    await recalculateClientBalanceWithBudget(
+      ctx,
+      bill.tenantId,
+      bill.clientId,
+      historyReadBudget,
+    );
+    await ctx.db.insert("events", {
+      tenantId: payment.tenantId,
+      type: "payment.status_changed",
+      entity: "payments",
+      entityId: args.id,
+      actorId: user._id,
+      clientId: payment.clientId,
+      at: now,
+      summary: `Collection status changed from approved to ${args.status}`,
     });
   },
 });

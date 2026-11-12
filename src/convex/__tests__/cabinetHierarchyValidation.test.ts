@@ -8,6 +8,48 @@ import schema from "../schema";
 import { modules } from "../test.setup";
 
 describe("cabinet hierarchy validation", () => {
+  it("rejects an upstream cabinet from a different cabinet type", async () => {
+    const t = convexTest(schema, modules);
+    aggregate.register(t, "cabinetCounts");
+    const { adminId, childId, parentId } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", {
+        name: "Tenant",
+        createdAt: 1,
+      });
+      const adminId = await ctx.db.insert("users", {
+        role: "tenant_admin",
+        tenantId,
+      });
+      const childId = await ctx.db.insert("cabinets", {
+        tenantId,
+        kind: "electricity",
+        name: "Electricity",
+        code: "EL-CHILD",
+        location: "Station",
+        status: "operational",
+      });
+      const parentId = await ctx.db.insert("cabinets", {
+        tenantId,
+        kind: "tv",
+        name: "TV",
+        code: "TV-PARENT",
+        location: "Station",
+        status: "operational",
+      });
+      return { adminId, childId, parentId };
+    });
+    await expect(
+      t
+        .withIdentity({ subject: adminId })
+        .mutation(api.cabinets.update, {
+          id: childId,
+          parentCabinetId: parentId,
+        }),
+    ).rejects.toThrow(/same type/);
+    const unchanged = await t.run((ctx) => ctx.db.get(childId));
+    expect(unchanged?.parentCabinetId).toBeUndefined();
+  });
+
   it("fails closed when a parent cycle is beyond the safe ancestry check", async () => {
     const t = convexTest(schema, modules);
     aggregate.register(t, "cabinetCounts");
@@ -30,14 +72,16 @@ describe("cabinet hierarchy validation", () => {
       });
       const ancestors: Id<"cabinets">[] = [];
       for (let index = 0; index < 52; index += 1) {
-        ancestors.push(await ctx.db.insert("cabinets", {
-          tenantId,
-          kind: "electricity",
-          name: `Ancestor ${index}`,
-          code: `CAB-${index}`,
-          location: "Station",
-          status: "operational",
-        }));
+        ancestors.push(
+          await ctx.db.insert("cabinets", {
+            tenantId,
+            kind: "electricity",
+            name: `Ancestor ${index}`,
+            code: `CAB-${index}`,
+            location: "Station",
+            status: "operational",
+          }),
+        );
       }
       for (let index = 0; index < 51; index += 1) {
         await ctx.db.patch(ancestors[index], {
@@ -144,7 +188,12 @@ describe("cabinet hierarchy validation", () => {
     });
   });
 
-  it.each(["office_operator", "field_operator", "collector", "customer"] as const)(
+  it.each([
+    "office_operator",
+    "field_operator",
+    "collector",
+    "customer",
+  ] as const)(
     "denies cabinet removal to %s before deleting tenant data",
     async (role) => {
       const t = convexTest(schema, modules);
@@ -171,7 +220,9 @@ describe("cabinet hierarchy validation", () => {
           id: cabinetId,
         }),
       ).rejects.toThrow(/only admins/);
-      await expect(t.run((ctx) => ctx.db.get(cabinetId))).resolves.not.toBeNull();
+      await expect(
+        t.run((ctx) => ctx.db.get(cabinetId)),
+      ).resolves.not.toBeNull();
     },
   );
 
@@ -203,11 +254,15 @@ describe("cabinet hierarchy validation", () => {
     });
 
     await expect(
-      t.withIdentity({ subject: platformAdminId }).mutation(api.cabinets.remove, {
-        id: foreignCabinetId,
-      }),
+      t
+        .withIdentity({ subject: platformAdminId })
+        .mutation(api.cabinets.remove, {
+          id: foreignCabinetId,
+        }),
     ).rejects.toThrow(/wrong tenant/);
-    await expect(t.run((ctx) => ctx.db.get(foreignCabinetId))).resolves.not.toBeNull();
+    await expect(
+      t.run((ctx) => ctx.db.get(foreignCabinetId)),
+    ).resolves.not.toBeNull();
   });
 
   it("allows field operators to report status but not edit cabinet metadata", async () => {
@@ -234,14 +289,18 @@ describe("cabinet hierarchy validation", () => {
     });
     const asFieldOperator = t.withIdentity({ subject: fieldOperatorId });
 
-    await expect(asFieldOperator.mutation(api.cabinets.update, {
-      id: cabinetId,
-      status: "offline",
-    })).resolves.toBeNull();
-    await expect(asFieldOperator.mutation(api.cabinets.update, {
-      id: cabinetId,
-      name: "Renamed",
-    })).rejects.toThrow(/Forbidden/);
+    await expect(
+      asFieldOperator.mutation(api.cabinets.update, {
+        id: cabinetId,
+        status: "offline",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      asFieldOperator.mutation(api.cabinets.update, {
+        id: cabinetId,
+        name: "Renamed",
+      }),
+    ).rejects.toThrow(/Forbidden/);
     await expect(t.run((ctx) => ctx.db.get(cabinetId))).resolves.toMatchObject({
       name: "Field cabinet",
       status: "offline",
@@ -251,45 +310,58 @@ describe("cabinet hierarchy validation", () => {
   it("allows office operators to update metadata only in their active tenant", async () => {
     const t = convexTest(schema, modules);
     aggregate.register(t, "cabinetCounts");
-    const { officeOperatorId, cabinetId, foreignCabinetId } = await t.run(async (ctx) => {
-      const tenantA = await ctx.db.insert("tenants", { name: "Tenant A", createdAt: 1 });
-      const tenantB = await ctx.db.insert("tenants", { name: "Tenant B", createdAt: 2 });
-      const officeOperatorId = await ctx.db.insert("users", {
-        role: "office_operator",
-        tenantId: tenantA,
-      });
-      const cabinetId = await ctx.db.insert("cabinets", {
-        tenantId: tenantA,
-        kind: "tv",
-        name: "Office cabinet",
-        code: "CAB-OFFICE",
-        location: "Station A",
-        status: "operational",
-      });
-      const foreignCabinetId = await ctx.db.insert("cabinets", {
-        tenantId: tenantB,
-        kind: "tv",
-        name: "Foreign cabinet",
-        code: "CAB-FOREIGN",
-        location: "Station B",
-        status: "operational",
-      });
-      return { officeOperatorId, cabinetId, foreignCabinetId };
-    });
+    const { officeOperatorId, cabinetId, foreignCabinetId } = await t.run(
+      async (ctx) => {
+        const tenantA = await ctx.db.insert("tenants", {
+          name: "Tenant A",
+          createdAt: 1,
+        });
+        const tenantB = await ctx.db.insert("tenants", {
+          name: "Tenant B",
+          createdAt: 2,
+        });
+        const officeOperatorId = await ctx.db.insert("users", {
+          role: "office_operator",
+          tenantId: tenantA,
+        });
+        const cabinetId = await ctx.db.insert("cabinets", {
+          tenantId: tenantA,
+          kind: "tv",
+          name: "Office cabinet",
+          code: "CAB-OFFICE",
+          location: "Station A",
+          status: "operational",
+        });
+        const foreignCabinetId = await ctx.db.insert("cabinets", {
+          tenantId: tenantB,
+          kind: "tv",
+          name: "Foreign cabinet",
+          code: "CAB-FOREIGN",
+          location: "Station B",
+          status: "operational",
+        });
+        return { officeOperatorId, cabinetId, foreignCabinetId };
+      },
+    );
     const asOfficeOperator = t.withIdentity({ subject: officeOperatorId });
 
-    await expect(asOfficeOperator.mutation(api.cabinets.update, {
-      id: cabinetId,
-      zone: "North",
-    })).resolves.toBeNull();
-    await expect(asOfficeOperator.mutation(api.cabinets.update, {
-      id: foreignCabinetId,
-      zone: "Other",
-    })).rejects.toThrow(/wrong tenant/);
-    await expect(t.run(async (ctx) => Promise.all([
-      ctx.db.get(cabinetId),
-      ctx.db.get(foreignCabinetId),
-    ]))).resolves.toEqual([
+    await expect(
+      asOfficeOperator.mutation(api.cabinets.update, {
+        id: cabinetId,
+        zone: "North",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      asOfficeOperator.mutation(api.cabinets.update, {
+        id: foreignCabinetId,
+        zone: "Other",
+      }),
+    ).rejects.toThrow(/wrong tenant/);
+    await expect(
+      t.run(async (ctx) =>
+        Promise.all([ctx.db.get(cabinetId), ctx.db.get(foreignCabinetId)]),
+      ),
+    ).resolves.toEqual([
       expect.objectContaining({ zone: "North" }),
       expect.not.objectContaining({ zone: "Other" }),
     ]);

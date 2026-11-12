@@ -108,35 +108,47 @@ export default function Cabinets() {
   const [debouncedDirectorySearch, setDebouncedDirectorySearch] = useState("");
   const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
   const [directoryPageSize, setDirectoryPageSize] = useState(25);
-  const [directoryCursorState, setDirectoryCursorState] = useState<CursorPageState>({
-    queryKey: "",
-    cursors: [null],
-    pageIndex: 0,
-  });
+  const [directoryCursorState, setDirectoryCursorState] =
+    useState<CursorPageState>({
+      queryKey: "",
+      cursors: [null],
+      pageIndex: 0,
+    });
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedDirectorySearch(directorySearch.trim()), 250);
+    const timer = window.setTimeout(
+      () => setDebouncedDirectorySearch(directorySearch.trim()),
+      250,
+    );
     return () => window.clearTimeout(timer);
   }, [directorySearch]);
   const handleTableFilters = useCallback((filters: Record<string, string>) => {
     setTableFilters((current) =>
-      current.kind === filters.kind && current.status === filters.status ? current : filters,
+      current.kind === filters.kind && current.status === filters.status
+        ? current
+        : filters,
     );
   }, []);
   const selectedKind = CABINET_KINDS.find((kind) => kind === tableFilters.kind);
-  const selectedStatus = CABINET_STATES.find((status) => status === tableFilters.status);
+  const selectedStatus = CABINET_STATES.find(
+    (status) => status === tableFilters.status,
+  );
   const directoryQueryKey = JSON.stringify([
     debouncedDirectorySearch,
     selectedKind ?? "",
     selectedStatus ?? "",
     directoryPageSize,
   ]);
-  const activeDirectoryCursor = getCursorPageState(directoryCursorState, directoryQueryKey);
+  const activeDirectoryCursor = getCursorPageState(
+    directoryCursorState,
+    directoryQueryKey,
+  );
   const cabinetPage = useQuery(api.cabinets.directoryPage, {
     ...(debouncedDirectorySearch ? { search: debouncedDirectorySearch } : {}),
     ...(selectedKind ? { kind: selectedKind } : {}),
     ...(selectedStatus ? { status: selectedStatus } : {}),
     paginationOpts: {
-      cursor: activeDirectoryCursor.cursors[activeDirectoryCursor.pageIndex] ?? null,
+      cursor:
+        activeDirectoryCursor.cursors[activeDirectoryCursor.pageIndex] ?? null,
       numItems: directoryPageSize,
     },
   });
@@ -185,10 +197,10 @@ export default function Cabinets() {
         }
       : "skip",
   );
-  const parentCabinetOptions: CabinetOption[] = [
-    ...(tvCabinetOptions ?? []),
-    ...(electricityCabinetOptions ?? []),
-  ].filter((cabinet) => !edit || cabinet._id !== edit._id);
+  const parentCabinetOptions: CabinetOption[] =
+    (form.kind === "tv" ? tvCabinetOptions : electricityCabinetOptions)?.filter(
+      (cabinet) => !edit || cabinet._id !== edit._id,
+    ) ?? [];
 
   const openEdit = (c: Cabinet) => {
     setEdit(c);
@@ -662,7 +674,10 @@ export default function Cabinets() {
             <DialogFooter>
               <Button
                 onClick={submit}
-                disabled={!form.name || !form.code || !form.location}
+                disabled={
+                  !form.name.trim() ||
+                  (!edit && (!form.code.trim() || !form.location.trim()))
+                }
               >
                 {edit ? t("Save changes") : t("Create cabinet")}
               </Button>
@@ -682,70 +697,80 @@ export default function Cabinets() {
         </TabsList>
 
         <TabsContent value="list">
-            <div className="rounded-2xl border bg-card p-4 shadow-sm">
-              <p className="mb-3 text-xs text-muted-foreground">
-                {t("Search, kind, and status filters apply across all cabinets before pagination.")}
-              </p>
-              <DataTable
-                columns={columns}
-                rows={cabinets}
-                rowKey={(c) => c._id}
-                pageSize={25}
-                maxPageSize={25}
-                totalRecordCount={exactTotalForUnfilteredQuery(
-                  overviewCounts?.cabinetCount,
-                  overviewCounts?.available,
-                  Boolean(
-                    directorySearch.trim() || selectedKind || selectedStatus,
+          <div className="rounded-2xl border bg-card p-4 shadow-sm">
+            <p className="mb-3 text-xs text-muted-foreground">
+              {t(
+                "Search, kind, and status filters apply across all cabinets before pagination.",
+              )}
+            </p>
+            <DataTable
+              columns={columns}
+              rows={cabinets}
+              rowKey={(c) => c._id}
+              pageSize={25}
+              maxPageSize={25}
+              totalRecordCount={exactTotalForUnfilteredQuery(
+                overviewCounts?.cabinetCount,
+                overviewCounts?.available,
+                Boolean(
+                  directorySearch.trim() || selectedKind || selectedStatus,
+                ),
+              )}
+              isLoading={cabinetPage === undefined}
+              cursorNavigation={{
+                pageNumber: activeDirectoryCursor.pageIndex + 1,
+                canPrevious: activeDirectoryCursor.pageIndex > 0,
+                canNext: Boolean(cabinetPage && !cabinetPage.isDone),
+                onPrevious: () =>
+                  setDirectoryCursorState((state) =>
+                    getPreviousCursorPageState(state, directoryQueryKey),
                   ),
-                )}
-                isLoading={cabinetPage === undefined}
-                cursorNavigation={{
-                  pageNumber: activeDirectoryCursor.pageIndex + 1,
-                  canPrevious: activeDirectoryCursor.pageIndex > 0,
-                  canNext: Boolean(cabinetPage && !cabinetPage.isDone),
-                  onPrevious: () => setDirectoryCursorState((state) =>
-                    getPreviousCursorPageState(state, directoryQueryKey)),
-                  onNext: () => {
-                    if (!cabinetPage || cabinetPage.isDone) return;
-                    setDirectoryCursorState((state) =>
-                      getNextCursorPageState(state, directoryQueryKey, cabinetPage.continueCursor));
-                  },
-                  onPageSizeChange: setDirectoryPageSize,
-                }}
-                serverSearch={debouncedDirectorySearch.length >= 2}
-                onSearchChange={setDirectorySearch}
-                onFilteredChange={handleTableFilters}
-                searchPlaceholder={t("Search cabinet code or name…")}
-                filters={[
-                  {
-                    key: "kind",
-                    label: t("Kind"),
-                    options: CABINET_KINDS.map((kind) => ({
-                      value: kind,
-                      label: t(kind === "tv" ? "TV" : "Electricity"),
-                    })),
-                    match: (c, v) => c.kind === v,
-                  },
-                  {
-                    key: "status",
-                    label: t("Status"),
-                    options: CABINET_STATES.map(
-                      (s) => ({ value: s, label: t(s) }),
+                onNext: () => {
+                  if (!cabinetPage || cabinetPage.isDone) return;
+                  setDirectoryCursorState((state) =>
+                    getNextCursorPageState(
+                      state,
+                      directoryQueryKey,
+                      cabinetPage.continueCursor,
                     ),
-                    match: (c, v) => c.status === v,
-                  },
-                ]}
-                emptyState={
-                  <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
-                    <Boxes className="size-6" />
-                    {t(
-                      "No cabinets yet. Create your first TV or electricity cabinet.",
-                    )}
-                  </span>
-                }
-              />
-            </div>
+                  );
+                },
+                onPageSizeChange: setDirectoryPageSize,
+              }}
+              serverSearch={debouncedDirectorySearch.length >= 2}
+              onSearchChange={setDirectorySearch}
+              onFilteredChange={handleTableFilters}
+              searchPlaceholder={t("Search cabinet code or name…")}
+              filters={[
+                {
+                  key: "kind",
+                  label: t("Kind"),
+                  options: CABINET_KINDS.map((kind) => ({
+                    value: kind,
+                    label: t(kind === "tv" ? "TV" : "Electricity"),
+                  })),
+                  match: (c, v) => c.kind === v,
+                },
+                {
+                  key: "status",
+                  label: t("Status"),
+                  options: CABINET_STATES.map((s) => ({
+                    value: s,
+                    label: t(s),
+                  })),
+                  match: (c, v) => c.status === v,
+                },
+              ]}
+              emptyState={
+                <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+                  <Boxes className="size-6" />
+                  {t(
+                    "No cabinets yet. Create your first TV or electricity cabinet.",
+                  )}
+                </span>
+              }
+            />
+          </div>
         </TabsContent>
 
         <TabsContent value="connections">
@@ -804,7 +829,9 @@ export default function Cabinets() {
  */
 function CabinetConnections() {
   const { t } = useLanguage();
-  const [collapsedZones, setCollapsedZones] = useState<Set<string>>(() => new Set());
+  const [collapsedZones, setCollapsedZones] = useState<Set<string>>(
+    () => new Set(),
+  );
   const cabinetPages = usePaginatedQuery(
     api.cabinets.topologyPage,
     {},
@@ -843,7 +870,8 @@ function CabinetConnections() {
 
   const zones = [...new Set(connections.map((c) => c.zone ?? "—"))].sort();
   const roots = connections.filter((c) => !c.parentId);
-  const allZonesCollapsed = zones.length > 0 && zones.every((zone) => collapsedZones.has(zone));
+  const allZonesCollapsed =
+    zones.length > 0 && zones.every((zone) => collapsedZones.has(zone));
 
   const toggleZone = (zone: string) => {
     setCollapsedZones((current) => {
@@ -883,9 +911,13 @@ function CabinetConnections() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setCollapsedZones(allZonesCollapsed ? new Set() : new Set(zones))}
+            onClick={() =>
+              setCollapsedZones(allZonesCollapsed ? new Set() : new Set(zones))
+            }
           >
-            {allZonesCollapsed ? t("Expand all zones") : t("Collapse all zones")}
+            {allZonesCollapsed
+              ? t("Expand all zones")
+              : t("Collapse all zones")}
           </Button>
         </div>
       )}
@@ -903,71 +935,75 @@ function CabinetConnections() {
               ) : (
                 <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
               )}
-            <MapPin className="size-4 text-primary" />{" "}
-            {zone === "—" ? t("No zone") : zone}
-            <span className="font-normal text-muted-foreground">
-              ({connections.filter((c) => (c.zone ?? "—") === zone).length})
-            </span>
+              <MapPin className="size-4 text-primary" />{" "}
+              {zone === "—" ? t("No zone") : zone}
+              <span className="font-normal text-muted-foreground">
+                ({connections.filter((c) => (c.zone ?? "—") === zone).length})
+              </span>
             </button>
           </h3>
-          {!collapsedZones.has(zone) && <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {connections
-              .filter((c) => (c.zone ?? "—") === zone)
-              .map((c) => (
-                <Link
-                  key={c._id}
-                  to={`/app/cabinets/${c._id}`}
-                  className="group rounded-xl border bg-card p-4 shadow-sm transition-shadow hover:shadow-md"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="flex items-center gap-1.5 font-medium">
-                        {c.kind === "tv" ? (
-                          <Tv className="size-4 text-sky-500" />
-                        ) : (
-                          <Zap className="size-4 text-amber-500" />
-                        )}
-                        {c.name}
-                      </p>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        {c.code}
-                      </p>
+          {!collapsedZones.has(zone) && (
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {connections
+                .filter((c) => (c.zone ?? "—") === zone)
+                .map((c) => (
+                  <Link
+                    key={c._id}
+                    to={`/app/cabinets/${c._id}`}
+                    className="group rounded-xl border bg-card p-4 shadow-sm transition-shadow hover:shadow-md"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="flex items-center gap-1.5 font-medium">
+                          {c.kind === "tv" ? (
+                            <Tv className="size-4 text-sky-500" />
+                          ) : (
+                            <Zap className="size-4 text-amber-500" />
+                          )}
+                          {c.name}
+                        </p>
+                        <p className="font-mono text-xs text-muted-foreground">
+                          {c.code}
+                        </p>
+                      </div>
+                      <Badge
+                        className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}
+                      >
+                        {t(c.status)}
+                      </Badge>
                     </div>
-                    <Badge className={`border-0 ${CABINET_STATUS_STYLE[c.status]}`}>
-                      {t(c.status)}
-                    </Badge>
-                  </div>
-                  <div className="mt-3 space-y-1 text-xs">
-                    {c.parentCode ? (
-                      <p className="flex items-center gap-1 text-muted-foreground">
-                        <ArrowDownUp className="size-3.5" /> {t("fed from")}{" "}
-                        <span className="font-medium text-foreground">
-                          {c.parentName} ({c.parentCode})
-                        </span>
-                      </p>
-                    ) : !c.parentLoaded ? (
-                      <p className="flex items-center gap-1 text-muted-foreground">
-                        <ArrowDownUp className="size-3.5" />{" "}
-                        {t("Upstream cabinet is outside the loaded pages")}
-                      </p>
-                    ) : (
-                      <p className="flex items-center gap-1 text-muted-foreground">
-                        <PlugZap className="size-3.5" />{" "}
-                        {t("grid-fed root cabinet")}
-                      </p>
-                    )}
-                    {c.children.length > 0 && (
-                      <p className="flex items-center gap-1 text-muted-foreground">
-                        <Waypoints className="size-3.5" /> {t("feeds")}{" "}
-                        <span className="font-medium text-foreground">
-                          {c.children.map((ch) => ch.code).join(", ")}
-                        </span>
-                      </p>
-                    )}
-                  </div>
-                </Link>
-              ))}
-          </div>}
+                    <div className="mt-3 space-y-1 text-xs">
+                      {c.parentCode ? (
+                        <p className="flex items-center gap-1 text-muted-foreground">
+                          <ArrowDownUp className="size-3.5" /> {t("fed from")}{" "}
+                          <span className="font-medium text-foreground">
+                            {c.parentName} ({c.parentCode})
+                          </span>
+                        </p>
+                      ) : !c.parentLoaded ? (
+                        <p className="flex items-center gap-1 text-muted-foreground">
+                          <ArrowDownUp className="size-3.5" />{" "}
+                          {t("Upstream cabinet is outside the loaded pages")}
+                        </p>
+                      ) : (
+                        <p className="flex items-center gap-1 text-muted-foreground">
+                          <PlugZap className="size-3.5" />{" "}
+                          {t("grid-fed root cabinet")}
+                        </p>
+                      )}
+                      {c.children.length > 0 && (
+                        <p className="flex items-center gap-1 text-muted-foreground">
+                          <Waypoints className="size-3.5" /> {t("feeds")}{" "}
+                          <span className="font-medium text-foreground">
+                            {c.children.map((ch) => ch.code).join(", ")}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  </Link>
+                ))}
+            </div>
+          )}
         </section>
       ))}
       {cabinetPages.status !== "Exhausted" && (

@@ -1011,11 +1011,14 @@ export const create = aggregateMutation({
     if (dup) throw new Error(`Cabinet code ${code} already exists`);
 
     // Upstream cabinet is optional (grid-fed roots have none); when given it
-    // must exist inside the same tenant.
+    // must exist inside the same tenant and cabinet network.
     if (args.parentCabinetId) {
       const parent = await ctx.db.get(args.parentCabinetId);
       if (!parent || parent.tenantId !== tenantId) {
         throw new Error("Upstream cabinet not found in your tenant");
+      }
+      if (parent.kind !== args.kind) {
+        throw new Error("Connected cabinets must be the same type");
       }
     }
 
@@ -1206,6 +1209,9 @@ export const update = aggregateMutation({
         );
         if (!cursor || cursor.tenantId !== cabinet.tenantId) {
           throw new Error("Parent cabinet not found in your tenant");
+        }
+        if (cursor.kind !== cabinet.kind) {
+          throw new Error("Connected cabinets must be the same type");
         }
         let depth = 0;
         while (cursor?.parentCabinetId && depth < 50) {

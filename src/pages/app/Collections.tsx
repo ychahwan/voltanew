@@ -16,7 +16,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { CheckCheck, Trash2 } from "lucide-react";
+import { CheckCheck, Eye, Trash2 } from "lucide-react";
 import {
   isPaymentViewNarrowed,
   matchesCollectorFilter,
@@ -31,6 +31,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { DataTable, type Column } from "@/components/DataTable";
 import { BillPopup } from "@/components/BillPopup";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { fmtMoney, periodLabel, PAYMENT_STATUS_STYLE } from "@/lib/format";
 import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
@@ -95,10 +102,14 @@ export default function Collections() {
   const approve = useMutation(api.payments.approve);
   const approveMany = useMutation(api.payments.approveMany);
   const reject = useMutation(api.payments.reject);
+  const changeApprovedStatus = useMutation(api.payments.changeApprovedStatus);
   const removeMany = useMutation(api.payments.removeMany);
 
   // Bill receipt popup — opened by clicking a row's bill reference.
   const [popupBillId, setPopupBillId] = useState<string | null>(null);
+  const [detailsPayment, setDetailsPayment] = useState<Payment | null>(null);
+  const [statusChangePayment, setStatusChangePayment] =
+    useState<Payment | null>(null);
   const [approving, setApproving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [reviewingIds, setReviewingIds] = useState<Set<Id<"payments">>>(
@@ -352,6 +363,29 @@ export default function Collections() {
     }
   };
 
+  const changeApproved = async (status: "pending" | "rejected") => {
+    const payment = statusChangePayment;
+    if (!payment || reviewingIdsRef.current.has(payment._id)) return;
+    reviewingIdsRef.current.add(payment._id);
+    setReviewingIds(new Set(reviewingIdsRef.current));
+    try {
+      await changeApprovedStatus({ id: payment._id, status });
+      toast.success(
+        status === "pending"
+          ? t("Collection returned to pending review")
+          : t("Collection rejected"),
+      );
+      setStatusChangePayment(null);
+    } catch (error) {
+      toast.error(
+        friendlyError(error, t("Failed to change collection status")),
+      );
+    } finally {
+      reviewingIdsRef.current.delete(payment._id);
+      setReviewingIds(new Set(reviewingIdsRef.current));
+    }
+  };
+
   const columns: Column<Payment>[] = [
     {
       key: "client",
@@ -476,41 +510,62 @@ export default function Collections() {
             header: t("Review"),
             sortable: false,
             align: "right" as const,
-            render: (p: Payment) =>
-              p.status === "pending" ? (
-                <div className="flex justify-end gap-1">
+            render: (p: Payment) => (
+              <div className="flex justify-end gap-1">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  title={t("View collection details")}
+                  aria-label={t("View collection details")}
+                  onClick={() => setDetailsPayment(p)}
+                >
+                  <Eye className="size-4" />
+                </Button>
+                {p.status === "pending" ? (
+                  <>
+                    <Button
+                      size="sm"
+                      disabled={
+                        p.clientStatus === "archived" ||
+                        reviewingIds.has(p._id) ||
+                        approving ||
+                        deleting
+                      }
+                      onClick={() => void reviewOne(p, "approve")}
+                    >
+                      <Check className="size-4" /> {t("Approve")}
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="text-destructive hover:text-destructive"
+                      title={t("Reject this pending collection")}
+                      aria-label={t("Reject this pending collection")}
+                      disabled={
+                        p.clientStatus === "archived" ||
+                        reviewingIds.has(p._id) ||
+                        approving ||
+                        deleting
+                      }
+                      onClick={() => void reviewOne(p, "reject")}
+                    >
+                      <X className="size-4" />
+                    </Button>
+                  </>
+                ) : p.status === "approved" ? (
                   <Button
                     size="sm"
+                    variant="outline"
                     disabled={
-                      p.clientStatus === "archived" ||
-                      reviewingIds.has(p._id) ||
-                      approving ||
-                      deleting
+                      reviewingIds.has(p._id) || p.clientStatus === "archived"
                     }
-                    onClick={() => void reviewOne(p, "approve")}
+                    onClick={() => setStatusChangePayment(p)}
                   >
-                    <Check className="size-4" /> {t("Approve")}
+                    {t("Change status")}
                   </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="text-destructive hover:text-destructive"
-                    title={t("Reject this pending collection")}
-                    aria-label={t("Reject this pending collection")}
-                    disabled={
-                      p.clientStatus === "archived" ||
-                      reviewingIds.has(p._id) ||
-                      approving ||
-                      deleting
-                    }
-                    onClick={() => void reviewOne(p, "reject")}
-                  >
-                    <X className="size-4" />
-                  </Button>
-                </div>
-              ) : (
-                <span className="text-xs text-muted-foreground">—</span>
-              ),
+                ) : null}
+              </div>
+            ),
           },
         ] satisfies Column<Payment>[])
       : []),
@@ -841,6 +896,146 @@ export default function Collections() {
           if (!o) setPopupBillId(null);
         }}
       />
+      <Dialog
+        open={detailsPayment !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetailsPayment(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t("Collection details")}</DialogTitle>
+            <DialogDescription>
+              {t("Review the recorded collection and its current status.")}
+            </DialogDescription>
+          </DialogHeader>
+          {detailsPayment && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Detail
+                label={t("Client")}
+                value={`${clientName(detailsPayment)} · ${clientCode(detailsPayment) || "—"}`}
+              />
+              <Detail
+                label={t("Amount")}
+                value={fmtMoney(detailsPayment.amount, detailsPayment.currency)}
+              />
+              <Detail label={t("Status")} value={t(detailsPayment.status)} />
+              <Detail label={t("Method")} value={t(detailsPayment.method)} />
+              <Detail
+                label={t("Collected by")}
+                value={detailsPayment.collectorName ?? "—"}
+              />
+              <Detail
+                label={t("Recorded")}
+                value={new Date(detailsPayment.createdAt).toLocaleString()}
+              />
+              <Detail
+                label={t("Zone")}
+                value={detailsPayment.clientZone || t("No zone recorded")}
+              />
+              {detailsPayment.note && (
+                <Detail label={t("Note")} value={detailsPayment.note} />
+              )}
+              {detailsPayment.reviewedAt && (
+                <Detail
+                  label={t("Last reviewed")}
+                  value={new Date(detailsPayment.reviewedAt).toLocaleString()}
+                />
+              )}
+              {detailsPayment.billYear && detailsPayment.billMonth && (
+                <div className="sm:col-span-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setDetailsPayment(null);
+                      setPopupBillId(detailsPayment.billId);
+                    }}
+                  >
+                    {t("View {period} bill", {
+                      period: periodLabel(
+                        detailsPayment.billYear,
+                        detailsPayment.billMonth,
+                      ),
+                    })}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <AlertDialog
+        open={statusChangePayment !== null}
+        onOpenChange={(open) => {
+          if (
+            !open &&
+            !reviewingIds.has(
+              statusChangePayment?._id ?? ("" as Id<"payments">),
+            )
+          )
+            setStatusChangePayment(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("Change approved collection status?")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {statusChangePayment
+                ? t(
+                    "This will remove {amount} from approved collections and recalculate the bill and client balance.",
+                    {
+                      amount: fmtMoney(
+                        statusChangePayment.amount,
+                        statusChangePayment.currency,
+                      ),
+                    },
+                  )
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={Boolean(
+                statusChangePayment &&
+                reviewingIds.has(statusChangePayment._id),
+              )}
+            >
+              {t("Cancel")}
+            </AlertDialogCancel>
+            <Button
+              variant="outline"
+              disabled={
+                !statusChangePayment ||
+                reviewingIds.has(statusChangePayment._id)
+              }
+              onClick={() => void changeApproved("pending")}
+            >
+              {t("Move to pending")}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={
+                !statusChangePayment ||
+                reviewingIds.has(statusChangePayment._id)
+              }
+              onClick={() => void changeApproved("rejected")}
+            >
+              {t("Reject collection")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-lg border bg-muted/30 p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 break-words font-medium">{value}</p>
     </div>
   );
 }
