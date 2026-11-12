@@ -12,11 +12,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Location from "expo-location";
 import { useMutation, usePaginatedQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { api, type Id } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
 import { readCurrentCabinetLocation, LocationPermissionDeniedError, type CabinetCoordinates } from "@/features/cabinet-locations/current-location";
 import { cabinetListInsets, cabinetTabBarInset } from "@/features/cabinet-locations/layout";
+import { cabinetMeterPhotoRoute } from "@/features/cabinet-locations/navigation";
 import { Button } from "@/ui/Button";
 import { ScreenHeader } from "@/ui/ScreenHeader";
 import { useUiTheme, space, surface, type, type UiColors, withAlpha } from "@/ui/theme";
@@ -27,6 +28,7 @@ export default function CabinetLocationsRoute() {
   const { color, styles } = useUiTheme(createStyles);
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ cabinetId?: string }>();
+  const router = useRouter();
   const [search, setSearch] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedId, setSelectedId] = useState<Id<"cabinets"> | null>(
@@ -141,6 +143,13 @@ export default function CabinetLocationsRoute() {
                   <Button title="Read GPS" accessibilityLabel="Use current phone location" icon="navigate" variant="outline" loading={locationBusy} onPress={() => void readLocation()} style={{ flex: 1 }} />
                   <Button title="Save location" icon="checkmark" loading={saveBusy} disabled={!draft} onPress={() => void save()} style={{ flex: 1 }} />
                 </View>
+                <Button
+                  title="Take meter photo"
+                  icon="camera"
+                  variant="outline"
+                  accessibilityLabel={`Take meter photo for ${selected.code}`}
+                  onPress={() => router.push(cabinetMeterPhotoRoute(selected._id))}
+                />
                 <Text style={styles.caption}>Location is read only after you tap the button. Volta does not track in the background.</Text>
               </View>
             ) : (
