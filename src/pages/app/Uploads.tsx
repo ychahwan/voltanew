@@ -3,7 +3,7 @@ import { useAuthToken } from "@convex-dev/auth/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
-import { useRef, useState } from "react";
+import { useRef, useState, type PointerEvent } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { uploadAuthenticatedFile } from "@/lib/storage-upload";
@@ -50,6 +50,7 @@ import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { MONTH_NAMES } from "@/lib/format";
 import { friendlyError } from "@/lib/auth-error";
+import { clampFloatingOffset } from "@/lib/floating-panel";
 import { usePeriod } from "@/hooks/use-period";
 import { useLanguage } from "@/lib/i18n";
 
@@ -116,6 +117,52 @@ export default function Uploads() {
     url: string;
     label: string;
   } | null>(null);
+  const [photoOffset, setPhotoOffset] = useState({ x: 0, y: 0 });
+  const photoDrag = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+
+  const beginPhotoDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button")) return;
+    photoDrag.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: photoOffset.x,
+      originY: photoOffset.y,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const movePhoto = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = photoDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const panel = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-content"][data-state="open"]',
+    );
+    const rect = panel?.getBoundingClientRect();
+    setPhotoOffset(
+      clampFloatingOffset(
+        {
+          x: drag.originX + event.clientX - drag.startX,
+          y: drag.originY + event.clientY - drag.startY,
+        },
+        { width: window.innerWidth, height: window.innerHeight },
+        { width: rect?.width ?? 0, height: rect?.height ?? 0 },
+      ),
+    );
+  };
+  const endPhotoDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (photoDrag.current?.pointerId !== event.pointerId) return;
+    photoDrag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
 
   const cabinetOptions = (cabinetSearchResults ?? []).map((cabinet) => ({
     value: cabinet._id,
@@ -307,10 +354,13 @@ export default function Uploads() {
             size="sm"
             className="h-8 gap-1.5 px-2 text-primary"
             onClick={() =>
-              setPhotoPreview({
-                url: u.imageUrl!,
-                label: `${u.cabinetCode ?? t("Cabinet")} · ${MONTH_NAMES[u.month - 1]} ${u.year}`,
-              })
+              {
+                setPhotoOffset({ x: 0, y: 0 });
+                setPhotoPreview({
+                  url: u.imageUrl!,
+                  label: `${u.cabinetCode ?? t("Cabinet")} · ${MONTH_NAMES[u.month - 1]} ${u.year}`,
+                });
+              }
             }
             aria-label={t("View photo for {code}", {
               code: u.cabinetCode ?? t("cabinet"),
@@ -616,12 +666,24 @@ export default function Uploads() {
       )}
 
       <Dialog
+        modal={false}
         open={photoPreview !== null}
         onOpenChange={(nextOpen) => !nextOpen && setPhotoPreview(null)}
       >
-        <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-5xl overflow-hidden p-3 sm:p-5">
-          <DialogHeader>
+        <DialogContent
+          overlayClassName="pointer-events-none bg-transparent"
+          className="w-[min(36rem,90vw)] max-w-none max-h-[calc(100dvh-2rem)] overflow-hidden p-3 shadow-2xl sm:p-5"
+          style={{ translate: `calc(-50% + ${photoOffset.x}px) calc(-50% + ${photoOffset.y}px)` }}
+        >
+          <DialogHeader
+            className="cursor-grab touch-none select-none active:cursor-grabbing"
+            onPointerDown={beginPhotoDrag}
+            onPointerMove={movePhoto}
+            onPointerUp={endPhotoDrag}
+            onPointerCancel={endPhotoDrag}
+          >
             <DialogTitle>{photoPreview?.label ?? t("Meter photo")}</DialogTitle>
+            <p className="text-xs text-muted-foreground">{t("Drag this header to move the photo and compare it with the readings table.")}</p>
           </DialogHeader>
           {photoPreview && (
             <div className="flex min-h-0 items-center justify-center overflow-auto rounded-lg bg-muted/40 p-2">

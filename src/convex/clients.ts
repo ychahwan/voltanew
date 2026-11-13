@@ -893,7 +893,8 @@ export const balance = query({
 });
 
 /** Paginated meter history for the authenticated customer's own account or an
- * authorized staff client's detail page. AI source photos remain staff-only. */
+ * authorized staff client's detail page. Customer photos are returned only
+ * for approved AI readings linked to that customer's own switch. */
 export const readingsPage = query({
   args: {
     clientId: v.id("clients"),
@@ -944,9 +945,10 @@ export const readingsPage = query({
         }
         let imageUrl: string | null = null;
         if (
-          user.role !== ROLES.CUSTOMER &&
           reading.via === "ai" &&
-          reading.uploadId
+          reading.uploadId &&
+          networkSwitch?.tenantId === client.tenantId &&
+          networkSwitch.clientId === client._id
         ) {
           const upload = await ctx.db.get(reading.uploadId);
           if (
@@ -954,6 +956,7 @@ export const readingsPage = query({
             upload.tenantId === client.tenantId &&
             upload.year === reading.year &&
             upload.month === reading.month &&
+            upload.cabinetId === networkSwitch.cabinetId &&
             upload.proposals?.some(
               (proposal) =>
                 proposal.status === "approved" &&

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_APP_ROUTES,
+  customerHardwareBackAction,
   isRouteAllowed,
   mobileAllowed,
   tabsForRole,
@@ -17,6 +18,12 @@ const expectedRoutes: Record<Role, string[]> = {
 };
 
 describe("mobile role route policy", () => {
+  it("keeps Android Back inside the customer's one-tab app", () => {
+    expect(customerHardwareBackAction(ROLES.CUSTOMER, "bills")).toBe("stay");
+    expect(customerHardwareBackAction(ROLES.CUSTOMER, "home")).toBe("bills");
+    expect(customerHardwareBackAction(ROLES.TENANT_ADMIN, "home")).toBeNull();
+  });
+
   it("keeps every Expo app screen explicitly listed in the route registry", () => {
     expect([...ALL_APP_ROUTES].sort()).toEqual([
       "approvals",

@@ -1,17 +1,18 @@
 import { memo, useCallback } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { usePaginatedQuery, useQuery } from "convex/react";
-import { Redirect, Tabs, useSegments } from "expo-router";
+import { Redirect, Tabs, router, useSegments } from "expo-router";
 import { api, ROLES, type Role } from "@/lib/api";
 import { useTheme } from "@/lib/useTheme";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 import {
   ALL_APP_ROUTES,
   centerTabForRole,
+  customerHardwareBackAction,
   homeRouteForRole,
   isRouteAllowed,
   mobileAllowed,
@@ -64,10 +65,27 @@ const VISUAL_ORDER = ["home", "tasks", "approvals", "scan", "collections", "sear
  */
 export default function AppLayout() {
   const segments = useSegments();
+  const currentScreen = segments[segments.length - 1];
   const { isLoading, isAuthenticated, user } = useCurrentUser();
   // Realtime archive probe: flipping the tenant's archived flag on the web
   // immediately lands affected mobile users on the blocked screen.
   const tenantArchived = useQuery(api.tenants.myTenantArchived, isAuthenticated ? {} : "skip");
+
+  useEffect(() => {
+    const action = customerHardwareBackAction(user?.role, currentScreen);
+    if (!isAuthenticated || action === null) return;
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        const backAction = customerHardwareBackAction(user?.role, currentScreen);
+        if (backAction === "bills") router.replace("/(app)/bills");
+        // Customers have one root tab. Consuming Back there prevents the
+        // native tab navigator from popping into an invalid route state.
+        return backAction !== null;
+      },
+    );
+    return () => subscription.remove();
+  }, [currentScreen, isAuthenticated, user?.role]);
 
   if (isLoading) return <Loading label="Loading workspace…" />;
   if (!isAuthenticated) return <Redirect href="/(auth)/login" />;
@@ -78,7 +96,6 @@ export default function AppLayout() {
   // also blocked server-side (sign-in + every tenant-scoped query).
   if (tenantArchived) return <ArchivedBlocked />;
 
-  const currentScreen = segments[segments.length - 1];
   // A hidden tab is still addressable by a deep link. Keep the visible route
   // aligned with the role — FAIL-CLOSED: unknown or unlisted screens redirect
   // too, so a future route file can never render outside its role's tabs.

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { FlatList, StyleSheet, Text, View } from "react-native";
-import { useQuery } from "convex/react";
+import { FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Image } from "expo-image";
+import { usePaginatedQuery, useQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
 import { Card, Chip, ChipTone, Empty, Loading, Row, ScreenHeader, statusTone } from "@/components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,6 +26,12 @@ export default function MyBills() {
     api.bills.listForClientWithState,
     clientId ? { clientId } : "skip",
   );
+  const readingPage = usePaginatedQuery(
+    api.clients.readingsPage,
+    clientId ? { clientId } : "skip",
+    { initialNumItems: 25 },
+  );
+  const [photo, setPhoto] = useState<{ url: string; label: string } | null>(null);
 
   const billList = useMemo(() => bills?.available ? bills.bills : [], [bills]);
 
@@ -59,6 +66,7 @@ export default function MyBills() {
   }
 
   return (
+    <>
     <FlatList
       style={{ flex: 1, backgroundColor: t.bg }}
       data={rows}
@@ -101,6 +109,57 @@ export default function MyBills() {
           <Empty icon="person-outline" text="No client account is linked to this login." />
         )
       }
+      ListFooterComponent={
+        clientId ? (
+          <View style={{ gap: 10, marginTop: 18 }}>
+            <Text style={[s.readingsTitle, { color: t.text }]}>Meter readings</Text>
+            <Text style={[s.muted, { color: t.textMuted }]}>Monthly readings for your switches. Approved AI readings include their source photo.</Text>
+            {(readingPage.results ?? []).length === 0 ? (
+              <Empty icon="speedometer-outline" text="No meter readings on file." />
+            ) : (readingPage.results ?? []).map((reading) => (
+              <Card key={reading._id}>
+                <View style={s.cardTop}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[s.billTitle, { color: t.text }]}>{monthLabel(reading.year, reading.month)} · {reading.switchCode}</Text>
+                    <Text style={[s.muted, { color: t.textMuted }]}>{reading.via === "ai" ? "AI verified reading" : "Manual reading"}</Text>
+                  </View>
+                  <Ionicons name="speedometer-outline" size={20} color={t.primary} />
+                </View>
+                <View style={{ marginTop: 6 }}>
+                  <Row label="Previous reading" value={String(reading.prevValue)} />
+                  <Row label="Current reading" value={String(reading.currValue)} />
+                  <Row label="Usage" value={`${reading.kwh} kWh`} />
+                </View>
+                {reading.imageUrl ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`View meter photo for ${reading.switchCode}, ${monthLabel(reading.year, reading.month)}`}
+                    onPress={() => setPhoto({ url: reading.imageUrl!, label: `${reading.switchCode} · ${monthLabel(reading.year, reading.month)}` })}
+                    style={[s.photoButton, { borderColor: t.border, backgroundColor: t.surfaceAlt }]}
+                  >
+                    <Image source={{ uri: reading.imageUrl }} style={s.photoThumb} contentFit="cover" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[s.photoTitle, { color: t.text }]}>View meter photo</Text>
+                      <Text style={[s.muted, { color: t.textMuted }]}>Approved source image</Text>
+                    </View>
+                    <Ionicons name="open-outline" size={18} color={t.primary} />
+                  </Pressable>
+                ) : null}
+              </Card>
+            ))}
+            {readingPage.status === "CanLoadMore" || readingPage.status === "LoadingMore" ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={readingPage.status === "LoadingMore"}
+                onPress={() => readingPage.loadMore(25)}
+                style={[s.loadMore, { borderColor: t.border }]}
+              >
+                <Text style={[s.loadMoreText, { color: t.primary }]}>{readingPage.status === "LoadingMore" ? "Loading…" : "Load older readings"}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null
+      }
       renderItem={({ item: b }) => {
         // Client-facing status: DB 'open' bills whose full total is reserved
         // (approved or pending-approval) read as 'paid' — the approval
@@ -133,6 +192,18 @@ export default function MyBills() {
         );
       }}
     />
+    <Modal visible={photo !== null} animationType="fade" onRequestClose={() => setPhoto(null)}>
+      <View style={s.photoModal}>
+        <View style={[s.photoModalHeader, { paddingTop: insets.top + 12 }]}>
+          <Text style={s.photoModalTitle} numberOfLines={1}>{photo?.label ?? "Meter photo"}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close meter photo" hitSlop={12} onPress={() => setPhoto(null)} style={s.closePhoto}>
+            <Ionicons name="close" size={26} color="#FFFFFF" />
+          </Pressable>
+        </View>
+        {photo ? <Image source={{ uri: photo.url }} style={s.photoFull} contentFit="contain" /> : null}
+      </View>
+    </Modal>
+    </>
   );
 }
 
@@ -280,4 +351,15 @@ const s = StyleSheet.create({
   cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
   billTitle: { fontSize: typeScale.lg, fontWeight: "700" },
   muted: { fontSize: typeScale.xs },
+  readingsTitle: { fontSize: typeScale.lg, fontWeight: "800" },
+  photoButton: { flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderRadius: 12, padding: 8, marginTop: 10 },
+  photoThumb: { width: 72, height: 58, borderRadius: 8, backgroundColor: "#D8DEE8" },
+  photoTitle: { fontSize: typeScale.sm, fontWeight: "700" },
+  loadMore: { minHeight: 44, borderWidth: 1, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  loadMoreText: { fontSize: typeScale.sm, fontWeight: "700" },
+  photoModal: { flex: 1, backgroundColor: "#080B12" },
+  photoModalHeader: { paddingHorizontal: 16, paddingBottom: 12, flexDirection: "row", alignItems: "center", gap: 12 },
+  photoModalTitle: { flex: 1, color: "#FFFFFF", fontSize: typeScale.md, fontWeight: "700" },
+  closePhoto: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
+  photoFull: { flex: 1, width: "100%" },
 });

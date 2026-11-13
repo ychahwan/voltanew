@@ -16,7 +16,7 @@ function fixture(
     tenants: [{ _id: "tenant-a", archived: false }],
     clients: [{ _id: "client-a", tenantId: "tenant-a", userId: role === "customer" ? "user-a" : undefined, name: "Ada", code: "CL-001", balanceDue: 0 }],
     tvCables: [],
-    switches: [{ _id: "switch-a", tenantId: "tenant-a", clientId: "client-a", code: "SW-1" }],
+    switches: [{ _id: "switch-a", tenantId: "tenant-a", clientId: "client-a", cabinetId: "cabinet-a", code: "SW-1" }],
     readings: [
       { _id: "reading-ai", tenantId: "tenant-a", clientId: "client-a", switchId: "switch-a", year: 2026, month: 6, prevValue: 100, currValue: 125, kwh: 25, via: "ai", uploadId: "upload-a" },
       { _id: "reading-manual", tenantId: "tenant-a", clientId: "client-a", switchId: "switch-a", year: 2026, month: 5, prevValue: 75, currValue: 100, kwh: 25, via: "manual" },
@@ -88,10 +88,18 @@ describe("client detail AI reading source photos", () => {
     ]);
   });
 
-  it("does not expose cabinet source photos to customer portal users", async () => {
+  it("exposes an approved source photo for the linked customer's own switch", async () => {
     const { ctx } = fixture("customer");
     const result = await invoke(ctx) as { page: Array<{ _id: string; imageUrl: string | null }> };
+    expect(result.page.find((reading) => reading._id === "reading-ai")?.imageUrl).toBe("https://storage.example/storage-a");
+  });
+
+  it("does not expose a photo when the reading points at another client's switch", async () => {
+    const { ctx, tables } = fixture("customer");
+    tables.switches[0].clientId = "client-b";
+    const result = await invoke(ctx) as { page: Array<{ _id: string; imageUrl: string | null }> };
     expect(result.page.find((reading) => reading._id === "reading-ai")?.imageUrl).toBeNull();
+    expect(ctx.storage.getUrl).not.toHaveBeenCalled();
   });
 
   it("rejects a cross-tenant upload association without resolving its storage URL", async () => {

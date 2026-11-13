@@ -66,6 +66,15 @@ export function homeRouteForRole(role: Role | undefined): AppRoute {
   }
 }
 
+/** Android Back must not pop a customer out of the one-tab navigator. */
+export function customerHardwareBackAction(
+  role: Role | undefined,
+  routeName: string | undefined,
+): "stay" | "bills" | null {
+  if (role !== ROLES.CUSTOMER) return null;
+  return routeName === "bills" ? "stay" : "bills";
+}
+
 /**
  * Mobile is for recognized tenant roles only. Platform admins administer
  * tenants on the web, and unassigned/malformed roles are blocked here.
