@@ -6,7 +6,7 @@ import { chromium } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:5199";
-const OUT = "screenshots";
+const OUT = process.env.SCREENSHOT_DIR ?? "screenshots";
 mkdirSync(OUT, { recursive: true });
 
 const OWNER_PHONE = process.env.OWNER_PHONE ?? "+96176683661";
@@ -26,6 +26,12 @@ const PAGES = [
   { name: "11-collections", path: "/app/collections" },
   { name: "12-users", path: "/app/users" },
   { name: "13-settings", path: "/app/settings" },
+  { name: "14-expenses", path: "/app/expenses" },
+  { name: "15-tasks", path: "/app/tasks" },
+  { name: "16-ai-analyst", path: "/app/analyst" },
+  { name: "17-history", path: "/app/history" },
+  { name: "18-cron-jobs", path: "/app/jobs" },
+  { name: "19-tenant-role-guard", path: "/app/tenants" },
 ];
 
 const browser = await chromium.launch();

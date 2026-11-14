@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidMapCoordinate, primaryMapCluster } from "../network-map-viewport";
+import { isValidMapCoordinate, NETWORK_MAP_TILE_URL, primaryMapCluster } from "../network-map-viewport";
 
 describe("network map initial viewport", () => {
   it("fits the local cabinet cluster instead of a remote coordinate outlier", () => {
@@ -25,5 +25,9 @@ describe("network map initial viewport", () => {
     expect(isValidMapCoordinate(Number.NaN, 35.5)).toBe(false);
     expect(isValidMapCoordinate(91, 35.5)).toBe(false);
     expect(isValidMapCoordinate(33.9, 181)).toBe(false);
+  });
+
+  it("uses the canonical OpenStreetMap tile URL", () => {
+    expect(NETWORK_MAP_TILE_URL).toBe("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
   });
 });

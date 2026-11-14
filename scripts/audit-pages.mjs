@@ -20,6 +20,12 @@ const PAGES = [
   ["collections", "/app/collections"],
   ["users", "/app/users"],
   ["settings", "/app/settings"],
+  ["expenses", "/app/expenses"],
+  ["tasks", "/app/tasks"],
+  ["ai-analyst", "/app/analyst"],
+  ["history", "/app/history"],
+  ["cron-jobs", "/app/jobs"],
+  ["tenant-role-guard", "/app/tenants"],
 ];
 
 const browser = await chromium.launch();
@@ -46,9 +52,11 @@ for (const [name, path] of PAGES) {
   const before = issues.length;
   await page.goto(`${BASE}${path}`, { waitUntil: "domcontentloaded", timeout: 20_000 });
   await page.waitForTimeout(2200);
-  const bodyLen = (await page.locator("body").innerText().catch(() => "")).length;
+  const bodyText = await page.locator("body").innerText().catch(() => "");
+  const bodyLen = bodyText.length;
   const newIssues = issues.slice(before);
-  const status = newIssues.length === 0 && bodyLen > 300 ? "ok  " : "WARN";
+  const expectedTenantGuard = path === "/app/tenants" && /access denied|not authorized/i.test(bodyText);
+  const status = newIssues.length === 0 && (bodyLen > 300 || expectedTenantGuard) ? "ok  " : "WARN";
   console.log(`${status} ${name.padEnd(15)} text=${bodyLen}${newIssues.length ? ` issues=${newIssues.length}` : ""}`);
   for (const i of newIssues.slice(0, 3)) console.log(`      ${i}`);
 }

@@ -5,6 +5,7 @@ export interface MapCoordinate {
 }
 
 export const DEFAULT_NETWORK_MAP_CENTER = { lat: 33.8938, lng: 35.5018 } as const;
+export const NETWORK_MAP_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 export function isValidMapCoordinate(lat: number, lng: number): boolean {
   return Number.isFinite(lat) && lat >= -90 && lat <= 90 &&

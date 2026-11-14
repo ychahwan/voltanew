@@ -24,6 +24,7 @@ import { assessCabinetImpact, assessCabinetOutage } from "@/lib/cabinet-impact";
 import { CABINET_STATUS_STYLE } from "@/lib/format";
 import {
   DEFAULT_NETWORK_MAP_CENTER,
+  NETWORK_MAP_TILE_URL,
   isValidMapCoordinate,
   primaryMapCluster,
 } from "@/lib/network-map-viewport";
@@ -350,7 +351,7 @@ export default function NetworkMap() {
     }
     mapRef.current = map;
     map.setView([DEFAULT_NETWORK_MAP_CENTER.lat, DEFAULT_NETWORK_MAP_CENTER.lng], 12);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    L.tileLayer(NETWORK_MAP_TILE_URL, {
       attribution: "&copy; OpenStreetMap contributors",
     }).addTo(map);
 
