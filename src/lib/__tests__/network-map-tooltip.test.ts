@@ -89,14 +89,12 @@ it.each(["parent", "child"])("renders %s cabinet markup as literal tooltip text 
     if (!scriptChunk || scriptChunk.type !== "chunk") throw new Error("Missing page bundle");
     await page.addScriptTag({ content: scriptChunk.code });
     expect(errors).toEqual([]);
-    // The Network Map now opens on topology; this security regression targets
-    // the Leaflet map view explicitly.
-    await page.getByRole("tab", { name: "Map" }).click();
-    try {
-      await page.locator(".cabinet-flow-line").hover({ force: true });
-    } catch (error) {
-      throw new Error(JSON.stringify({ error: String(error), errors, body: await page.locator("body").innerText() }));
-    }
+    // The geographic view is the map's default; hover its recorded feed edge.
+    const line = page.locator(".cabinet-flow-line");
+    await line.waitFor({ state: "attached" });
+    // Dispatch at the Leaflet path so node-marker overlays and map zoom do
+    // not make this security regression depend on a particular screen scale.
+    await line.evaluate((element) => element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
     const tooltip = page.locator(".leaflet-tooltip");
     await tooltip.waitFor({ state: "visible" });
     // Allow pending image errors to fire, so the baseline proves execution too.

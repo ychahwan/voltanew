@@ -754,6 +754,10 @@ export const listCollect = query({
     // so loading more stays cheap regardless of tenant size.
     const rows: CollectRow[] = [];
     let remainingPaymentRows = MAX_COLLECTOR_PAGE_PAYMENT_ROWS;
+    const connectionsByClient = new Map<
+      Id<"clients">,
+      Awaited<ReturnType<typeof collectClientConnections>>
+    >();
     for (const { bill, zone } of page) {
       const client = clientsById.get(bill.clientId) ?? await ctx.db.get(bill.clientId);
       if (!client || client.tenantId !== tenantId) {
@@ -779,6 +783,11 @@ export const listCollect = query({
       const { paidAmount, pendingAmount } = aggregatePaymentsByBill(
         payments,
       ).get(bill._id) ?? { paidAmount: 0, pendingAmount: 0 };
+      let connectionSummary = connectionsByClient.get(client._id);
+      if (!connectionSummary) {
+        connectionSummary = await collectClientConnections(ctx, tenantId, client._id);
+        connectionsByClient.set(client._id, connectionSummary);
+      }
       rows.push({
         _id: bill._id,
         _creationTime: bill._creationTime,
@@ -800,6 +809,7 @@ export const listCollect = query({
           family: client.family,
           phone: client.phone,
         },
+        ...connectionSummary,
         zone,
       });
     }
@@ -848,8 +858,74 @@ type CollectRow = {
     family: string | undefined;
     phone: string | undefined;
   } | null;
+  connections: Array<{
+    kind: "electricity" | "tv";
+    code: string;
+    type?: string;
+    status: "active" | "suspended" | "archived";
+    cabinetCode: string;
+    cabinetName: string;
+  }>;
+  connectionCount: number;
+  hasMoreConnections: boolean;
   zone: string | undefined;
 };
+
+const MAX_COLLECT_CLIENT_CONNECTIONS = 5;
+
+async function collectClientConnections(
+  ctx: QueryCtx,
+  tenantId: Id<"tenants">,
+  clientId: Id<"clients">,
+) {
+  const limit = MAX_COLLECT_CLIENT_CONNECTIONS + 1;
+  const [switches, cables] = await Promise.all([
+    ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", clientId)).take(limit),
+    ctx.db.query("tvCables").withIndex("by_client", (q) => q.eq("clientId", clientId)).take(limit),
+  ]);
+  if (
+    switches.some((row) => row.tenantId !== tenantId || row.clientId !== clientId) ||
+    cables.some((row) => row.tenantId !== tenantId || row.clientId !== clientId)
+  ) {
+    throw new Error("Client network relationships are inconsistent");
+  }
+
+  const joined = await Promise.all([
+    ...switches.map(async (row) => {
+      const cabinet = await ctx.db.get(row.cabinetId);
+      if (!cabinet || cabinet.tenantId !== tenantId || cabinet.kind !== "electricity") {
+        throw new Error("Client switch cabinet relationship is inconsistent");
+      }
+      return {
+        kind: "electricity" as const,
+        code: row.code,
+        type: row.type,
+        status: row.status,
+        cabinetCode: cabinet.code,
+        cabinetName: cabinet.name,
+      };
+    }),
+    ...cables.map(async (row) => {
+      const cabinet = await ctx.db.get(row.cabinetId);
+      if (!cabinet || cabinet.tenantId !== tenantId || cabinet.kind !== "tv") {
+        throw new Error("Client cable cabinet relationship is inconsistent");
+      }
+      return {
+        kind: "tv" as const,
+        code: row.code,
+        status: row.status,
+        cabinetCode: cabinet.code,
+        cabinetName: cabinet.name,
+      };
+    }),
+  ]);
+  const connections = joined.slice(0, MAX_COLLECT_CLIENT_CONNECTIONS);
+  return {
+    connections,
+    connectionCount: connections.length,
+    hasMoreConnections: joined.length > connections.length || switches.length === limit || cables.length === limit,
+  };
+}
 
 export const listForClient = query({
   args: { clientId: v.id("clients") },

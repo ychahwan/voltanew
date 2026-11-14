@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { api, type Id } from "@/lib/api";
 import { cabinetListInsets, cabinetTabBarInset } from "@/features/cabinet-locations/layout";
+import { cabinetManualReadingRoute } from "@/features/cabinet-locations/navigation";
 import { Button } from "@/ui/Button";
 import { ScreenHeader } from "@/ui/ScreenHeader";
 import { useUiTheme, space, surface, type, type UiColors } from "@/ui/theme";
@@ -78,6 +79,12 @@ export default function CabinetsRoute() {
                     style={{ flex: 1 }}
                   />
                 </View>
+                <Button
+                  title="Enter meter reading manually"
+                  icon="create-outline"
+                  variant="outline"
+                  onPress={() => router.push(cabinetManualReadingRoute(selected._id))}
+                />
               </View>
             ) : (
               <View style={styles.hint}><Text style={styles.caption}>Select a cabinet to choose an action.</Text></View>

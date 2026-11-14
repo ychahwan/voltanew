@@ -5,6 +5,7 @@ export const ALL_APP_ROUTES = [
   "home",
   "cabinet-locations",
   "meter-scan",
+  "manual-reading",
   "tasks",
   "scan",
   "collections",
@@ -26,7 +27,7 @@ export const ALL_APP_ROUTES = [
 export function isRouteAllowed(routeName: string | undefined, role: Role | undefined): boolean {
   if (!routeName || routeName === "" || routeName === "(app)") return true;
   if (!(ALL_APP_ROUTES as readonly string[]).includes(routeName)) return false;
-  if (routeName === "cabinet-locations" || routeName === "meter-scan") {
+  if (routeName === "cabinet-locations" || routeName === "meter-scan" || routeName === "manual-reading") {
     return role === ROLES.TENANT_ADMIN || role === ROLES.FIELD_OPERATOR;
   }
   return tabsForRole(role).some((tab) => tab.href === `/(app)/${routeName}`);

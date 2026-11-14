@@ -55,6 +55,11 @@ export interface CabinetsSummary {
 
 export interface HomeSummary {
   isLoading: boolean;
+  collectionActivityLoading: boolean;
+  collectionTotalsLoading: boolean;
+  expensesLoading: boolean;
+  taskSummaryLoading: boolean;
+  cabinetSummaryLoading: boolean;
   /** Refresh failed while data is still on screen. */
   isError: boolean;
   refetch: () => Promise<void>;

@@ -154,7 +154,9 @@ describe("bills.listCollect — collector worklist", () => {
 
     expect(result.page.map((row) => row._id)).toEqual(["bill-a1", "bill-a2"]);
     expect(ctx.db.get.mock.calls.filter(([id]) => id === "client-a")).toHaveLength(1);
-    expect(ctx.db.get.mock.calls.filter(([id]) => id === "cab-north")).toHaveLength(1);
+    // Zone resolution and the client connection preview each verify this
+    // cabinet relationship; the page still fetches client identity once.
+    expect(ctx.db.get.mock.calls.filter(([id]) => id === "cab-north")).toHaveLength(2);
   });
 
   it("shows the whole tenant to staff without zone assignments", async () => {

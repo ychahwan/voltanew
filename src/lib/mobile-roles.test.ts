@@ -31,6 +31,7 @@ describe("mobile role route policy", () => {
       "cabinet-locations",
       "collections",
       "home",
+      "manual-reading",
       "meter-scan",
       "scan",
       "search",
@@ -44,7 +45,7 @@ describe("mobile role route policy", () => {
       expect(tabsForRole(role).map((tab) => tab.href.split("/").pop())).toEqual(allowedRoutes);
       for (const route of ALL_APP_ROUTES) {
         const isHiddenCabinetToolRoute =
-          (route === "cabinet-locations" || route === "meter-scan") &&
+          (route === "cabinet-locations" || route === "meter-scan" || route === "manual-reading") &&
           (role === ROLES.TENANT_ADMIN || role === ROLES.FIELD_OPERATOR);
         expect(isRouteAllowed(route, role)).toBe(
           allowedRoutes.includes(route) || isHiddenCabinetToolRoute,
@@ -82,5 +83,15 @@ describe("mobile role route policy", () => {
     expect(isRouteAllowed("meter-scan", ROLES.OFFICE_OPERATOR)).toBe(false);
     expect(isRouteAllowed("meter-scan", ROLES.COLLECTOR)).toBe(false);
     expect(isRouteAllowed("meter-scan", ROLES.CUSTOMER)).toBe(false);
+  });
+
+  it("allows only field operators and tenant admins to open manual meter entry", () => {
+    expect(isRouteAllowed("manual-reading", ROLES.FIELD_OPERATOR)).toBe(true);
+    expect(isRouteAllowed("manual-reading", ROLES.TENANT_ADMIN)).toBe(true);
+    for (const role of [ROLES.OFFICE_OPERATOR, ROLES.COLLECTOR, ROLES.CUSTOMER, ROLES.PLATFORM_ADMIN]) {
+      expect(isRouteAllowed("manual-reading", role)).toBe(false);
+    }
+    expect(tabsForRole(ROLES.FIELD_OPERATOR).some((tab) => tab.href.includes("manual-reading"))).toBe(false);
+    expect(tabsForRole(ROLES.TENANT_ADMIN).some((tab) => tab.href.includes("manual-reading"))).toBe(false);
   });
 });

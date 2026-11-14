@@ -14,6 +14,7 @@ import type {
   PeriodKey,
   TrendSeries,
 } from "./types";
+import { getHomeLoadingState } from "./loading-state";
 
 const DAY = 86_400_000;
 
@@ -266,17 +267,24 @@ export function useHomeSummary(period: PeriodKey): HomeSummary {
     };
   }, [offlinePage, overview, warningPage]);
 
-  const isLoading =
-    (isAdmin &&
-      (settings === undefined ||
-        activity === undefined ||
-        previousActivity === undefined ||
-        collectionTotals === undefined)) ||
-    taskSummary === undefined ||
-    overview === undefined ||
-    (canViewExpenses && expensesSummary === undefined);
+  // Each dashboard section follows only the subscriptions it needs. A slow
+  // expense or cabinet query must not make already loaded collection figures
+  // look like they are still loading.
+  const loading = getHomeLoadingState({
+    isAdmin,
+    canViewExpenses,
+    settingsReady: settings !== undefined,
+    activityReady: activity !== undefined,
+    previousActivityReady: previousActivity !== undefined,
+    collectionTotalsReady: collectionTotals !== undefined,
+    taskSummaryReady: taskSummary !== undefined,
+    overviewReady: overview !== undefined,
+    offlinePageReady: offlinePage !== undefined,
+    warningPageReady: warningPage !== undefined,
+    expensesReady: expensesSummary !== undefined,
+  });
 
-  if (__DEV__ && !isLoading) {
+  if (__DEV__ && !loading.isLoading) {
     // Guard the invariant the whole screen depends on.
     for (const entry of collected) {
       const summed = collectors.reduce(
@@ -292,7 +300,7 @@ export function useHomeSummary(period: PeriodKey): HomeSummary {
   }
 
   return {
-    isLoading,
+    ...loading,
     isError,
     refetch,
     isRefreshing,

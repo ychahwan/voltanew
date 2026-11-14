@@ -8,6 +8,7 @@ import type { CabinetAttentionItem, CabinetsSummary } from "../types";
 
 interface Props {
   data: CabinetsSummary | null;
+  loading?: boolean;
   /** Only provided when the app actually has a map screen to open. */
   onOpenMap?: () => void;
   onOpenCabinet?: (id: string) => void;
@@ -21,6 +22,7 @@ const SEGMENTS = [
 
 export const CabinetsStatus = memo(function CabinetsStatus({
   data,
+  loading = false,
   onOpenMap,
   onOpenCabinet,
 }: Props) {
@@ -30,7 +32,7 @@ export const CabinetsStatus = memo(function CabinetsStatus({
       <Section title="Cabinets status">
         <View style={styles.card}>
           <Text style={styles.unavailable}>
-            Cabinet totals are unavailable right now.
+            {loading ? "Loading cabinet totals…" : "Cabinet totals are unavailable right now."}
           </Text>
         </View>
       </Section>

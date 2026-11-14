@@ -22,6 +22,11 @@ import { NetworkTopologyExplorer } from "@/components/NetworkTopologyExplorer";
 import { type TopologyView } from "@/lib/network-topology-layout";
 import { assessCabinetImpact, assessCabinetOutage } from "@/lib/cabinet-impact";
 import { CABINET_STATUS_STYLE } from "@/lib/format";
+import {
+  DEFAULT_NETWORK_MAP_CENTER,
+  isValidMapCoordinate,
+  primaryMapCluster,
+} from "@/lib/network-map-viewport";
 import { useLanguage } from "@/lib/i18n";
 import {
   MapPin,
@@ -100,7 +105,7 @@ export default function NetworkMap() {
   const loadMoreTopologyStats = topologyStatsPages.loadMore;
   const settings = useQuery(api.settings.get, {});
 
-  const [view, setView] = useState<"map" | TopologyView>("vertical");
+  const [view, setView] = useState<"map" | TopologyView>("map");
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [zoneFilter, setZoneFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -281,14 +286,14 @@ export default function NetworkMap() {
   const geo = useMemo(() => {
     if (view === "map" && cabinetPages.status === "Exhausted") {
       return filteredCabinets
-        .filter((c) => c.gpsLat != null && c.gpsLng != null)
+        .filter((c) => c.gpsLat != null && c.gpsLng != null && isValidMapCoordinate(c.gpsLat, c.gpsLng))
         .map((c) => ({ id: c._id, lat: c.gpsLat!, lng: c.gpsLng! }));
     }
     return [];
   }, [view, cabinetPages.status, filteredCabinets]);
 
   const missing = useMemo(
-    () => filteredCabinets.filter((c) => c.gpsLat == null || c.gpsLng == null),
+    () => filteredCabinets.filter((c) => c.gpsLat == null || c.gpsLng == null || !isValidMapCoordinate(c.gpsLat, c.gpsLng)),
     [filteredCabinets],
   );
 
@@ -301,8 +306,8 @@ export default function NetworkMap() {
     for (const c of filteredCabinets) {
       if (!c.parentCabinetId || !visible.has(c.parentCabinetId)) continue;
       const parent = cabinetById.get(c.parentCabinetId);
-      if (!parent || parent.gpsLat == null || parent.gpsLng == null) continue;
-      if (c.gpsLat == null || c.gpsLng == null) continue;
+      if (!parent || parent.gpsLat == null || parent.gpsLng == null || !isValidMapCoordinate(parent.gpsLat, parent.gpsLng)) continue;
+      if (c.gpsLat == null || c.gpsLng == null || !isValidMapCoordinate(c.gpsLat, c.gpsLng)) continue;
       edges.push({ from: parent, to: c });
     }
     return edges;
@@ -314,7 +319,7 @@ export default function NetworkMap() {
     setSelected(cabinetId);
     const map = mapRef.current;
     const cab = cabinetById.get(cabinetId);
-    if (map && cab?.gpsLat != null && cab.gpsLng != null) {
+    if (map && cab?.gpsLat != null && cab.gpsLng != null && isValidMapCoordinate(cab.gpsLat, cab.gpsLng)) {
       map.flyTo([cab.gpsLat, cab.gpsLng], Math.max(map.getZoom(), 15), {
         duration: 0.6,
       });
@@ -336,7 +341,7 @@ export default function NetworkMap() {
   useEffect(() => {
     const markerRegistry = markersRef.current;
     const container = containerRef.current;
-    if (!container || !geo.length) return;
+    if (!container || view !== "map") return;
     let map: L.Map;
     try {
       map = L.map(container, { scrollWheelZoom: true });
@@ -344,11 +349,16 @@ export default function NetworkMap() {
       return; // container already initialized (StrictMode remount edge)
     }
     mapRef.current = map;
+    map.setView([DEFAULT_NETWORK_MAP_CENTER.lat, DEFAULT_NETWORK_MAP_CENTER.lng], 12);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap contributors",
     }).addTo(map);
 
-    const bounds = L.latLngBounds([]);
+    const focusPoints = primaryMapCluster(geo);
+    const focusIds = new Set(focusPoints.map((point) => point.id));
+    const bounds = L.latLngBounds(
+      focusPoints.map((point) => [point.lat, point.lng] as [number, number]),
+    );
     flowLinesRef.current = [];
 
     // Flow lines first (under markers): parent cabinet feeds child cabinet.
@@ -384,7 +394,7 @@ export default function NetworkMap() {
 
     if (view === "map") {
       for (const c of filteredCabinets) {
-        if (c.gpsLat == null || c.gpsLng == null) continue;
+        if (c.gpsLat == null || c.gpsLng == null || !isValidMapCoordinate(c.gpsLat, c.gpsLng)) continue;
         const marker = L.marker([c.gpsLat, c.gpsLng], {
           icon: cabinetPinIcon(
             c.kind,
@@ -405,14 +415,17 @@ export default function NetworkMap() {
           kind: c.kind,
           status: c.status,
         });
-        bounds.extend([c.gpsLat, c.gpsLng]);
+        if (focusIds.has(c._id)) bounds.extend([c.gpsLat, c.gpsLng]);
       }
     }
 
-    if (bounds.isValid()) {
-      map.fitBounds(bounds.pad(0.25), { maxZoom: 16 });
-    }
+    const resizeFrame = window.requestAnimationFrame(() => {
+      if (mapRef.current !== map) return;
+      map.invalidateSize({ pan: false });
+      if (bounds.isValid()) map.fitBounds(bounds.pad(0.25), { maxZoom: 16 });
+    });
     return () => {
+      window.cancelAnimationFrame(resizeFrame);
       map.remove();
       mapRef.current = null;
       markerRegistry.clear();

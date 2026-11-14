@@ -16,6 +16,7 @@ interface Props {
   collected: CurrencyTotal[];
   delta: number | null;
   animate: boolean;
+  loading?: boolean;
   /** Opens the account sheet — the hero owns the avatar, not the shell. */
   onOpenAccount?: () => void;
 }
@@ -50,6 +51,7 @@ export const HeroCard = memo(function HeroCard({
   collected,
   delta,
   animate,
+  loading = false,
   onOpenAccount,
 }: Props) {
   const { color, styles } = useUiTheme(createStyles);
@@ -61,7 +63,9 @@ export const HeroCard = memo(function HeroCard({
   const primary = collected[0];
   const secondary = collected.slice(1);
   const animated = useCountUp(primary?.total ?? 0, animate);
-  const amount = collected.length === 0
+  const amount = loading
+    ? "Loading…"
+    : collected.length === 0
     ? "$0"
     : formatMoney(animated, primary.currency);
   const suffix = secondary.length
@@ -115,7 +119,7 @@ export const HeroCard = memo(function HeroCard({
         {suffix ? <Text style={styles.secondary}>{suffix}</Text> : null}
       </View>
 
-      {delta === null ? null : (
+      {delta === null || loading ? null : (
         <View
           accessibilityLabel={`${Math.abs(delta)} percent ${deltaPositive ? "more" : "less"} than the previous period`}
           style={[

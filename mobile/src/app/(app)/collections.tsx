@@ -341,8 +341,8 @@ export default function Collections() {
           const clientName = bill.client
             ? `${bill.client.name}${bill.client.family ? ` ${bill.client.family}` : ""}`
             : "Client unknown";
-          // Client name is the card title; the reference line carries the
-          // client code and the bill number (no month heading, no zone).
+          // Client identity stays prominent; the reference and connection
+          // lines make it possible to distinguish clients with nearby codes.
           const reference = [
             bill.client?.code,
             bill.number ? `Bill #${bill.number}` : null,
@@ -378,6 +378,28 @@ export default function Collections() {
                   />
                 ) : null}
               </View>
+
+              {bill.connections.length > 0 ? (
+                <View style={styles.connectionList}>
+                  {bill.connections.map((connection) => (
+                    <View key={`${connection.kind}-${connection.code}`} style={styles.connectionRow}>
+                      <Ionicons
+                        name={connection.kind === "electricity" ? "flash-outline" : "tv-outline"}
+                        size={14}
+                        color={color.accent}
+                      />
+                      <Text style={styles.connectionText} numberOfLines={2}>
+                        {connection.kind === "electricity" ? "Switch" : "TV cable"} {connection.code}
+                        {connection.type ? ` · ${connection.type}` : ""}
+                        {` · ${connection.cabinetName} (${connection.cabinetCode})`}
+                      </Text>
+                    </View>
+                  ))}
+                  {bill.hasMoreConnections ? (
+                    <Text style={styles.moreConnections}>More connected services</Text>
+                  ) : null}
+                </View>
+              ) : null}
 
               {bill.pendingAmount > 0 ? (
                 <View style={styles.badgeRow}>
@@ -660,6 +682,10 @@ function createStyles(color: UiColors) {
   },
   clientName: { ...type.cardTitle, color: color.text, flex: 1, minWidth: 0 },
   meta: { ...type.caption, color: color.textDim, flex: 1, minWidth: 0 },
+  connectionList: { gap: space.xs, paddingVertical: space.xs },
+  connectionRow: { flexDirection: "row", alignItems: "flex-start", gap: space.xs },
+  connectionText: { ...type.caption, color: color.text, flex: 1, minWidth: 0 },
+  moreConnections: { ...type.caption, color: color.textDim, paddingStart: 20 },
   amountRow: { flexDirection: "row", alignItems: "baseline", gap: 6 },
   amount: { ...type.kpiValue, color: color.text },
   dueLabel: { ...type.caption, color: color.textDim },

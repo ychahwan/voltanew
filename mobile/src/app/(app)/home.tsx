@@ -36,7 +36,6 @@ import {
   NoOpenTasksRow,
   OperatorTasksRow,
 } from "@/features/home/components/OperatorTasksRow";
-import { HomeSkeleton } from "@/features/home/components/HomeSkeleton";
 import { useHomeSummary } from "@/features/home/useHomeSummary";
 import type { CurrencyTotal, PeriodKey, TrendSeries } from "@/features/home/types";
 import type { IconName } from "@/components/ui";
@@ -48,6 +47,7 @@ interface Kpi {
   tone: string;
   totals?: CurrencyTotal[];
   count?: number;
+  loading?: boolean;
   trend: TrendSeries;
   onPress?: () => void;
 }
@@ -93,6 +93,7 @@ function HomeScreen() {
         icon: "checkmark-done" as const,
         tone: color.green,
         totals: summary.collected,
+        loading: summary.collectionActivityLoading,
         trend: summary.trend.collected,
       },
       {
@@ -101,6 +102,7 @@ function HomeScreen() {
         icon: "hourglass" as const,
         tone: color.amber,
         totals: summary.pending,
+        loading: summary.collectionTotalsLoading,
         trend: summary.trend.pending,
         onPress: openApprovals,
       },
@@ -110,6 +112,7 @@ function HomeScreen() {
         icon: "cart" as const,
         tone: color.rose,
         totals: summary.expenses,
+        loading: summary.expensesLoading,
         trend: summary.trend.expenses,
       },
       {
@@ -118,20 +121,13 @@ function HomeScreen() {
         icon: "clipboard" as const,
         tone: color.blue,
         count: summary.openTasks,
+        loading: summary.taskSummaryLoading,
         trend: summary.trend.tasks,
         onPress: openTasks,
       },
     ],
     [summary, color],
   );
-
-  if (summary.isLoading) {
-    return (
-      <SafeAreaView edges={["top"]} style={styles.root}>
-        <HomeSkeleton />
-      </SafeAreaView>
-    );
-  }
 
   return (
     <SafeAreaView edges={["top"]} style={styles.root}>
@@ -167,6 +163,7 @@ function HomeScreen() {
             periodLabel={summary.periodLabel}
             collected={summary.collected}
             delta={summary.deltaCollected}
+            loading={summary.collectionActivityLoading}
             animate
             onOpenAccount={openAccount}
           />
@@ -195,6 +192,7 @@ function HomeScreen() {
                     count={kpi.count}
                     trend={kpi.trend}
                     onPress={kpi.onPress}
+                    loading={kpi.loading}
                     animate
                   />
                 ))}
@@ -206,13 +204,15 @@ function HomeScreen() {
         <Reveal index={3}>
           {/* No mobile Network Map route exists yet, so the map link and the
               per-cabinet tap stay hidden rather than pointing at a dead end. */}
-          <CabinetsStatus data={summary.cabinets} />
+          <CabinetsStatus data={summary.cabinets} loading={summary.cabinetSummaryLoading} />
         </Reveal>
 
         <Reveal index={4}>
           <Section title="Collections by collector">
             <ListCard>
-              {summary.collectors.length === 0 ? (
+              {summary.collectionActivityLoading ? (
+                <Text style={styles.loadingText}>Loading collection activity…</Text>
+              ) : summary.collectors.length === 0 ? (
                 <NoCollectionsRow periodLabel={summary.periodLabel} />
               ) : (
                 summary.collectors.map((collector) => (
@@ -225,7 +225,9 @@ function HomeScreen() {
 
         <Reveal index={5}>
           <Section title="Open tasks by field operator" action={{ label: "See all", onPress: openTasks }}>
-            {summary.operators.length === 0 ? (
+            {summary.taskSummaryLoading ? (
+              <Text style={styles.loadingText}>Loading task summary…</Text>
+            ) : summary.operators.length === 0 ? (
               <NoOpenTasksRow />
             ) : (
               <View style={styles.operatorList}>
@@ -287,6 +289,7 @@ function createStyles(color: UiColors) {
     minHeight: 44,
   },
   bannerText: { ...type.label, color: color.rose, flexShrink: 1 },
+  loadingText: { ...type.caption, color: color.textDim, paddingVertical: space.sm },
   kpiRows: { gap: space.md },
   kpiRow: { flexDirection: "row", gap: space.md },
   operatorList: { gap: space.md },

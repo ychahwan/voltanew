@@ -21,6 +21,7 @@ interface Props {
   trend: TrendSeries;
   onPress?: () => void;
   animate: boolean;
+  loading?: boolean;
 }
 
 /**
@@ -37,6 +38,7 @@ export const KpiCard = memo(function KpiCard({
   trend,
   onPress,
   animate,
+  loading = false,
 }: Props) {
   const { color, styles } = useUiTheme(createStyles);
   const [chartWidth, setChartWidth] = useState(0);
@@ -45,7 +47,9 @@ export const KpiCard = memo(function KpiCard({
   const primary = totals?.[0];
   const animated = useCountUp(isCount ? count : (primary?.total ?? 0), animate);
   const rest = (totals ?? []).slice(1);
-  const value = isCount
+  const value = loading
+    ? "Loading…"
+    : isCount
     ? String(animated)
     : primary
       ? formatMoney(animated, primary.currency)
@@ -97,7 +101,9 @@ export const KpiCard = memo(function KpiCard({
     </>
   );
 
-  const accessibilityLabel = isCount
+  const accessibilityLabel = loading
+    ? `${label}, loading`
+    : isCount
     ? `${label}, ${count}`
     : `${label}, ${formatTotals(totals ?? [])}`;
   const accessibilityHint = trend.available

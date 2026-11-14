@@ -5,3 +5,11 @@ export function cabinetMeterPhotoRoute(cabinetId: string) {
     params: { cabinetId },
   };
 }
+
+/** Route to manual meter entry while keeping the current cabinet selected. */
+export function cabinetManualReadingRoute(cabinetId: string) {
+  return {
+    pathname: "./manual-reading" as const,
+    params: { cabinetId },
+  };
+}
