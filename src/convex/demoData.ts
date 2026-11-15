@@ -13,6 +13,8 @@ import { seedSwitchTypeCatalog } from "../lib/switch-types";
 import type { Doc, Id } from "./_generated/dataModel";
 import { MAX_BILL_GENERATION_CLIENT_PAGE } from "./bills";
 import { normalizeClientProfile, reserveClientCodes } from "./clients";
+import { jitteredDemoCabinetCoordinates } from "../lib/demo-cabinet-coordinates";
+import { demoElectricityParentId, demoTvParentId } from "../lib/demo-cabinet-topology";
 
 const MAX_ZONE_ASSIGNMENTS_PER_TENANT = 1_000;
 /** Upper bound for scanning a bill's reserved payments during demo seeding. */
@@ -177,11 +179,6 @@ function pick<T>(rng: () => number, arr: readonly T[]): T {
   return arr[Math.floor(rng() * arr.length) % arr.length];
 }
 
-/** Round a coordinate to 6 decimals (~0.1 m precision) for tidy demo GPS values. */
-function round6(n: number): number {
-  return Math.round(n * 1e6) / 1e6;
-}
-
 // ── Tenant specs ─────────────────────────────────────────────────────────────
 
 type TenantSpec = {
@@ -282,8 +279,9 @@ export const resyncDemoPasswords = internalAction({
  * - Platform admin (+96176683661 / qqqq1111) is re-ensured first.
  * - One tenant: "Dora, Lebanon" (Zone A/B/C) with: a tenant admin, an office
  *   operator, 3 collectors + 3 field operators assigned to zones, 45
- *   electricity cabinets + 6 TV cabinets — each with GPS coordinates and an
- *   upstream feed-tree link (Network Map topology) — 1000+ clients with +961
+ *   electricity cabinets + 6 TV cabinets — each with Dora-area GPS
+ *   coordinates and same-kind upstream feed-tree links (Network Map
+ *   topology) — 1000+ clients with +961
  *   phones, TV cables and switches, current-period readings for consumption
  *   switches, generated bills, a few pending + approved collections, and
  *   seeded expenses/tasks.
@@ -403,19 +401,11 @@ export const createAll = internalAction({
 
       // 4. Cabinets: N electricity + ceil(N/8) TV cabinets across zones.
       //
-      // GPS positions are deterministic but scattered (jitter, not the old
-      // repeating lattice) around real demo-area coordinates for Dora, Beirut.
-      // Upstream links form a feed tree per zone that the Network Map
-      // topology renders: the first electricity cabinet of a zone is its
-      // main-feed root, the first few electric cabinets and TV cabinets attach
-      // to that root, and later cabinets form shallow branches below it.
+      // GPS positions are deterministic and scattered around Dora, Lebanon.
+      // The same-kind cabinet hierarchy has one electricity root and one TV
+      // root; zone mains branch from the electricity root, and later cabinets
+      // form shallow branches. This is demo topology, not live supply data.
       const rng = makeRng(spec.name.length * 7919);
-      // Zone centers (Dora / Beirut suburbs, spaced so zones don't overlap).
-      const zoneCenter = (zi: number) => ({
-        lat: 33.9138 + zi * 0.0022,
-        lng: 35.5081 + zi * 0.0026,
-      });
-      const jitter = (span: number) => Math.round((rng() - 0.5) * span * 1e6) / 1e6;
       const elecIds: string[] = [];
       const tvIds: string[] = [];
       const tvCount = Math.ceil(spec.elecCabinets / 8);
@@ -425,7 +415,6 @@ export const createAll = internalAction({
       let seq = 0;
       for (let zi = 0; zi < spec.zones.length && seq < spec.elecCabinets; zi++) {
         const zone = spec.zones[zi];
-        const center = zoneCenter(zi);
         let previous: string | null = null;
         for (
           let k = 0;
@@ -435,15 +424,15 @@ export const createAll = internalAction({
           // k=0 is the zone main root; k=1..5 star off it; deeper groups
           // mostly chain off the previous cabinet, occasionally re-branching
           // to the main so the tree stays shallow.
-          const parent =
-            k === 0
-              ? undefined
-              : k <= 5
-                ? zoneMainElec[zi]
-                : previous && rng() < 0.7
-                  ? previous
-                  : zoneMainElec[zi];
+          const parent = demoElectricityParentId(
+            zi,
+            k,
+            zoneMainElec,
+            previous ?? undefined,
+            rng,
+          );
           const status = k % 12 === 5 ? "maintenance" : "operational";
+          const coordinates = jitteredDemoCabinetCoordinates(zi, rng);
           elecIds.push(
             (await ctx.runMutation(api.cabinets.createInternal, {
               tenantId,
@@ -453,8 +442,8 @@ export const createAll = internalAction({
               location: `Bldg ${10 + ((seq * 7) % 40)}, ${zone}`,
               zone,
               parentCabinetId: parent,
-              gpsLat: round6(center.lat + jitter(0.0024)),
-              gpsLng: round6(center.lng + jitter(0.0024)),
+              gpsLat: coordinates.lat,
+              gpsLng: coordinates.lng,
               status,
             })) as string,
           );
@@ -465,7 +454,7 @@ export const createAll = internalAction({
       for (let i = 0; i < tvCount; i++) {
         const zi = i % spec.zones.length;
         const zone = spec.zones[zi];
-        const center = zoneCenter(zi);
+        const coordinates = jitteredDemoCabinetCoordinates(zi, rng, 0.0016);
         tvIds.push(
           (await ctx.runMutation(api.cabinets.createInternal, {
             tenantId,
@@ -474,9 +463,9 @@ export const createAll = internalAction({
             code: `TV-${String(i + 1).padStart(3, "0")}`,
             location: `Main feed, ${zone}`,
             zone,
-            parentCabinetId: zoneMainElec[zi],
-            gpsLat: round6(center.lat + jitter(0.0016)),
-            gpsLng: round6(center.lng + jitter(0.0016)),
+            parentCabinetId: demoTvParentId(i, tvIds),
+            gpsLat: coordinates.lat,
+            gpsLng: coordinates.lng,
             status: "operational",
           })) as string,
         );
@@ -660,8 +649,8 @@ export const createAll = internalAction({
 
 /**
  * Bounded post-seed verification snapshot: tenants + cabinet GPS / upstream
- * link coverage. Ungps or orphaned cabinets would show up here. Fixture DBs
- * hold ≤ a few hundred cabinets, so one bounded read is enough.
+ * link coverage and same-kind/tenant integrity. Fixture DBs hold ≤ a few
+ * hundred cabinets, so one bounded read is enough.
  * Run: `bunx convex run demoData:seedSnapshotInternal '{}'`
  */
 export const seedSnapshotInternal = internalQuery({
@@ -673,16 +662,27 @@ export const seedSnapshotInternal = internalQuery({
       (c) => typeof c.gpsLat === "number" && typeof c.gpsLng === "number",
     ).length;
     const withParent = cabinets.filter((c) => c.parentCabinetId).length;
-    const byCode = new Map(cabinets.map((c) => [c._id, c.code] as const));
+    const byId = new Map(cabinets.map((c) => [c._id, c] as const));
+    const rootsByKind = {
+      electricity: cabinets.filter((c) => c.kind === "electricity" && !c.parentCabinetId).length,
+      tv: cabinets.filter((c) => c.kind === "tv" && !c.parentCabinetId).length,
+    };
     return {
       tenants: tenants.map((t) => t.name),
       cabinets: cabinets.length,
       withGps,
       withParent,
       roots: cabinets.length - withParent,
-      brokenParentLinks: cabinets.filter(
-        (c) => c.parentCabinetId && !byCode.has(c.parentCabinetId),
-      ).length,
+      rootsByKind,
+      brokenParentLinks: cabinets.filter((c) => {
+        if (!c.parentCabinetId) return false;
+        const parent = byId.get(c.parentCabinetId);
+        return !parent || parent.tenantId !== c.tenantId;
+      }).length,
+      parentTypeMismatches: cabinets.filter((c) => {
+        const parent = c.parentCabinetId ? byId.get(c.parentCabinetId) : undefined;
+        return parent !== undefined && parent.kind !== c.kind;
+      }).length,
       sample: cabinets.slice(0, 5).map((c) => ({
         code: c.code,
         kind: c.kind,
@@ -690,7 +690,7 @@ export const seedSnapshotInternal = internalQuery({
         gpsLat: c.gpsLat,
         gpsLng: c.gpsLng,
         parentCode: c.parentCabinetId
-          ? (byCode.get(c.parentCabinetId) ?? null)
+          ? (byId.get(c.parentCabinetId)?.code ?? null)
           : null,
       })),
     };

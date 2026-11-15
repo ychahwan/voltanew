@@ -19,11 +19,12 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "preview": "vite preview",
-    "demo:purge": "convex run platform:purgeAllData '{}'",
-    "demo:admin": "convex run platform:ensurePlatformAdmin '{}'",
-    "demo:create": "convex run demoData:createAll '{\"reset\":false}'",
-    "demo:reset": "convex run platform:purgeAllData '{}'",
-    "demo:reset:create": "convex run demoData:createAll '{\"reset\":true}'"
+    "demo:purge": "convex run --env-file .env.local platform:purgeAllData '{}'",
+    "demo:admin": "convex run --env-file .env.local platform:ensurePlatformAdmin '{}'",
+    "demo:create": "convex run --env-file .env.local demoData:createAll '{\"reset\":false}'",
+    "demo:reset": "convex run --env-file .env.local platform:purgeAllData '{}'",
+    "demo:reset:create": "convex run --env-file .env.local demoData:createAll '{\"reset\":true}'",
+    "demo:snapshot": "convex run --env-file .env.local demoData:seedSnapshotInternal '{}'"
   },
   "dependencies": {
     "@auth/core": "^0.41.3",

@@ -1,5 +1,12 @@
 # Engineering changes
 
+## 2026-11-15 — Place Dora demo cabinets on land and connect the demo trees
+
+- Moved the seeded GPS clusters from the old west-of-Dora coordinates to three deterministic Dora-area zone centers, based on the Dora populated-place reference coordinate. Cabinet positions retain bounded seeded jitter so each run produces the same map.
+- The electricity demo hierarchy now has one main root with zone mains below it. TV cabinets form a separate tree. Every parent link remains same-tenant and same-kind, matching the cabinet edit validation; the topology is explicitly illustrative.
+- Added coordinate and topology regression tests, expanded the post-seed snapshot to report roots by kind and parent-type mismatches, and pinned all demo purge/seed/snapshot scripts to `.env.local` so they target the configured dev deployment.
+- TDD: the coordinate and topology test files failed before their helpers were added. Focused tests passed (2 files / 6 tests) and root TypeScript passed. Reset/recreated only the configured Convex dev deployment; the live snapshot confirms 51/51 GPS points, 2 roots (one per kind), 49 parent links, and zero broken or cross-kind links. Reviewed the dev Network map: all 51 cabinets render in the Dora area. Production was not changed.
+
 ## 2026-11-08 — Expand spider nodes by click and correct cabinet detail connections
 
 - Spider nodes now select and expand/collapse on click; the child-count badge remains an explicit keyboard-accessible control. Node scale uses configured switch amperage, and radial spacing was raised to keep the expanded branches readable.

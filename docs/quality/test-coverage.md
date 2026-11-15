@@ -1,5 +1,7 @@
 # Verification and test coverage
 
+2026-11-15: Dora demo coordinate helpers cover zone bounds, deterministic bounded jitter, invalid zone indexes, and same-kind electricity/TV parent selection (2 files / 6 tests passed). The live dev seed snapshot is additionally checked after recreation for all 51 cabinet GPS points, two roots, 49 parent links, no broken/foreign links, and no parent-kind mismatches.
+
 2026-11-12: Bills keeps its table/search controls visible for unmatched client searches and filtered-empty results; the other-period notice appears only for an unfiltered empty period. `bill-period-empty-state.test.ts` covers the conditions; the focused test, changed-file ESLint, and production build passed.
 
 2026-11-12: The cabinet GPS editor now links directly to meter photo capture while preserving the selected cabinet ID. A focused Node regression test verifies the route params; mobile TypeScript and scoped ESLint passed.
