@@ -33,3 +33,21 @@ Customer portal client resolution uses `linkedClientForCustomer` and the `(tenan
 The legacy and paginated user directories validate any effective tenant scope through the shared tenant resolver, including an explicitly selected tenant for a platform admin. This prevents direct directory reads from bypassing an irreversible tenant-deletion lock. Platform admins may still inspect archived tenants until deletion starts.
 
 The Settings zone-staff roster also revalidates each stored assignment's linked user at read time. Missing users, foreign-tenant accounts, and accounts without a recognized staff role cause the roster to fail closed rather than exposing an identity label from corrupt legacy data.
+
+## Focused role matrix (source audit, 2026-11-15)
+
+This summarizes routed pages and shared handler helpers; entity ownership and active-tenant validation still apply. It is not an exhaustive per-function certification.
+
+| Capability | Platform admin | Tenant admin | Office operator | Field operator | Collector | Customer |
+|---|---|---|---|---|---|---|
+| Client directory/detail (`canManageClients`) | Yes | Yes | Yes | No | No | Own portal only |
+| Network view (`canViewNetwork`) | Yes | Yes | Yes | Yes | No | No |
+| Readings list/worksheet (`canViewReadings`) | Yes | Yes | Read only | Yes | No | Own history only |
+| Manual reading writes (`canRecordReadings`) | Yes | Yes | No | Yes | No | No |
+| Collect (`canCollect`) | Yes | Yes | No | No | Assigned scope | No |
+| Approve payments (`canApprovePayments`) | Yes | Yes | No | No | No | No |
+| Expenses (`canManageExpenses`) | Yes | Yes | Yes | No | No | No |
+| Users / Settings routes | Yes | Own tenant | No | No | No | No |
+| Tenants route | Yes | No | No | No | No | No |
+
+Platform access to operational data requires the handler's tenant context; a platform-wide menu does not grant arbitrary object access. Bills has additional per-role projections and settlement rules and must be reviewed separately from this matrix.

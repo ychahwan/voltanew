@@ -83,7 +83,7 @@ export default function ReadingsWorksheet() {
 
   const worksheetPages = usePaginatedQuery(
     api.readings.worksheet,
-    canEnter ? { year, month } : "skip",
+    { year, month },
     { initialNumItems: 25 },
   );
   const raw = worksheetPages.results;
@@ -188,6 +188,7 @@ export default function ReadingsWorksheet() {
 
   const saveCell = useCallback(
     async (r: WorksheetRow<Id<"switches">>, rawStr: string) => {
+      if (!canEnter) return;
       const parsed = parseMeterValue(rawStr);
       if (rawStr === "") {
         // Cleared the cell: forget the local edit (nothing to save).
@@ -222,7 +223,7 @@ export default function ReadingsWorksheet() {
         setSavingCell(null);
       }
     },
-    [setReading, t, year, month],
+    [canEnter, setReading, t, year, month],
   );
 
   /** Excel-style keyboard navigation from the active cell. */
@@ -262,11 +263,13 @@ export default function ReadingsWorksheet() {
 
   /** Save every pending edit (button + Ctrl+S). */
   const saveAll = useCallback(async () => {
+    if (!canEnter) return;
     const pending = [...edits.entries()].filter(([, value]) => value !== "");
     if (pending.length === 0) {
       toast.info(t("No pending edits"));
       return;
     }
+    const saved = new Map<string, string>();
     let ok = 0;
     for (const [id, v] of pending) {
       const r = rows.find((x) => x.switchId === id);
@@ -281,6 +284,7 @@ export default function ReadingsWorksheet() {
           month,
           currValue: parsed,
         });
+        saved.set(id, v);
         ok++;
       } catch (e) {
         toast.error(
@@ -288,9 +292,15 @@ export default function ReadingsWorksheet() {
         );
       }
     }
-    setEdits(new Map());
-    toast.success(t("Saved {count} reading(s)", { count: ok }));
-  }, [edits, rows, setReading, t, year, month]);
+    setEdits((current) => {
+      const next = new Map(current);
+      for (const [id, value] of saved) {
+        if (next.get(id) === value) next.delete(id);
+      }
+      return next;
+    });
+    if (ok > 0) toast.success(t("Saved {count} reading(s)", { count: ok }));
+  }, [canEnter, edits, rows, setReading, t, year, month]);
 
   // Ctrl+S saves all pending edits.
   useEffect(() => {
@@ -497,7 +507,7 @@ export default function ReadingsWorksheet() {
               <Download className="size-4" /> Excel
             </Button>
           </ToolBtn>
-          <ToolBtn label={t("Import edits from Excel")}>
+          {canEnter && <ToolBtn label={t("Import edits from Excel")}>
             <Button
               variant="outline"
               size="sm"
@@ -507,7 +517,7 @@ export default function ReadingsWorksheet() {
               <Upload className="size-4" />{" "}
               {importing ? t("Importing…") : t("Import")}
             </Button>
-          </ToolBtn>
+          </ToolBtn>}
           <input
             ref={fileRef}
             type="file"
@@ -536,7 +546,7 @@ export default function ReadingsWorksheet() {
               <Printer className="size-4" /> {t("Print filled")}
             </Button>
           </ToolBtn>
-          <ToolBtn label={t("Save every pending cell (Ctrl+S)")}>
+          {canEnter && <ToolBtn label={t("Save every pending cell (Ctrl+S)")}>
             <Button
               size="sm"
               onClick={() => void saveAll()}
@@ -544,7 +554,7 @@ export default function ReadingsWorksheet() {
             >
               <Save className="size-4" /> {t("Save all")} ({edits.size})
             </Button>
-          </ToolBtn>
+          </ToolBtn>}
         </div>
       </div>
 
@@ -609,7 +619,7 @@ export default function ReadingsWorksheet() {
                     </td>
                     <td className="px-2 py-1">
                       <Link
-                        to={`/app/clients/${r.clientId}`}
+                        to={`/app/network/switches/${r.switchId}`}
                         className="font-mono text-xs font-semibold text-primary hover:underline"
                       >
                         {r.switchCode}
@@ -658,6 +668,7 @@ export default function ReadingsWorksheet() {
                               const v = edits.get(r.switchId);
                               if (v !== undefined) void saveCell(r, v);
                             }}
+                            aria-label={`${t("Current")} — ${r.switchCode}`}
                             inputMode="numeric"
                             placeholder="—"
                             disabled={savingCell === r.switchId}
@@ -747,12 +758,12 @@ export default function ReadingsWorksheet() {
         </div>
       )}
 
-      <p className="flex items-center gap-3 text-xs text-muted-foreground">
-        <FileSpreadsheet className="size-3.5" />
-        Excel tip: export, fill the <b>{t("Current")}</b> column in Excel, then
+      <p className="flex flex-wrap items-start gap-3 text-xs text-muted-foreground">
+        <FileSpreadsheet className="mt-0.5 size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1">Excel tip: export, fill the <b>{t("Current")}</b> column in Excel, then
         import the same file — {t("values are matched by switch code")}.{" "}
-        {t("The kWh column is recalculated automatically.")}
-        <span className="ml-auto flex items-center gap-1">
+        {t("The kWh column is recalculated automatically.")}</span>
+        <span className="flex shrink-0 items-center gap-1">
           Jump with <ArrowUp className="size-3" />{" "}
           <ArrowDown className="size-3" />
         </span>

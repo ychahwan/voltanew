@@ -30,6 +30,9 @@ function routerPaths(): Set<string> {
 }
 
 describe("nav ↔ router consistency", () => {
+  it("lets office operators discover their read-only Readings route", () => {
+    expect(NAV_ITEMS.find((item) => item.to === "/app/readings")?.roles).toContain(ROLES.OFFICE_OPERATOR);
+  });
   it("hides a role badge that would duplicate the header identity", () => {
     expect(hasDistinctRoleLabel("Platform Admin", "Platform Admin")).toBe(
       false,

@@ -1205,7 +1205,14 @@ export const AR: Record<string, string> = {
     "تم اعتماد {approved} تحصيل{rejected}",
   ", {count} rejected (exceeded remaining due)":
     "، رُفض {count} (تجاوزت المستحق المتبقي)",
+  "Review collected payments and approve them. Approved amounts reduce bill balances; fully covered bills are marked paid.":
+    "راجع التحصيلات واعتمدها. تقلّل المبالغ المعتمدة أرصدة الفواتير، وتُعلّم الفواتير المغطاة بالكامل مدفوعة.",
+  "Approve {count} filtered pending collection(s)?": "اعتماد {count} تحصيل معلّق ضمن التصفية؟",
   "Bulk approval failed": "فشلت الموافقة الجماعية",
+  "Processed {approved} approved and {rejected} rejected collection(s) before an error: {error}. Refresh the list before retrying.":
+    "تم اعتماد {approved} تحصيل ورفض {rejected} قبل حدوث خطأ: {error}. حدّث القائمة قبل إعادة المحاولة.",
+  "Statement batch {page} of {pages}. Print each batch separately.":
+    "دفعة الكشوف {page} من {pages}. اطبع كل دفعة على حدة.",
   "Delete {count} selected collection(s)?": "حذف {count} تحصيل محدد؟",
   "Only pending and rejected collections will be deleted. Approved collections remain in financial history. This cannot be undone.":
     "ستُحذف التحصيلات المعلّقة والمرفوضة فقط. تبقى التحصيلات المعتمدة في السجل المالي. لا يمكن التراجع عن هذا الإجراء.",

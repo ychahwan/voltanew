@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
@@ -17,8 +18,8 @@ import {
 import { useLanguage } from "@/lib/i18n";
 
 /**
- * Bill/receipt popup. Shows a print-style preview of one bill (or a comma
- * list of ids) inside a dialog and prints via a hidden iframe, so the user
+ * Bill/receipt popup. Shows a print-style preview of one bill or a batch
+ * of IDs inside a dialog and prints via a hidden iframe, so the user
  * never leaves the current page.
  */
 export function BillPopup({
@@ -29,16 +30,27 @@ export function BillPopup({
 }: {
   /** single bill id */
   billId?: string;
-  /** batch mode: comma-separated ids (e.g. after settling) */
+  /** Batch mode: bill IDs (e.g. after settling). */
   ids?: string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const idList = [...new Set(ids ?? (billId ? [billId] : []))];
+  return <BillPopupContent key={JSON.stringify([open, idList])} idList={idList} open={open} onOpenChange={onOpenChange} />;
+}
+
+function BillPopupContent({ idList, open, onOpenChange }: {
+  idList: string[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const { t } = useLanguage();
-  const idList = ids ?? (billId ? [billId] : []);
+  const [page, setPage] = useState(0);
+  const pageCount = Math.max(1, Math.ceil(idList.length / 20));
+  const pageIds = idList.slice(page * 20, (page + 1) * 20);
   const bills = useQuery(
     api.bills.listForPrint,
-    open && idList.length > 0 ? { ids: idList } : "skip",
+    open && pageIds.length > 0 ? { ids: pageIds } : "skip",
   );
 
   const html = bills
@@ -63,6 +75,15 @@ export function BillPopup({
           </DialogDescription>
         </DialogHeader>
 
+        {pageCount > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <p role="status">{t("Statement batch {page} of {pages}. Print each batch separately.", { page: page + 1, pages: pageCount })}</p>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((value) => value - 1)}>{t("Previous")}</Button>
+              <Button variant="outline" size="sm" disabled={page + 1 >= pageCount} onClick={() => setPage((value) => value + 1)}>{t("Next")}</Button>
+            </div>
+          </div>
+        )}
         <style>{PREVIEW_CSS}</style>
         <div className="receipt-preview min-h-40 flex-1 overflow-y-auto rounded-lg border bg-muted/30 p-3">
           {!bills ? (
@@ -78,7 +99,7 @@ export function BillPopup({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
           <p className="text-xs text-muted-foreground">
             {bills && bills.length > 0
               ? t("{count} statement(s) ready", { count: bills.length })

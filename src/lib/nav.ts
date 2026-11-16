@@ -117,7 +117,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Readings",
     icon: "Gauge",
     section: "infrastructure",
-    roles: [ROLES.TENANT_ADMIN, ROLES.FIELD_OPERATOR, ROLES.PLATFORM_ADMIN],
+    roles: [ROLES.TENANT_ADMIN, ROLES.OFFICE_OPERATOR, ROLES.FIELD_OPERATOR, ROLES.PLATFORM_ADMIN],
   },
   {
     to: "/app/uploads",

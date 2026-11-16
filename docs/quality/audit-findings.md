@@ -1,5 +1,25 @@
 # Audit findings
 
+## Collections and settlement follow-up (2026-11-15)
+
+- **P1, fixed:** the statement popup sent more than 20 settlement IDs to a backend that silently slices at 20. It now exposes all IDs in explicit 20-statement print batches (`src/components/BillPopup.tsx`). Settlement state and money rules are unchanged.
+- **P2, fixed:** multi-batch collection approval hid already committed progress after a later failure. Confirmed approved/rejected totals now accompany the error; failed selections remain available after refresh (`src/pages/app/Collections.tsx`).
+- **P2, fixed:** bulk review could use the previous server-search scope during debounce and overlap another review. Refresh/busy controls and a synchronous in-flight guard close those windows. Header controls wrap on narrow screens. New text has Arabic translations.
+- **Evidence:** `collections-pages.test.ts` renders real Collections/BillPopup with a local Convex fixture boundary: 501-row two-batch failure, search debounce, collector action restrictions, seven requested viewport widths, and 45 IDs reached in three print batches. Visually inspected 320/1280px. Focused browser/settlement/payment/concurrency/i18n batch: 18 passed. Root TypeScript, lint (27 existing warnings), build, and diff checks passed.
+- **Timeout follow-up:** all four aggregate-scale files passed on rerun (14 tests in 91 seconds); the complete existing suite then passed (239 files / 1,664 tests). The added Collections browser test also passed separately. Final inclusive rerun: **240 files / 1,665 tests passed** in 95 seconds. The separate mobile TypeScript project also passed (`rtk pnpm exec tsc --noEmit -p mobile/tsconfig.json`). The old five timeout failures no longer reproduce; no timeout increases or test suppression were introduced.
+- **Remaining boundary:** hosted login/session/OCC, all-page full-shell responsive/RTL, and physical printing remain unverified. No production operation, migration, secret change, generated-code edit, or financial rule change was performed.
+
+
+## Readings audit repairs (2026-11-15)
+
+- **P1, fixed:** worksheet Save all cleared every local edit after partial/total failure. It now clears only confirmed successful values that have not changed during the request; failures and validation errors remain pending.
+- **P2, fixed:** the list offered office operators forbidden writes, while the worksheet skipped their authorized read query. Read/write presentation now follows `canViewReadings` versus `canRecordReadings`; navigation exposes their existing route. Backend policy is unchanged.
+- **P2, fixed:** field operators were linked to forbidden Client Detail pages; client labels are plain text for that role and worksheet switch codes open Switch Details.
+- **P2, fixed:** worksheet help text split into narrow flex fragments at 320px. Grouped text wraps naturally. Entry fields now have associated labels or switch-specific accessible names.
+- **Evidence:** `readings-pages.test.ts` renders the real pages against local query fixtures, covers four staff roles, failed-save retention, runtime errors, and page overflow at 320/375/768/1024/1280/1440/1920px. Screenshots inspected at 320/1280px. Focused navigation, reading, payment, user/tenant, and Settings tests: 42 passed. Typecheck/build passed; lint passed with 27 warnings. Initial full suite: 1,657 passed, five timeouts (four aggregate-scale cases and one map browser case); full suite remains unresolved.
+- **Boundary:** no production operations, financial rules, schema, or generated code changed. Hosted login, full app shell/RTL, all-page responsive coverage, and aggregate timeout diagnosis remain open. Next area: Collections bulk approval selection and partial-failure recovery, followed by Bills settlement UI.
+
+
 ## P1 — Users page could not manage roles or provision tenant admins (fixed, 2026-11-05)
 
 - Evidence: the Users form only offered office, field, collector, and customer roles; the `users.createUser` action rejected tenant-admin creation; no role-change action existed.

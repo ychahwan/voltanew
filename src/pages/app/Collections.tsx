@@ -115,6 +115,7 @@ export default function Collections() {
   const [reviewingIds, setReviewingIds] = useState<Set<Id<"payments">>>(
     new Set(),
   );
+  const bulkInFlightRef = useRef(false);
   const reviewingIdsRef = useRef(new Set<Id<"payments">>());
   // Table selection (row checkboxes) and the active filter state, reported
   // by DataTable — together they decide what the bulk-approve button does.
@@ -263,11 +264,20 @@ export default function Collections() {
     [allTotals, visibleTotals, narrowed, ownCollectorView, canReview],
   );
 
+  const scopeRefreshing = collectionSearchInput.trim() !== collectionSearch ||
+    paymentPage.status === "LoadingFirstPage";
+  const reviewBusy = approving || deleting || reviewingIds.size > 0;
+
   const doApproveBulk = async () => {
+    if (
+      !canReview || scopeRefreshing || bulkInFlightRef.current ||
+      reviewingIdsRef.current.size > 0
+    ) return;
+    bulkInFlightRef.current = true;
     setApproving(true);
+    let approved = 0;
+    let rejected = 0;
     try {
-      let approved = 0;
-      let rejected = 0;
       // All scopes go through the bounded approveMany (server cap 500),
       // chunked so one click always finishes the whole set — there is no
       // unbounded tenant-wide mutation anymore.
@@ -303,14 +313,24 @@ export default function Collections() {
       setSelectionResetKey((k) => k + 1);
       setSelectedIds([]);
     } catch (e) {
-      toast.error(friendlyError(e, t("Bulk approval failed")));
+      const message = friendlyError(e, t("Bulk approval failed"));
+      toast.error(approved + rejected > 0
+        ? t("Processed {approved} approved and {rejected} rejected collection(s) before an error: {error}. Refresh the list before retrying.", {
+            approved, rejected, error: message,
+          })
+        : message);
     } finally {
+      bulkInFlightRef.current = false;
       setApproving(false);
     }
   };
 
   const doDeleteSelected = async () => {
-    if (deleting || selectedDeletableIds.length === 0) return;
+    if (
+      !canReview || scopeRefreshing || bulkInFlightRef.current ||
+      reviewingIdsRef.current.size > 0 || selectedDeletableIds.length === 0
+    ) return;
+    bulkInFlightRef.current = true;
     setDeleting(true);
     let removed = 0;
     try {
@@ -334,12 +354,14 @@ export default function Collections() {
           : message,
       );
     } finally {
+      bulkInFlightRef.current = false;
       setDeleting(false);
     }
   };
 
   const reviewOne = async (payment: Payment, action: "approve" | "reject") => {
     if (
+      !canReview || bulkInFlightRef.current ||
       reviewingIdsRef.current.has(payment._id) ||
       payment.status !== "pending" ||
       payment.clientStatus === "archived"
@@ -365,7 +387,7 @@ export default function Collections() {
 
   const changeApproved = async (status: "pending" | "rejected") => {
     const payment = statusChangePayment;
-    if (!payment || reviewingIdsRef.current.has(payment._id)) return;
+    if (!canReview || bulkInFlightRef.current || !payment || reviewingIdsRef.current.has(payment._id)) return;
     reviewingIdsRef.current.add(payment._id);
     setReviewingIds(new Set(reviewingIdsRef.current));
     try {
@@ -557,7 +579,7 @@ export default function Collections() {
                     size="sm"
                     variant="outline"
                     disabled={
-                      reviewingIds.has(p._id) || p.clientStatus === "archived"
+                      reviewBusy || p.clientStatus === "archived"
                     }
                     onClick={() => setStatusChangePayment(p)}
                   >
@@ -581,19 +603,19 @@ export default function Collections() {
           <p className="mt-0.5 text-sm text-muted-foreground">
             {canReview
               ? t(
-                  "Review collected payments and approve them. Bills flip to paid automatically.",
+                  "Review collected payments and approve them. Approved amounts reduce bill balances; fully covered bills are marked paid.",
                 )
               : t("Your submitted collections and their review status.")}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           {canReview && selectedIds.length > 0 && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
                 <Button
                   variant="destructive"
                   disabled={
-                    deleting || approving || selectedDeletableIds.length === 0
+                    reviewBusy || scopeRefreshing || selectedDeletableIds.length === 0
                   }
                   title={
                     selectedDeletableIds.length === 0
@@ -626,6 +648,7 @@ export default function Collections() {
                   <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
                   <AlertDialogAction
                     className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    disabled={reviewBusy || scopeRefreshing}
                     onClick={doDeleteSelected}
                   >
                     {t("Delete")}
@@ -637,7 +660,7 @@ export default function Collections() {
           {canReview && bulkCount > 0 && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
-                <Button variant="default" disabled={approving || deleting}>
+                <Button variant="default" disabled={reviewBusy || scopeRefreshing}>
                   <CheckCheck className="mr-1.5 size-4" />
                   {approving
                     ? t("Approving…")
@@ -661,6 +684,8 @@ export default function Collections() {
                         ? t("Approve {count} loaded pending collection(s)?", {
                             count: bulkCount,
                           })
+                        : bulkScope === "filtered"
+                          ? t("Approve {count} filtered pending collection(s)?", { count: bulkCount })
                         : t("Approve {count} selected collection(s)?", {
                             count: bulkCount,
                           })}
@@ -674,7 +699,7 @@ export default function Collections() {
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-                  <AlertDialogAction onClick={doApproveBulk}>
+                  <AlertDialogAction onClick={doApproveBulk} disabled={reviewBusy || scopeRefreshing}>
                     {t("Approve")}
                   </AlertDialogAction>
                 </AlertDialogFooter>

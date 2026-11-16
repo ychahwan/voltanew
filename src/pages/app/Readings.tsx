@@ -25,6 +25,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DataTable, type Column } from "@/components/DataTable";
+import { useAuth } from "@/hooks/use-auth";
+import { ROLES } from "@/convex/schema";
 import { usePeriod } from "@/hooks/use-period";
 import { MONTH_NAMES } from "@/lib/format";
 import { LIMITS } from "@/lib/limits";
@@ -36,6 +38,11 @@ type SwitchOption = FunctionReturnType<typeof api.readings.searchActiveConsumpti
 
 export default function Readings() {
   const { t } = useLanguage();
+  const { user } = useAuth();
+  const canEnter = user?.role === ROLES.FIELD_OPERATOR ||
+    user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+  const canOpenClient = user?.role === ROLES.OFFICE_OPERATOR ||
+    user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
   const period = usePeriod();
   const year = period.year;
   const month = period.month;
@@ -83,11 +90,11 @@ export default function Readings() {
       key: "client",
       header: t("Client"),
       value: (r) => r.clientName,
-      render: (r) => (
+      render: (r) => canOpenClient ? (
         <Link to={`/app/clients/${r.clientId}`} className="text-primary hover:underline">
           {r.clientName}
         </Link>
-      ),
+      ) : <span>{r.clientName}</span>,
     },
     {
       key: "prev",
@@ -166,6 +173,7 @@ export default function Readings() {
       ),
     },
   ];
+  const visibleColumns = canEnter ? columns : columns.filter((column) => column.key !== "actions");
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-6">
@@ -184,7 +192,7 @@ export default function Readings() {
               <FileSpreadsheet className="size-4" /> {t("Excel worksheet")}
             </Link>
           </Button>
-          <Dialog open={open} onOpenChange={setOpen}>
+          {canEnter && <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button>
                 <Plus className="size-4" /> {t("Record reading")}
@@ -195,21 +203,22 @@ export default function Readings() {
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label>{t("Year")}</Label>
+                    <Label htmlFor="reading-year">{t("Year")}</Label>
                     <Input
                       type="number"
+                      id="reading-year"
                       maxLength={4}
                       value={selYear}
                       onChange={(e) => setSelYear(Number(e.target.value))}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label>{t("Month")}</Label>
+                    <Label htmlFor="reading-month">{t("Month")}</Label>
                     <Select
                       value={String(selMonth)}
                       onValueChange={(v) => setSelMonth(Number(v))}
                     >
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="reading-month"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {MONTH_NAMES.map((m, i) => (
                           <SelectItem key={m} value={String(i + 1)}>{m}</SelectItem>
@@ -253,9 +262,10 @@ export default function Readings() {
                   )}
                 </div>
                 <div className="space-y-1.5">
-                  <Label>{t("Current meter value")}</Label>
+                  <Label htmlFor="reading-current">{t("Current meter value")}</Label>
                   <Input
                     type="number"
+                    id="reading-current"
                     maxLength={LIMITS.numeric}
                     value={form.currValue}
                     onChange={(e) => setForm({ ...form, currValue: e.target.value })}
@@ -289,7 +299,7 @@ export default function Readings() {
                 </Button>
               </DialogFooter>
             </DialogContent>
-          </Dialog>
+          </Dialog>}
         </div>
 
         {/* Edit reading dialog */}
@@ -370,7 +380,7 @@ export default function Readings() {
       ) : (
         <div className="rounded-2xl border bg-card p-4 shadow-sm">
           <DataTable
-            columns={columns}
+            columns={visibleColumns}
             rows={readings}
             rowKey={(r) => r._id}
             pageSize={50}
