@@ -1,5 +1,13 @@
 # Remediation plan
 
+## 2026-11-23 — Verify mobile and environment release completion
+
+- Confirmed GitHub `main`, local HEAD, and both live Render releases were at `adb475a3043e3ab7d3b2ec24cc195668a7ac1334`. Render dev/prod public environment variables point to their matching Convex deployments.
+- Inspected both committed APK bundles: dev embeds only `adept-butterfly-775.eu-west-1.convex.cloud`, production only `scintillating-coyote-167.eu-west-1.convex.cloud`. Artifact copies match committed APK SHA-256 hashes. Hosted APK content lengths and multipart ETags match the local packages (5 MiB parts, 27 parts each). Full HTTP downloads timed out, so integrity was checked through those matching headers rather than claimed as completed downloads.
+- Confirmed the shared mobile light/dark theme fix is committed. The separate mobile palette suite passes (3 tests); location/download/theme tests pass (11 tests). Fixed a test-only TypeScript mismatch by describing the permission error assertion as a partial error shape. Root and mobile TypeScript, scoped ESLint, and diff checks pass.
+- Dev Convex synchronized successfully. Its existing Dora demo contains 51 cabinets, all GPS-tagged, with 49 parent links and zero broken/type-mismatched links. No repeat purge was needed. Production Convex dry run reports no function/schema/index changes, only a Node action runtime-version difference; no production deployment, migration, reset, backfill, or business-record mutation was performed during this verification.
+- The full suite passed (240 files / 1,665 tests). A subsequent mobile command used an unsupported `--include` flag; the corrected explicit mobile config passed separately (3 tests). Prior emulator coverage and signing limitations remain as recorded below; this verification does not claim a new physical-device or iOS visual pass.
+
 ## 2026-11-05 — Keep cabinet lists clear of floating mobile navigation
 
 - The emulator screenshot showed cabinet cards partly underneath the floating tab bar. Safe-area padding alone made rows scrollable to the end but did not shorten the list viewport.

@@ -30,7 +30,7 @@ describe("readCurrentCabinetLocation", () => {
 
     await expect(
       readCurrentCabinetLocation({ requestForegroundPermission, readPosition }),
-    ).rejects.toMatchObject<LocationPermissionDeniedError>({
+    ).rejects.toMatchObject<Partial<LocationPermissionDeniedError>>({
       canAskAgain: false,
     });
     expect(readPosition).not.toHaveBeenCalled();
