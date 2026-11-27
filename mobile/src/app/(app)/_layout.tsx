@@ -12,7 +12,7 @@ import { useCurrentUser } from "@/lib/useCurrentUser";
 import {
   ALL_APP_ROUTES,
   centerTabForRole,
-  customerHardwareBackAction,
+  hardwareBackAction,
   homeRouteForRole,
   isRouteAllowed,
   mobileAllowed,
@@ -73,18 +73,16 @@ export default function AppLayout() {
   const tenantArchived = useQuery(api.tenants.myTenantArchived, isAuthenticated ? {} : "skip");
 
   useEffect(() => {
-    const action = customerHardwareBackAction(user?.role, currentScreen);
-    if (!isAuthenticated || action === null) return;
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => {
-        const backAction = customerHardwareBackAction(user?.role, currentScreen);
-        if (backAction === "bills") router.replace("/(app)/bills");
-        // Customers have one root tab. Consuming Back there prevents the
-        // native tab navigator from popping into an invalid route state.
-        return backAction !== null;
-      },
-    );
+    if (!isAuthenticated || !user?.role) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      const action = hardwareBackAction(user.role, currentScreen);
+      if (action === "exit") {
+        BackHandler.exitApp();
+        return true;
+      }
+      router.replace(homeRouteForRole(user.role));
+      return true;
+    });
     return () => subscription.remove();
   }, [currentScreen, isAuthenticated, user?.role]);
 

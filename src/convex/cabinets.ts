@@ -273,7 +273,7 @@ export const directoryPage = query({
     const needle = search?.trim();
     const codePrefix = needle?.toUpperCase();
     let result;
-    if (codePrefix && /^[A-Z0-9-]+$/.test(codePrefix)) {
+    if (codePrefix && /^[A-Z0-9-]+$/.test(codePrefix) && /\d/.test(codePrefix)) {
       if (!codePrefix.includes("-")) {
         const byCode = ctx.db
           .query("cabinets")
@@ -289,6 +289,26 @@ export const directoryPage = query({
           ...paginationOpts,
           numItems: pageSize,
         });
+        // A plain word (e.g. "Beirut") also matches the code charset; when no
+        // code matches on the first page, search cabinet names instead.
+        if (
+          result.page.length === 0 &&
+          !paginationOpts.cursor &&
+          needle &&
+          needle.length >= 2
+        ) {
+          result = await ctx.db
+            .query("cabinets")
+            .withSearchIndex("search_name", (q) => {
+              let searchQuery = q
+                .search("name", needle)
+                .eq("tenantId", tenantId);
+              if (kind) searchQuery = searchQuery.eq("kind", kind);
+              if (status) searchQuery = searchQuery.eq("status", status);
+              return searchQuery;
+            })
+            .paginate({ ...paginationOpts, numItems: pageSize });
+        }
       } else {
         const byCode =
           kind && status

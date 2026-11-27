@@ -75,7 +75,20 @@ export function tabNavigationForRole(role: Role | undefined) {
   };
 }
 
-/** Android Back must not pop a customer out of the one-tab navigator. */
+/**
+ * Android Back must never pop the tab navigator into a stale or hidden route
+ * (that crashed field operators/collectors). On the role's home tab Back exits
+ * the app; anywhere else it returns to the home tab.
+ */
+export function hardwareBackAction(
+  role: Role | undefined,
+  routeName: string | undefined,
+): "exit" | "home" {
+  const home = homeRouteForRole(role).split("/").pop();
+  return routeName === home ? "exit" : "home";
+}
+
+/** @deprecated kept for callers/tests: customers stay on bills. */
 export function customerHardwareBackAction(
   role: Role | undefined,
   routeName: string | undefined,

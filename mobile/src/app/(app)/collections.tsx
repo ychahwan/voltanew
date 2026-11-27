@@ -93,6 +93,14 @@ export default function Collections() {
       (bills.results ?? []).filter((b) => b.status === "open" || b.status === "partial"),
     [bills.results],
   );
+  // Settled bills are filtered out client-side, so a page can render far fewer
+  // than PAGE_SIZE rows and never trigger onEndReached. Keep loading until the
+  // visible list fills or the data is exhausted.
+  useEffect(() => {
+    if (bills.status === "CanLoadMore" && billRows.length < PAGE_SIZE) {
+      bills.loadMore(PAGE_SIZE);
+    }
+  }, [bills, billRows.length]);
   const scope = useQuery(
     api.bills.collectScope,
     period ? { year: period.year, month: period.month, q: searchQuery || undefined } : "skip",

@@ -114,6 +114,7 @@ export default function MyBills() {
           <View style={{ gap: 10, marginTop: 18 }}>
             <Text style={[s.readingsTitle, { color: t.text }]}>Meter readings</Text>
             <Text style={[s.muted, { color: t.textMuted }]}>Monthly readings for your switches. Approved AI readings include their source photo.</Text>
+            <UsageChart readings={readingPage.results ?? []} />
             {(readingPage.results ?? []).length === 0 ? (
               <Empty icon="speedometer-outline" text="No meter readings on file." />
             ) : (readingPage.results ?? []).map((reading) => (
@@ -312,6 +313,39 @@ function ClientProfileCard({ profile }: { profile: ClientProfile }) {
             ) : (
               <Text style={[s.serviceNone, { color: t.textMuted }]}>—</Text>
             )}
+          </View>
+        ))}
+      </View>
+    </Card>
+  );
+}
+
+/** Monthly kWh bars (summed across switches), oldest → newest, last 12 months. */
+function UsageChart({ readings }: { readings: { year: number; month: number; kwh: number }[] }) {
+  const { t } = useTheme();
+  const points = useMemo(() => {
+    const map = new Map<string, { year: number; month: number; kwh: number }>();
+    for (const r of readings) {
+      const key = `${r.year}-${r.month}`;
+      const cur = map.get(key);
+      if (cur) cur.kwh += Number(r.kwh) || 0;
+      else map.set(key, { year: r.year, month: r.month, kwh: Number(r.kwh) || 0 });
+    }
+    return [...map.values()]
+      .sort((a, b) => a.year - b.year || a.month - b.month)
+      .slice(-12);
+  }, [readings]);
+  if (points.length < 2) return null;
+  const max = Math.max(...points.map((p) => p.kwh), 1);
+  return (
+    <Card>
+      <Text style={[s.billTitle, { color: t.text }]}>Usage (kWh per month)</Text>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 6, height: 120, marginTop: 10 }}>
+        {points.map((p) => (
+          <View key={`${p.year}-${p.month}`} style={{ flex: 1, alignItems: "center", justifyContent: "flex-end", height: "100%" }}>
+            <Text style={{ fontSize: 10, color: t.textMuted }} numberOfLines={1}>{Math.round(p.kwh)}</Text>
+            <View style={{ width: "100%", height: Math.max(4, (p.kwh / max) * 90), backgroundColor: t.primary, borderRadius: 4 }} />
+            <Text style={{ fontSize: 10, color: t.textMuted }}>{p.month}</Text>
           </View>
         ))}
       </View>
