@@ -67,6 +67,14 @@ export function homeRouteForRole(role: Role | undefined): AppRoute {
   }
 }
 
+/** Hidden tabs remain registered, so Back must follow visits rather than route order. */
+export function tabNavigationForRole(role: Role | undefined) {
+  return {
+    initialRouteName: homeRouteForRole(role).split("/").pop()!,
+    backBehavior: "history" as const,
+  };
+}
+
 /** Android Back must not pop a customer out of the one-tab navigator. */
 export function customerHardwareBackAction(
   role: Role | undefined,

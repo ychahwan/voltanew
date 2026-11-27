@@ -1,5 +1,17 @@
 # Remediation plan
 
+## 2026-11-27 — Repair Android Back from field-operator Cabinets
+
+- Captured `Maximum update depth exceeded` in `BottomTabNavigator` on the user's emulator. The installed Expo TabRouter reproduced Back selecting hidden `home` from `scan`; field operators cannot access Home, causing a role-redirect/navigation loop.
+- Added role-specific initial tabs and visited-tab Back history. The real installed TabRouter regression covers all five mobile roles and cabinet-tool → Cabinets → Tasks transitions; focused suites pass (19 tests). Root/mobile TypeScript, scoped ESLint, and whitespace checks pass.
+- Rebuilt `artifacts/volta-dev.apk` and installed it over the emulator app, retaining the user's Demo Field Operator session. Native verification confirmed Cabinets → Android Back returns to Tasks with no ReactNativeJS error. Production code/data and hosted APK downloads were not changed in this repair.
+
+### Profile verification and APK publication follow-up
+
+- Real installed Expo TabRouter checks cover tenant admin, office operator, field operator, collector, and customer; role/navigation/download suites pass (22 tests). Root and mobile TypeScript, scoped ESLint, Vite build, and diff checks pass.
+- Native dev-emulator checks passed for office operator (Tasks/root Back/reopen) and customer (My bills/root Back/reopen), alongside the earlier field-operator Cabinets → Tasks verification. Fresh sign-in attempts for tenant admin, field operator, and collector rejected their documented demo passwords; current credentials were requested. No password, account, payment, reading, or task records were changed. Fresh native verification for those three profiles remains blocked on credentials.
+- Generated both APKs and copied them into the site's `public/assets/` downloads. Bundle inspection confirms only the dev Convex host in dev and only the production host in production. Dev SHA-256: `80b46bf55eac93181cfb2c1cbff6d152183552f148ca33fd3d473b06cf51a9fa`; production SHA-256: `134f5ade5593c1dd674557e8914c3c1e06fff937c1ef8324f2bf77e53d49d52d`. These remain sideload APKs using the repository's existing signing configuration.
+
 ## 2026-11-23 — Verify mobile and environment release completion
 
 - Confirmed GitHub `main`, local HEAD, and both live Render releases were at `adb475a3043e3ab7d3b2ec24cc195668a7ac1334`. Render dev/prod public environment variables point to their matching Convex deployments.

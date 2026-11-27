@@ -1,5 +1,7 @@
 # Frontend architecture
 
+Mobile tabs use the role's landing route as `initialRouteName` and `backBehavior: "history"`. All hidden screens remain registered, so the default first-route Back behavior would select Home even for field operators and other roles without Home access. That triggered a role-redirect/tab-state update loop on Android. Back now follows visited tabs, including cabinet tools, without selecting an unvisited hidden Home route. The existing customer root-Back guard and all route/backend permissions remain in force.
+
 Routes are declared in `src/main.tsx` and application role-aware navigation/layout is under `src/components/` and `src/lib/`. Pages use generated `api.*` references with Convex React hooks; forms, tables, dialogs, toasts, and translations are shared selectively rather than through a centralized feature framework.
 
 Shared web Dialog and AlertDialog content is limited to the dynamic viewport height minus 2rem and scrolls internally. Keep consumer-specific height/overflow overrides intentional so long forms and confirmation controls remain reachable on short screens.

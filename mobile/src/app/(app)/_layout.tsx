@@ -17,6 +17,7 @@ import {
   isRouteAllowed,
   mobileAllowed,
   tabsForRole,
+  tabNavigationForRole,
   type TabDef,
 } from "@/lib/roles";
 import { Loading } from "@/components/ui";
@@ -122,6 +123,7 @@ const WorkspaceTabs = memo(function WorkspaceTabs({ role }: { role: Role | undef
     <AccountMenuProvider>
       <View style={{ flex: 1, backgroundColor: t.bg }}>
         <Tabs
+          {...tabNavigationForRole(role)}
           tabBar={(props) => <RoleTabBar {...props} role={role} />}
           screenOptions={{
             headerShown: false,
