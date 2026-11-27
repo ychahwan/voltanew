@@ -168,7 +168,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Sidebar */}
       <aside
         className={cn(
-          "sticky top-0 z-40 hidden h-dvh min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 lg:flex relative",
+          "sticky top-0 z-40 hidden h-dvh min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 lg:flex",
           desktopSidebarWidthClass(sidebarCollapsed),
         )}
       >

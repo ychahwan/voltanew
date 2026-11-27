@@ -238,7 +238,6 @@ function CabinetNode({
     <g
       className={cn(
         "cabinet-tree-node",
-        dimmed && "opacity-30",
         "transition-opacity duration-150",
       )}
       onMouseEnter={() => id && onHover?.(id)}
@@ -252,6 +251,8 @@ function CabinetNode({
         style={{ overflow: "visible" }}
       >
         <div className="relative">
+          {/* Opaque backing so connector lines never show through a dimmed card. */}
+          <div className="rounded-lg bg-background">
           <div
             role="button"
             tabIndex={id ? 0 : -1}
@@ -272,6 +273,7 @@ function CabinetNode({
             className={cn(
               "flex cursor-pointer items-center gap-1.5 rounded-lg border border-s-4 bg-card shadow-sm outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring",
               compact ? "h-[32px] px-2" : "h-[68px] px-2",
+              dimmed && "opacity-30",
               STATUS_EDGE[status] ?? "border-s-slate-400",
               highlighted
                 ? "ring-2 ring-primary/60 shadow-md"
@@ -367,6 +369,7 @@ function CabinetNode({
                 </span>
               </>
             )}
+          </div>
           </div>
 
           {/* Child count badge on the flow edge (right side of the card). */}

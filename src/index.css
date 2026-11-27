@@ -458,7 +458,7 @@
 /* Cabinet topology tree (react-d3-tree) link styling — curved connectors.
    Default edges are solid, thin and neutral; only the active path (hovered or
    selected node) animates, so the canvas stays calm at rest. */
-.cabinet-tree-link {
+.rd3t-link.cabinet-tree-link {
   stroke: var(--border, #cbd5e1);
   stroke-opacity: 0.9;
   stroke-width: 1.2px;
@@ -466,7 +466,7 @@
   fill: none;
   transition: stroke 150ms ease, stroke-width 150ms ease, stroke-opacity 150ms ease;
 }
-.cabinet-tree-link-active {
+.rd3t-link.cabinet-tree-link-active {
   stroke: var(--primary);
   stroke-opacity: 1;
   stroke-width: 2.4px;
@@ -492,7 +492,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cabinet-tree-link-active {
+  .rd3t-link.cabinet-tree-link-active {
     animation: none;
   }
   .cabinet-tree-node {
