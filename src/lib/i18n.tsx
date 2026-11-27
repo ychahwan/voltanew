@@ -1116,6 +1116,8 @@ export const AR: Record<string, string> = {
   "No bills in {period}. Bills exist for {count} other period(s):":
     "لا فواتير في {period}. توجد فواتير لـ{count} فترة أخرى:",
   "Overdue only": "المتأخرة فقط",
+  "Approval": "الموافقة",
+  "Awaiting approval": "بانتظار الموافقة",
   "No bills for {period}.": "لا فواتير لـ{period}.",
   "No matching bills. Refine the client name or use their full code or phone number.":
     "لا توجد فواتير مطابقة. حسّن البحث بالاسم أو استخدم رمز العميل الكامل أو رقم هاتفه.",

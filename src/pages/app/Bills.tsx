@@ -36,11 +36,13 @@ import {
 import {
   billDisplayState,
   isBillOverdueLike,
+  billFilterStatus,
+  isBillAwaitingApproval,
+  BILL_FILTER_STATUSES,
   BILL_DISPLAY_STATE_LABEL,
   BILL_DISPLAY_STATE_STYLE,
   OVERDUE_AGE_LABEL,
   OVERDUE_AGE_STYLE,
-  type BillDisplayState,
 } from "@/lib/bill-status";
 import { LIMITS } from "@/lib/limits";
 import { Progress } from "@/components/ui/progress";
@@ -1106,14 +1108,21 @@ export default function Bills() {
               {
                 key: "status",
                 label: t("Status"),
-                options: (
-                  Object.keys(BILL_DISPLAY_STATE_LABEL) as BillDisplayState[]
-                ).map((s) => ({
+                options: BILL_FILTER_STATUSES.map((s) => ({
                   value: s,
                   label: t(BILL_DISPLAY_STATE_LABEL[s]),
                 })),
                 match: (b, v) =>
-                  b.paymentSummaryAvailable && billDisplayState(b) === v,
+                  b.paymentSummaryAvailable && billFilterStatus(b) === v,
+              },
+              {
+                key: "approval",
+                label: t("Approval"),
+                options: [{ value: "pending", label: t("Awaiting approval") }],
+                match: (b, v) =>
+                  v === "pending" &&
+                  b.paymentSummaryAvailable &&
+                  isBillAwaitingApproval(b),
               },
               {
                 key: "due",

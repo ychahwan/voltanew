@@ -60,6 +60,33 @@ export function billDisplayState(b: BillLike, now: number = Date.now()): BillDis
   return "due";
 }
 
+/**
+ * Filterable status: the four stored lifecycle states only. Overdue and
+ * "awaiting approval" are orthogonal flags (see isBillOverdueLike /
+ * isBillAwaitingApproval) so a bill can be e.g. partially paid AND overdue
+ * and still match the "Partially paid" filter.
+ */
+export type BillFilterStatus = "due" | "partially_paid" | "paid" | "cancelled";
+
+export const BILL_FILTER_STATUSES: readonly BillFilterStatus[] = [
+  "due",
+  "partially_paid",
+  "paid",
+  "cancelled",
+];
+
+export function billFilterStatus(b: BillLike): BillFilterStatus {
+  if (b.status === "void") return "cancelled";
+  if (b.status === "paid") return "paid";
+  return (b.paidAmount ?? 0) > 0 ? "partially_paid" : "due";
+}
+
+/** True when an unsettled bill has collections waiting for admin approval. */
+export function isBillAwaitingApproval(b: BillLike): boolean {
+  if (b.status === "paid" || b.status === "void") return false;
+  return (b.pendingAmount ?? 0) > 0;
+}
+
 /** Badge classes per display state (Tailwind, dark-mode aware). */
 export const BILL_DISPLAY_STATE_STYLE: Record<BillDisplayState, string> = {
   due: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",

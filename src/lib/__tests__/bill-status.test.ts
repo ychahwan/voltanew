@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  billFilterStatus,
+  isBillAwaitingApproval,
   billDisplayState,
   isBillOverdueLike,
   overdueAgeBucket,
@@ -179,5 +181,29 @@ describe("summarizeOverdueAgeing", () => {
     expect(res.count).toBe(0);
     expect(res.amount).toBe(0);
     expect(res.buckets).toEqual([]);
+  });
+});
+
+describe("billFilterStatus (stored lifecycle, overdue-agnostic)", () => {
+  const past = Date.now() - 10 * 86_400_000;
+  it("keeps a partially paid overdue bill under Partially paid", () => {
+    expect(
+      billFilterStatus({ status: "partial", total: 100, paidAmount: 40, dueDate: past }),
+    ).toBe("partially_paid");
+  });
+  it("classifies an untouched overdue bill as Due", () => {
+    expect(billFilterStatus({ status: "open", total: 100, dueDate: past })).toBe("due");
+  });
+  it("maps terminal states", () => {
+    expect(billFilterStatus({ status: "paid", total: 100 })).toBe("paid");
+    expect(billFilterStatus({ status: "void", total: 100 })).toBe("cancelled");
+  });
+});
+
+describe("isBillAwaitingApproval", () => {
+  it("flags any unsettled bill with pending collections", () => {
+    expect(isBillAwaitingApproval({ status: "open", total: 100, pendingAmount: 10 })).toBe(true);
+    expect(isBillAwaitingApproval({ status: "open", total: 100 })).toBe(false);
+    expect(isBillAwaitingApproval({ status: "paid", total: 100, pendingAmount: 10 })).toBe(false);
   });
 });
