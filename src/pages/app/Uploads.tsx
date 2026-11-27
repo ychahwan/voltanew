@@ -8,7 +8,9 @@ import { toast } from "sonner";
 import { Link } from "react-router";
 import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import {
+  Check,
   Eye,
+  X,
   Loader2,
   Radio,
   Sparkles,
@@ -351,8 +353,9 @@ export default function Uploads() {
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="h-8 gap-1.5 px-2 text-primary"
+            size="icon"
+            className="size-8 text-primary"
+            title={t("View photo")}
             onClick={() =>
               {
                 setPhotoOffset({ x: 0, y: 0 });
@@ -366,7 +369,7 @@ export default function Uploads() {
               code: u.cabinetCode ?? t("cabinet"),
             })}
           >
-            <Eye className="size-4" /> {t("View photo")}
+            <Eye className="size-3.5" />
           </Button>
         ) : (
           "—"
@@ -437,23 +440,28 @@ export default function Uploads() {
                   </span>
                   <span className="flex shrink-0 gap-1">
                     <Button
-                      size="sm"
-                      className="h-7 px-2"
+                      size="icon"
+                      variant="ghost"
+                      className="size-8 text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
+                      title={t("Approve")}
+                      aria-label={t("Approve")}
                       disabled={busy}
                       onClick={() =>
                         void reviewProposal(u, proposal, "approve")
                       }
                     >
-                      {t("Approve")}
+                      <Check className="size-3.5" />
                     </Button>
                     <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2"
+                      size="icon"
+                      variant="ghost"
+                      className="size-8 text-destructive hover:text-destructive"
+                      title={t("Reject")}
+                      aria-label={t("Reject")}
                       disabled={busy}
                       onClick={() => void reviewProposal(u, proposal, "reject")}
                     >
-                      {t("Reject")}
+                      <X className="size-3.5" />
                     </Button>
                   </span>
                 </div>
@@ -489,7 +497,7 @@ export default function Uploads() {
             title={t("Delete photo")}
             aria-label={t("Delete photo")}
           >
-            <Trash2 className="size-4" />
+            <Trash2 className="size-3.5" />
           </Button>
         ),
     },

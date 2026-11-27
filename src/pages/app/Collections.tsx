@@ -16,7 +16,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { CheckCheck, Eye, Trash2 } from "lucide-react";
+import { CheckCheck, Eye, Pencil, Trash2 } from "lucide-react";
 import {
   isPaymentViewNarrowed,
   matchesCollectorFilter,
@@ -537,16 +537,21 @@ export default function Collections() {
                 <Button
                   size="icon"
                   variant="ghost"
+                  className="size-8 text-muted-foreground hover:text-foreground"
                   title={t("View collection details")}
                   aria-label={t("View collection details")}
                   onClick={() => setDetailsPayment(p)}
                 >
-                  <Eye className="size-4" />
+                  <Eye className="size-3.5" />
                 </Button>
                 {p.status === "pending" ? (
                   <>
                     <Button
-                      size="sm"
+                      size="icon"
+                      variant="ghost"
+                      className="size-8 text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
+                      title={t("Approve")}
+                      aria-label={t("Approve")}
                       disabled={
                         p.clientStatus === "archived" ||
                         reviewingIds.has(p._id) ||
@@ -555,12 +560,12 @@ export default function Collections() {
                       }
                       onClick={() => void reviewOne(p, "approve")}
                     >
-                      <Check className="size-4" /> {t("Approve")}
+                      <Check className="size-3.5" />
                     </Button>
                     <Button
                       size="icon"
                       variant="ghost"
-                      className="text-destructive hover:text-destructive"
+                      className="size-8 text-destructive hover:text-destructive"
                       title={t("Reject this pending collection")}
                       aria-label={t("Reject this pending collection")}
                       disabled={
@@ -571,19 +576,22 @@ export default function Collections() {
                       }
                       onClick={() => void reviewOne(p, "reject")}
                     >
-                      <X className="size-4" />
+                      <X className="size-3.5" />
                     </Button>
                   </>
                 ) : p.status === "approved" ? (
                   <Button
-                    size="sm"
-                    variant="outline"
+                    size="icon"
+                    variant="ghost"
+                    className="size-8 text-primary"
+                    title={t("Change status")}
+                    aria-label={t("Change status")}
                     disabled={
                       reviewBusy || p.clientStatus === "archived"
                     }
                     onClick={() => setStatusChangePayment(p)}
                   >
-                    {t("Change status")}
+                    <Pencil className="size-3.5" />
                   </Button>
                 ) : null}
               </div>
