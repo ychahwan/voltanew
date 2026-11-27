@@ -157,7 +157,7 @@ export function NotificationBell() {
                   <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
                     {n.body}
                   </span>
-                  <span className="mt-1 block text-[10px] text-muted-foreground/70">
+                  <span className="mt-1 block text-xs text-muted-foreground/70">
                     {timeAgo(n.createdAt, t)}
                   </span>
                 </span>

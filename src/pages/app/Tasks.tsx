@@ -118,7 +118,7 @@ function Avatar({ name }: { name: string | null }) {
   return (
     <span
       title={name}
-      className="inline-flex size-6 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary"
+      className="inline-flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
     >
       {name.slice(0, 1).toUpperCase()}
     </span>
@@ -131,7 +131,7 @@ function DueChip({ due, status }: { due?: string; status: TaskStatus }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 text-[11px]",
+        "inline-flex items-center gap-1 text-xs",
         overdue
           ? "font-semibold text-rose-600 dark:text-rose-400"
           : "text-muted-foreground",
@@ -1275,7 +1275,7 @@ export default function Tasks() {
                     ))}
                   </SelectContent>
                 </Select>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {tr(
                     "Templates pre-fill title, description, priority and default assignee — you can still edit everything below.",
                   )}
@@ -1581,7 +1581,7 @@ export default function Tasks() {
                     <span className="truncate">{t.name}</span>
                     <Badge
                       variant="outline"
-                      className="shrink-0 text-[10px] font-normal text-muted-foreground"
+                      className="shrink-0 text-xs font-normal text-muted-foreground"
                       data-testid="template-trigger"
                       title={`${tr("Fires when")} ${triggerMeta(t.triggerStatus).hint}`}
                     >
@@ -1656,7 +1656,7 @@ export default function Tasks() {
                   <SelectContent>
                     {TRIGGER_GROUPS.map((group) => (
                       <SelectGroup key={group.family}>
-                        <SelectLabel className="text-[11px] font-semibold text-muted-foreground">
+                        <SelectLabel className="text-xs font-semibold text-muted-foreground">
                           {group.devices}
                         </SelectLabel>
                         {group.triggers.map((t) => (
@@ -1669,7 +1669,7 @@ export default function Tasks() {
                   </SelectContent>
                 </Select>
                 <p
-                  className="text-[11px] text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                   data-testid="tpl-trigger-hint"
                 >
                   {tr("Fires when")}{" "}

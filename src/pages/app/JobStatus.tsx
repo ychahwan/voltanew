@@ -395,7 +395,7 @@ export default function JobStatus() {
                     </TableCell>
                     <TableCell>
                       <Badge
-                        className={`text-[10px] uppercase ${LEVEL_STYLES[l.level]}`}
+                        className={`text-xs uppercase ${LEVEL_STYLES[l.level]}`}
                       >
                         {l.level}
                       </Badge>

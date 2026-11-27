@@ -29,7 +29,6 @@ import {
   Tv,
   UserCircle,
   Zap,
-  Archive,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -62,47 +61,13 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
+import { StatusBadge } from "@/components/StatusBadge";
 import { updateClientAsset } from "@/lib/client-asset-actions";
 import { InternalNotesPanel } from "@/components/InternalNotesPanel";
 import {
   StatusTaskPrompt,
   type StatusTaskContext,
 } from "@/components/StatusTaskPrompt";
-
-const STATUS_STYLE: Record<string, string> = {
-  active: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-  suspended: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  archived: "border border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-600 dark:bg-amber-950 dark:text-amber-200",
-  open: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-  paid: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-  void: "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
-  draft: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
-  pending: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  approved: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-  rejected: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-};
-
-
-function StatusBadge({ status, prominent = false }: { status: string; prominent?: boolean }) {
-  const { t } = useLanguage();
-  const normalizedStatus = status.toLowerCase();
-  const isArchived = normalizedStatus === "archived";
-
-  return (
-    <span
-      className={cn(
-        "inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold leading-none",
-        STATUS_STYLE[normalizedStatus] ?? "bg-muted text-muted-foreground",
-        isArchived && "uppercase tracking-wide",
-        isArchived && prominent &&
-          "gap-2 rounded-lg border-2 border-amber-500 bg-amber-100 px-3 py-2 text-sm font-bold shadow-sm dark:border-amber-500 dark:bg-amber-950 dark:text-amber-100",
-      )}
-    >
-      {isArchived && <Archive className={cn("size-3.5", prominent && "size-4")} aria-hidden="true" />}
-      {t(status)}
-    </span>
-  );
-}
 
 type Detail = NonNullable<FunctionReturnType<typeof api.clients.detail>>;
 type ReadingRow = FunctionReturnType<typeof api.clients.readingsPage>["page"][number];

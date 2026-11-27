@@ -3,7 +3,7 @@ import { api } from "@/convex/_generated/api";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import { usePeriod } from "@/hooks/use-period";
-import { formatAmountsByCurrency, fmtMoney, periodLabel } from "@/lib/format";
+import { fmtMoney, periodLabel } from "@/lib/format";
 import { ROLES } from "@/convex/schema";
 import { canLoadDemoData } from "@/lib/demo-access";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,7 +30,6 @@ import {
   ReceiptText,
   Users,
   Wallet,
-  Zap,
   Activity,
   TrendingUp,
   CheckCircle2,
@@ -43,66 +42,20 @@ import { Link } from "react-router";
 import { useState } from "react";
 import { useLanguage } from "@/lib/i18n";
 import { OVERDUE_AGE_BAR, OVERDUE_AGE_LABEL } from "@/lib/bill-status";
-
-// ── Chart helpers ─────────────────────────────────────────────────────────────
-
-function fmtShortMoney(cents: number): string {
-  const v = cents / 100;
-  return new Intl.NumberFormat("en-US", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(v);
-}
-
-function formatCount(value: number): string {
-  return new Intl.NumberFormat().format(value);
-}
-
-type TooltipPayloadItem = {
-  dataKey?: string | number;
-  name?: string | number;
-  value?: number | string;
-  color?: string;
-};
-
-function MoneyTooltip({
-  active,
-  payload,
-  label,
-  currency,
-}: {
-  active?: boolean;
-  payload?: TooltipPayloadItem[];
-  label?: string | number;
-  currency: string;
-}) {
-  if (!active || !payload || payload.length === 0) return null;
-  return (
-    <div className="rounded-xl border bg-popover px-3 py-2 text-xs shadow-md">
-      <p className="mb-1 font-medium text-popover-foreground">{label}</p>
-      {payload.map((p) => (
-        <div key={String(p.dataKey)} className="flex items-center gap-2 py-0.5">
-          <span
-            className="size-2 rounded-full"
-            style={{ background: p.color }}
-          />
-          <span className="capitalize text-muted-foreground">{p.name}:</span>
-          <span className="font-medium tabular-nums">
-            {fmtMoney(Number(p.value ?? 0), currency)}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-const CHART_COLORS = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
-];
+import {
+  CHART_COLORS,
+  MoneyTooltip,
+  fmtShortMoney,
+  formatCount,
+} from "./overview/format";
+import {
+  ChartDot,
+  ChartSkeleton,
+  MetricCard,
+  OutcomeRow,
+  PaymentMethodBreakdown,
+} from "./overview/parts";
+import CustomerOverview from "./overview/CustomerOverview";
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -411,7 +364,7 @@ export default function Overview() {
                 )}
               </CardContent>
             </Card>
-            <Card className="card-layered min-w-0 rounded-2xl">
+            <Card className="card-flat min-w-0 rounded-xl">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <HandCoins className="size-4 text-primary" />
@@ -446,7 +399,7 @@ export default function Overview() {
           <div
             className={`grid min-w-0 gap-4 sm:grid-cols-2 ${canViewExpenses ? "xl:grid-cols-12" : "xl:grid-cols-6"}`}
           >
-            <Card className="card-layered min-w-0 rounded-2xl xl:col-span-3">
+            <Card className="card-flat min-w-0 rounded-xl xl:col-span-3">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <BarChart3 className="size-4 text-primary" />
@@ -515,7 +468,7 @@ export default function Overview() {
             </Card>
 
             <Card
-              className="card-layered min-w-0 rounded-2xl xl:col-span-3"
+              className="card-flat min-w-0 rounded-xl xl:col-span-3"
               data-testid="overview-overdue-ageing"
             >
               <CardHeader className="pb-3">
@@ -614,7 +567,7 @@ export default function Overview() {
             </Card>
 
             {canViewExpenses && (
-              <Card className="card-layered min-w-0 rounded-2xl xl:col-span-6">
+              <Card className="card-flat min-w-0 rounded-xl xl:col-span-6">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center justify-between text-base">
                     <span className="flex items-center gap-2">
@@ -707,7 +660,7 @@ export default function Overview() {
 
           <div className={`grid gap-4 ${isAdmin ? "lg:grid-cols-3" : "grid-cols-1"}`}>
             {isAdmin && (
-              <Card className="card-layered rounded-2xl lg:col-span-2">
+              <Card className="card-flat rounded-xl lg:col-span-2">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Activity className="size-4 text-primary" />
@@ -789,7 +742,7 @@ export default function Overview() {
             )}
 
             <div className="space-y-4">
-              <Card className="card-layered rounded-2xl">
+              <Card className="card-flat rounded-xl">
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base">
                     {tr("Quick actions")}
@@ -866,299 +819,6 @@ export default function Overview() {
           </div>
         </>
       )}
-    </div>
-  );
-}
-
-// ── Small presentational helpers ──────────────────────────────────────────────
-
-function ChartDot({ color, label }: { color: string; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className="size-2 rounded-full" style={{ background: color }} />
-      {label}
-    </span>
-  );
-}
-
-function PaymentMethodBreakdown({
-  totals,
-  currency,
-  labels,
-}: {
-  totals: { cash: number; transfer: number };
-  currency: string;
-  labels: { cash: string; transfer: string };
-}) {
-  const total = totals.cash + totals.transfer;
-  const methods = [
-    { key: "cash", amount: totals.cash, color: "var(--chart-1)" },
-    { key: "transfer", amount: totals.transfer, color: "var(--chart-2)" },
-  ] as const;
-
-  return (
-    <ul
-      className="space-y-5 py-2"
-      aria-label={`${labels.cash}, ${labels.transfer}`}
-    >
-      {methods.filter((method) => method.amount > 0).map((method) => {
-        const percent = (method.amount / total) * 100;
-        return (
-          <li key={method.key} className="min-w-0 space-y-2">
-            <div className="flex min-w-0 items-center justify-between gap-3 text-sm">
-              <span className="flex min-w-0 items-center gap-2 font-medium">
-                <span
-                  className="size-2.5 shrink-0 rounded-full"
-                  style={{ background: method.color }}
-                />
-                <span className="truncate">{labels[method.key]}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {Math.round(percent)}%
-                </span>
-              </span>
-              <span className="shrink-0 text-right font-medium tabular-nums">
-                {fmtMoney(method.amount, currency)}
-              </span>
-            </div>
-            <div
-              className="h-2 overflow-hidden rounded-full bg-muted"
-              role="img"
-              aria-label={`${labels[method.key]} ${Math.round(percent)}%`}
-            >
-              <div
-                className="h-full rounded-full"
-                style={{ width: `${percent}%`, background: method.color }}
-              />
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function OutcomeRow({
-  icon: Icon,
-  tone,
-  label,
-  value,
-  total,
-}: {
-  icon: typeof CheckCircle2;
-  tone: string;
-  label: string;
-  value: number;
-  total: number;
-}) {
-  return (
-    <div className="flex items-center justify-between">
-      <span className="flex items-center gap-2 text-muted-foreground">
-        <Icon className={`size-4 ${tone}`} />
-        {label}
-      </span>
-      <span className="font-medium tabular-nums">
-        {value}
-        <span className="ml-1 text-xs text-muted-foreground">
-          ({Math.round((value / total) * 100)}%)
-        </span>
-      </span>
-    </div>
-  );
-}
-
-function ChartSkeleton() {
-  const { t } = useLanguage();
-  return (
-    <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-border">
-      <p className="text-sm text-muted-foreground">{t("Loading charts…")}</p>
-    </div>
-  );
-}
-
-function MetricCard({
-  icon: Icon,
-  label,
-  value,
-  sub,
-}: {
-  icon: typeof Users;
-  label: string;
-  value: string;
-  sub?: string;
-}) {
-  return (
-    <Card className="card-layered min-h-[132px] rounded-2xl">
-      <CardContent className="p-4 sm:p-5">
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-medium leading-5 text-muted-foreground">{label}</p>
-          <Icon className="size-4 text-muted-foreground" />
-        </div>
-        <p className="mt-1.5 break-words text-xl font-semibold leading-tight tracking-tight tabular-nums sm:text-2xl">
-          {value}
-        </p>
-        {sub && <p className="mt-1 text-xs leading-4 text-muted-foreground">{sub}</p>}
-      </CardContent>
-    </Card>
-  );
-}
-
-// ── Customer view ─────────────────────────────────────────────────────────────
-
-function CustomerOverview() {
-  const { t: tr } = useLanguage();
-  const profile = useQuery(api.clients.myProfile, {});
-  const client = profile && "client" in profile ? profile.client : null;
-  const profileUnavailable =
-    profile !== null && profile !== undefined && "unavailable" in profile;
-  const canonicalBalance = useQuery(
-    api.clients.balance,
-    client ? { clientId: client._id } : "skip",
-  );
-  const settings = useQuery(api.settings.get, {});
-  const currency = settings?.currency ?? "USD";
-
-  const recentConsumption = useQuery(
-    api.readings.recentConsumption,
-    client ? { clientId: client._id } : "skip",
-  );
-
-  if (profile === undefined)
-    return <p className="text-sm text-muted-foreground">{tr("Loading…")}</p>;
-  if (!client) {
-    return (
-      <Card className="card-layered rounded-2xl">
-        <CardContent className="p-8 text-center text-sm text-muted-foreground">
-          {tr(
-            "Your account is not linked to a client record yet. Please contact your operator.",
-          )}
-        </CardContent>
-      </Card>
-    );
-  }
-
-  const consumption =
-    recentConsumption?.status === "available" ? recentConsumption.periods : [];
-
-  return (
-    <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-3">
-        <MetricCard
-          icon={ReceiptText}
-          label={tr("Balance due")}
-          value={
-            canonicalBalance === undefined
-              ? tr("Loading…")
-              : canonicalBalance === null
-                ? "—"
-                : canonicalBalance.status === "available"
-                  ? formatAmountsByCurrency(
-                      canonicalBalance.byCurrency,
-                      currency,
-                    )
-                  : tr("Balance unavailable")
-          }
-        />
-        <MetricCard
-          icon={Cable}
-          label={tr("TV cables")}
-          value={
-            profileUnavailable
-              ? tr("Unavailable")
-              : String(
-                  profile && "tvCableCount" in profile
-                    ? profile.tvCableCount
-                    : 0,
-                )
-          }
-        />
-        <MetricCard
-          icon={Zap}
-          label={tr("Switches")}
-          value={
-            profileUnavailable
-              ? tr("Unavailable")
-              : String(
-                  profile && "switchCount" in profile ? profile.switchCount : 0,
-                )
-          }
-        />
-      </div>
-
-      <Card className="card-layered rounded-2xl">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Zap className="size-4 text-primary" />
-            {tr("Your electricity consumption (kWh)")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {recentConsumption === undefined ? (
-            <div className="flex h-[160px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
-              {tr("Loading…")}
-            </div>
-          ) : recentConsumption.status === "unavailable" ? (
-            <div className="flex h-[160px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
-              {tr("Consumption history is too large to summarize safely.")}
-            </div>
-          ) : consumption.length === 0 ? (
-            <div className="flex h-[160px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
-              {tr("No meter readings for your account yet.")}
-            </div>
-          ) : (
-            <ChartContainer
-              config={{ kwh: { label: tr("kWh"), color: "var(--chart-2)" } }}
-              className="aspect-auto h-[200px] w-full"
-            >
-              <BarChart
-                data={consumption}
-                margin={{ left: 0, right: 8, top: 8 }}
-              >
-                <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                <XAxis
-                  dataKey="label"
-                  tickLine={false}
-                  axisLine={false}
-                  tickMargin={8}
-                  fontSize={12}
-                />
-                <YAxis
-                  tickLine={false}
-                  axisLine={false}
-                  width={40}
-                  fontSize={11}
-                />
-                <Tooltip
-                  cursor={{ fill: "var(--muted)", opacity: 0.4 }}
-                  content={({
-                    active,
-                    payload,
-                    label,
-                  }: {
-                    active?: boolean;
-                    payload?: TooltipPayloadItem[];
-                    label?: string | number;
-                  }) =>
-                    active && payload?.length ? (
-                      <div className="rounded-xl border bg-popover px-3 py-2 text-xs shadow-md">
-                        <p className="font-medium">{label}</p>
-                        <p className="text-muted-foreground">
-                          {payload[0].value} {tr("kWh")}
-                        </p>
-                      </div>
-                    ) : null
-                  }
-                />
-                <Bar
-                  dataKey="kwh"
-                  fill="var(--chart-2)"
-                  radius={[6, 6, 0, 0]}
-                  barSize={36}
-                />
-              </BarChart>
-            </ChartContainer>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 }

@@ -74,6 +74,7 @@ import {
 import { MONTH_NAMES, fmtMoney, parseMoneyToCents } from "@/lib/format";
 import { switchTypeLabels } from "@/lib/switch-types";
 import { LIMITS } from "@/lib/limits";
+import { StatusBadge } from "@/components/StatusBadge";
 import { useLanguage } from "@/lib/i18n";
 import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import { InternalNotesPanel } from "@/components/InternalNotesPanel";
@@ -94,34 +95,6 @@ type MappingItem = FunctionReturnType<
   typeof api.network.mappingCandidates
 >[number];
 type ClientId = Id<"clients">;
-
-function StatusBadge({ status }: { status: string }) {
-  const { t } = useLanguage();
-  const style: Record<string, string> = {
-    operational:
-      "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-    maintenance:
-      "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-    offline: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-    active:
-      "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-    suspended:
-      "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-    archived: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
-    pending:
-      "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-    processing: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-    done: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-    failed: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-  };
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${style[status] ?? "bg-muted text-muted-foreground"}`}
-    >
-      {t(status)}
-    </span>
-  );
-}
 
 export default function CabinetDetail() {
   const accessToken = useAuthToken();
@@ -1153,7 +1126,7 @@ export default function CabinetDetail() {
                     <Cable className="size-4 text-sky-600 dark:text-sky-300" />{" "}
                     {cableRows.length}
                   </span>
-                  <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <span className="text-xs uppercase tracking-wide text-muted-foreground">
                     {t("Cables loaded")}
                   </span>
                 </span>
@@ -1163,7 +1136,7 @@ export default function CabinetDetail() {
                     <Zap className="size-4 text-amber-600 dark:text-amber-300" />{" "}
                     {switchRows.length}
                   </span>
-                  <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <span className="text-xs uppercase tracking-wide text-muted-foreground">
                     {t("Switches loaded")}
                   </span>
                 </span>
@@ -1172,7 +1145,7 @@ export default function CabinetDetail() {
                 <span className="flex items-center gap-1.5 text-base font-semibold text-foreground">
                   <Users className="size-4 text-primary" /> {loadedClientCount}
                 </span>
-                <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                <span className="text-xs uppercase tracking-wide text-muted-foreground">
                   {t("Clients loaded")}
                 </span>
               </span>
@@ -1264,7 +1237,7 @@ export default function CabinetDetail() {
                 <Zap className="size-3.5" /> {t("Switches")}
                 <Badge
                   variant="secondary"
-                  className="rounded-full px-1.5 py-0 text-[10px] font-normal"
+                  className="rounded-full px-1.5 py-0 text-xs font-normal"
                 >
                   {switchRows.length}
                 </Badge>
@@ -1275,7 +1248,7 @@ export default function CabinetDetail() {
                 <Cable className="size-3.5" /> {t("Cables")}
                 <Badge
                   variant="secondary"
-                  className="rounded-full px-1.5 py-0 text-[10px] font-normal"
+                  className="rounded-full px-1.5 py-0 text-xs font-normal"
                 >
                   {cableRows.length}
                 </Badge>
@@ -1286,7 +1259,7 @@ export default function CabinetDetail() {
                 <UploadCloud className="size-3.5" /> {t("AI meter photos")}
                 <Badge
                   variant="secondary"
-                  className="rounded-full px-1.5 py-0 text-[10px] font-normal"
+                  className="rounded-full px-1.5 py-0 text-xs font-normal"
                 >
                   {uploadRows.length}
                 </Badge>

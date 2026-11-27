@@ -132,7 +132,7 @@ export function AnalystComposer({
 
         {/* Featured suggestions — chip = fill composer for review/edit. */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <span className="mr-1 inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <Sparkles className="size-3" />
             {t("Suggested prompts")}
           </span>
@@ -174,7 +174,7 @@ export function AnalystComposer({
             >
               <ChevronDown className={cn("size-3.5 transition-transform", showMore && "rotate-180")} />
               {t(showMore ? "Fewer suggestions" : "More suggestions")}
-              <Badge variant="secondary" className="rounded-full px-1.5 py-0 text-[10px]">
+              <Badge variant="secondary" className="rounded-full px-1.5 py-0 text-xs">
                 {morePrompts.length}
               </Badge>
             </button>
@@ -185,7 +185,7 @@ export function AnalystComposer({
                   if (prompts.length === 0) return null;
                   return (
                     <div key={category} className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      <span className="mr-1 inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         <Sparkles className="size-3" />
                         {t(PROMPT_CATEGORY_LABELS[category] ?? category)}
                       </span>

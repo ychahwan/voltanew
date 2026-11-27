@@ -37,7 +37,7 @@ export function AnalystHistorySection({
         <h2 className="text-sm font-semibold text-muted-foreground">
           {t("History")}
           {runs !== undefined && history.length > 0 && (
-            <Badge variant="secondary" className="ml-2 rounded-full px-2 py-0 text-[10px] font-normal">
+            <Badge variant="secondary" className="ml-2 rounded-full px-2 py-0 text-xs font-normal">
               {history.length}
             </Badge>
           )}

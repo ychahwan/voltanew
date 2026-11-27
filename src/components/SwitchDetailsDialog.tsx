@@ -441,7 +441,7 @@ export function SwitchDetailsDialog({
                         {r.via === "ai" && (
                           <Badge
                             variant="outline"
-                            className="h-4 px-1 text-[10px]"
+                            className="h-4 px-1 text-xs"
                           >
                             AI
                           </Badge>

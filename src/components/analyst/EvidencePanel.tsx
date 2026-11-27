@@ -31,7 +31,7 @@ export function EvidencePanel({ toolCalls }: { toolCalls: ToolCallEvidence[] }) 
           return (
             <li key={key} className="flex items-center gap-2 text-xs text-muted-foreground">
               <Icon className="size-3.5 shrink-0" />
-              <Badge variant="secondary" className="rounded-full px-2 py-0 text-[10px]">
+              <Badge variant="secondary" className="rounded-full px-2 py-0 text-xs">
                 {t(TOOL_LABELS[tc.tool] ?? tc.tool)}
               </Badge>
               <span className="truncate">{tc.summary}</span>

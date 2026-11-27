@@ -434,7 +434,7 @@ export default function Clients() {
               <Badge
                 key={code}
                 variant="outline"
-                className="rounded-md font-mono text-[10px]"
+                className="rounded-md font-mono text-xs"
                 title={`Cabinet ${code}`}
               >
                 {code}
@@ -443,7 +443,7 @@ export default function Clients() {
             {c.cabinetCodes!.length > 2 && (
               <Badge
                 variant="outline"
-                className="rounded-md text-[10px] text-muted-foreground"
+                className="rounded-md text-xs text-muted-foreground"
                 title={(c.cabinetCodes ?? []).join(", ")}
               >
                 +{c.cabinetCodes!.length - 2}

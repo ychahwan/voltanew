@@ -129,7 +129,7 @@ export function CableDetailsDialog({
                       </span>
                       <Badge
                         variant="outline"
-                        className="h-5 px-1.5 text-[10px] capitalize"
+                        className="h-5 px-1.5 text-xs capitalize"
                       >
                         {t(b.status)}
                       </Badge>

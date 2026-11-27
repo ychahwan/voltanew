@@ -221,7 +221,7 @@ export function Markdownish({ text, className }: { text: string; className?: str
             );
           case "code":
             return (
-              <pre key={i} className="overflow-x-auto rounded-lg bg-muted/40 p-2 font-mono text-[11px]">
+              <pre key={i} className="overflow-x-auto rounded-lg bg-muted/40 p-2 font-mono text-xs">
                 {n.text}
               </pre>
             );

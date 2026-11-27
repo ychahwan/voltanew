@@ -189,7 +189,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {!sidebarCollapsed && (
               <div className="leading-tight">
                 <p className="text-sm font-semibold">Volta</p>
-                <p className="text-[11px] text-sidebar-foreground/60">
+                <p className="text-xs text-sidebar-foreground/60">
                   Utility Manager
                 </p>
               </div>
@@ -235,7 +235,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       [section.key]: !(current[section.key] ?? true),
                     }))
                   }
-                  className="flex min-h-9 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-sidebar-foreground/60 hover:text-sidebar-foreground/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring"
+                  className="flex min-h-9 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-sidebar-foreground/60 hover:text-sidebar-foreground/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring"
                 >
                   {t(section.label)}
                   <ChevronDown
@@ -416,7 +416,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 {sections.map((section) => (
                   <section key={section.key} className="mb-3">
-                    <h2 className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-sidebar-foreground/60">
+                    <h2 className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground/60">
                       {t(section.label)}
                     </h2>
                     <div className="space-y-0.5">

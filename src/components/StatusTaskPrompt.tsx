@@ -218,7 +218,7 @@ function StatusTaskPromptForm({ ctx, onOpenChange }: StatusTaskPromptProps) {
                 >
                   <KanbanSquare className="size-4 text-muted-foreground" />
                   {matching[0]?.name}
-                  <Badge variant="outline" className="ml-auto text-[10px]">
+                  <Badge variant="outline" className="ml-auto text-xs">
                     {matching[0] ? t(matching[0].priority) : ""}
                   </Badge>
                 </div>
@@ -237,7 +237,7 @@ function StatusTaskPromptForm({ ctx, onOpenChange }: StatusTaskPromptProps) {
                 onChange={(e) => setTitleOverride(e.target.value)}
                 data-testid="prompt-title"
               />
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {t("Appended to the template title so the task points at this device.")}
               </p>
             </div>
@@ -256,7 +256,7 @@ function StatusTaskPromptForm({ ctx, onOpenChange }: StatusTaskPromptProps) {
                 searchPlaceholder={t("Search team members…")}
                 clearable
               />
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {t("Defaults to the field operator assigned to {zone} — change it if someone else should handle it.", { zone: ctx?.zone ? t("zone “{zone}”", { zone: ctx.zone }) : t("this zone") })}
               </p>
             </div>

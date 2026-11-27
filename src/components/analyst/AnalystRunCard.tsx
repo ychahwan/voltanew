@@ -127,7 +127,7 @@ export function AnalystRunCard({ run, open, onToggle, onRetry, onDelete, busy }:
                   <summary className="cursor-pointer select-none text-xs text-muted-foreground transition-colors hover:text-foreground">
                     {t("Technical details")}
                   </summary>
-                  <p className="mt-1 break-words font-mono text-[11px] leading-relaxed text-muted-foreground">
+                  <p className="mt-1 break-words font-mono text-xs leading-relaxed text-muted-foreground">
                     {err.detail}
                   </p>
                 </details>

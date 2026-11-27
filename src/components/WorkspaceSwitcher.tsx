@@ -162,7 +162,7 @@ export function WorkspaceSwitcher() {
           title={t("Operating as tenant")}
           aria-label={t("Operating as tenant")}
           className={cn(
-            "h-8 max-w-28 shrink-0 truncate border-amber-200 bg-amber-50 px-2 text-[10px] text-amber-900 min-[480px]:max-w-none sm:text-[11px]",
+            "h-8 max-w-28 shrink-0 truncate border-amber-200 bg-amber-50 px-2 text-xs text-amber-900 min-[480px]:max-w-none",
             "dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200",
           )}
           data-testid="operating-as-badge"

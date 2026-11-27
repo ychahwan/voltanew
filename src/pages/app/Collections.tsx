@@ -451,7 +451,7 @@ export default function Collections() {
             <ReceiptText className="size-3.5" />
             {periodLabel(p.billYear, p.billMonth)}
             {p.billNumber !== undefined && (
-              <span className="font-mono text-[11px]">#{p.billNumber}</span>
+              <span className="font-mono text-xs">#{p.billNumber}</span>
             )}
           </button>
         ) : (
@@ -745,17 +745,17 @@ export default function Collections() {
                       <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground">
                         {t("Collected total")} · {tt.currency}
                         {narrowed && (
-                          <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                          <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">
                             {t("Filtered")}
                           </span>
                         )}
                         {ownCollectorView && hasMore && (
-                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
                             {t("Loaded")}
                           </span>
                         )}
                         {!ownCollectorView && !narrowed && hasMore && (
-                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
                             {t("All-time")}
                           </span>
                         )}

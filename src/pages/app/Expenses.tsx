@@ -863,7 +863,7 @@ export default function Expenses() {
                       <p className="whitespace-nowrap text-lg font-semibold tracking-tight tabular-nums">
                         {fmtMoney(tt.total, tt.currency)}
                       </p>
-                      <p className="truncate text-[11px] text-muted-foreground">
+                      <p className="truncate text-xs text-muted-foreground">
                         {t("{count} entry(ies) in view", { count: tt.count })}
                       </p>
                     </div>
@@ -887,7 +887,7 @@ export default function Expenses() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-medium text-muted-foreground">{t("Top category")} · {topCategory.currency}</p>
                     <p className="truncate text-lg font-semibold tracking-tight" title={topCategory.categoryId}>{topCategory.categoryId}</p>
-                    <p className="truncate text-[11px] text-muted-foreground">
+                    <p className="truncate text-xs text-muted-foreground">
                       {fmtMoney(topCategory.total, topCategory.currency)} · {t("{count} entry(ies)", { count: topCategory.count })}
                     </p>
                   </div>

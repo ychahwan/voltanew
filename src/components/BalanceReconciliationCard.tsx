@@ -183,7 +183,7 @@ export function BalanceReconciliationCard({ tenantId, currency }: Props) {
                           <h4 className="min-w-0 truncate text-sm font-semibold" title={row.name}>
                             {row.name}
                           </h4>
-                          <Badge variant="outline" className="font-mono text-[11px]">
+                          <Badge variant="outline" className="font-mono text-xs">
                             {row.code}
                           </Badge>
                         </div>

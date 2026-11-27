@@ -639,7 +639,7 @@ export default function Bills() {
               value={b.total > 0 ? Math.min(100, (paid / b.total) * 100) : 0}
               className="h-1.5 [&>[data-slot=progress-indicator]]:bg-emerald-500 dark:[&>[data-slot=progress-indicator]]:bg-emerald-400"
             />
-            <p className="truncate text-[11px] leading-tight text-muted-foreground">
+            <p className="truncate text-xs leading-tight text-muted-foreground">
               {paid > 0 && (
                 <span className="text-emerald-600 dark:text-emerald-300">
                   {fmtMoney(paid, b.currency)} {t("paid")}
@@ -1320,7 +1320,7 @@ export default function Bills() {
               )}
               {canOverride && detail.clientInfo?.status !== "archived" && (
                 <div className="flex items-center justify-between border-t pt-3">
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {t(
                       "Deleting removes the bill permanently — only possible while no payments were recorded.",
                     )}

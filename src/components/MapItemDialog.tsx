@@ -138,7 +138,7 @@ export function MapItemDialog({
                     <span className="flex shrink-0 items-center gap-1.5">
                       <Badge
                         variant="outline"
-                        className="text-[10px] font-normal text-muted-foreground"
+                        className="text-xs font-normal text-muted-foreground"
                       >
                         {item.clientName || "another client"}
                       </Badge>

@@ -54,30 +54,12 @@ import { MONTH_NAMES } from "@/lib/format";
 import { friendlyError } from "@/lib/auth-error";
 import { clampFloatingOffset } from "@/lib/floating-panel";
 import { usePeriod } from "@/hooks/use-period";
+import { StatusBadge } from "@/components/StatusBadge";
 import { useLanguage } from "@/lib/i18n";
 
 type Upload = FunctionReturnType<typeof api.aiReading.listUploads>[number];
 type UploadProposal = NonNullable<Upload["proposals"]>[number];
 
-function StatusBadge({ status }: { status: string }) {
-  const { t } = useLanguage();
-  const style: Record<string, string> = {
-    pending:
-      "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-    processing: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-    review:
-      "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
-    done: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-    failed: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-  };
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${style[status] ?? "bg-muted text-muted-foreground"}`}
-    >
-      {t(status)}
-    </span>
-  );
-}
 
 export default function Uploads() {
   const accessToken = useAuthToken();

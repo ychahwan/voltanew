@@ -359,7 +359,7 @@ function NotifyClientsDialogContent({
                 onChange={(e) => setTplForm((f) => ({ ...f, body: e.target.value }))}
                 data-testid="notify-tpl-body"
               />
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {t("Placeholders:")} {"{{fullname}}"} {"{{name}}"} {"{{family}}"}{" "}
                 {"{{code}}"} {"{{balance}}"} {"{{currency}}"} {"{{month}}"}{" "}
                 {"{{year}}"}
@@ -527,7 +527,7 @@ function NotifyClientsDialogContent({
               </div>
             )}
 
-            <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Users className="size-3.5" />
               {t("Every send is logged.")}{" "}
               {settings?.hasWhatsappCredentials
