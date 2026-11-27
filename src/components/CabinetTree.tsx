@@ -170,6 +170,7 @@ function CabinetNode({
   highlightId,
   matchIds,
   pathIds,
+  dimOthers,
   onSelect,
   onHover,
   onToggle,
@@ -179,6 +180,8 @@ function CabinetNode({
   highlightId?: string | null;
   matchIds?: Set<string> | null;
   pathIds?: Set<string> | null;
+  /** Fade branches outside the path — only while hovering, never for a standing selection. */
+  dimOthers?: boolean;
   onSelect?: (id: string) => void;
   onHover?: (id: string | null) => void;
   onToggle?: (id: string) => void;
@@ -203,7 +206,7 @@ function CabinetNode({
   const isTv = kind === "tv";
   const highlighted = !!highlightId && id === highlightId && id !== "";
   const isMatch = !!matchIds && id !== "" && matchIds.has(id);
-  const dimmed = !!pathIds && id !== "" && !pathIds.has(id);
+  const dimmed = !!dimOthers && !!pathIds && id !== "" && !pathIds.has(id);
   // Real warnings only: an offline cabinet or a suspended switch on it.
   const ownAlert = status === "offline" || alertSwitches > 0;
   // The virtual grid anchor aggregates its branch — it is never "broken"
@@ -273,7 +276,7 @@ function CabinetNode({
             className={cn(
               "flex cursor-pointer items-center gap-1.5 rounded-lg border border-s-4 bg-card shadow-sm outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring",
               compact ? "h-[32px] px-2" : "h-[68px] px-2",
-              dimmed && "opacity-30",
+              dimmed && "opacity-40",
               STATUS_EDGE[status] ?? "border-s-slate-400",
               highlighted
                 ? "ring-2 ring-primary/60 shadow-md"
@@ -467,7 +470,7 @@ export function CabinetTree({
   /** false = focused neighborhood; true = the whole network */
   const [wholeNetwork, setWholeNetwork] = useState(!focusMode);
   const [minimapOpen, setMinimapOpen] = useState(true);
-  const [legendOpen, setLegendOpen] = useState(true);
+  const [legendOpen, setLegendOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [taskTitle, setTaskTitle] = useState("");
   const [taskSaving, setTaskSaving] = useState(false);
@@ -791,6 +794,7 @@ export function CabinetTree({
                 highlightId={located}
                 matchIds={matches}
                 pathIds={pathIds}
+                dimOthers={hovered !== null}
                 onSelect={selectNode}
                 onHover={setHovered}
                 onMore={toggleMore}
@@ -822,7 +826,7 @@ export function CabinetTree({
         )}
 
         {/* Legend — small, collapsible, in the corner instead of a full row. */}
-        <div className="absolute bottom-3 left-3 z-10 max-w-[calc(100%-1.5rem)]">
+        <div className="absolute bottom-3 left-3 z-10 max-w-[calc(100%-16rem)]">
           <div className="rounded-lg border bg-background/95 text-[11px] text-muted-foreground shadow-sm backdrop-blur">
             <button
               type="button"
@@ -1028,7 +1032,7 @@ export function CabinetTree({
         )}
 
         {/* Search — wide enough that the placeholder never truncates. */}
-        <div className="relative min-w-[15rem] flex-1 sm:max-w-sm">
+        <div className="relative min-w-[15rem] flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
@@ -1080,7 +1084,7 @@ export function CabinetTree({
           </div>
         </div>
 
-        <div className="hidden min-w-0 md:block">{summary}</div>
+        <div className="hidden min-w-0 lg:block">{summary}</div>
 
         <div className="flex items-center gap-1">
           <Button
@@ -1094,7 +1098,7 @@ export function CabinetTree({
             }}
           >
             {showAll ? <ChevronsDownUp className="size-3.5" /> : <ChevronsUpDown className="size-3.5" />}
-            <span className="hidden sm:inline">
+            <span className="hidden 2xl:inline">
               {showAll ? t("Collapse all") : t("Expand all")}
             </span>
           </Button>
@@ -1109,7 +1113,7 @@ export function CabinetTree({
             }}
           >
             <LocateFixed className="size-3.5" />
-            <span className="hidden sm:inline">{t("Fit")}</span>
+            <span className="hidden 2xl:inline">{t("Fit")}</span>
           </Button>
           <Button
             variant="outline"
@@ -1119,7 +1123,7 @@ export function CabinetTree({
             onClick={() => setMaximized((v) => !v)}
           >
             {maximized ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-            <span className="hidden sm:inline">
+            <span className="hidden 2xl:inline">
               {maximized ? t("Exit full screen") : t("Maximize")}
             </span>
           </Button>
@@ -1127,7 +1131,7 @@ export function CabinetTree({
       </div>
 
       {/* Summary wraps under the toolbar on small screens. */}
-      <div className="md:hidden">{summary}</div>
+      <div className="lg:hidden">{summary}</div>
 
       {/* Canvas + details panel. The panel narrows the canvas, and because the
           fit scale is only computed on demand the graph never jumps. */}
