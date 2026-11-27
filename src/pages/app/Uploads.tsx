@@ -345,37 +345,6 @@ export default function Uploads() {
       render: (u) => `${MONTH_NAMES[u.month - 1]} ${u.year}`,
     },
     {
-      key: "image",
-      header: t("Photo"),
-      sortable: false,
-      render: (u) =>
-        u.imageUrl ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-8 text-primary"
-            title={t("View photo")}
-            onClick={() =>
-              {
-                setPhotoOffset({ x: 0, y: 0 });
-                setPhotoPreview({
-                  url: u.imageUrl!,
-                  label: `${u.cabinetCode ?? t("Cabinet")} · ${MONTH_NAMES[u.month - 1]} ${u.year}`,
-                });
-              }
-            }
-            aria-label={t("View photo for {code}", {
-              code: u.cabinetCode ?? t("cabinet"),
-            })}
-          >
-            <Eye className="size-3.5" />
-          </Button>
-        ) : (
-          "—"
-        ),
-    },
-    {
       key: "readings",
       header: t("Readings approved"),
       align: "right",
@@ -438,6 +407,76 @@ export default function Uploads() {
                       </span>
                     )}
                   </span>
+                </div>
+              );
+            })}
+          </div>
+        );
+      },
+    },
+    {
+      key: "createdAt",
+      header: t("Uploaded"),
+      value: (u) => u.createdAt,
+      render: (u) => new Date(u.createdAt).toLocaleString(),
+    },
+    {
+      key: "actions",
+      header: t("Actions"),
+      sortable: false,
+      align: "right",
+      render: (u) => {
+        const pending = (u.proposals ?? []).filter(
+          (p) => p.status === "pending",
+        );
+        return (
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex justify-end gap-1">
+              {u.imageUrl && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 text-primary"
+            title={t("View photo")}
+            onClick={() =>
+              {
+                setPhotoOffset({ x: 0, y: 0 });
+                setPhotoPreview({
+                  url: u.imageUrl!,
+                  label: `${u.cabinetCode ?? t("Cabinet")} · ${MONTH_NAMES[u.month - 1]} ${u.year}`,
+                });
+              }
+            }
+            aria-label={t("View photo for {code}", {
+              code: u.cabinetCode ?? t("cabinet"),
+            })}
+          >
+            <Eye className="size-3.5" />
+          </Button>
+              )}
+              {/* rows mid-processing are owned by the worker — hide delete */}
+              {u.status !== "processing" && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-destructive hover:text-destructive"
+            onClick={() => {
+              setDeleteReadings(false);
+              setDeleteTarget(u);
+            }}
+            title={t("Delete photo")}
+            aria-label={t("Delete photo")}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+              )}
+            </div>
+            {pending.map((proposal) => {
+              const busy = reviewingKey === `${u._id}:${proposal.switchId}`;
+              return (
+                <div key={proposal.switchId} className="flex items-center justify-end gap-1 text-xs">
+                  <span className="font-mono text-muted-foreground">{proposal.switchCode}</span>
                   <span className="flex shrink-0 gap-1">
                     <Button
                       size="icon"
@@ -470,36 +509,6 @@ export default function Uploads() {
           </div>
         );
       },
-    },
-    {
-      key: "createdAt",
-      header: t("Uploaded"),
-      value: (u) => u.createdAt,
-      render: (u) => new Date(u.createdAt).toLocaleString(),
-    },
-    {
-      key: "actions",
-      header: t("Actions"),
-      sortable: false,
-      align: "right",
-      render: (u) =>
-        // rows mid-processing are owned by the worker right now — hide the
-        // delete affordance rather than fight the cron for the row
-        u.status === "processing" ? null : (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 text-destructive hover:text-destructive"
-            onClick={() => {
-              setDeleteReadings(false);
-              setDeleteTarget(u);
-            }}
-            title={t("Delete photo")}
-            aria-label={t("Delete photo")}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        ),
     },
   ];
 
