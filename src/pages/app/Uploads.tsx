@@ -387,8 +387,6 @@ export default function Uploads() {
         return (
           <div className="min-w-56 space-y-2">
             {pending.map((proposal) => {
-              const key = `${u._id}:${proposal.switchId}`;
-              const busy = reviewingKey === key;
               return (
                 <div
                   key={proposal.switchId}
