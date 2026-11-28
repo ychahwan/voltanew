@@ -3,16 +3,16 @@ import { useAuthToken } from "@convex-dev/auth/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
-import { useRef, useState, type PointerEvent } from "react";
+import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import {
-  Check,
-  Eye,
-  X,
+  ChevronDown,
+  ImageIcon,
   Loader2,
-  Radio,
+  MessageSquareText,
+  MoreHorizontal,
   Sparkles,
   Trash2,
   UploadCloud,
@@ -40,6 +40,17 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -52,14 +63,13 @@ import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { MONTH_NAMES } from "@/lib/format";
 import { friendlyError } from "@/lib/auth-error";
-import { clampFloatingOffset } from "@/lib/floating-panel";
 import { usePeriod } from "@/hooks/use-period";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useLanguage } from "@/lib/i18n";
+import { UploadProposalTable, UploadPhotoDialog } from "./upload-review";
 
 type Upload = FunctionReturnType<typeof api.aiReading.listUploads>[number];
 type UploadProposal = NonNullable<Upload["proposals"]>[number];
-
 
 export default function Uploads() {
   const accessToken = useAuthToken();
@@ -97,56 +107,14 @@ export default function Uploads() {
   const [deleteReadings, setDeleteReadings] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [reviewingKey, setReviewingKey] = useState<string | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<{
-    url: string;
-    label: string;
-  } | null>(null);
-  const [photoOffset, setPhotoOffset] = useState({ x: 0, y: 0 });
-  const photoDrag = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
-
-  const beginPhotoDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    if ((event.target as HTMLElement).closest("button")) return;
-    photoDrag.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: photoOffset.x,
-      originY: photoOffset.y,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const movePhoto = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = photoDrag.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const panel = document.querySelector<HTMLElement>(
-      '[data-slot="dialog-content"][data-state="open"]',
-    );
-    const rect = panel?.getBoundingClientRect();
-    setPhotoOffset(
-      clampFloatingOffset(
-        {
-          x: drag.originX + event.clientX - drag.startX,
-          y: drag.originY + event.clientY - drag.startY,
-        },
-        { width: window.innerWidth, height: window.innerHeight },
-        { width: rect?.width ?? 0, height: rect?.height ?? 0 },
-      ),
-    );
-  };
-  const endPhotoDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (photoDrag.current?.pointerId !== event.pointerId) return;
-    photoDrag.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
+  const [photoId, setPhotoId] = useState<Upload["_id"] | null>(null);
+  const photoTrigger = useRef<HTMLButtonElement>(null);
+  const photoUpload = uploads?.find((upload) => upload._id === photoId);
+  const [expanded, setExpanded] = useState<ReadonlySet<Upload["_id"]>>(
+    new Set(),
+  );
+  const detailsPrefix = useId();
+  const detailsId = (u: Upload) => `${detailsPrefix}-${u._id}`;
 
   const cabinetOptions = (cabinetSearchResults ?? []).map((cabinet) => ({
     value: cabinet._id,
@@ -302,6 +270,19 @@ export default function Uploads() {
     }
   };
 
+  function proposalTable(upload: Upload) {
+    return (
+      <UploadProposalTable
+        proposals={upload.proposals ?? []}
+        reviewingKey={reviewingKey}
+        uploadId={upload._id}
+        onReview={(proposal, action) =>
+          void reviewProposal(upload, proposal, action)
+        }
+      />
+    );
+  }
+
   const columns: Column<Upload>[] = [
     {
       key: "cabinet",
@@ -311,9 +292,15 @@ export default function Uploads() {
         return u.cabinetCode ? (
           <Link
             to={`/app/cabinets/${u.cabinetId}`}
-            className="inline-flex items-center gap-1.5 text-primary hover:underline"
+            className="block w-fit font-semibold text-primary hover:underline"
           >
-            <Radio className="size-3.5" /> {u.cabinetCode} · {u.cabinetName}
+            {u.cabinetCode}
+            <span
+              className="block max-w-48 truncate text-xs font-normal text-muted-foreground"
+              title={u.cabinetName ?? undefined}
+            >
+              {u.cabinetName}
+            </span>
           </Link>
         ) : (
           "—"
@@ -324,36 +311,75 @@ export default function Uploads() {
       key: "period",
       header: t("Tagged period"),
       value: (u) => `${u.year}-${String(u.month).padStart(2, "0")}`,
-      render: (u) => `${MONTH_NAMES[u.month - 1]} ${u.year}`,
+      render: (u) => (
+        <>
+          <span className="font-medium">{MONTH_NAMES[u.month - 1]}</span>
+          <span className="block text-xs text-muted-foreground">{u.year}</span>
+        </>
+      ),
     },
     {
       key: "readings",
       header: t("Readings approved"),
       align: "right",
       value: (u) => u.readingsCreated ?? 0,
-      render: (u) =>
-        (u.readingsCreated ?? 0) > 0 ? (
-          <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-300">
-            <Zap className="size-3.5" /> {u.readingsCreated ?? 0}
-          </span>
+      render: (u) => {
+        const total = u.proposals?.length ?? 0;
+        const approved = u.readingsCreated ?? 0;
+        return total > 0 && approved <= total ? (
+          <div className="ms-auto w-14 tabular-nums">
+            <span
+              className="font-medium"
+              aria-label={t("{approved} of {total} approved", {
+                approved,
+                total,
+              })}
+            >
+              {approved}
+              <span className="text-muted-foreground"> / {total}</span>
+            </span>
+            <div
+              aria-hidden="true"
+              className="mt-1 h-1 overflow-hidden rounded-full bg-muted"
+            >
+              <div
+                className="h-full rounded-full bg-primary"
+                style={{ width: `${(approved / total) * 100}%` }}
+              />
+            </div>
+          </div>
         ) : (
-          <span className="text-muted-foreground">—</span>
-        ),
+          <span className="tabular-nums">{approved || "—"}</span>
+        );
+      },
     },
     {
       key: "status",
       header: t("AI status"),
       value: (u) => u.status,
-      render: (u) => <StatusBadge status={u.status} />,
-    },
-    {
-      key: "error",
-      header: t("Note"),
-      sortable: false,
       render: (u) => (
-        <span className="line-clamp-2 max-w-64 text-xs text-muted-foreground">
-          {u.error ?? ""}
-        </span>
+        <div className="flex items-center gap-1">
+          <StatusBadge status={u.status} />
+          {u.error && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground"
+                  aria-label={t("View upload note")}
+                  title={t("View upload note")}
+                >
+                  <MessageSquareText />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="max-h-60 max-w-[calc(100vw-2rem)] overflow-auto whitespace-pre-wrap break-words text-sm">
+                {u.error}
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
       ),
     },
     {
@@ -361,36 +387,32 @@ export default function Uploads() {
       header: t("AI proposals"),
       sortable: false,
       render: (u) => {
-        const pending = (u.proposals ?? []).filter(
-          (p) => p.status === "pending",
-        );
-        if (pending.length === 0)
+        const proposals = u.proposals ?? [];
+        if (proposals.length === 0)
           return <span className="text-muted-foreground">—</span>;
+        const pending = proposals.filter((p) => p.status === "pending").length;
+        const isExpanded = expanded.has(u._id);
         return (
-          <div className="min-w-56 space-y-2">
-            {pending.map((proposal) => {
-              return (
-                <div
-                  key={proposal.switchId}
-                  className="flex items-center justify-between gap-2 text-xs"
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="font-mono font-medium">
-                      {proposal.switchCode}
-                    </span>
-                    {" · "}
-                    {proposal.meterValue.toLocaleString()}
-                    {proposal.confidence !== undefined && (
-                      <span className="text-muted-foreground">
-                        {" · "}
-                        {Math.round(proposal.confidence * 100)}%
-                      </span>
-                    )}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="gap-1.5 px-2"
+            aria-expanded={isExpanded}
+            aria-controls={isExpanded ? detailsId(u) : undefined}
+            onClick={() =>
+              setExpanded((current) => {
+                const next = new Set(current);
+                if (!next.delete(u._id)) next.add(u._id);
+                return next;
+              })
+            }
+          >
+            <ChevronDown className={isExpanded ? "rotate-180" : ""} />
+            {pending
+              ? t("{count} to review", { count: pending })
+              : t("{count} proposals", { count: proposals.length })}
+          </Button>
         );
       },
     },
@@ -398,97 +420,74 @@ export default function Uploads() {
       key: "createdAt",
       header: t("Uploaded"),
       value: (u) => u.createdAt,
-      render: (u) => new Date(u.createdAt).toLocaleString(),
+      render: (u) => {
+        const date = new Date(u.createdAt);
+        return (
+          <time dateTime={date.toISOString()} className="tabular-nums">
+            {date.toLocaleDateString()}
+            <span className="block text-xs text-muted-foreground">
+              {date.toLocaleTimeString(undefined, {
+                hour: "numeric",
+                minute: "2-digit",
+              })}
+            </span>
+          </time>
+        );
+      },
     },
     {
       key: "actions",
       header: t("Actions"),
       sortable: false,
       align: "right",
-      render: (u) => {
-        const pending = (u.proposals ?? []).filter(
-          (p) => p.status === "pending",
-        );
-        return (
-          <div className="flex flex-col items-end gap-1">
-            <div className="flex justify-end gap-1">
-              {u.imageUrl && (
+      render: (u) => (
+        <div className="flex justify-end gap-1">
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="size-8 text-primary"
-            title={t("View photo")}
-            onClick={() =>
-              {
-                setPhotoOffset({ x: 0, y: 0 });
-                setPhotoPreview({
-                  url: u.imageUrl!,
-                  label: `${u.cabinetCode ?? t("Cabinet")} · ${MONTH_NAMES[u.month - 1]} ${u.year}`,
-                });
-              }
-            }
-            aria-label={t("View photo for {code}", {
-              code: u.cabinetCode ?? t("cabinet"),
-            })}
-          >
-            <Eye className="size-3.5" />
-          </Button>
-              )}
-              {/* rows mid-processing are owned by the worker — hide delete */}
-              {u.status !== "processing" && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 text-destructive hover:text-destructive"
-            onClick={() => {
-              setDeleteReadings(false);
-              setDeleteTarget(u);
+            className="size-8 text-blue-700 dark:text-blue-300"
+            title={t("View original photo")}
+            aria-label={t("View original photo")}
+            onClick={(event) => {
+              photoTrigger.current = event.currentTarget;
+              setPhotoId(u._id);
             }}
-            title={t("Delete photo")}
-            aria-label={t("Delete photo")}
           >
-            <Trash2 className="size-3.5" />
+            <ImageIcon />
           </Button>
-              )}
-            </div>
-            {pending.map((proposal) => {
-              const busy = reviewingKey === `${u._id}:${proposal.switchId}`;
-              return (
-                <div key={proposal.switchId} className="flex items-center justify-end gap-1 text-xs">
-                  <span className="font-mono text-muted-foreground">{proposal.switchCode}</span>
-                  <span className="flex shrink-0 gap-1">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="size-8 text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
-                      title={t("Approve")}
-                      aria-label={t("Approve")}
-                      disabled={busy}
-                      onClick={() =>
-                        void reviewProposal(u, proposal, "approve")
-                      }
-                    >
-                      <Check className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="size-8 text-destructive hover:text-destructive"
-                      title={t("Reject")}
-                      aria-label={t("Reject")}
-                      disabled={busy}
-                      onClick={() => void reviewProposal(u, proposal, "reject")}
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        );
-      },
+          {u.status !== "processing" ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8"
+                  aria-label={t("More actions")}
+                  title={t("More actions")}
+                >
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => {
+                    setDeleteReadings(false);
+                    setDeleteTarget(u);
+                  }}
+                >
+                  <Trash2 />
+                  {t("Delete photo")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <span aria-hidden="true" className="size-8" />
+          )}
+        </div>
+      ),
     },
   ];
 
@@ -506,7 +505,7 @@ export default function Uploads() {
             )}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {selectedIds.length > 0 && (
             <Button
               variant="destructive"
@@ -629,6 +628,13 @@ export default function Uploads() {
               columns={columns}
               rows={uploads}
               rowKey={(u) => u._id}
+              renderRowDetails={(u) =>
+                expanded.has(u._id) && !!u.proposals?.length ? (
+                  <div id={detailsId(u)} className="px-3 py-2 sm:px-5">
+                    {proposalTable(u)}
+                  </div>
+                ) : null
+              }
               pageSize={10}
               selectable
               onSelectionChange={setSelectedIds}
@@ -662,37 +668,22 @@ export default function Uploads() {
         </Card>
       )}
 
-      <Dialog
-        modal={false}
-        open={photoPreview !== null}
-        onOpenChange={(nextOpen) => !nextOpen && setPhotoPreview(null)}
-      >
-        <DialogContent
-          overlayClassName="pointer-events-none bg-transparent"
-          className="w-[min(36rem,90vw)] max-w-none max-h-[calc(100dvh-2rem)] overflow-hidden p-3 shadow-2xl sm:p-5"
-          style={{ translate: `calc(-50% + ${photoOffset.x}px) calc(-50% + ${photoOffset.y}px)` }}
+      {photoId && (
+        <UploadPhotoDialog
+          key={photoId}
+          url={photoUpload?.imageUrl}
+          label={
+            photoUpload
+              ? `${photoUpload.cabinetCode ?? t("Cabinet")} · ${MONTH_NAMES[photoUpload.month - 1]} ${photoUpload.year}`
+              : t("Meter photo")
+          }
+          filename={`${photoUpload?.cabinetCode ?? "cabinet"}-${photoUpload?.year ?? "photo"}-${photoUpload?.month ?? "original"}`}
+          onClose={() => setPhotoId(null)}
+          restoreFocus={() => photoTrigger.current?.focus()}
         >
-          <DialogHeader
-            className="cursor-grab touch-none select-none active:cursor-grabbing"
-            onPointerDown={beginPhotoDrag}
-            onPointerMove={movePhoto}
-            onPointerUp={endPhotoDrag}
-            onPointerCancel={endPhotoDrag}
-          >
-            <DialogTitle>{photoPreview?.label ?? t("Meter photo")}</DialogTitle>
-            <p className="text-xs text-muted-foreground">{t("Drag this header to move the photo and compare it with the readings table.")}</p>
-          </DialogHeader>
-          {photoPreview && (
-            <div className="flex min-h-0 items-center justify-center overflow-auto rounded-lg bg-muted/40 p-2">
-              <img
-                src={photoPreview.url}
-                alt={photoPreview.label}
-                className="max-h-[75dvh] max-w-full object-contain"
-              />
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+          {photoUpload && proposalTable(photoUpload)}
+        </UploadPhotoDialog>
+      )}
 
       {/* ── Single delete confirm ─────────────────────────────────────────── */}
       <AlertDialog

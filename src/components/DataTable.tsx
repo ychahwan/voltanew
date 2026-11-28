@@ -104,6 +104,7 @@ interface DataTableProps<T> {
   selectionResetKey?: number;
   emptyState?: React.ReactNode;
   onRowClick?: (row: T) => void;
+  renderRowDetails?: (row: T) => React.ReactNode;
 }
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
@@ -144,6 +145,7 @@ export function DataTable<T>({
   selectionResetKey = 0,
   emptyState,
   onRowClick,
+  renderRowDetails,
 }: DataTableProps<T>) {
   const { t } = useLanguage();
   const [query, setQuery] = React.useState("");
@@ -295,13 +297,19 @@ export function DataTable<T>({
     rowCount: currentPageSize,
   });
   if (stableLoadingLayout.pageSize !== currentPageSize) {
-    setStableLoadingLayout({ pageSize: currentPageSize, rowCount: currentPageSize });
+    setStableLoadingLayout({
+      pageSize: currentPageSize,
+      rowCount: currentPageSize,
+    });
   } else if (
     !isLoading &&
     pageRows.length > 0 &&
     stableLoadingLayout.rowCount !== pageRows.length
   ) {
-    setStableLoadingLayout({ pageSize: currentPageSize, rowCount: pageRows.length });
+    setStableLoadingLayout({
+      pageSize: currentPageSize,
+      rowCount: pageRows.length,
+    });
   }
   const canLoadMore = hasMoreRows && onLoadMore !== undefined;
   const atLoadedEnd = safePage >= pageCount - 1;
@@ -493,7 +501,9 @@ export function DataTable<T>({
                     <span
                       role="separator"
                       aria-orientation="vertical"
-                      aria-label={t("Resize column: {column}", { column: col.key })}
+                      aria-label={t("Resize column: {column}", {
+                        column: col.key,
+                      })}
                       title={t("Drag to resize · double-click to reset")}
                       tabIndex={0}
                       className="absolute inset-y-1 end-0 z-10 w-1.5 cursor-col-resize touch-none rounded-full hover:bg-ring/60 focus-visible:bg-ring/60 focus-visible:outline-none"
@@ -522,17 +532,20 @@ export function DataTable<T>({
                       }}
                       onDoubleClick={() => clearColumnWidth(col.key)}
                       onKeyDown={(e) => {
-                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight")
+                          return;
                         e.preventDefault();
                         const th = e.currentTarget.parentElement;
                         if (!th) return;
                         const isRtl =
                           getComputedStyle(th).direction === "rtl" ? -1 : 1;
                         const delta =
-                          (e.key === "ArrowRight" ? KEYBOARD_RESIZE_STEP : -KEYBOARD_RESIZE_STEP) *
-                          isRtl;
+                          (e.key === "ArrowRight"
+                            ? KEYBOARD_RESIZE_STEP
+                            : -KEYBOARD_RESIZE_STEP) * isRtl;
                         const currentWidth =
-                          colWidths[col.key] ?? th.getBoundingClientRect().width;
+                          colWidths[col.key] ??
+                          th.getBoundingClientRect().width;
                         setColumnWidth(col.key, currentWidth + delta);
                       }}
                     />
@@ -552,10 +565,7 @@ export function DataTable<T>({
                       </TableCell>
                     )}
                     {columns.map((column) => (
-                      <TableCell
-                        key={column.key}
-                        className={column.className}
-                      >
+                      <TableCell key={column.key} className={column.className}>
                         <span className="block h-4 w-3/4 animate-pulse rounded bg-muted" />
                       </TableCell>
                     ))}
@@ -563,58 +573,70 @@ export function DataTable<T>({
                 ))}
               </>
             ) : pageRows.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={span} className="h-32 text-center">
-                    {emptyState ?? (
-                      <span className="text-sm text-muted-foreground">
-                        {t("No results")}
-                      </span>
-                    )}
-                  </TableCell>
-                </TableRow>
+              <TableRow>
+                <TableCell colSpan={span} className="h-32 text-center">
+                  {emptyState ?? (
+                    <span className="text-sm text-muted-foreground">
+                      {t("No results")}
+                    </span>
+                  )}
+                </TableCell>
+              </TableRow>
             ) : (
               pageRows.map((row) => {
                 const key = rowKey(row);
+                const details = renderRowDetails?.(row);
                 return (
-                  <TableRow
-                    key={key}
-                    onClick={onRowClick ? () => onRowClick(row) : undefined}
-                    className={cn(onRowClick && "cursor-pointer")}
-                  >
-                    {selectable && (
-                      <TableCell className="text-center">
-                        <Checkbox
-                          aria-label={t("Select row")}
-                          checked={selected.has(key)}
-                          onClick={(e) => e.stopPropagation()}
-                          onCheckedChange={() => toggleOne(key)}
-                        />
-                      </TableCell>
+                  <React.Fragment key={key}>
+                    <TableRow
+                      onClick={onRowClick ? () => onRowClick(row) : undefined}
+                      className={cn(onRowClick && "cursor-pointer")}
+                    >
+                      {selectable && (
+                        <TableCell className="text-center">
+                          <Checkbox
+                            aria-label={t("Select row")}
+                            checked={selected.has(key)}
+                            onClick={(e) => e.stopPropagation()}
+                            onCheckedChange={() => toggleOne(key)}
+                          />
+                        </TableCell>
+                      )}
+                      {columns.map((col) => (
+                        <TableCell
+                          key={col.key}
+                          className={cn(
+                            col.align === "right" && "text-end",
+                            col.align === "center" && "text-center",
+                            col.className,
+                          )}
+                          style={
+                            colWidths[col.key] !== undefined
+                              ? { width: colWidths[col.key] }
+                              : undefined
+                          }
+                        >
+                          {col.render
+                            ? col.render(row)
+                            : String(
+                                col.value
+                                  ? (col.value(row) ?? "—")
+                                  : (rowValue(row, col.key) ?? "—"),
+                              )}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                    {details && (
+                      <TableRow className="bg-muted/30 hover:bg-muted/30">
+                        <TableCell
+                          colSpan={span}
+                          className="whitespace-normal p-0"
+                        >
+                          {details}
+                        </TableCell>
+                      </TableRow>
                     )}
-                    {columns.map((col) => (
-                      <TableCell
-                        key={col.key}
-                        className={cn(
-                          col.align === "right" && "text-end",
-                          col.align === "center" && "text-center",
-                          col.className,
-                        )}
-                        style={
-                          colWidths[col.key] !== undefined
-                            ? { width: colWidths[col.key] }
-                            : undefined
-                        }
-                      >
-                        {col.render
-                          ? col.render(row)
-                          : String(
-                              col.value
-                                ? (col.value(row) ?? "—")
-                                : (rowValue(row, col.key) ?? "—"),
-                            )}
-                      </TableCell>
-                    ))}
-                  </TableRow>
+                  </React.Fragment>
                 );
               })
             )}
@@ -631,23 +653,24 @@ export function DataTable<T>({
                   count: sorted.length,
                 })
               : exactRecordCount !== undefined
-              ? t("Total {count} records · {pages} pages", {
-                  count: exactRecordCount,
-                  pages: reportedPageCount,
-                })
-              : canLoadMore
-                ? t("Loaded {count} records · at least {pages} pages", {
-                    count: rows.length,
-                    pages: loadedPageCount,
+                ? t("Total {count} records · {pages} pages", {
+                    count: exactRecordCount,
+                    pages: reportedPageCount,
                   })
-                : t("Total {count} records · {pages} pages", {
-                    count: rows.length,
-                    pages: loadedPageCount,
-                  })}
+                : canLoadMore
+                  ? t("Loaded {count} records · at least {pages} pages", {
+                      count: rows.length,
+                      pages: loadedPageCount,
+                    })
+                  : t("Total {count} records · {pages} pages", {
+                      count: rows.length,
+                      pages: loadedPageCount,
+                    })}
             {cursorNavigation && exactRecordCount !== undefined
               ? ` · ${t("page")} ${cursorNavigation.pageNumber} / ${reportedPageCount}`
-              : !cursorNavigation && sorted.length > 0 &&
-              ` · ${t("page")} ${safePage + 1} / ${reportedPageCount}`}
+              : !cursorNavigation &&
+                sorted.length > 0 &&
+                ` · ${t("page")} ${safePage + 1} / ${reportedPageCount}`}
           </span>
           {sorted.length !== rows.length && (
             <span>
@@ -667,7 +690,10 @@ export function DataTable<T>({
               aria-label={t("Rows per page")}
               value={currentPageSize}
               onChange={(e) => {
-                const nextPageSize = Math.min(Number(e.target.value), maxPageSize);
+                const nextPageSize = Math.min(
+                  Number(e.target.value),
+                  maxPageSize,
+                );
                 setPageSizeState(nextPageSize);
                 setPage(0);
                 cursorNavigation?.onPageSizeChange(nextPageSize);
@@ -686,19 +712,27 @@ export function DataTable<T>({
           <Button
             variant="outline"
             size="sm"
-            disabled={cursorNavigation ? !cursorNavigation.canPrevious || isLoading : safePage === 0}
-            onClick={() => cursorNavigation
-              ? cursorNavigation.onPrevious()
-              : setPage((p) => Math.max(0, p - 1))}
+            disabled={
+              cursorNavigation
+                ? !cursorNavigation.canPrevious || isLoading
+                : safePage === 0
+            }
+            onClick={() =>
+              cursorNavigation
+                ? cursorNavigation.onPrevious()
+                : setPage((p) => Math.max(0, p - 1))
+            }
           >
             <ChevronLeft className="size-4 rtl:rotate-180" /> {t("Prev")}
           </Button>
           <Button
             variant="outline"
             size="sm"
-            disabled={cursorNavigation
-              ? !cursorNavigation.canNext || isLoading
-              : atLoadedEnd && (!canLoadMore || isLoadingMore)}
+            disabled={
+              cursorNavigation
+                ? !cursorNavigation.canNext || isLoading
+                : atLoadedEnd && (!canLoadMore || isLoadingMore)
+            }
             onClick={() => {
               if (cursorNavigation) {
                 cursorNavigation.onNext();
