@@ -1935,6 +1935,7 @@ export const AR: Record<string, string> = {
   "Latest reading": "آخر قراءة",
   waived: "معفى",
   "Network map": "خريطة الشبكة",
+  "Map view": "عرض الخريطة",
   "Potential outage impact": "الأثر المحتمل لانقطاع التغذية",
   "Simulated outage impact": "أثر الانقطاع المحاكى",
   "Potential impact totals": "إجماليات الأثر المحتمل",
