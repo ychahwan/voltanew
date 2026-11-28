@@ -419,37 +419,46 @@ async function enrichPaymentRows(
     if (!clientById.get(clientId)) unavailableZoneClientIds.add(clientId);
   }
   if (tenantId) {
-    for (const clientId of clientIds) {
-      const [cables, switches] = await Promise.all([
-        ctx.db
-          .query("tvCables")
-          .withIndex("by_client", (q) => q.eq("clientId", clientId))
-          .take(51),
-        ctx.db
-          .query("switches")
-          .withIndex("by_client", (q) => q.eq("clientId", clientId))
-          .take(51),
-      ]);
-      if (cables.length > 50 || switches.length > 50) {
-        unavailableZoneClientIds.add(clientId);
-        continue;
-      }
-      const cabinetIds = new Set<Id<"cabinets">>();
-      for (const cable of cables)
-        if (cable.tenantId === tenantId) cabinetIds.add(cable.cabinetId);
-      for (const sw of switches)
-        if (sw.tenantId === tenantId) cabinetIds.add(sw.cabinetId);
-      for (const cabinetId of cabinetIds) {
-        const cabinet = await ctx.db.get(cabinetId);
-        if (cabinet && cabinet.tenantId !== tenantId) {
-          unavailableZoneClientIds.add(clientId);
-          continue;
+    const zoneResults = await Promise.all(
+      clientIds.map(async (clientId) => {
+        const [cables, switches] = await Promise.all([
+          ctx.db
+            .query("tvCables")
+            .withIndex("by_client", (q) => q.eq("clientId", clientId))
+            .take(51),
+          ctx.db
+            .query("switches")
+            .withIndex("by_client", (q) => q.eq("clientId", clientId))
+            .take(51),
+        ]);
+        if (cables.length > 50 || switches.length > 50) {
+          return { clientId, unavailable: true, zone: "" };
         }
-        if (cabinet?.tenantId === tenantId && cabinet.zone) {
-          zoneByClient.set(clientId, cabinet.zone);
-          break;
+        const cabinetIds = new Set<Id<"cabinets">>();
+        for (const cable of cables)
+          if (cable.tenantId === tenantId) cabinetIds.add(cable.cabinetId);
+        for (const sw of switches)
+          if (sw.tenantId === tenantId) cabinetIds.add(sw.cabinetId);
+        const cabinets = await Promise.all(
+          [...cabinetIds].map((cabinetId) => ctx.db.get(cabinetId)),
+        );
+        let unavailable = false;
+        let zone = "";
+        for (const cabinet of cabinets) {
+          if (cabinet && cabinet.tenantId !== tenantId) {
+            unavailable = true;
+            continue;
+          }
+          if (!zone && cabinet?.tenantId === tenantId && cabinet.zone) {
+            zone = cabinet.zone;
+          }
         }
-      }
+        return { clientId, unavailable, zone };
+      }),
+    );
+    for (const result of zoneResults) {
+      if (result.unavailable) unavailableZoneClientIds.add(result.clientId);
+      if (result.zone) zoneByClient.set(result.clientId, result.zone);
     }
   }
   const billIds = [...new Set(payments.map((p) => p.billId))];
