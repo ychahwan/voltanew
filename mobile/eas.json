@@ -11,10 +11,22 @@
         "buildType": "apk"
       }
     },
+    "dev": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_CONVEX_URL": "https://adept-butterfly-775.eu-west-1.convex.cloud"
+      }
+    },
     "production": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_CONVEX_URL": "https://scintillating-coyote-167.eu-west-1.convex.cloud"
       }
     }
   }
