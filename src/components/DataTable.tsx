@@ -376,7 +376,7 @@ export function DataTable<T>({
   });
 
   return (
-    <div className="space-y-3" aria-busy={isLoading}>
+    <div className="min-w-0 space-y-3" aria-busy={isLoading}>
       {(searchable || filters.length > 0) && (
         <div className="flex flex-wrap items-center gap-2">
           {searchable && (
@@ -438,8 +438,8 @@ export function DataTable<T>({
           {t("Loading…")}
         </span>
       )}
-      <div className="overflow-hidden rounded-xl border">
-        <Table>
+      <div className="min-w-0 overflow-hidden rounded-xl border bg-card">
+        <Table className="tabular-nums" containerClassName="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
           <TableHeader>
             <TableRow className="bg-muted/50 hover:bg-muted/50">
               {selectable && (
@@ -459,18 +459,15 @@ export function DataTable<T>({
               )}
               {columns.map((col) => {
                 const active = sortKey === col.key;
-                const Icon = !col.sortable
-                  ? null
-                  : active
-                    ? sortDir === "asc"
-                      ? ArrowUp
-                      : ArrowDown
-                    : ArrowUpDown;
+                const sortable = col.sortable !== false;
+                const Icon = active ? (sortDir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
                 return (
                   <TableHead
                     key={col.key}
+                    scope="col"
+                    aria-sort={sortable && active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
                     className={cn(
-                      "relative",
+                      "relative h-10 px-3",
                       col.align === "right" && "text-end",
                       col.align === "center" && "text-center",
                       col.className,
@@ -481,21 +478,20 @@ export function DataTable<T>({
                         : undefined
                     }
                   >
-                    {col.sortable === false ? (
+                    {!sortable ? (
                       col.header
                     ) : (
                       <button
                         type="button"
                         onClick={() => toggleSort(col.key)}
                         className={cn(
-                          "inline-flex items-center gap-1 font-medium transition-colors hover:text-foreground",
-                          active && "text-foreground",
+                          "inline-flex min-h-8 items-center gap-1.5 rounded-sm font-medium transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                          active && "text-primary",
+                          col.align === "right" && "flex-row-reverse",
                         )}
                       >
                         {col.header}
-                        {Icon && (
-                          <Icon className="size-3.5 text-muted-foreground" />
-                        )}
+                        <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", !active && "text-muted-foreground")} />
                       </button>
                     )}
                     <span
@@ -565,7 +561,7 @@ export function DataTable<T>({
                       </TableCell>
                     )}
                     {columns.map((column) => (
-                      <TableCell key={column.key} className={column.className}>
+                      <TableCell key={column.key} className={cn("px-3", column.className)}>
                         <span className="block h-4 w-3/4 animate-pulse rounded bg-muted" />
                       </TableCell>
                     ))}
@@ -606,6 +602,7 @@ export function DataTable<T>({
                         <TableCell
                           key={col.key}
                           className={cn(
+                            "px-3",
                             col.align === "right" && "text-end",
                             col.align === "center" && "text-center",
                             col.className,

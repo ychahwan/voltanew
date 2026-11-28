@@ -27,7 +27,7 @@ import {
 import { paymentTotals, type CurrencyTotals } from "@/lib/payments";
 import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { DirectoryMetrics } from "@/components/DirectoryMetrics";
 import { Badge } from "@/components/ui/badge";
 import { DataTable, type Column } from "@/components/DataTable";
 import { BillPopup } from "@/components/BillPopup";
@@ -60,7 +60,7 @@ type Payment = FunctionReturnType<
 >["page"][number];
 
 export default function Collections() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const { user } = useAuth();
   const role = user?.role;
   const canReview =
@@ -461,7 +461,6 @@ export default function Collections() {
     {
       key: "amount",
       header: t("Amount"),
-      align: "right",
       value: (p) => p.amount,
       render: (p) => (
         <span className="font-semibold">{fmtMoney(p.amount, p.currency)}</span>
@@ -531,9 +530,8 @@ export default function Collections() {
             key: "review",
             header: t("Review"),
             sortable: false,
-            align: "right" as const,
             render: (p: Payment) => (
-              <div className="flex justify-end gap-1">
+              <div className="flex items-center gap-1">
                 <Button
                   size="icon"
                   variant="ghost"
@@ -731,71 +729,19 @@ export default function Collections() {
           </p>
         )}
         {totals.length > 0 && (
-          <div
-            className={`grid gap-3 ${totals.length > 1 ? "lg:grid-cols-2" : ""}`}
-          >
+          <div className="space-y-3">
             {totals.map((tt) => (
-              <Card key={tt.currency} className="border shadow-sm">
-                <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                      <Banknote className="size-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                        {t("Collected total")} · {tt.currency}
-                        {narrowed && (
-                          <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">
-                            {t("Filtered")}
-                          </span>
-                        )}
-                        {ownCollectorView && hasMore && (
-                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
-                            {t("Loaded")}
-                          </span>
-                        )}
-                        {!ownCollectorView && !narrowed && hasMore && (
-                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
-                            {t("All-time")}
-                          </span>
-                        )}
-                      </p>
-                      <p
-                        className="whitespace-nowrap text-xl font-semibold tracking-tight tabular-nums"
-                        data-testid="collected-total"
-                      >
-                        {fmtMoney(tt.total, tt.currency)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex w-full flex-col gap-1 text-end text-xs sm:w-auto sm:min-w-52">
-                    <p className="flex items-center justify-end gap-1.5">
-                      <Clock className="size-3.5 text-amber-600" />
-                      <span className="text-muted-foreground">
-                        {t("Pending")}
-                      </span>
-                      <span
-                        className="font-semibold text-amber-700 dark:text-amber-400"
-                        data-testid="collected-pending"
-                      >
-                        {fmtMoney(tt.pending, tt.currency)}
-                      </span>
-                    </p>
-                    <p className="flex items-center justify-end gap-1.5">
-                      <BadgeCheck className="size-3.5 text-emerald-600" />
-                      <span className="text-muted-foreground">
-                        {t("Approved")}
-                      </span>
-                      <span
-                        className="font-semibold text-emerald-700 dark:text-emerald-400"
-                        data-testid="collected-approved"
-                      >
-                        {fmtMoney(tt.approved, tt.currency)}
-                      </span>
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
+              <div key={tt.currency} className="space-y-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  <bdi>{tt.currency}</bdi> ·{" "}
+                  {narrowed ? t("Filtered") : ownCollectorView ? t("Loaded") : t("All-time")}
+                </p>
+                <DirectoryMetrics locale={lang} metrics={[
+                  { label: t("Collected total"), icon: Banknote, testId: "collected-total", amounts: [fmtMoney(tt.total, tt.currency)] },
+                  { label: t("Pending"), icon: Clock, testId: "collected-pending", amounts: [fmtMoney(tt.pending, tt.currency)], tone: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
+                  { label: t("Approved"), icon: BadgeCheck, testId: "collected-approved", amounts: [fmtMoney(tt.approved, tt.currency)], tone: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
+                ]} />
+              </div>
             ))}
           </div>
         )}

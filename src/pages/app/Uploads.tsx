@@ -321,13 +321,12 @@ export default function Uploads() {
     {
       key: "readings",
       header: t("Readings approved"),
-      align: "right",
       value: (u) => u.readingsCreated ?? 0,
       render: (u) => {
         const total = u.proposals?.length ?? 0;
         const approved = u.readingsCreated ?? 0;
         return total > 0 && approved <= total ? (
-          <div className="ms-auto w-14 tabular-nums">
+          <div className="w-14 tabular-nums">
             <span
               className="font-medium"
               aria-label={t("{approved} of {total} approved", {

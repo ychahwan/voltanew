@@ -296,7 +296,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             content edge. The workspace (location) selector and notification
             bell sit on the left; the profile chip sits on the far right. */}
         <header
-          className="sticky top-0 z-30 flex h-16 min-w-0 items-center gap-2 border-b border-border/70 bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-6 lg:px-8"
+          className="sticky top-0 z-30 flex h-16 min-w-0 items-center gap-1 border-b border-border/70 bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 min-[375px]:gap-2 min-[375px]:px-4 sm:px-6 lg:px-8"
         >
           <div className="flex shrink-0 items-center gap-2 lg:hidden">
             <LogoDropdown />

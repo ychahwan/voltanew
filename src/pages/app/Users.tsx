@@ -223,9 +223,8 @@ export default function Users() {
       key: "actions",
       header: t("Actions"),
       sortable: false,
-      align: "right",
       render: (u) => (
-        <div className="flex justify-end gap-1">
+        <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"

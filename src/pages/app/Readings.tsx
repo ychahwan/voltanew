@@ -99,7 +99,6 @@ export default function Readings() {
     {
       key: "prev",
       header: t("Prev"),
-      align: "right",
       value: (r) => r.prevValue,
       render: (r) => (
         <span className="text-muted-foreground">{r.prevValue.toLocaleString()}</span>
@@ -108,14 +107,12 @@ export default function Readings() {
     {
       key: "curr",
       header: t("Current"),
-      align: "right",
       value: (r) => r.currValue,
       render: (r) => r.currValue.toLocaleString(),
     },
     {
       key: "kwh",
       header: t("kWh"),
-      align: "right",
       value: (r) => r.kwh,
       render: (r) => <span className="font-semibold">{r.kwh}</span>,
     },
@@ -136,9 +133,8 @@ export default function Readings() {
       key: "actions",
       header: t("Actions"),
       sortable: false,
-      align: "right",
       render: (r) => (
-        <div className="flex justify-end gap-1">
+        <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"

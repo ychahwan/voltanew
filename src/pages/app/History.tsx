@@ -175,7 +175,6 @@ export default function HistoryPage() {
     {
       key: "at",
       header: t("When"),
-      align: "right",
       value: (e) => e.at,
       render: (e) => (
         <span

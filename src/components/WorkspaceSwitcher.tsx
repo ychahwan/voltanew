@@ -88,7 +88,7 @@ export function WorkspaceSwitcher() {
             role="combobox"
             aria-expanded={open}
             disabled={busy}
-            className="h-9 min-w-0 max-w-28 gap-1.5 font-normal sm:max-w-40 lg:max-w-36 xl:max-w-56"
+            className="h-9 min-w-0 max-w-20 gap-1.5 px-2 font-normal min-[420px]:max-w-28 sm:max-w-40 lg:max-w-36 xl:max-w-56"
             data-testid="workspace-switcher"
           >
             {activeTenant ? (
@@ -170,11 +170,11 @@ export function WorkspaceSwitcher() {
           <span className="hidden min-[480px]:inline">
             {t("Operating as tenant")}
           </span>
-          <span className="hidden min-[360px]:inline min-[480px]:hidden">
+          <span className="hidden min-[420px]:inline min-[480px]:hidden">
             {t("Tenant mode")}
           </span>
           <Building2
-            className="size-3.5 min-[360px]:hidden"
+            className="size-3.5 min-[420px]:hidden"
             aria-hidden="true"
           />
         </Badge>

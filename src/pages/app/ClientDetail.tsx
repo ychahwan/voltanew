@@ -407,11 +407,10 @@ export default function ClientDetail() {
     },
     {
       key: "print",
-      header: "",
+      header: tr("Actions"),
       sortable: false,
-      align: "right",
       render: (b) => (
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex items-center gap-2">
           {isAdmin && !clientArchived && b.status !== "void" && b.paymentSummaryAvailable && (
             <button
               type="button"
@@ -553,8 +552,8 @@ export default function ClientDetail() {
         {waivedBadge(!!c.waived)}
       </span>
     ) },
-    { key: "actions", header: "", sortable: false, align: "right", render: (c) => (
-      <div className="flex items-center justify-end gap-0.5">
+    { key: "actions", header: tr("Actions"), sortable: false, render: (c) => (
+      <div className="flex items-center gap-0.5">
         {canManageNetwork && (
           <Button
             variant="ghost"
@@ -603,8 +602,8 @@ export default function ClientDetail() {
         {waivedBadge(!!s.waived)}
       </span>
     ) },
-    { key: "actions", header: "", sortable: false, align: "right", render: (s) => (
-      <div className="flex items-center justify-end gap-0.5">
+    { key: "actions", header: tr("Actions"), sortable: false, render: (s) => (
+      <div className="flex items-center gap-0.5">
         {canManageNetwork && (
           <Button
             variant="ghost"
@@ -641,12 +640,12 @@ export default function ClientDetail() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full min-w-0 max-w-7xl space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Button asChild variant="ghost" size="icon">
+        <div className="flex min-w-0 items-start gap-3">
+          <Button asChild variant="outline" size="icon" className="shrink-0">
             <Link to="/app/clients" aria-label={tr("Back to clients")}>
-              <ArrowLeft className="size-4" />
+              <ArrowLeft className="size-4 rtl:rotate-180" />
             </Link>
           </Button>
           <div className="min-w-0">
@@ -668,7 +667,7 @@ export default function ClientDetail() {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {isAdmin && (
             <Button
               variant={c.waived ? "default" : "outline"}
@@ -696,7 +695,7 @@ export default function ClientDetail() {
             </Button>
           )}
           <Card className="border-none bg-rose-50 py-2 shadow-none dark:bg-rose-950/40">
-            <CardContent className="px-4 text-right">
+            <CardContent className="px-4 text-end tabular-nums">
               <p className="text-xs text-rose-600 dark:text-rose-300">{tr("Balance due")}</p>
               <p className="text-lg font-semibold text-rose-700 dark:text-rose-200">
                 {unpaidDisplay}
@@ -707,15 +706,15 @@ export default function ClientDetail() {
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Card className="card-layered">
+        <Card className="min-w-0 gap-3 rounded-xl py-4 shadow-none">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base">
               <MapPin className="size-4 text-primary" /> {tr("Address")}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-1 text-sm">
-            <p>{c.address}</p>
-            <p className="text-muted-foreground">
+            <p className="wrap-anywhere">{c.address}</p>
+            <p className="wrap-anywhere text-muted-foreground">
               {[c.building && `${tr("Bldg")} ${c.building}`, c.street].filter(Boolean).join(" · ") || "—"}
             </p>
             <p className="flex items-center gap-1.5 text-muted-foreground">
@@ -745,7 +744,7 @@ export default function ClientDetail() {
           </CardContent>
         </Card>
 
-        <Card className="card-layered">
+        <Card className="min-w-0 gap-3 rounded-xl py-4 shadow-none">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base">
               <Phone className="size-4 text-primary" /> {tr("Portal account")}
@@ -779,7 +778,8 @@ export default function ClientDetail() {
       </div>
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
+        <div className="min-w-0 overflow-x-auto">
+        <TabsList className="h-9 w-fit max-w-none p-1">
           <TabsTrigger value="bills" className="gap-1.5">
             <ReceiptText className="size-4" /> {tr("Bills")}
           </TabsTrigger>
@@ -804,6 +804,7 @@ export default function ClientDetail() {
             <History className="size-4" /> {tr("History")}
           </TabsTrigger>
         </TabsList>
+        </div>
 
         <TabsContent value="bills" className="mt-4 space-y-3">
           {/* Accumulated unpaid summary + office settlement */}

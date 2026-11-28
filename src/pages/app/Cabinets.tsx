@@ -4,7 +4,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
-import { Link } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +43,7 @@ import {
 import { CABINET_STATUS_STYLE } from "@/lib/format";
 import { useAuth } from "@/hooks/use-auth";
 import { DataTable, type Column } from "@/components/DataTable";
+import { DirectoryMetrics } from "@/components/DirectoryMetrics";
 import {
   CursorNextButton,
   CursorPaginationSummary,
@@ -85,6 +86,19 @@ import {
 type Cabinet = FunctionReturnType<
   typeof api.cabinets.directoryPage
 >["page"][number];
+type CabinetEditTarget = Pick<
+  Cabinet,
+  | "_id"
+  | "kind"
+  | "status"
+  | "name"
+  | "code"
+  | "location"
+  | "zone"
+  | "parentCabinetId"
+  | "gpsLat"
+  | "gpsLng"
+>;
 type TopologyCabinet = FunctionReturnType<
   typeof api.cabinets.topologyPage
 >["page"][number];
@@ -100,6 +114,8 @@ const CABINET_STATES: Cabinet["status"][] = [
 
 export default function Cabinets() {
   const { user } = useAuth();
+  const { pathname, search, state } = useLocation();
+  const navigate = useNavigate();
   const { t, lang, dir } = useLanguage();
   const role = user?.role;
   // Same guard as the backend's canManageNetwork.
@@ -171,10 +187,6 @@ export default function Cabinets() {
       ? deviceCounts.switches + deviceCounts.tvCables
       : null;
   const numberFormat = new Intl.NumberFormat(lang);
-  const percentFormat = new Intl.NumberFormat(lang, {
-    style: "percent",
-    maximumFractionDigits: 1,
-  });
   const cabinets = cabinetPage?.page ?? [];
   const settings = useQuery(api.settings.get, {});
   const configuredZones = settings?.zones ?? [];
@@ -183,7 +195,7 @@ export default function Cabinets() {
   const removeCabinet = useMutation(api.cabinets.remove);
 
   const [open, setOpen] = useState(false);
-  const [edit, setEdit] = useState<Cabinet | null>(null);
+  const [edit, setEdit] = useState<CabinetEditTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Cabinet | null>(null);
   const [deletePending, setDeletePending] = useState(false);
   const [taskCtx, setTaskCtx] = useState<StatusTaskContext | null>(null);
@@ -224,7 +236,7 @@ export default function Cabinets() {
       (cabinet) => !edit || cabinet._id !== edit._id,
     ) ?? [];
 
-  const openEdit = (c: Cabinet) => {
+  const openEdit = useCallback((c: CabinetEditTarget) => {
     setEdit(c);
     setForm({
       kind: c.kind,
@@ -238,7 +250,35 @@ export default function Cabinets() {
       gpsLng: c.gpsLng?.toString() ?? "",
     });
     setOpen(true);
-  };
+  }, []);
+
+  const editCabinetId =
+    state && typeof state.editCabinetId === "string"
+      ? state.editCabinetId
+      : null;
+  const requestedCabinet = useQuery(
+    api.cabinets.detailHeader,
+    canManageNetwork && editCabinetId ? { id: editCabinetId } : "skip",
+  );
+  useEffect(() => {
+    if (!canManageNetwork || !editCabinetId || requestedCabinet === undefined)
+      return;
+    const timer = window.setTimeout(() => {
+      if (requestedCabinet) openEdit(requestedCabinet.cabinet);
+      else toast.error(t("Cabinet not found."));
+      void navigate({ pathname, search }, { replace: true, state: null });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [
+    canManageNetwork,
+    editCabinetId,
+    requestedCabinet,
+    openEdit,
+    navigate,
+    pathname,
+    search,
+    t,
+  ]);
 
   const submit = async () => {
     try {
@@ -725,8 +765,10 @@ export default function Cabinets() {
         </Dialog>
       </div>
 
-      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[
+      <DirectoryMetrics
+        locale={lang}
+        total={total}
+        metrics={[
           {
             label: t("Total cabinets"),
             count: total,
@@ -753,34 +795,8 @@ export default function Cabinets() {
             icon: PlugZap,
             tone: "bg-primary/10 text-primary",
           },
-        ].map(({ label, count, icon: Icon, tone, share }) => (
-          <div
-            key={label}
-            className="flex min-w-0 items-center gap-2.5 rounded-xl border bg-card p-3 sm:gap-3 sm:p-4"
-          >
-            <span
-              className={`grid size-8 shrink-0 place-items-center rounded-full sm:size-10 ${tone}`}
-            >
-              <Icon className="size-4 sm:size-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <dt className="text-xs font-medium text-muted-foreground first-letter:uppercase sm:text-sm">
-                {label}
-              </dt>
-              <dd className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-                <span className="text-xl font-semibold sm:text-2xl">
-                  {count == null ? "—" : numberFormat.format(count)}
-                </span>
-                {share && count != null && total != null && total > 0 && (
-                  <span className="text-xs text-muted-foreground">
-                    {percentFormat.format(count / total)}
-                  </span>
-                )}
-              </dd>
-            </div>
-          </div>
-        ))}
-      </dl>
+        ]}
+      />
 
       <Tabs defaultValue="list" dir={dir} className="gap-1">
         <TabsList className="h-auto max-w-full justify-start overflow-x-auto rounded-none bg-transparent p-0 [&_[data-slot=tabs-trigger]]:h-10 [&_[data-slot=tabs-trigger]]:rounded-none [&_[data-state=active]]:border-b-primary [&_[data-state=active]]:bg-transparent [&_[data-state=active]]:text-primary [&_[data-state=active]]:shadow-none dark:[&_[data-state=active]]:bg-transparent dark:[&_[data-state=active]]:text-primary">

@@ -12,6 +12,8 @@ import {
   BadgePercent,
   Cable,
   Camera,
+  Ellipsis,
+  Eye,
   Gauge,
   GitFork,
   History,
@@ -36,6 +38,12 @@ import { ROLES } from "@/convex/schema";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CabinetTree } from "@/components/CabinetTree";
@@ -76,8 +84,10 @@ import { switchTypeLabels } from "@/lib/switch-types";
 import { LIMITS } from "@/lib/limits";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useLanguage } from "@/lib/i18n";
+import { isValidMapCoordinate } from "@/lib/network-map-viewport";
 import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import { InternalNotesPanel } from "@/components/InternalNotesPanel";
+import type { ReactNode } from "react";
 
 type SwitchRow = FunctionReturnType<
   typeof api.cabinets.switchesPage
@@ -96,6 +106,77 @@ type MappingItem = FunctionReturnType<
 >[number];
 type ClientId = Id<"clients">;
 
+function AssetActions({
+  to,
+  viewLabel,
+  directActions,
+  children,
+}: {
+  to: string;
+  viewLabel: string;
+  directActions?: ReactNode;
+  children?: ReactNode;
+}) {
+  const { t } = useLanguage();
+  return (
+    <div className="flex items-center gap-1">
+      <Button
+        asChild
+        variant="ghost"
+        size="icon"
+        className="size-8 text-muted-foreground"
+      >
+        <Link to={to} aria-label={viewLabel} title={viewLabel}>
+          <Eye className="size-4" />
+        </Link>
+      </Button>
+      {directActions}
+      {children && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label={t("More actions")}
+            >
+              <Ellipsis className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">{children}</DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
+
+function AssetActionButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-8 text-muted-foreground"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  );
+}
+
 export default function CabinetDetail() {
   const accessToken = useAuthToken();
   const { t } = useLanguage();
@@ -107,16 +188,22 @@ export default function CabinetDetail() {
     user?.role === ROLES.OFFICE_OPERATOR;
   const canClearHistory =
     user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
-  const [tabSelection, setTabSelection] = useState<{ cabinetId: string; value: string } | null>(null);
+  const [tabSelection, setTabSelection] = useState<{
+    cabinetId: string;
+    value: string;
+  } | null>(null);
   const data = useQuery(api.cabinets.detailHeader, { id: id ?? "" });
   const currentCabinetId = data?.cabinet._id;
   const defaultTab = data?.cabinet.kind === "tv" ? "cables" : "switches";
-  const activeTab = currentCabinetId && tabSelection?.cabinetId === currentCabinetId
-    ? tabSelection.value
-    : defaultTab;
+  const activeTab =
+    currentCabinetId && tabSelection?.cabinetId === currentCabinetId
+      ? tabSelection.value
+      : defaultTab;
   const canViewCabinetNotes =
-    user?.role === ROLES.FIELD_OPERATOR || user?.role === ROLES.OFFICE_OPERATOR ||
-    user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+    user?.role === ROLES.FIELD_OPERATOR ||
+    user?.role === ROLES.OFFICE_OPERATOR ||
+    user?.role === ROLES.TENANT_ADMIN ||
+    user?.role === ROLES.PLATFORM_ADMIN;
   const notePages = usePaginatedQuery(
     api.notes.cabinetPage,
     activeTab === "notes" && canViewCabinetNotes && currentCabinetId
@@ -170,7 +257,13 @@ export default function CabinetDetail() {
   const topologyStatsCount = topologyStatsPages.results.length;
   const loadMoreTopologyStats = topologyStatsPages.loadMore;
   const topologyStatsById = useMemo(
-    () => new Map(topologyStatsPages.results.map((summary) => [summary.cabinetId, summary])),
+    () =>
+      new Map(
+        topologyStatsPages.results.map((summary) => [
+          summary.cabinetId,
+          summary,
+        ]),
+      ),
     [topologyStatsPages.results],
   );
   useEffect(() => {
@@ -181,16 +274,30 @@ export default function CabinetDetail() {
     ) {
       loadMoreCabinetPages(50);
     }
-  }, [activeTab, allCabinets, cabinetPageStatus, currentCabinetId, loadMoreCabinetPages]);
+  }, [
+    activeTab,
+    allCabinets,
+    cabinetPageStatus,
+    currentCabinetId,
+    loadMoreCabinetPages,
+  ]);
   useEffect(() => {
     if (
       activeTab === "connected" &&
       topologyStatsStatus === "CanLoadMore" &&
-      (topologyStatsCount < allCabinets.length || cabinetPageStatus === "Exhausted")
+      (topologyStatsCount < allCabinets.length ||
+        cabinetPageStatus === "Exhausted")
     ) {
       loadMoreTopologyStats(8);
     }
-  }, [activeTab, allCabinets.length, cabinetPageStatus, loadMoreTopologyStats, topologyStatsCount, topologyStatsStatus]);
+  }, [
+    activeTab,
+    allCabinets.length,
+    cabinetPageStatus,
+    loadMoreTopologyStats,
+    topologyStatsCount,
+    topologyStatsStatus,
+  ]);
   const suspendedSwitchCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const networkSwitch of suspendedSwitchPages.results) {
@@ -297,7 +404,11 @@ export default function CabinetDetail() {
         kind: "cabinetPhoto",
       });
       orphanedUpload = { intentId };
-      const { storageId } = await uploadAuthenticatedFile(file, intentId, accessToken);
+      const { storageId } = await uploadAuthenticatedFile(
+        file,
+        intentId,
+        accessToken,
+      );
       orphanedUpload.storageId = storageId;
       const cabinetId = data?.cabinet._id;
       if (!cabinetId) throw new Error(t("Cabinet not found."));
@@ -694,22 +805,23 @@ export default function CabinetDetail() {
       value: (s) => (s.latestReading ? s.latestReading.currValue : -1),
       render: (s) =>
         s.latestReading ? (
-          <span className="flex items-center justify-end gap-2">
-            <span>{s.latestReading.currValue.toLocaleString()}</span>
+          <span className="flex flex-col items-start gap-0.5">
+            <span className="inline-flex items-center gap-2 tabular-nums">
+              {s.latestReading.currValue.toLocaleString()}
+              {s.latestReading.via === "ai" && (
+                <span className="inline-flex items-center gap-0.5 text-xs text-violet-600 dark:text-violet-300">
+                  <Zap className="size-3" /> AI
+                </span>
+              )}
+            </span>
             <span className="text-xs text-muted-foreground">
               ({MONTH_NAMES[s.latestReading.month - 1].slice(0, 3)}{" "}
               {s.latestReading.year} · {s.latestReading.kwh} kWh)
             </span>
-            {s.latestReading.via === "ai" && (
-              <span className="inline-flex items-center gap-0.5 text-xs text-violet-600 dark:text-violet-300">
-                <Zap className="size-3" /> AI
-              </span>
-            )}
           </span>
         ) : (
           <span className="text-muted-foreground">—</span>
         ),
-      align: "right",
     },
     {
       key: "status",
@@ -726,147 +838,111 @@ export default function CabinetDetail() {
         </span>
       ),
     },
-    ...(canManageNetwork
-      ? [
-          {
-            key: "actions",
-            header: t("Actions"),
-            sortable: false,
-            align: "right" as const,
-            render: (s: SwitchRow) => (
-              <div className="flex items-center justify-end gap-0.5">
-                <Button
-                  asChild
-                  variant="ghost"
-                  size="sm"
-                  className="size-8 p-0 text-primary hover:text-primary/80"
-                  title={t("Edit switch")}
-                  aria-label={t("Edit switch {code}", { code: s.code })}
+    {
+      key: "actions",
+      header: t("Actions"),
+      sortable: false,
+      render: (s: SwitchRow) => (
+        <AssetActions
+          to={`/app/network/switches/${s._id}`}
+          viewLabel={t("View switch details")}
+          directActions={canManageNetwork && (
+            <>
+              <AssetActionButton
+                label={
+                  s.waived
+                    ? t("Remove waiver (resume billing)")
+                    : t("Waive from billing")
+                }
+                disabled={
+                  pendingAssetActions.has(s._id) ||
+                  s.clientStatus === "archived"
+                }
+                onClick={() =>
+                  void performAssetAction(s._id, async () => {
+                    try {
+                      await updateSwitchMut({ id: s._id, waived: !s.waived });
+                      toast.success(
+                        !s.waived
+                          ? t("{code} waived — excluded from billing", {
+                              code: s.code,
+                            })
+                          : t("{code} back on normal billing", {
+                              code: s.code,
+                            }),
+                      );
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Update failed")));
+                    }
+                  })
+                }
+              >
+                <BadgePercent />
+              </AssetActionButton>
+              <AssetActionButton
+                label={
+                  s.status === "active"
+                    ? t("Disable switch")
+                    : t("Enable switch")
+                }
+                disabled={
+                  s.status === "archived" || pendingAssetActions.has(s._id)
+                }
+                onClick={() =>
+                  void performAssetAction(s._id, async () => {
+                    // Archived switches are out of service for good; don't
+                    // offer the enable/disable toggle (valid transitions
+                    // only: active ↔ suspended).
+                    if (s.status !== "active" && s.status !== "suspended")
+                      return;
+                    const next = s.status === "active" ? "suspended" : "active";
+                    try {
+                      await updateSwitchMut({ id: s._id, status: next });
+                      toast.success(
+                        t("{code} {state}", {
+                          code: s.code,
+                          state:
+                            next === "active" ? t("enabled") : t("disabled"),
+                        }),
+                      );
+                      setTaskCtx({
+                        entityLabel: `${t("Switch")} ${s.code}`,
+                        status: next,
+                        zone: cab.zone,
+                        tenantId: user?.tenantId,
+                      });
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Update failed")));
+                    }
+                  })
+                }
+              >
+                {s.status === "active" ? <PowerOff /> : <Power />}
+              </AssetActionButton>
+            </>
+          )}
+        >
+          {canManageNetwork && (
+            <>
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => setSwitchToRemove(s)}
+              >
+                <Trash2 /> {t("Delete switch (archives if it has readings)")}
+              </DropdownMenuItem>
+              {canClearHistory && (
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => setSwitchHistoryToClear(s)}
                 >
-                  <Link to={`/app/network/switches/${s._id}`}><Pencil className="size-3.5" /></Link>
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={
-                    s.waived
-                      ? "size-8 p-0 text-violet-600 dark:text-violet-300"
-                      : "size-8 p-0 text-muted-foreground hover:text-foreground"
-                  }
-                  disabled={pendingAssetActions.has(s._id) || s.clientStatus === "archived"}
-                  onClick={() =>
-                    void performAssetAction(s._id, async () => {
-                      try {
-                        await updateSwitchMut({ id: s._id, waived: !s.waived });
-                        toast.success(
-                          !s.waived
-                            ? t("{code} waived — excluded from billing", {
-                                code: s.code,
-                              })
-                            : t("{code} back on normal billing", {
-                                code: s.code,
-                              }),
-                        );
-                      } catch (e) {
-                        toast.error(friendlyError(e, t("Update failed")));
-                      }
-                    })
-                  }
-                  title={
-                    s.waived
-                      ? t("Remove waiver (resume billing)")
-                      : t("Waive from billing")
-                  }
-                  aria-label={
-                    s.waived
-                      ? t("Remove waiver from switch {code}", { code: s.code })
-                      : t("Waive switch {code} from billing", { code: s.code })
-                  }
-                >
-                  <BadgePercent className="size-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="size-8 p-0 text-muted-foreground hover:text-foreground"
-                  disabled={
-                    s.status === "archived" || pendingAssetActions.has(s._id)
-                  }
-                  onClick={() =>
-                    void performAssetAction(s._id, async () => {
-                      // Archived switches are out of service for good; don't
-                      // offer the enable/disable toggle (valid transitions
-                      // only: active ↔ suspended).
-                      if (s.status !== "active" && s.status !== "suspended")
-                        return;
-                      const next =
-                        s.status === "active" ? "suspended" : "active";
-                      try {
-                        await updateSwitchMut({ id: s._id, status: next });
-                        toast.success(
-                          t("{code} {state}", {
-                            code: s.code,
-                            state:
-                              next === "active" ? t("enabled") : t("disabled"),
-                          }),
-                        );
-                        setTaskCtx({
-                          entityLabel: `${t("Switch")} ${s.code}`,
-                          status: next,
-                          zone: cab.zone,
-                          tenantId: user?.tenantId,
-                        });
-                      } catch (e) {
-                        toast.error(friendlyError(e, t("Update failed")));
-                      }
-                    })
-                  }
-                  title={
-                    s.status === "active"
-                      ? t("Disable switch")
-                      : t("Enable switch")
-                  }
-                  aria-label={
-                    s.status === "active"
-                      ? t("Disable switch {code}", { code: s.code })
-                      : t("Enable switch {code}", { code: s.code })
-                  }
-                >
-                  {s.status === "active" ? (
-                    <PowerOff className="size-3.5" />
-                  ) : (
-                    <Power className="size-3.5" />
-                  )}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="size-8 p-0 text-destructive hover:text-destructive"
-                  onClick={() => setSwitchToRemove(s)}
-                  title={t("Delete switch (archives if it has readings)")}
-                  aria-label={t("Delete switch {code}", { code: s.code })}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
-                {canClearHistory && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="size-8 p-0 text-muted-foreground hover:text-foreground"
-                    onClick={() => setSwitchHistoryToClear(s)}
-                    title={t("Delete history only (switch is kept)")}
-                    aria-label={t("Delete history of switch {code}", {
-                      code: s.code,
-                    })}
-                  >
-                    <History className="size-3.5" />
-                  </Button>
-                )}
-              </div>
-            ),
-          },
-        ]
-      : []),
+                  <History /> {t("Delete history only (switch is kept)")}
+                </DropdownMenuItem>
+              )}
+            </>
+          )}
+        </AssetActions>
+      ),
+    },
   ];
 
   const cableCols: Column<CableRow>[] = [
@@ -875,7 +951,11 @@ export default function CabinetDetail() {
       header: t("Cable"),
       value: (c) => c.code,
       render: (c) => (
-        <Link to={`/app/network/cables/${c._id}`} className="font-mono text-xs text-primary hover:underline" title={t("View cable details")}>
+        <Link
+          to={`/app/network/cables/${c._id}`}
+          className="font-mono text-xs text-primary hover:underline"
+          title={t("View cable details")}
+        >
           {c.code}
         </Link>
       ),
@@ -911,113 +991,90 @@ export default function CabinetDetail() {
         </span>
       ),
     },
-    ...(canManageNetwork
-      ? [
-          {
-            key: "actions",
-            header: t("Actions"),
-            sortable: false,
-            align: "right" as const,
-            render: (c: CableRow) => (
-              <div className="flex items-center justify-end gap-0.5">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={
-                    c.waived
-                      ? "size-8 p-0 text-violet-600 dark:text-violet-300"
-                      : "size-8 p-0 text-muted-foreground hover:text-foreground"
-                  }
-                  disabled={pendingAssetActions.has(c._id) || c.clientStatus === "archived"}
-                  onClick={() =>
-                    void performAssetAction(c._id, async () => {
-                      try {
-                        await updateCable({ id: c._id, waived: !c.waived });
-                        toast.success(
-                          !c.waived
-                            ? t("{code} waived — excluded from billing", {
-                                code: c.code,
-                              })
-                            : t("{code} back on normal billing", {
-                                code: c.code,
-                              }),
-                        );
-                      } catch (e) {
-                        toast.error(friendlyError(e, t("Update failed")));
-                      }
-                    })
-                  }
-                  title={
-                    c.waived
-                      ? t("Remove waiver (resume billing)")
-                      : t("Waive from billing")
-                  }
-                  aria-label={
-                    c.waived
-                      ? t("Remove waiver from cable {code}", { code: c.code })
-                      : t("Waive cable {code} from billing", { code: c.code })
-                  }
-                >
-                  <BadgePercent className="size-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="size-8 p-0 text-muted-foreground hover:text-foreground"
-                  disabled={
-                    c.status === "archived" || pendingAssetActions.has(c._id)
-                  }
-                  onClick={() =>
-                    void performAssetAction(c._id, async () => {
-                      // Archived cables are out of service for good; don't
-                      // offer the enable/disable toggle (valid transitions
-                      // only: active ↔ suspended).
-                      if (c.status !== "active" && c.status !== "suspended")
-                        return;
-                      const next =
-                        c.status === "active" ? "suspended" : "active";
-                      try {
-                        await updateCable({ id: c._id, status: next });
-                        toast.success(
-                          t("{code} {state}", {
-                            code: c.code,
-                            state:
-                              next === "active" ? t("enabled") : t("disabled"),
-                          }),
-                        );
-                        setTaskCtx({
-                          entityLabel: `${t("TV cable")} ${c.code}`,
-                          status: next,
-                          zone: cab.zone,
-                          tenantId: user?.tenantId,
-                        });
-                      } catch (e) {
-                        toast.error(friendlyError(e, t("Update failed")));
-                      }
-                    })
-                  }
-                  title={
-                    c.status === "active"
-                      ? t("Disable cable")
-                      : t("Enable cable")
-                  }
-                  aria-label={
-                    c.status === "active"
-                      ? t("Disable cable {code}", { code: c.code })
-                      : t("Enable cable {code}", { code: c.code })
-                  }
-                >
-                  {c.status === "active" ? (
-                    <PowerOff className="size-3.5" />
-                  ) : (
-                    <Power className="size-3.5" />
-                  )}
-                </Button>
-              </div>
-            ),
-          },
-        ]
-      : []),
+    {
+      key: "actions",
+      header: t("Actions"),
+      sortable: false,
+      render: (c: CableRow) => (
+        <AssetActions
+          to={`/app/network/cables/${c._id}`}
+          viewLabel={t("View cable details")}
+          directActions={canManageNetwork && (
+            <>
+              <AssetActionButton
+                label={
+                  c.waived
+                    ? t("Remove waiver (resume billing)")
+                    : t("Waive from billing")
+                }
+                disabled={
+                  pendingAssetActions.has(c._id) ||
+                  c.clientStatus === "archived"
+                }
+                onClick={() =>
+                  void performAssetAction(c._id, async () => {
+                    try {
+                      await updateCable({ id: c._id, waived: !c.waived });
+                      toast.success(
+                        !c.waived
+                          ? t("{code} waived — excluded from billing", {
+                              code: c.code,
+                            })
+                          : t("{code} back on normal billing", {
+                              code: c.code,
+                            }),
+                      );
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Update failed")));
+                    }
+                  })
+                }
+              >
+                <BadgePercent />
+              </AssetActionButton>
+              <AssetActionButton
+                label={
+                  c.status === "active" ? t("Disable cable") : t("Enable cable")
+                }
+                disabled={
+                  c.status === "archived" || pendingAssetActions.has(c._id)
+                }
+                onClick={() =>
+                  void performAssetAction(c._id, async () => {
+                    // Archived cables are out of service for good; don't
+                    // offer the enable/disable toggle (valid transitions
+                    // only: active ↔ suspended).
+                    if (c.status !== "active" && c.status !== "suspended")
+                      return;
+                    const next = c.status === "active" ? "suspended" : "active";
+                    try {
+                      await updateCable({ id: c._id, status: next });
+                      toast.success(
+                        t("{code} {state}", {
+                          code: c.code,
+                          state:
+                            next === "active" ? t("enabled") : t("disabled"),
+                        }),
+                      );
+                      setTaskCtx({
+                        entityLabel: `${t("TV cable")} ${c.code}`,
+                        status: next,
+                        zone: cab.zone,
+                        tenantId: user?.tenantId,
+                      });
+                    } catch (e) {
+                      toast.error(friendlyError(e, t("Update failed")));
+                    }
+                  })
+                }
+              >
+                {c.status === "active" ? <PowerOff /> : <Power />}
+              </AssetActionButton>
+            </>
+          )}
+        />
+      ),
+    },
   ];
 
   const uploadCols: Column<UploadRow>[] = [
@@ -1073,7 +1130,7 @@ export default function CabinetDetail() {
   const focusCabinetLoaded = allCabinets.some((item) => item._id === cab._id);
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 space-y-5 py-1 sm:px-6">
+    <div className="mx-auto w-full min-w-0 max-w-7xl space-y-5 px-4 py-1 sm:px-6">
       {/* SECTION A — cabinet identity. Compact header strip, not a tall card:
           back affordance, prominent title (§6.1), grouped metadata chips. */}
       <div className="flex flex-wrap items-center gap-3 border-b pb-4">
@@ -1082,7 +1139,7 @@ export default function CabinetDetail() {
             <ArrowLeft className="size-4" />
           </Link>
         </Button>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-48">
           <h1 className="flex min-w-0 items-center gap-2 truncate text-xl font-semibold tracking-tight sm:text-2xl">
             <Radio className="size-6 shrink-0 text-primary" />
             <span className="truncate">{cab.name}</span>
@@ -1100,22 +1157,57 @@ export default function CabinetDetail() {
             <StatusBadge status={cab.status} />
           </p>
         </div>
+        {canManageNetwork && (
+          <div className="flex flex-wrap gap-2">
+            <Button asChild size="sm" variant="outline">
+              <Link to="/app/cabinets" state={{ editCabinetId: cab._id }}>
+                <Pencil className="size-4" /> {t("Edit cabinet")}
+              </Link>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setMapKind(cab.kind === "tv" ? "cable" : "switch")}
+            >
+              <Link2 className="size-4" /> {t("Map existing")}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                if (cab.kind === "tv") setAddCableOpen(true);
+                else setAddSwitchOpen(true);
+              }}
+            >
+              <Plus className="size-4" />
+              {cab.kind === "tv" ? t("New cable") : t("New switch")}
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* SECTION B — overview: 2/3 location+metrics, 1/3 photo (§7.1). */}
       <div className="grid gap-4 md:grid-cols-3">
-        <Card className="card-layered md:col-span-2 self-start">
+        <Card className="min-w-0 gap-3 py-4 md:col-span-2">
           <CardHeader className="pb-1">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold">
               <MapPin className="size-4 text-primary" /> {t("Location")}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2.5 text-sm">
-            <p className="font-medium">{cab.location}</p>
+            <p className="break-words font-medium">{cab.location}</p>
             {cab.gpsLat != null && cab.gpsLng != null && (
-              <p className="text-xs text-muted-foreground">
-                {t("GPS:")} {cab.gpsLat.toFixed(5)}, {cab.gpsLng.toFixed(5)}
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p className="text-xs text-muted-foreground">
+                  {t("GPS:")} {cab.gpsLat.toFixed(5)}, {cab.gpsLng.toFixed(5)}
+                </p>
+                {isValidMapCoordinate(cab.gpsLat, cab.gpsLng) && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link to={`/app/map?cabinet=${encodeURIComponent(cab._id)}`}>
+                      <MapPin className="size-4" /> {t("View on map")}
+                    </Link>
+                  </Button>
+                )}
+              </div>
             )}
             <Separator className="my-2" />
             {/* §7.5 — compact metric blocks: icon + dynamic count + label. */}
@@ -1153,7 +1245,7 @@ export default function CabinetDetail() {
           </CardContent>
         </Card>
 
-        <Card className="card-layered overflow-hidden self-start">
+        <Card className="min-w-0 gap-3 overflow-hidden py-4">
           <CardHeader className="pb-1">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold">
               <Camera className="size-4 text-primary" /> {t("Cabinet photo")}
@@ -1164,7 +1256,7 @@ export default function CabinetDetail() {
               <img
                 src={cab.photoUrl}
                 alt={t("{name} photo", { name: cab.name })}
-                className="max-h-44 w-full rounded-lg border object-cover"
+                className="h-28 w-full rounded-lg border object-contain"
               />
             ) : (
               // §8.2 — compact empty state.
@@ -1174,7 +1266,7 @@ export default function CabinetDetail() {
               </div>
             )}
             {canManageNetwork && (
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <input
                   ref={photoInputRef}
                   type="file"
@@ -1221,7 +1313,8 @@ export default function CabinetDetail() {
       <Tabs
         value={activeTab}
         onValueChange={(value) => {
-          if (currentCabinetId) setTabSelection({ cabinetId: currentCabinetId, value });
+          if (currentCabinetId)
+            setTabSelection({ cabinetId: currentCabinetId, value });
         }}
       >
         {/* §9 — compact tab bar: clear active state, count badges, no giant pills. */}
@@ -1287,7 +1380,11 @@ export default function CabinetDetail() {
               (!focusCabinetLoaded && cabinetPages.status === "LoadingMore") ||
               suspendedSwitchPages.status === "LoadingFirstPage" ? (
                 <p className="text-sm text-muted-foreground">
-                  {t(focusCabinetLoaded ? "Loading topology…" : "Loading this cabinet's connections…")}
+                  {t(
+                    focusCabinetLoaded
+                      ? "Loading topology…"
+                      : "Loading this cabinet's connections…",
+                  )}
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -1374,20 +1471,6 @@ export default function CabinetDetail() {
         </TabsContent>
         {cab.kind === "electricity" && (
           <TabsContent value="switches" className="mt-4 space-y-3">
-            {canManageNetwork && (
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setMapKind("switch")}
-                >
-                  <Link2 className="mr-1.5 size-4" /> {t("Map existing")}
-                </Button>
-                <Button size="sm" onClick={() => setAddSwitchOpen(true)}>
-                  <Plus className="mr-1.5 size-4" /> {t("New switch")}
-                </Button>
-              </div>
-            )}
             {switchPages.status === "LoadingFirstPage" ? (
               <p className="text-sm text-muted-foreground">
                 {t("Loading switches…")}
@@ -1423,20 +1506,6 @@ export default function CabinetDetail() {
         )}
         {cab.kind === "tv" && (
           <TabsContent value="cables" className="mt-4 space-y-3">
-            {canManageNetwork && (
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setMapKind("cable")}
-                >
-                  <Link2 className="mr-1.5 size-4" /> {t("Map existing")}
-                </Button>
-                <Button size="sm" onClick={() => setAddCableOpen(true)}>
-                  <Plus className="mr-1.5 size-4" /> {t("New cable")}
-                </Button>
-              </div>
-            )}
             {cablePages.status === "LoadingFirstPage" ? (
               <p className="text-sm text-muted-foreground">
                 {t("Loading cables…")}

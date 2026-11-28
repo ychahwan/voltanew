@@ -755,7 +755,6 @@ export default function Expenses() {
     {
       key: "amount",
       header: t("Amount"),
-      align: "right",
       value: (x) => x.amount,
       render: (x) => (
         <span className="whitespace-nowrap font-semibold text-rose-600 dark:text-rose-400">

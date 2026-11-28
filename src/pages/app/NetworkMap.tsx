@@ -2,7 +2,7 @@ import { usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Badge } from "@/components/ui/badge";
@@ -91,6 +91,7 @@ export default function NetworkMap() {
   );
   const cabinets = cabinetPages.results;
   const cabinetPageStatus = cabinetPages.status;
+  const cabinetPagesLoaded = cabinetPageStatus === "Exhausted";
   const loadMoreCabinets = cabinetPages.loadMore;
   const topologyStatsPages = usePaginatedQuery(
     api.cabinets.topologyStatsPage,
@@ -131,6 +132,10 @@ export default function NetworkMap() {
     }
   }, [cabinetPageStatus, loadMoreCabinets]);
   const navigate = useNavigate();
+  const { key: locationKey } = useLocation();
+  const [searchParams] = useSearchParams();
+  const requestedCabinetId = searchParams.get("cabinet");
+  const focusedLocation = useRef<string | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Map<string, { marker: L.Marker; kind: string; status: string }>>(new Map());
   const flowLinesRef = useRef<Array<{
@@ -418,6 +423,16 @@ export default function NetworkMap() {
     const resizeFrame = window.requestAnimationFrame(() => {
       if (mapRef.current !== map) return;
       map.invalidateSize({ pan: false });
+      // Wait until topology paging is finished so a later page cannot reset the initial focus.
+      if (requestedCabinetId && cabinetPagesLoaded && focusedLocation.current !== locationKey) {
+        const entry = markerRegistry.get(requestedCabinetId);
+        if (entry) {
+          focusedLocation.current = locationKey;
+          setSelected(requestedCabinetId);
+          map.setView(entry.marker.getLatLng(), 16, { animate: false });
+          return;
+        }
+      }
       if (bounds.isValid()) map.fitBounds(bounds.pad(0.25), { maxZoom: 16 });
     });
     return () => {
@@ -433,6 +448,9 @@ export default function NetworkMap() {
     filteredCabinets,
     cabinetById,
     flowEdges,
+    cabinetPagesLoaded,
+    locationKey,
+    requestedCabinetId,
   ]);
 
   // Selection highlight: re-icon the affected markers without rebuilding the

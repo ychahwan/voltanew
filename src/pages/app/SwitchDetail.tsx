@@ -10,6 +10,7 @@ import { useLanguage } from "@/lib/i18n";
 import { switchTypeLabels } from "@/lib/switch-types";
 import { fmtMoney, MONTH_NAMES } from "@/lib/format";
 import { HistoryTimeline } from "@/components/HistoryTimeline";
+import { StatusBadge } from "@/components/StatusBadge";
 import { SwitchDetailsDialog } from "@/components/SwitchDetailsDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,7 +52,7 @@ export default function SwitchDetail() {
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">{t("Switch not found.")}</p>
         <Button asChild variant="outline">
-          <Link to="/app/network"><ArrowLeft className="mr-2 size-4" />{t("Back to network")}</Link>
+          <Link to="/app/network"><ArrowLeft className="size-4 rtl:rotate-180" />{t("Back to network")}</Link>
         </Button>
       </div>
     );
@@ -69,14 +70,17 @@ export default function SwitchDetail() {
   ];
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-5">
+    <main className="mx-auto w-full min-w-0 max-w-7xl space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-start gap-3">
-          <Button asChild variant="outline" size="icon" aria-label={t("Back to network")}>
-            <Link to="/app/network"><ArrowLeft className="size-4" /></Link>
+          <Button asChild variant="outline" size="icon" className="shrink-0">
+            <Link to="/app/network" aria-label={t("Back to network")}><ArrowLeft className="size-4 rtl:rotate-180" /></Link>
           </Button>
           <div className="min-w-0">
-            <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Zap className="size-6 text-amber-600" />{t("Switch {code}", { code: sw.code })}</h1>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="flex min-w-0 items-center gap-2 text-2xl font-semibold tracking-tight"><Zap aria-hidden="true" className="size-6 shrink-0 text-primary" /><span className="wrap-anywhere">{t("Switch {code}", { code: sw.code })}</span></h1>
+              <StatusBadge status={sw.status} prominent={sw.status === "archived"} />
+            </div>
             <p className="mt-1 text-sm text-muted-foreground">{t("Switch details and history")}</p>
           </div>
         </div>
@@ -94,21 +98,22 @@ export default function SwitchDetail() {
       </div>
 
       <Tabs defaultValue={searchParams.get("tab") === "history" ? "history" : "details"} className="space-y-4">
-        <TabsList className="max-w-full overflow-x-auto">
-          <TabsTrigger value="details">{t("Details")}</TabsTrigger>
-          <TabsTrigger value="readings"><Gauge className="mr-1.5 size-4" />{t("Readings")}</TabsTrigger>
-          <TabsTrigger value="history"><History className="mr-1.5 size-4" />{t("History")}</TabsTrigger>
-        </TabsList>
+        <div className="min-w-0 overflow-x-auto">
+          <TabsList className="h-9 w-fit max-w-none p-1">
+            <TabsTrigger value="details">{t("Details")}</TabsTrigger>
+            <TabsTrigger value="readings" className="gap-1.5"><Gauge className="size-4" />{t("Readings")}</TabsTrigger>
+            <TabsTrigger value="history" className="gap-1.5"><History className="size-4" />{t("History")}</TabsTrigger>
+          </TabsList>
+        </div>
         <TabsContent value="details">
-          <Card>
-            <CardHeader><CardTitle>{t("Switch configuration")}</CardTitle></CardHeader>
+          <Card className="min-w-0 gap-4 rounded-xl py-4 shadow-none">
+            <CardHeader><CardTitle className="text-base">{t("Switch configuration")}</CardTitle></CardHeader>
             <CardContent className="grid min-w-0 grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
               <Info label={t("Code")} value={<span className="font-mono">{sw.code}</span>} />
               <Info label={t("Cable code")} value={<span className="inline-flex items-center gap-1"><Cable className="size-4" />{sw.cableCode}</span>} />
               <Info label={t("Type")} value={sw.type} />
               <Info label={t("Billing")} value={sw.billingMode === "consumption" ? t("By consumption") : t("Fixed sum")} />
               <Info label={t("Pricing")} value={sw.priceMode === "fixed" && sw.price !== undefined ? fmtMoney(sw.price, currency) : sw.priceMode === "percent" ? t("{percent}% of official", { percent: sw.percentOf ?? 100 }) : t("Official price")} />
-              <Info label={t("Status")} value={t(sw.status)} />
               <Info label={t("Cabinet")} value={<Link className="text-primary hover:underline" to={`/app/cabinets/${sw.cabinetId}`}>{sw.cabinetCode ?? String(sw.cabinetId)}</Link>} />
               <Info label={t("Client")} value={canViewClient && sw.clientName ? <Link className="text-primary hover:underline" to={`/app/clients/${sw.clientId}`}>{sw.clientName}</Link> : sw.clientName ?? String(sw.clientId)} />
             </CardContent>
@@ -121,6 +126,7 @@ export default function SwitchDetail() {
             rowKey={(row) => row._id}
             pageSize={25}
             maxPageSize={25}
+            isLoading={readingPages.status === "LoadingFirstPage"}
             hasMoreRows={readingPages.status === "CanLoadMore"}
             isLoadingMore={readingPages.status === "LoadingMore"}
             onLoadMore={(pageSize) => readingPages.loadMore(pageSize)}

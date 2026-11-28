@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DataTable, type Column } from "@/components/DataTable";
+import { DirectoryMetrics } from "@/components/DirectoryMetrics";
 import { usePeriod } from "@/hooks/use-period";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -79,6 +80,7 @@ import {
   Trash2,
   Hash,
   CalendarClock,
+  Clock,
   Tv,
   Zap,
   Shuffle,
@@ -127,7 +129,7 @@ function BillKindBadge({ kind }: { kind: BillKind }) {
 type Bill = FunctionReturnType<typeof api.bills.list>["page"][number];
 
 export default function Bills() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const { user } = useAuth();
   const role = user?.role;
   const canGenerate =
@@ -193,6 +195,10 @@ export default function Bills() {
   // period is empty but bills exist elsewhere (e.g. a bill #27 seen on a
   // client page lives in another month).
   const billPeriods = useQuery(api.bills.listPeriods, {});
+  const billedTotals = useQuery(
+    api.bills.totalsByPeriod,
+    validPeriod && role && role !== ROLES.CUSTOMER ? { year, month } : "skip",
+  );
   const selectedPeriodBillCount = billPeriods?.available
     ? billPeriods.periods.find(
         (period) => period.year === year && period.month === month,
@@ -599,7 +605,6 @@ export default function Bills() {
     {
       key: "lines",
       header: t("Lines"),
-      align: "right",
       value: (b) => b.lines.length,
       render: (b) => (
         <span className="text-muted-foreground">{b.lines.length}</span>
@@ -608,7 +613,6 @@ export default function Bills() {
     {
       key: "total",
       header: t("Total"),
-      align: "right",
       value: (b) => b.total,
       render: (b) => (
         <span className="font-semibold">{fmtMoney(b.total, b.currency)}</span>
@@ -617,7 +621,6 @@ export default function Bills() {
     {
       key: "payment",
       header: t("Paid / Due"),
-      align: "right",
       sortable: false,
       render: (b) => {
         if (!b.paymentSummaryAvailable) {
@@ -633,7 +636,7 @@ export default function Bills() {
           return <span className="text-xs text-muted-foreground">—</span>;
         }
         return (
-          <div className="ml-auto w-32 space-y-1">
+          <div className="w-32 space-y-1">
             {/* Fill width = paid share of the total; emerald reads as "collected". */}
             <Progress
               value={b.total > 0 ? Math.min(100, (paid / b.total) * 100) : 0}
@@ -685,9 +688,8 @@ export default function Bills() {
       key: "actions",
       header: t("Actions"),
       sortable: false,
-      align: "right",
       render: (b) => (
-        <div className="flex justify-end gap-1">
+        <div className="flex items-center gap-1">
           {canOverride && b.clientInfo?.status !== "archived" && b.paymentSummaryAvailable && b.status !== "void" && (
             <Button
               variant="ghost"
@@ -808,7 +810,7 @@ export default function Bills() {
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select
             value={String(month)}
             onValueChange={(v) => setMonth(Number(v))}
@@ -914,6 +916,28 @@ export default function Bills() {
                   "Bill generation stopped safely. Review the tenant data, then retry.",
                 )}
         </p>
+      )}
+
+      {validPeriod && role && role !== ROLES.CUSTOMER && (
+        <DirectoryMetrics
+          locale={lang}
+          metrics={[
+            { label: t("Bills this period"), count: selectedPeriodBillCount, icon: ReceiptText },
+            {
+              label: t("Billed this period"),
+              amounts: billedTotals?.available
+                ? billedTotals.totals.map(({ total, currency }) => fmtMoney(total, currency))
+                : undefined,
+              icon: Banknote,
+            },
+            {
+              label: t("Overdue bills · all periods"),
+              count: overdueAgeing?.available ? overdueAgeing.count : undefined,
+              icon: Clock,
+              tone: "bg-destructive/10 text-destructive",
+            },
+          ]}
+        />
       )}
 
       {overdueAgeing && overdueAgeing.count > 0 && (

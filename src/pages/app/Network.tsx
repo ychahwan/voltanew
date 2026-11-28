@@ -33,6 +33,7 @@ import {
   type StatusTaskContext,
 } from "@/components/StatusTaskPrompt";
 import { useAuth } from "@/hooks/use-auth";
+import { DirectoryMetrics } from "@/components/DirectoryMetrics";
 import { useLanguage } from "@/lib/i18n";
 import { ROLES } from "@/convex/schema";
 import { switchTypeLabels } from "@/lib/switch-types";
@@ -50,8 +51,10 @@ import {
   Cable,
   History,
   Link2,
+  Eye,
   Pencil,
   Plus,
+  PlugZap,
   Trash2,
   Tv,
   Zap,
@@ -109,7 +112,7 @@ const SWITCH_BILLING_MODES = ["fixed", "consumption"] as const;
 
 export default function Network() {
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const canManageNetwork =
     user?.role === ROLES.TENANT_ADMIN ||
     user?.role === ROLES.PLATFORM_ADMIN ||
@@ -119,7 +122,9 @@ export default function Network() {
   const [cableSearch, setCableSearch] = useState("");
   const [switchSearch, setSwitchSearch] = useState("");
   const [cableFilters, setCableFilters] = useState<Record<string, string>>({});
-  const [switchFilters, setSwitchFilters] = useState<Record<string, string>>({});
+  const [switchFilters, setSwitchFilters] = useState<Record<string, string>>(
+    {},
+  );
   const [cablePageSize, setCablePageSize] = useState(50);
   const [switchPageSize, setSwitchPageSize] = useState(50);
   const [cableCursorState, setCableCursorState] = useState<CursorPageState>({
@@ -146,10 +151,20 @@ export default function Network() {
     );
     return () => window.clearTimeout(timer);
   }, [switchSearchInput]);
-  const cableStatus = ASSET_STATUSES.find((status) => status === cableFilters.status);
-  const switchStatus = ASSET_STATUSES.find((status) => status === switchFilters.status);
-  const switchBillingMode = SWITCH_BILLING_MODES.find((mode) => mode === switchFilters.billingMode);
-  const cableQueryKey = JSON.stringify([cableSearch, cableStatus ?? "", cablePageSize]);
+  const cableStatus = ASSET_STATUSES.find(
+    (status) => status === cableFilters.status,
+  );
+  const switchStatus = ASSET_STATUSES.find(
+    (status) => status === switchFilters.status,
+  );
+  const switchBillingMode = SWITCH_BILLING_MODES.find(
+    (mode) => mode === switchFilters.billingMode,
+  );
+  const cableQueryKey = JSON.stringify([
+    cableSearch,
+    cableStatus ?? "",
+    cablePageSize,
+  ]);
   const switchQueryKey = JSON.stringify([
     switchSearch,
     switchFilters.type ?? "",
@@ -158,7 +173,10 @@ export default function Network() {
     switchPageSize,
   ]);
   const activeCableCursor = getCursorPageState(cableCursorState, cableQueryKey);
-  const activeSwitchCursor = getCursorPageState(switchCursorState, switchQueryKey);
+  const activeSwitchCursor = getCursorPageState(
+    switchCursorState,
+    switchQueryKey,
+  );
   const cablePage = useQuery(api.network.tvCablePage, {
     ...(cableSearch.length >= 2 ? { search: cableSearch } : {}),
     ...(cableStatus ? { status: cableStatus } : {}),
@@ -178,6 +196,8 @@ export default function Network() {
     },
   });
   const directoryCounts = useQuery(api.network.directoryCounts, {});
+  const cableCount = directoryCounts?.tvCables;
+  const switchCount = directoryCounts?.switches;
   const cables = cablePage?.page ?? EMPTY_CABLES;
   const switches = switchPage?.page ?? EMPTY_SWITCHES;
   const settings = useQuery(api.settings.get, {});
@@ -416,7 +436,6 @@ export default function Network() {
     {
       key: "price",
       header: t("Price"),
-      align: "right",
       value: (c) => c.price ?? -1,
       render: (c) => {
         if (c.priceMode === "percent") {
@@ -482,7 +501,9 @@ export default function Network() {
             title={t("History")}
             aria-label={t("View cable history")}
           >
-            <Link to={`/app/network/cables/${c._id}?tab=history`}><History className="size-4" /></Link>
+            <Link to={`/app/network/cables/${c._id}?tab=history`}>
+              <History className="size-4" />
+            </Link>
           </Button>
           <Button
             variant="ghost"
@@ -554,13 +575,13 @@ export default function Network() {
       render: (s) => (
         <Link
           to={`/app/network/switches/${s._id}`}
-          className="inline-flex items-start gap-1.5 text-left font-mono text-xs text-primary hover:underline"
+          className="inline-flex items-start gap-1.5 text-start font-mono text-xs text-primary hover:underline"
           title={t("View switch details")}
         >
           <Zap className="mt-0.5 size-3.5" />
           <span>
             {s.code}
-            <span className="block font-sans text-[10px] text-muted-foreground">
+            <span className="block font-sans text-xs text-muted-foreground">
               {t("cable")} {s.cableCode}
             </span>
           </span>
@@ -635,9 +656,22 @@ export default function Network() {
       key: "actions",
       header: t("Actions"),
       sortable: false,
-      align: "right",
       render: (s) => (
-        <div className="flex justify-end gap-1">
+        <div className="flex items-center gap-1">
+          <Button
+            asChild
+            variant="ghost"
+            size="icon"
+            className="size-8 text-muted-foreground hover:text-foreground"
+          >
+            <Link
+              to={`/app/network/switches/${s._id}`}
+              title={t("View switch details")}
+              aria-label={t("View switch details")}
+            >
+              <Eye className="size-4" />
+            </Link>
+          </Button>
           <Button
             variant="ghost"
             size="icon"
@@ -656,7 +690,9 @@ export default function Network() {
             title={t("History")}
             aria-label={t("View switch history")}
           >
-            <Link to={`/app/network/switches/${s._id}?tab=history`}><History className="size-4" /></Link>
+            <Link to={`/app/network/switches/${s._id}?tab=history`}>
+              <History className="size-4" />
+            </Link>
           </Button>
           <Button
             variant="ghost"
@@ -734,7 +770,7 @@ export default function Network() {
             )}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => setCableOpen(true)}>
             <Plus className="size-4" /> {t("New TV cable")}
           </Button>
@@ -743,6 +779,22 @@ export default function Network() {
           </Button>
         </div>
       </div>
+
+      <DirectoryMetrics
+        locale={lang}
+        metrics={[
+          {
+            label: t("Connected devices"),
+            count:
+              cableCount == null || switchCount == null
+                ? null
+                : cableCount + switchCount,
+            icon: PlugZap,
+          },
+          { label: t("TV cables"), count: cableCount, icon: Cable },
+          { label: t("Switches"), count: switchCount, icon: Zap },
+        ]}
+      />
 
       <Tabs defaultValue="cables">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1338,12 +1390,19 @@ export default function Network() {
                 pageNumber: activeCableCursor.pageIndex + 1,
                 canPrevious: activeCableCursor.pageIndex > 0,
                 canNext: Boolean(cablePage && !cablePage.isDone),
-                onPrevious: () => setCableCursorState((state) =>
-                  getPreviousCursorPageState(state, cableQueryKey)),
+                onPrevious: () =>
+                  setCableCursorState((state) =>
+                    getPreviousCursorPageState(state, cableQueryKey),
+                  ),
                 onNext: () => {
                   if (!cablePage || cablePage.isDone) return;
                   setCableCursorState((state) =>
-                    getNextCursorPageState(state, cableQueryKey, cablePage.continueCursor));
+                    getNextCursorPageState(
+                      state,
+                      cableQueryKey,
+                      cablePage.continueCursor,
+                    ),
+                  );
                 },
                 onPageSizeChange: setCablePageSize,
               }}
@@ -1372,7 +1431,9 @@ export default function Network() {
               }
             />
             <p className="mt-3 text-center text-xs text-muted-foreground">
-              {t("Search and status filters apply across all TV cables before pagination.")}
+              {t(
+                "Search and status filters apply across all TV cables before pagination.",
+              )}
             </p>
           </div>
         </TabsContent>
@@ -1390,9 +1451,9 @@ export default function Network() {
                 directoryCounts?.switches != null,
                 Boolean(
                   switchSearchInput.trim() ||
-                    switchFilters.type ||
-                    switchBillingMode ||
-                    switchStatus
+                  switchFilters.type ||
+                  switchBillingMode ||
+                  switchStatus,
                 ),
               )}
               isLoading={switchPage === undefined}
@@ -1400,12 +1461,19 @@ export default function Network() {
                 pageNumber: activeSwitchCursor.pageIndex + 1,
                 canPrevious: activeSwitchCursor.pageIndex > 0,
                 canNext: Boolean(switchPage && !switchPage.isDone),
-                onPrevious: () => setSwitchCursorState((state) =>
-                  getPreviousCursorPageState(state, switchQueryKey)),
+                onPrevious: () =>
+                  setSwitchCursorState((state) =>
+                    getPreviousCursorPageState(state, switchQueryKey),
+                  ),
                 onNext: () => {
                   if (!switchPage || switchPage.isDone) return;
                   setSwitchCursorState((state) =>
-                    getNextCursorPageState(state, switchQueryKey, switchPage.continueCursor));
+                    getNextCursorPageState(
+                      state,
+                      switchQueryKey,
+                      switchPage.continueCursor,
+                    ),
+                  );
                 },
                 onPageSizeChange: setSwitchPageSize,
               }}
@@ -1452,7 +1520,9 @@ export default function Network() {
               }
             />
             <p className="mt-3 text-center text-xs text-muted-foreground">
-              {t("Search, type, billing, and status filters apply across all switches before pagination.")}
+              {t(
+                "Search, type, billing, and status filters apply across all switches before pagination.",
+              )}
             </p>
           </div>
         </TabsContent>

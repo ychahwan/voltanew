@@ -30,6 +30,7 @@ import { DataTable, type Column } from "@/components/DataTable";
 import { SearchCombobox } from "@/components/SearchCombobox";
 import { NotifyClientsDialog } from "@/components/NotifyClientsDialog";
 import { BalanceReconciliationCard } from "@/components/BalanceReconciliationCard";
+import { DirectoryMetrics } from "@/components/DirectoryMetrics";
 import { formatAmountsByCurrency, fmtMoney } from "@/lib/format";
 import { selectVisibleRows } from "@/lib/client-table";
 import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
@@ -39,13 +40,17 @@ import { useLanguage } from "@/lib/i18n";
 import {
   Archive,
   BadgePercent,
+  CircleCheck,
+  CircleOff,
   MessageSquareText,
+  Eye,
   Pencil,
   Plus,
   ShieldCheck,
   UserCircle,
   UserRound,
   UserPlus,
+  Users,
 } from "lucide-react";
 
 type Client = FunctionReturnType<
@@ -62,7 +67,7 @@ const STATUS_STYLE: Record<string, string> = {
 const CLIENT_STATUSES = ["active", "suspended", "archived"] as const;
 
 export default function Clients() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const { user } = useAuth();
   const canArchiveClients =
     user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
@@ -100,7 +105,9 @@ export default function Clients() {
     exactNetworkSearchEnabled
       ? "skip"
       : {
-          ...(debouncedDirectorySearch ? { search: debouncedDirectorySearch } : {}),
+          ...(debouncedDirectorySearch
+            ? { search: debouncedDirectorySearch }
+            : {}),
           ...(clientStatusFilter ? { status: clientStatusFilter } : {}),
         },
     { initialNumItems: 25 },
@@ -128,6 +135,12 @@ export default function Clients() {
       : "skip",
   );
   const overviewCounts = useQuery(api.overview.summary, {});
+  const totalClients = overviewCounts?.available
+    ? overviewCounts.clientCount
+    : null;
+  const activeClients = overviewCounts?.available
+    ? overviewCounts.activeClients
+    : null;
   const clients = useMemo(() => {
     if (exactNetworkSearchEnabled) {
       return exactNetworkMatch ? [exactNetworkMatch] : [];
@@ -522,9 +535,22 @@ export default function Clients() {
       key: "actions",
       header: t("Actions"),
       sortable: false,
-      align: "right",
       render: (c) => (
-        <div className="flex justify-end gap-1">
+        <div className="flex items-center gap-1">
+          <Button
+            asChild
+            variant="ghost"
+            size="icon"
+            className="size-8 text-muted-foreground hover:text-foreground"
+          >
+            <Link
+              to={`/app/clients/${c._id}`}
+              title={t("View client details")}
+              aria-label={t("View client details")}
+            >
+              <Eye className="size-4" />
+            </Link>
+          </Button>
           <Button
             variant="ghost"
             size="icon"
@@ -576,12 +602,14 @@ export default function Clients() {
               c.status === "archived"
                 ? t("Billing waivers are unavailable for archived clients")
                 : c.waived
-                ? t("Remove payment waiver (resume billing)")
-                : t("Waive from payment (no bills generated)")
+                  ? t("Remove payment waiver (resume billing)")
+                  : t("Waive from payment (no bills generated)")
             }
-            aria-label={c.status === "archived"
-              ? t("Billing waivers are unavailable for archived clients")
-              : t("Toggle payment waiver")}
+            aria-label={
+              c.status === "archived"
+                ? t("Billing waivers are unavailable for archived clients")
+                : t("Toggle payment waiver")
+            }
           >
             <BadgePercent className="size-3.5" />
           </Button>
@@ -862,6 +890,31 @@ export default function Clients() {
         </DialogContent>
       </Dialog>
 
+      <DirectoryMetrics
+        locale={lang}
+        total={totalClients}
+        metrics={[
+          { label: t("Total clients"), count: totalClients, icon: Users },
+          {
+            label: t("Active clients"),
+            count: activeClients,
+            icon: CircleCheck,
+            tone: STATUS_STYLE.active,
+            share: true,
+          },
+          {
+            label: t("Suspended or archived"),
+            count:
+              totalClients == null || activeClients == null
+                ? null
+                : totalClients - activeClients,
+            icon: CircleOff,
+            tone: STATUS_STYLE.suspended,
+            share: true,
+          },
+        ]}
+      />
+
       {canReviewClientBalances && settings?.tenantId && (
         <BalanceReconciliationCard
           key={settings._id ?? settings.tenantId}
@@ -886,9 +939,9 @@ export default function Clients() {
             overviewCounts?.available,
             Boolean(
               directorySearch.trim() ||
-                clientStatusFilter ||
-                zoneFilter ||
-                cabinetFilter
+              clientStatusFilter ||
+              zoneFilter ||
+              cabinetFilter,
             ),
           )}
           hasMoreRows={directoryHasMore}
@@ -983,10 +1036,10 @@ export default function Clients() {
         filteredStatus={clientStatusFilter}
         filteredAudienceUnavailable={Boolean(
           zoneFilter ||
-            cabinetFilter ||
-            (directorySearch.trim().length > 0 &&
-              directorySearch.trim().length < 2 &&
-              !isExactClientIdentifierSearch(directorySearch.trim())),
+          cabinetFilter ||
+          (directorySearch.trim().length > 0 &&
+            directorySearch.trim().length < 2 &&
+            !isExactClientIdentifierSearch(directorySearch.trim())),
         )}
         initialClientId={notifyTarget?._id ?? null}
       />
