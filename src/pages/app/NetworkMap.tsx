@@ -5,8 +5,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { NetworkTopologyExplorer } from "@/components/NetworkTopologyExplorer";
-import type { TopologyCabinet, TopologyView } from "@/lib/network-topology-layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -109,7 +107,6 @@ export default function NetworkMap() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [cabinetSearch, setCabinetSearch] = useState<string>("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [view, setView] = useState<"map" | TopologyView>("map");
   // Debounced: every applied change rebuilds the Leaflet layer, so typing must
   // not re-create the map on each keystroke.
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -258,35 +255,6 @@ export default function NetworkMap() {
     [cabinets, kindFilter, zoneFilter, statusFilter, searchTerm],
   );
 
-  const topologyCabinets = useMemo<TopologyCabinet[]>(
-    () => cabinets.map((c) => ({
-      id: c._id,
-      parentId: c.parentCabinetId ?? null,
-      code: c.code,
-      name: c.name,
-      status: c.status,
-      kind: c.kind,
-      zone: c.zone ?? null,
-      location: c.location ?? null,
-      amperage: topologyStatsById.get(c._id)?.amperage ?? null,
-      switchCount: topologyStatsById.get(c._id)?.switchCount ?? null,
-      customerCount: topologyStatsById.get(c._id)?.customerCount ?? null,
-    })),
-    [cabinets, topologyStatsById],
-  );
-  const topologyFilters = useMemo(
-    () => ({
-      status: statusFilter === "all" ? undefined : statusFilter,
-      zone: zoneFilter === "all" ? undefined : zoneFilter,
-      kind: kindFilter === "all" ? undefined : kindFilter,
-      search: searchTerm || undefined,
-    }),
-    [statusFilter, zoneFilter, kindFilter, searchTerm],
-  );
-  useEffect(() => {
-    if (view === "map") window.setTimeout(() => mapRef.current?.invalidateSize({ pan: false }), 50);
-  }, [view]);
-
   const formatMetric = (value: number | null | undefined, suffix = "") =>
     value == null ? "—" : `${Math.round(value).toLocaleString()}${suffix}`;
   const selectedCabinetSummary = selectedCabinet
@@ -373,14 +341,10 @@ export default function NetworkMap() {
       attribution: "&copy; OpenTopoMap, OpenStreetMap contributors",
       maxZoom: 17,
     });
-    const dark = L.tileLayer(
-      "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-      { attribution: "&copy; CARTO, OpenStreetMap contributors", maxZoom: 19 },
-    );
     streets.addTo(map);
     L.control
       .layers(
-        { Street: streets, Satellite: satellite, Terrain: terrain, Dark: dark },
+        { Street: streets, Satellite: satellite, Terrain: terrain },
         undefined,
         { position: "topright" },
       )
@@ -580,26 +544,7 @@ export default function NetworkMap() {
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1" role="group" aria-label={t("Map view")}>
-        {([["map", "Geographic map"], ["vertical", "Vertical flow"], ["horizontal", "Horizontal flow"], ["radial", "Spider view"]] as const).map(([value, label]) => (
-          <Button key={value} size="sm" variant={view === value ? "secondary" : "ghost"} className="h-8 px-2.5" aria-pressed={view === value} onClick={() => setView(value)}>{t(label)}</Button>
-        ))}
-      </div>
-
-      {view !== "map" && (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <NetworkTopologyExplorer
-            cabinets={topologyCabinets}
-            filters={topologyFilters}
-            view={view}
-            selectedId={selected}
-            onSelect={setSelected}
-            onOpenCabinet={(id) => navigate(`/app/cabinets/${id}`)}
-          />
-        </div>
-      )}
-
-      <div className={`relative min-h-0 flex-1 ${view !== "map" ? "hidden" : ""}`}>
+      <div className="relative min-h-0 flex-1">
         {/* Always mounted — the map effect targets this node via ref. */}
         <div ref={containerRef} id="cabinet-map" className="absolute inset-0 z-0 overflow-hidden rounded-2xl border shadow-sm" />
 
@@ -626,14 +571,14 @@ export default function NetworkMap() {
         </div>
 
         {/* Missing GPS: a popover instead of a block that pushed the page down. */}
-        <div className="absolute end-3 top-3 z-[450]">
+        <div className="absolute end-3 bottom-8 z-[450]">
           <Popover>
             <PopoverTrigger asChild>
               <Button size="sm" variant="outline" className="h-8 bg-background/95 shadow-sm backdrop-blur">
                 <MapPin className="size-3.5 text-amber-500" /> {t("Missing GPS")} ({missing.length})
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="z-[1000] w-80 p-2">
+            <PopoverContent side="top" align="end" className="z-[1000] w-80 p-2">
               {missing.length === 0 ? (
                 <p className="p-2 text-sm text-muted-foreground">{t("Every cabinet in this filter is mapped.")}</p>
               ) : (
