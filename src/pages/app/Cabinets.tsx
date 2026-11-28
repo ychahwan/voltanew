@@ -57,6 +57,9 @@ import {
   ArrowDownUp,
   ChevronDown,
   ChevronRight,
+  CircleCheck,
+  CircleOff,
+  Eye,
   MapPin,
   Pencil,
   PlugZap,
@@ -97,7 +100,7 @@ const CABINET_STATES: Cabinet["status"][] = [
 
 export default function Cabinets() {
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, lang, dir } = useLanguage();
   const role = user?.role;
   // Same guard as the backend's canManageNetwork.
   const canManageNetwork =
@@ -153,6 +156,25 @@ export default function Cabinets() {
     },
   });
   const overviewCounts = useQuery(api.overview.summary, {});
+  const deviceCounts = useQuery(api.network.directoryCounts, {});
+  const total = overviewCounts?.available ? overviewCounts.cabinetCount : null;
+  const offline = overviewCounts?.available
+    ? overviewCounts.offlineCabinetCount
+    : null;
+  const operational = overviewCounts?.available
+    ? overviewCounts.cabinetCount -
+      overviewCounts.offlineCabinetCount -
+      overviewCounts.maintenanceCabinetCount
+    : null;
+  const devices =
+    deviceCounts?.switches != null && deviceCounts.tvCables != null
+      ? deviceCounts.switches + deviceCounts.tvCables
+      : null;
+  const numberFormat = new Intl.NumberFormat(lang);
+  const percentFormat = new Intl.NumberFormat(lang, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  });
   const cabinets = cabinetPage?.page ?? [];
   const settings = useQuery(api.settings.get, {});
   const configuredZones = settings?.zones ?? [];
@@ -351,20 +373,11 @@ export default function Cabinets() {
       key: "location",
       header: t("Location"),
       value: (c) => c.location,
-      render: (c) => (
-        <span className="flex items-center gap-1.5 text-muted-foreground">
-          <MapPin className="size-3.5" /> {c.location}
-        </span>
-      ),
-    },
-    {
-      key: "gps",
-      header: t("GPS"),
-      value: (c) => (c.gpsLat != null ? `${c.gpsLat},${c.gpsLng}` : ""),
       render: (c) =>
-        c.gpsLat != null ? (
-          <span className="font-mono text-xs text-muted-foreground">
-            {c.gpsLat.toFixed(4)}, {c.gpsLng?.toFixed(4)}
+        c.location ? (
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <MapPin className="size-3.5 shrink-0" aria-hidden="true" />{" "}
+            {c.location}
           </span>
         ) : (
           "—"
@@ -425,54 +438,80 @@ export default function Cabinets() {
       header: t("Actions"),
       sortable: false,
       align: "right",
-      render: (c) =>
-        canManageNetwork ? (
-          <div className="flex justify-end gap-1">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-8 text-primary hover:text-primary/80"
-                  onClick={() => openEdit(c)}
-                  aria-label={t("View & edit cabinet")}
+      render: (c) => (
+        <div className="flex justify-end gap-1">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                asChild
+                variant="ghost"
+                size="icon"
+                className="size-8 text-muted-foreground"
+              >
+                <Link
+                  to={`/app/cabinets/${c._id}`}
+                  aria-label={t("View cabinet")}
                 >
-                  <Pencil className="size-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("View & edit cabinet")}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-8 text-destructive hover:text-destructive"
-                  onClick={() => setDeleteTarget(c)}
-                  aria-label={t("Delete cabinet")}
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("Delete cabinet")}</TooltipContent>
-            </Tooltip>
-          </div>
-        ) : null,
+                  <Eye className="size-4" />
+                </Link>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("View cabinet")}</TooltipContent>
+          </Tooltip>
+          {canManageNetwork && (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-primary hover:text-primary/80"
+                    onClick={() => openEdit(c)}
+                    aria-label={t("Edit cabinet")}
+                  >
+                    <Pencil className="size-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("Edit cabinet")}</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-destructive hover:text-destructive"
+                    onClick={() => setDeleteTarget(c)}
+                    aria-label={t("Delete cabinet")}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("Delete cabinet")}</TooltipContent>
+              </Tooltip>
+            </>
+          )}
+        </div>
+      ),
     },
   ];
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
-            <Boxes className="size-6 text-primary" /> {t("Cabinets")}
-          </h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            {t(
-              "TV and electricity distribution cabinets — click a code for the full detail view.",
-            )}
-          </p>
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="hidden size-12 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground sm:grid">
+            <Boxes className="size-6" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
+              {t("Cabinets")}
+            </h1>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              {t(
+                "TV and electricity distribution cabinets — click a code for the full detail view.",
+              )}
+            </p>
+          </div>
         </div>
         <Dialog
           open={open}
@@ -686,10 +725,72 @@ export default function Cabinets() {
         </Dialog>
       </div>
 
-      <Tabs defaultValue="list" className="space-y-4">
-        <TabsList>
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          {
+            label: t("Total cabinets"),
+            count: total,
+            icon: Boxes,
+            tone: "bg-primary/10 text-primary",
+          },
+          {
+            label: t("operational"),
+            count: operational,
+            icon: CircleCheck,
+            tone: CABINET_STATUS_STYLE.operational,
+            share: true,
+          },
+          {
+            label: t("offline"),
+            count: offline,
+            icon: CircleOff,
+            tone: CABINET_STATUS_STYLE.offline,
+            share: true,
+          },
+          {
+            label: t("Connected devices"),
+            count: devices,
+            icon: PlugZap,
+            tone: "bg-primary/10 text-primary",
+          },
+        ].map(({ label, count, icon: Icon, tone, share }) => (
+          <div
+            key={label}
+            className="flex min-w-0 items-center gap-2.5 rounded-xl border bg-card p-3 sm:gap-3 sm:p-4"
+          >
+            <span
+              className={`grid size-8 shrink-0 place-items-center rounded-full sm:size-10 ${tone}`}
+            >
+              <Icon className="size-4 sm:size-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <dt className="text-xs font-medium text-muted-foreground first-letter:uppercase sm:text-sm">
+                {label}
+              </dt>
+              <dd className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
+                <span className="text-xl font-semibold sm:text-2xl">
+                  {count == null ? "—" : numberFormat.format(count)}
+                </span>
+                {share && count != null && total != null && total > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    {percentFormat.format(count / total)}
+                  </span>
+                )}
+              </dd>
+            </div>
+          </div>
+        ))}
+      </dl>
+
+      <Tabs defaultValue="list" dir={dir} className="gap-1">
+        <TabsList className="h-auto max-w-full justify-start overflow-x-auto rounded-none bg-transparent p-0 [&_[data-slot=tabs-trigger]]:h-10 [&_[data-slot=tabs-trigger]]:rounded-none [&_[data-state=active]]:border-b-primary [&_[data-state=active]]:bg-transparent [&_[data-state=active]]:text-primary [&_[data-state=active]]:shadow-none dark:[&_[data-state=active]]:bg-transparent dark:[&_[data-state=active]]:text-primary">
           <TabsTrigger value="list" className="gap-1.5">
             <Boxes className="size-4" /> {t("All cabinets")}
+            {total != null && (
+              <Badge variant="secondary" className="tabular-nums">
+                {numberFormat.format(total)}
+              </Badge>
+            )}
           </TabsTrigger>
           <TabsTrigger value="connections" className="gap-1.5">
             <Waypoints className="size-4" /> {t("Connections")}
@@ -697,7 +798,7 @@ export default function Cabinets() {
         </TabsList>
 
         <TabsContent value="list">
-          <div className="rounded-2xl border bg-card p-4 shadow-sm">
+          <div className="min-w-0 rounded-xl border bg-card p-3 shadow-sm sm:p-4">
             <p className="mb-3 text-xs text-muted-foreground">
               {t(
                 "Search, kind, and status filters apply across all cabinets before pagination.",

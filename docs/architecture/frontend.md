@@ -28,6 +28,8 @@ Route inventory and current audit notes: `../inventory/pages.md`. Shared compone
 
 Searchable, cursor-paginated grids keep `DataTable` mounted while first-page query arguments refresh. Show loading status inside the table body and render inert placeholder rows for the active page size; this preserves search/filter state and table height while Convex resolves the new cursor query.
 
+The web Cabinets directory shows tenant-wide totals above its existing filters, using `overview.summary` and `network.directoryCounts`. Offline and maintenance remain distinct; unavailable counts display a dash. The directory has a direct View action alongside the role-gated Edit and Delete actions. GPS remains available in the cabinet forms and details.
+
 Remote-search grids do not locally filter the currently loaded cursor page. Their search callback receives a trimmed term only after the configured minimum (two characters by default), directly from the input event; the page then debounces query arguments. This keeps input state and the remote query in sync without an additional post-render callback cycle. The table tells users when more input is needed. This prevents short terms from appearing to search the full tenant directory when they would only match the loaded page. Tables without a remote-search callback retain local search.
 
 On mobile Home, show KPI trend lines only when the query provides trend data; unavailable history must not be represented by a decorative baseline. Task assignee chips have a visible “Assigned to” label and accessible filter description. The client Search route starts with the keyboard dismissed so its empty-state guidance and tab navigation remain visible until the user focuses the field.

@@ -1986,6 +1986,7 @@ export const AR: Record<string, string> = {
   "Total rated amperage": "إجمالي سعة التيار الاسمية",
   "Linked customers": "العملاء المرتبطون",
   "Total cabinets": "إجمالي الخزائن",
+  "Connected devices": "الأجهزة المتصلة",
   "Total switches": "إجمالي المفاتيح",
   "Combined simulation follows selected trip points and recorded downstream cabinet links. It does not represent live supply.":
     "تتبع المحاكاة المجمعة نقاط الفصل المختارة وروابط الخزائن الفرعية المسجلة. ولا تمثل التغذية الفعلية.",
