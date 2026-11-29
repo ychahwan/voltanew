@@ -216,7 +216,7 @@ export default function Overview() {
             </div>
           )}
 
-          <PowerFlow />
+          {(isAdmin || role === ROLES.OFFICE_OPERATOR || role === ROLES.FIELD_OPERATOR) && <PowerFlow />}
 
           {/* ── Charts row 1: revenue trend + payment methods ── */}
           <div className="grid min-w-0 gap-4 xl:grid-cols-3">

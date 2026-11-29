@@ -107,12 +107,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     path: string;
     collapsed: boolean;
   } | null>(null);
-  // The network map is a canvas: open it with the sidebar collapsed so the
-  // graph gets the full width. The user can still expand it at any time.
+  // Canvas pages open with the sidebar collapsed to give the canvas more room.
+  const isNetworkCanvas = location.pathname === "/app/map" || location.pathname === "/app/map/diagram";
   const sidebarCollapsed =
     sidebarOverride?.path === location.pathname
       ? sidebarOverride.collapsed
-      : location.pathname === "/app/map" || sidebarPreference;
+      : isNetworkCanvas || sidebarPreference;
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -169,7 +169,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-dvh bg-background">
+    <div className="workspace-shell flex min-h-dvh bg-background">
       {/* Sidebar */}
       <aside
         className={cn(

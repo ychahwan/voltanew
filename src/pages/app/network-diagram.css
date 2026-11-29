@@ -1,0 +1,74 @@
+html:has(.network-diagram[data-maximized="true"]) {
+  overflow: hidden;
+}
+
+.workspace-shell:has(.network-diagram[data-maximized="true"]) {
+  visibility: hidden;
+}
+
+.network-diagram[data-maximized="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  background: var(--background);
+  visibility: visible;
+}
+
+.network-diagram .network-diagram-canvas {
+  overscroll-behavior: contain;
+  scrollbar-color: var(--muted-foreground) var(--flow-ground);
+  cursor: grab;
+  --diagram-grid: color-mix(in oklab, var(--primary) 30%, transparent);
+  background:
+    radial-gradient(circle, var(--diagram-grid) 1px, transparent 1.4px) 0 0 / 24px 12px,
+    radial-gradient(circle, var(--diagram-grid) 1px, transparent 1.4px) 12px 6px / 24px 12px,
+    radial-gradient(ellipse at 50% 38%, var(--flow-halo), var(--flow-ground) 65%, var(--background)) center;
+  animation: diagram-grid-drift 8s linear infinite;
+}
+.network-diagram[data-paused="true"] .network-diagram-canvas { animation-play-state: paused; }
+@keyframes diagram-grid-drift { to { background-position: 24px 12px, 36px 18px, center; } }
+.network-diagram-canvas:active { cursor: grabbing; }
+.network-diagram-node { cursor: grab; touch-action: none; user-select: none; }
+.network-diagram-node:active { cursor: grabbing; }
+.network-diagram-hit { fill: transparent; stroke: transparent; }
+.network-diagram-node[data-trace="selected"] .network-diagram-hit { fill: color-mix(in oklab, var(--primary) 11%, transparent); stroke: var(--primary); stroke-width: 2; }
+.network-diagram-node:is(:hover, [data-trace="selected"]) .network-diagram-node-face { fill: var(--accent); stroke: var(--primary); }
+.network-diagram-shadow { fill: color-mix(in oklab, var(--foreground) 17%, transparent); }
+.dark .network-diagram-shadow { fill: #0008; }
+.network-diagram-node[data-kind="cable"] .network-diagram-art { --asset-accent: light-dark(#6a43a7, #c7a4ff); }
+.network-diagram-node[data-kind="customer"] .network-diagram-art { --asset-accent: var(--flow-lit); }
+.network-diagram-node:has(.network-diagram-label[data-status="offline"]) .network-diagram-art { --asset-accent: var(--flow-offline); }
+.network-diagram-node:focus-visible { outline: none; }
+.network-diagram-node:focus-visible .network-diagram-hit { stroke: var(--ring); stroke-width: 2; stroke-dasharray: 4 5; }
+.network-diagram-feed .power-flow__conduit { stroke-width: 7; }
+.network-diagram .network-diagram-feed[data-interrupted="false"] .power-flow__wire {
+  stroke-dasharray: 1 6;
+  animation: diagram-line-flow 1.4s linear infinite;
+}
+.network-diagram[data-paused="true"] .network-diagram-feed[data-interrupted="false"] .power-flow__wire { animation-play-state: paused; }
+@keyframes diagram-line-flow { to { stroke-dashoffset: -7; } }
+@media (prefers-reduced-motion: reduce) {
+  .network-diagram .network-diagram-canvas,
+  .network-diagram .network-diagram-feed[data-interrupted="false"] .power-flow__wire { animation: none; }
+}
+.network-diagram-feed:not([data-trace]) .power-flow__wire { filter: none; }
+.network-diagram-upstream { color: light-dark(#175ca7, #8dcaff); }
+.network-diagram-downstream { color: light-dark(#186a40, #83dfad); }
+.network-diagram-feed[data-trace="upstream"] { --primary: light-dark(#175ca7, #8dcaff); }
+.network-diagram-feed[data-trace="downstream"] { --primary: light-dark(#186a40, #83dfad); }
+.network-diagram-node[data-affected="true"] .network-diagram-node-face { stroke: var(--flow-off); stroke-width: 2; stroke-dasharray: 5 4; }
+.network-diagram-node[data-off="true"] .network-diagram-node-face { fill: color-mix(in oklab, var(--destructive) 16%, var(--card)); }
+.network-diagram-code { font-size: 13px; font-weight: 650; fill: var(--foreground); }
+.network-diagram-label { --recorded-status: var(--muted-foreground); }
+.network-diagram-label:is([data-status="operational"], [data-status="active"]) { --recorded-status: var(--flow-lit); }
+.network-diagram-label:is([data-status="maintenance"], [data-status="suspended"]) { --recorded-status: light-dark(#83530c, #ffd48b); }
+.network-diagram-label[data-status="inactive"] { --recorded-status: var(--flow-off); }
+.network-diagram-label[data-status="offline"] { --recorded-status: var(--flow-offline); }
+.network-diagram-label .network-diagram-status { font-size: 11px; fill: var(--recorded-status); }
+.network-diagram-label .network-diagram-metadata { font-size: 10px; fill: var(--muted-foreground); }
+.network-diagram-status-light { fill: var(--recorded-status); stroke: var(--card); stroke-width: 1; }
+.network-diagram-label[data-status="offline"] .network-diagram-status { font-weight: 750; }
+.network-diagram-label[data-status="offline"] .network-diagram-status-light { stroke-width: 2; }

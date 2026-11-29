@@ -7,6 +7,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -40,6 +41,8 @@ import {
   AlertTriangle,
   Search,
   X,
+  Maximize,
+  Minimize,
 } from "lucide-react";
 
 type Cabinet = FunctionReturnType<
@@ -477,6 +480,27 @@ export default function NetworkMap() {
     }
   }, [simulatedAffectedIds]);
 
+  const [maximized, setMaximized] = useState(false);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => mapRef.current?.invalidateSize({ pan: false }));
+    if (!maximized) return () => window.cancelAnimationFrame(frame);
+    const root = document.documentElement;
+    const previousOverflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    const exitOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      setMaximized(false);
+      fullscreenButton.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", exitOnEscape);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      root.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", exitOnEscape);
+    };
+  }, [maximized]);
+
   const toggleSelectedSimulation = () => {
     if (!selectedCabinet || (pendingSimulationId && !completeNetworkLoaded)) return;
     const next = new Set(effectiveSimulatedCabinetIds);
@@ -501,7 +525,13 @@ export default function NetworkMap() {
   const simulating = effectiveSimulatedCabinetIds.size > 0;
 
   return (
-    <div className="flex h-[calc(100dvh-7.5rem)] min-h-[520px] w-full min-w-0 flex-col gap-3">
+    <div
+      className={cn(
+        "flex w-full min-w-0 flex-col gap-3",
+        maximized ? "fixed inset-0 z-50 overflow-auto bg-background p-3" : "h-[calc(100dvh-7.5rem)] min-h-[520px]",
+      )}
+      data-maximized={maximized}
+    >
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
@@ -517,6 +547,10 @@ export default function NetworkMap() {
           <SummaryItem label={t("Operational")} value={cabinets.filter((cabinet) => cabinet.status === "operational").length} tone="good" />
           <SummaryItem label={t("Need attention")} value={cabinets.filter((cabinet) => cabinet.status !== "operational").length} tone="warn" />
           <SummaryItem label={t("Matching cabinets")} value={filteredCabinets.length} />
+          <Button asChild variant="outline" size="sm"><Link to="/app/map/diagram">{t("Network diagram")}</Link></Button>
+          <Button ref={fullscreenButton} variant="outline" size="sm" onClick={() => setMaximized(!maximized)}>
+            {maximized ? <Minimize /> : <Maximize />}{t(maximized ? "Exit full screen" : "Full screen")}
+          </Button>
         </div>
       </div>
 
