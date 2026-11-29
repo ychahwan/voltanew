@@ -19,7 +19,13 @@ export function friendlyError(
   err: unknown,
   fallback = "Something went wrong. Please try again.",
 ): string {
-  let msg = err instanceof Error ? err.message : String(err ?? "");
+  const data = (err as { data?: unknown } | null)?.data;
+  let msg =
+    typeof data === "string"
+      ? data
+      : err instanceof Error
+        ? err.message
+        : String(err ?? "");
 
   const idx = msg.indexOf("Uncaught Error:");
   if (idx !== -1) {

@@ -8,7 +8,7 @@
  *
  * Requires GEMINI_API_KEY in the Convex deployment environment.
  */
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   action,
   internalAction,
@@ -645,7 +645,7 @@ export const approveAiProposal = mutation({
       throw new Error("Client is no longer in this tenant");
     }
     const currValue = Math.round(proposal.meterValue * 100) / 100;
-    const saved = await writeReadingWithChain(ctx, {
+    const saved = await writeReadingForReview(ctx, {
       tenantId,
       switchId: sw._id,
       clientId: sw.clientId,
@@ -724,7 +724,7 @@ export const rejectAiProposal = mutation({
         throw new Error("Client is no longer in this tenant");
       }
       clientId = sw.clientId;
-      const saved = await writeReadingWithChain(ctx, {
+      const saved = await writeReadingForReview(ctx, {
         tenantId,
         switchId: sw._id,
         clientId: sw.clientId,
@@ -1009,3 +1009,16 @@ export const processOneUpload = internalAction({
 
 // keep type import referenced
 export type UploadId = Id<"uploads">;
+
+/** Surface reading validation failures to the client (prod hides plain Error text). */
+async function writeReadingForReview(
+  ctx: Parameters<typeof writeReadingWithChain>[0],
+  input: Parameters<typeof writeReadingWithChain>[1],
+) {
+  try {
+    return await writeReadingWithChain(ctx, input);
+  } catch (e) {
+    if (e instanceof ConvexError) throw e;
+    throw new ConvexError(e instanceof Error ? e.message : "Could not save reading");
+  }
+}
