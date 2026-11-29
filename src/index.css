@@ -43,7 +43,7 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
-/* CHANGE VALUES FOR THEME — Modern: crisp neutrals, indigo accent, soft layered cards */
+/* Light fallback for public routes and selectable workspace palettes. */
 :root {
   --radius: 0.75rem;
   --background: oklch(0.985 0.002 260);
@@ -52,7 +52,7 @@
   --card-foreground: oklch(0.21 0.02 265);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.21 0.02 265);
-  --primary: oklch(0.51 0.19 268);
+  --primary: #176382;
   --primary-foreground: oklch(0.985 0.005 260);
   --secondary: oklch(0.965 0.005 260);
   --secondary-foreground: oklch(0.32 0.03 265);
@@ -63,8 +63,8 @@
   --destructive: oklch(0.577 0.215 27.325);
   --border: oklch(0.915 0.008 260);
   --input: oklch(0.915 0.008 260);
-  --ring: oklch(0.51 0.19 268);
-  --chart-1: oklch(0.51 0.19 268);
+  --ring: #176382;
+  --chart-1: #176382;
   --chart-2: oklch(0.62 0.13 195);
   --chart-3: oklch(0.68 0.15 75);
   --chart-4: oklch(0.58 0.16 340);
@@ -80,43 +80,43 @@
 }
 
 .dark {
-  --background: oklch(0.16 0.015 265);
-  --foreground: oklch(0.97 0.005 260);
-  --card: oklch(0.2 0.02 265);
-  --card-foreground: oklch(0.97 0.005 260);
-  --popover: oklch(0.2 0.02 265);
-  --popover-foreground: oklch(0.97 0.005 260);
-  --primary: oklch(0.65 0.17 268);
-  --primary-foreground: oklch(0.14 0.02 265);
-  --secondary: oklch(0.26 0.02 265);
-  --secondary-foreground: oklch(0.97 0.005 260);
-  --muted: oklch(0.26 0.02 265);
-  --muted-foreground: oklch(0.68 0.02 262);
-  --accent: oklch(0.28 0.04 268);
-  --accent-foreground: oklch(0.93 0.02 265);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.65 0.17 268);
-  --chart-1: oklch(0.65 0.17 268);
-  --chart-2: oklch(0.7 0.12 195);
-  --chart-3: oklch(0.75 0.14 75);
-  --chart-4: oklch(0.65 0.15 340);
-  --chart-5: oklch(0.68 0.11 145);
-  --sidebar: oklch(0.19 0.02 265);
-  --sidebar-foreground: oklch(0.95 0.005 260);
-  --sidebar-primary: oklch(0.65 0.17 268);
-  --sidebar-primary-foreground: oklch(0.14 0.02 265);
-  --sidebar-accent: oklch(0.25 0.03 265);
-  --sidebar-accent-foreground: oklch(0.97 0.005 260);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.65 0.17 268);
+  color-scheme: dark;
+  --background: #090e16;
+  --foreground: #eaf4fc;
+  --card: #101926;
+  --card-foreground: #eaf4fc;
+  --popover: #152131;
+  --popover-foreground: #eaf4fc;
+  --primary: #76e8ff;
+  --primary-foreground: #081822;
+  --secondary: #1c2b3e;
+  --secondary-foreground: #eaf4fc;
+  --muted: #1a2637;
+  --muted-foreground: #a9bacd;
+  --accent: #1b3849;
+  --accent-foreground: #e2f9ff;
+  --destructive: #d74448;
+  --border: #29394b;
+  --input: #48617a;
+  --ring: #76e8ff;
+  --chart-1: #76e8ff;
+  --chart-2: #a6e587;
+  --chart-3: #f5bd77;
+  --chart-4: #f3a3c9;
+  --chart-5: #a3b6f7;
+  --sidebar: #0d1420;
+  --sidebar-foreground: #dfeaf4;
+  --sidebar-primary: #76e8ff;
+  --sidebar-primary-foreground: #081822;
+  --sidebar-accent: #183044;
+  --sidebar-accent-foreground: #eaf4fc;
+  --sidebar-border: #29394b;
+  --sidebar-ring: #76e8ff;
 }
 
 /* ── Selectable appearance themes (Settings → Appearance) ─────────────────
    Applied via <html data-theme="…"> (src/lib/themes.ts + AppShell). Each
-   block overrides the token set for light AND dark mode; "perpetuity" is
-   the default and needs no block. */
+   block overrides the base token set. Perpetuity uses the graphite palette. */
 
 /* Ocean Breeze — cool coastal blues */
 [data-theme="ocean"] {
@@ -411,12 +411,12 @@
     background:
       radial-gradient(
         60% 80% at 20% 10%,
-        oklch(0.51 0.19 268 / 0.14),
+        color-mix(in oklab, var(--primary) 14%, transparent),
         transparent 70%
       ),
       radial-gradient(
         50% 70% at 85% 30%,
-        oklch(0.62 0.13 195 / 0.12),
+        color-mix(in oklab, var(--chart-2) 12%, transparent),
         transparent 70%
       );
   }

@@ -128,12 +128,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   // Tenant appearance theme (Settings → Appearance) → <html data-theme>.
-  // CSS variable overrides live in src/index.css; "perpetuity" (default)
-  // has no override block, so removing the attribute is never needed.
+  // The default and compact themes use the graphite workspace palette.
   const settings = useQuery(api.settings.get, {});
   const themeId = normalizeTheme(settings?.theme);
   useEffect(() => {
-    document.documentElement.dataset.theme = themeId;
+    const root = document.documentElement;
+    root.dataset.theme = themeId;
+    root.classList.toggle("dark", themeId === "perpetuity" || themeId === "compact");
+    return () => {
+      delete root.dataset.theme;
+      root.classList.remove("dark");
+    };
   }, [themeId]);
 
   const handleSignOut = async () => {

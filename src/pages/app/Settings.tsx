@@ -983,7 +983,7 @@ function SettingsForm({
         </CardContent>
       </Card>
 
-      <Card className="card-layered rounded-2xl">
+      <Card className="card-layered rounded-2xl" data-testid="appearance-settings">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <Palette className="size-4 text-primary" />
@@ -995,9 +995,9 @@ function SettingsForm({
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="space-y-1.5">
-            <Label>{t("Theme")}</Label>
+            <Label htmlFor="workspace-theme">{t("Theme")}</Label>
             <Select value={theme} onValueChange={setTheme} data-testid="theme-select">
-              <SelectTrigger className="sm:w-80" data-testid="theme-trigger">
+              <SelectTrigger id="workspace-theme" className="w-full sm:w-80" data-testid="theme-trigger">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1019,27 +1019,37 @@ function SettingsForm({
               {THEMES.find((t) => t.id === theme)?.description}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {THEMES.map((t) => (
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
+            {THEMES.map((option) => (
               <button
-                key={t.id}
+                key={option.id}
                 type="button"
-                onClick={() => setTheme(t.id)}
-                aria-pressed={theme === t.id}
-                data-testid={`theme-swatch-${t.id}`}
+                onClick={() => setTheme(option.id)}
+                aria-pressed={theme === option.id}
+                data-testid={`theme-swatch-${option.id}`}
                 className={cn(
-                  "flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
-                  theme === t.id
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border text-muted-foreground hover:bg-muted",
+                  "min-w-0 rounded-lg border p-2 text-start text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                  theme === option.id
+                    ? "border-primary bg-accent text-accent-foreground"
+                    : "border-border hover:bg-muted",
                 )}
               >
                 <span
                   aria-hidden
-                  className="inline-block size-3 shrink-0 rounded-full border border-black/10"
-                  style={{ background: t.swatch[0] }}
-                />
-                {t.label}
+                  className="mb-2 grid h-14 grid-cols-[1rem_minmax(0,1fr)] overflow-hidden rounded-md border border-border"
+                  style={{ backgroundColor: option.swatch[1], color: option.swatch[0] }}
+                >
+                  <span className="bg-current opacity-25" />
+                  <span className="grid content-center gap-1.5 px-2">
+                    <span className="h-1 w-1/2 rounded-full bg-current opacity-60" />
+                    <span className="flex h-5 items-center gap-1 rounded-sm border border-current px-1.5">
+                      <span className="size-1.5 shrink-0 rounded-full bg-current" />
+                      <span className="h-0.5 w-full bg-current opacity-50" />
+                      <span className="size-1.5 shrink-0 rounded-full bg-current" />
+                    </span>
+                  </span>
+                </span>
+                {option.label}
               </button>
             ))}
           </div>
@@ -1127,7 +1137,7 @@ function ZoneStaffRow({
 
   return (
     <div className="rounded-xl border bg-muted/20 p-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Badge variant="secondary" className="rounded-full">
             {zone}

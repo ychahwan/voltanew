@@ -4,7 +4,11 @@ Mobile tabs use the role's landing route as `initialRouteName` and `backBehavior
 
 Routes are declared in `src/main.tsx` and application role-aware navigation/layout is under `src/components/` and `src/lib/`. Pages use generated `api.*` references with Convex React hooks; forms, tables, dialogs, toasts, and translations are shared selectively rather than through a centralized feature framework.
 
+The default web workspace palette uses graphite surfaces and cyan accents through the existing semantic CSS tokens. Perpetuity and Compact use this palette; the other saved tenant themes keep their own palettes. Settings → Appearance shows a preview for each palette and applies the selection when settings are saved. The staff Overview features Power Flow below its existing metrics. The SVG artwork, labels, and panel surfaces inherit the workspace theme, with distinct colors for active and interrupted paths. The interactive generator-to-home scene is a labeled example: selecting an asset, pausing motion, and simulating or resetting an interruption change only local UI state. It uses no live telemetry or equipment controls and respects reduced-motion preferences.
+
 Shared web Dialog and AlertDialog content is limited to the dynamic viewport height minus 2rem and scrolls internally. Keep consumer-specific height/overflow overrides intentional so long forms and confirmation controls remain reachable on short screens.
+
+The Cron Jobs screen uses workspace theme tokens for job cards, filters, and run history. Health and log severity keep their semantic colors and text labels. Run history identifies the job on each row and scrolls within the panel on narrow screens.
 
 The separate Expo client resolves both legacy and redesigned screen colors from its persisted `ThemeProvider`. Redesigned components use `useUiTheme` / `colorsFor`, while older components use `useTheme`; fixed dark colors must not bypass either palette except for camera-preview overlays. The mobile route/role guard subscribes to segments outside a memoized `WorkspaceTabs` navigator, preventing route notifications from repeatedly recreating navigator configuration. Auth, role, and archive checks remain in the guard and backend.
 

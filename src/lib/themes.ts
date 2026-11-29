@@ -3,8 +3,7 @@
  *
  * A theme is applied app-wide by setting `<html data-theme="…">` from the
  * tenant's settings (AppShell). The CSS variable overrides live in
- * src/index.css under the matching [data-theme="…"] selectors; "perpetuity"
- * is the default look, so it has no override block.
+ * src/index.css; "perpetuity" and "compact" use the shared graphite palette.
  */
 
 export type ThemeId =
@@ -29,8 +28,8 @@ export const THEMES: ThemeMeta[] = [
   {
     id: "perpetuity",
     label: "Perpetuity",
-    description: "The default look — crisp neutrals with an indigo accent.",
-    swatch: ["#4f46e5", "#f7f8fc"],
+    description: "The default look — graphite surfaces and cyan accents.",
+    swatch: ["#76e8ff", "#090e16"],
   },
   {
     id: "ocean",
@@ -60,7 +59,7 @@ export const THEMES: ThemeMeta[] = [
     id: "compact",
     label: "Compact",
     description: "Default colors with tighter corners and spacing.",
-    swatch: ["#4f46e5", "#f2f2f5"],
+    swatch: ["#76e8ff", "#090e16"],
   },
 ];
 

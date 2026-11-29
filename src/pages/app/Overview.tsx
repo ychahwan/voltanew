@@ -56,6 +56,7 @@ import {
   PaymentMethodBreakdown,
 } from "./overview/parts";
 import CustomerOverview from "./overview/CustomerOverview";
+import PowerFlow from "./overview/PowerFlow";
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -214,6 +215,8 @@ export default function Overview() {
               )}
             </div>
           )}
+
+          <PowerFlow />
 
           {/* ── Charts row 1: revenue trend + payment methods ── */}
           <div className="grid min-w-0 gap-4 xl:grid-cols-3">
@@ -660,7 +663,7 @@ export default function Overview() {
 
           <div className={`grid gap-4 ${isAdmin ? "lg:grid-cols-3" : "grid-cols-1"}`}>
             {isAdmin && (
-              <Card className="card-flat rounded-xl lg:col-span-2">
+              <Card className="card-flat min-w-0 rounded-xl lg:col-span-2">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Activity className="size-4 text-primary" />

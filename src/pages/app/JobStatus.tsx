@@ -30,7 +30,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CheckCircle2, Clock, PlayCircle, Trash2, XCircle } from "lucide-react";
+import {
+  Activity,
+  CheckCircle2,
+  Clock,
+  ListFilter,
+  PlayCircle,
+  Search,
+  Trash2,
+  XCircle,
+} from "lucide-react";
 import { useLanguage } from "@/lib/i18n";
 import {
   fmtDuration,
@@ -44,17 +53,21 @@ type JobView = FunctionReturnType<typeof api.jobLogs.jobStatus>["jobs"][number];
 type LogView = FunctionReturnType<typeof api.jobLogs.jobStatus>["logs"][number];
 
 const HEALTH_STYLES: Record<JobView["health"], string> = {
-  healthy: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  stale: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  failing: "bg-red-500/10 text-red-600 dark:text-red-400",
+  healthy:
+    "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
+  stale:
+    "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  failing: "border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-300",
 };
 
 const LEVEL_STYLES: Record<LogView["level"], string> = {
-  info: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
-  success: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  warn: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  error: "bg-red-500/10 text-red-600 dark:text-red-400",
+  info: "border-primary/25 bg-primary/10 text-primary",
+  success: HEALTH_STYLES.healthy,
+  warn: HEALTH_STYLES.stale,
+  error: HEALTH_STYLES.failing,
 };
+
+const HEALTH_ICONS = { healthy: CheckCircle2, stale: Clock, failing: XCircle };
 
 /** ms since epoch → "12s ago" style, language-neutral. */
 function ago(ms: number, now: number): string {
@@ -114,100 +127,113 @@ export default function JobStatus() {
             {t("Background workers — status, logs and history.")}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" className="gap-1.5">
-            <Clock className="size-3.5" />
+        <div role="status">
+          <Badge
+            variant="outline"
+            className="gap-1.5 border-primary/25 bg-primary/10 text-primary"
+          >
+            <Activity aria-hidden="true" className="size-3.5" />
             {data ? t("live") : t("Loading…")}
           </Badge>
         </div>
       </div>
 
       {/* Job cards */}
-      {jobs.length === 0 ? (
-        <div className="grid gap-4 sm:grid-cols-2">
+      {data === undefined ? (
+        <div className="grid gap-4 lg:grid-cols-2" aria-hidden="true">
           <Skeleton className="h-40" />
           <Skeleton className="h-40" />
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2">
-          {jobs.map((j) => (
-            <Card key={j.id}>
-              <CardHeader className="pb-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-base">{j.id}</CardTitle>
-                    <CardDescription>{j.schedule}</CardDescription>
-                  </div>
-                  <Badge className={HEALTH_STYLES[j.health]}>
-                    {t(j.health)}
-                  </Badge>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-md bg-emerald-500/10 p-2">
-                    <div className="text-lg font-semibold text-emerald-600 dark:text-emerald-400">
-                      {j.success}
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,26rem),1fr))] gap-4">
+          {jobs.map((j) => {
+            const HealthIcon = HEALTH_ICONS[j.health];
+            return (
+              <Card
+                key={j.id}
+                className="card-flat min-w-0 gap-4 rounded-xl py-4"
+              >
+                <CardHeader className="px-4 sm:px-5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <CardTitle className="break-words text-base">
+                        <bdi>{j.id}</bdi>
+                      </CardTitle>
+                      <CardDescription className="mt-1 flex items-start gap-1.5">
+                        <Clock
+                          aria-hidden="true"
+                          className="mt-0.5 size-3.5 shrink-0"
+                        />
+                        <bdi>{j.schedule}</bdi>
+                      </CardDescription>
                     </div>
-                    <div className="text-muted-foreground text-xs">
-                      {t("success")}
-                    </div>
-                  </div>
-                  <div className="rounded-md bg-amber-500/10 p-2">
-                    <div className="text-lg font-semibold text-amber-600 dark:text-amber-400">
-                      {j.warned}
-                    </div>
-                    <div className="text-muted-foreground text-xs">
-                      {t("warnings")}
-                    </div>
-                  </div>
-                  <div className="rounded-md bg-red-500/10 p-2">
-                    <div className="text-lg font-semibold text-red-600 dark:text-red-400">
-                      {j.failed}
-                    </div>
-                    <div className="text-muted-foreground text-xs">
-                      {t("failed")}
-                    </div>
-                  </div>
-                </div>
-                <div className="text-muted-foreground flex items-center justify-between text-xs">
-                  <span>
-                    {j.lastRunAt
-                      ? t("Last run {ago} ago", { ago: ago(j.lastRunAt, now) })
-                      : t("No runs recorded yet")}
-                  </span>
-                  {j.id === "aiMeterReading" && (
-                    <Button
-                      size="sm"
+                    <Badge
                       variant="outline"
-                      className="h-7 gap-1.5 text-xs"
-                      disabled={runningNow}
-                      onClick={async () => {
-                        setRunningNow(true);
-                        try {
-                          await processNow({});
-                          toast.success(t("Processing started"));
-                        } catch (e) {
-                          toast.error(friendlyError(e, t("failed")));
-                        } finally {
-                          setRunningNow(false);
-                        }
-                      }}
+                      className={HEALTH_STYLES[j.health]}
                     >
-                      <PlayCircle className="size-3.5" />
-                      {t("Process now")}
-                    </Button>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                      <HealthIcon aria-hidden="true" />
+                      {t(j.health)}
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3 px-4 sm:px-5">
+                  <dl className="grid grid-cols-3 divide-x divide-border rounded-lg border bg-muted/40 rtl:divide-x-reverse">
+                    {[
+                      { label: t("success"), value: j.success },
+                      { label: t("warnings"), value: j.warned },
+                      { label: t("failed"), value: j.failed },
+                    ].map(({ label, value }) => (
+                      <div key={label} className="min-w-0 px-2.5 py-2 sm:px-3">
+                        <dt className="break-words text-xs text-muted-foreground">
+                          {label}
+                        </dt>
+                        <dd className="text-lg font-semibold tabular-nums">
+                          {value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+                    <span>
+                      {j.lastRunAt
+                        ? t("Last run {ago} ago", {
+                            ago: ago(j.lastRunAt, now),
+                          })
+                        : t("No runs recorded yet")}
+                    </span>
+                    {j.id === "aiMeterReading" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5 border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
+                        disabled={runningNow}
+                        onClick={async () => {
+                          setRunningNow(true);
+                          try {
+                            await processNow({});
+                            toast.success(t("Processing started"));
+                          } catch (e) {
+                            toast.error(friendlyError(e, t("failed")));
+                          } finally {
+                            setRunningNow(false);
+                          }
+                        }}
+                      >
+                        <PlayCircle className="size-3.5" />
+                        {t("Process now")}
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
 
       {/* Log viewer */}
-      <Card>
-        <CardHeader className="pb-3">
+      <Card className="card-flat min-w-0 gap-4 rounded-xl py-4">
+        <CardHeader className="px-4 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <CardTitle className="text-base">{t("Recent runs")}</CardTitle>
@@ -219,108 +245,120 @@ export default function JobStatus() {
                 })}
               </CardDescription>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Select value={jobFilter} onValueChange={setJobFilter}>
-                <SelectTrigger className="h-8 w-[150px] max-w-full text-xs" aria-label={t("Filter by job")}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t("All jobs")}</SelectItem>
-                  {jobs.map((j) => (
-                    <SelectItem key={j.id} value={j.id}>
-                      {j.id}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select value={levelFilter} onValueChange={setLevelFilter}>
-                <SelectTrigger className="h-8 w-[130px] max-w-full text-xs" aria-label={t("Filter by level")}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t("All levels")}</SelectItem>
-                  <SelectItem value="info">info</SelectItem>
-                  <SelectItem value="success">success</SelectItem>
-                  <SelectItem value="warn">warn</SelectItem>
-                  <SelectItem value="error">error</SelectItem>
-                </SelectContent>
-              </Select>
+          </div>
+        </CardHeader>
+        <CardContent className="min-w-0 space-y-3 px-4 sm:px-5">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/35 p-2.5">
+            <Select value={jobFilter} onValueChange={setJobFilter}>
+              <SelectTrigger
+                className="w-full bg-background sm:w-40"
+                aria-label={t("Filter by job")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("All jobs")}</SelectItem>
+                {jobs.map((j) => (
+                  <SelectItem key={j.id} value={j.id}>
+                    {j.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={levelFilter} onValueChange={setLevelFilter}>
+              <SelectTrigger
+                className="w-full bg-background sm:w-36"
+                aria-label={t("Filter by level")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("All levels")}</SelectItem>
+                <SelectItem value="info">info</SelectItem>
+                <SelectItem value="success">success</SelectItem>
+                <SelectItem value="warn">warn</SelectItem>
+                <SelectItem value="error">error</SelectItem>
+              </SelectContent>
+            </Select>
+            <div className="relative min-w-0 basis-full sm:min-w-48 sm:flex-1 sm:basis-auto">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t("Search logs…")}
                 aria-label={t("Search logs")}
-                className="h-8 w-[160px] max-w-full text-xs"
+                className="bg-background ps-9"
               />
-              {confirmPurge ? (
-                <div className="flex items-center gap-1">
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    className="h-8 text-xs"
-                    disabled={purging}
-                    onClick={async () => {
-                      setPurging(true);
-                      let removed = 0;
-                      try {
-                        const result = await runLogCleanupBatches(async () => {
-                          const batch = await purgeAll({});
-                          removed += batch.removed;
-                          return batch;
-                        });
-                        if (result.hasMore) {
-                          toast.success(
-                            t(
-                              "Deleted {count} logs. More remain; run again to continue.",
-                              { count: result.removed },
-                            ),
-                          );
-                        } else {
-                          toast.success(t("All logs deleted"));
-                          setConfirmPurge(false);
-                        }
-                      } catch (e) {
-                        toast.error(
-                          removed > 0
-                            ? t(
-                                "Deleted {count} logs before cleanup stopped. Run again to continue.",
-                                { count: removed },
-                              )
-                            : friendlyError(e, t("Delete failed")),
-                        );
-                      } finally {
-                        setPurging(false);
-                      }
-                    }}
-                  >
-                    {t("Confirm purge")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-8 text-xs"
-                    onClick={() => setConfirmPurge(false)}
-                  >
-                    {t("Cancel")}
-                  </Button>
-                </div>
-              ) : (
+            </div>
+            {confirmPurge ? (
+              <div className="flex flex-wrap items-center gap-1">
                 <Button
                   size="sm"
-                  variant="outline"
-                  className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive"
-                  onClick={() => setConfirmPurge(true)}
+                  variant="destructive"
+                  className="h-8 text-xs"
+                  disabled={purging}
+                  onClick={async () => {
+                    setPurging(true);
+                    let removed = 0;
+                    try {
+                      const result = await runLogCleanupBatches(async () => {
+                        const batch = await purgeAll({});
+                        removed += batch.removed;
+                        return batch;
+                      });
+                      if (result.hasMore) {
+                        toast.success(
+                          t(
+                            "Deleted {count} logs. More remain; run again to continue.",
+                            { count: result.removed },
+                          ),
+                        );
+                      } else {
+                        toast.success(t("All logs deleted"));
+                        setConfirmPurge(false);
+                      }
+                    } catch (e) {
+                      toast.error(
+                        removed > 0
+                          ? t(
+                              "Deleted {count} logs before cleanup stopped. Run again to continue.",
+                              { count: removed },
+                            )
+                          : friendlyError(e, t("Delete failed")),
+                      );
+                    } finally {
+                      setPurging(false);
+                    }
+                  }}
                 >
-                  <Trash2 className="size-3.5" />
-                  {t("Purge all logs")}
+                  {t("Confirm purge")}
                 </Button>
-              )}
-            </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 text-xs"
+                  onClick={() => setConfirmPurge(false)}
+                >
+                  {t("Cancel")}
+                </Button>
+              </div>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive"
+                onClick={() => setConfirmPurge(true)}
+              >
+                <Trash2 className="size-3.5" />
+                {t("Purge all logs")}
+              </Button>
+            )}
           </div>
-        </CardHeader>
-        <CardContent>
           {withLogs.length > 0 && (
-            <div className="mb-3 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               {withLogs.map((j) => (
                 <Button
                   key={j.id}
@@ -373,32 +411,51 @@ export default function JobStatus() {
               <Skeleton className="h-10" />
             </div>
           ) : filtered.length === 0 ? (
-            <p className="text-muted-foreground py-8 text-center text-sm">
+            <div
+              className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground"
+              role="status"
+            >
+              <ListFilter aria-hidden="true" className="size-5" />
               {t("No log entries match the current filters.")}
-            </p>
+            </div>
           ) : (
-            <Table containerClassName="max-h-[36rem] overflow-y-auto overscroll-contain rounded-md border">
-              <TableHeader className="sticky top-0 z-10 bg-background">
+            <Table
+              className="min-w-[40rem]"
+              containerClassName="max-h-[36rem] overflow-y-auto overscroll-contain rounded-lg border"
+            >
+              <TableHeader className="sticky top-0 z-10 bg-muted text-muted-foreground">
                 <TableRow>
                   <TableHead className="w-[110px]">{t("When")}</TableHead>
                   <TableHead className="w-[80px]">{t("Level")}</TableHead>
+                  <TableHead>{t("Job")}</TableHead>
                   <TableHead>{t("Message")}</TableHead>
                   <TableHead className="w-[90px]">{t("Duration")}</TableHead>
-                  <TableHead className="w-[50px]" />
+                  <TableHead className="w-[50px]">
+                    <span className="sr-only">{t("Actions")}</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filtered.map((l) => (
                   <TableRow key={l._id}>
-                    <TableCell className="text-muted-foreground text-xs">
-                      {ago(l.createdAt, now)}
+                    <TableCell className="text-muted-foreground text-xs tabular-nums">
+                      <time
+                        dateTime={new Date(l.createdAt).toISOString()}
+                        title={new Date(l.createdAt).toLocaleString()}
+                      >
+                        <bdi>{ago(l.createdAt, now)}</bdi>
+                      </time>
                     </TableCell>
                     <TableCell>
                       <Badge
+                        variant="outline"
                         className={`text-xs uppercase ${LEVEL_STYLES[l.level]}`}
                       >
                         {l.level}
                       </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      <bdi>{l.job}</bdi>
                     </TableCell>
                     <TableCell className="max-w-[380px]">
                       <div className="truncate text-sm" title={l.message}>
@@ -413,7 +470,7 @@ export default function JobStatus() {
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="text-muted-foreground text-xs">
+                    <TableCell className="text-muted-foreground text-xs tabular-nums">
                       {l.durationMs !== undefined
                         ? fmtDuration(l.durationMs)
                         : "—"}

@@ -1,0 +1,60 @@
+.power-flow {
+  --flow-halo: color-mix(in oklab, var(--primary) 16%, var(--background));
+  --flow-ground: color-mix(in oklab, var(--primary) 5%, var(--background));
+  --flow-material: color-mix(in oklab, var(--primary) 38%, var(--muted));
+  --flow-shadow: color-mix(in oklab, var(--primary) 20%, var(--foreground));
+  --flow-lit: #35750b;
+  --flow-off: #a44225;
+  background: var(--card);
+  color: var(--card-foreground);
+}
+
+.dark .power-flow {
+  --flow-halo: color-mix(in oklab, var(--primary) 24%, var(--background));
+  --flow-shadow: color-mix(in oklab, var(--primary) 18%, var(--background));
+  --flow-lit: #bdf78e;
+  --flow-off: #ffbf91;
+}
+
+.power-flow__muted { color: var(--muted-foreground); }
+.power-flow__badge { background: var(--accent); color: var(--accent-foreground); }
+.power-flow button[aria-pressed="true"] { background: var(--accent); border-color: var(--primary); color: var(--accent-foreground); }
+.power-flow__board { display: grid; border-block: 1px solid var(--border); }
+.power-flow__scene { min-width: 0; display: grid; align-items: center; background: radial-gradient(ellipse at 50% 53%, var(--flow-halo), var(--flow-ground) 55%, var(--background)); }
+.power-flow__inspector { display: grid; align-content: start; gap: 0.75rem; background: var(--background); }
+.power-flow__details { border-block-start: 1px solid var(--border); }
+.power-flow__state { color: var(--flow-lit); }
+.power-flow__state[data-interrupted="true"] { color: var(--flow-off); }
+.power-flow__legend-line { width: 1.25rem; border-top: 2px solid var(--primary); }
+.power-flow__legend-line--off { border-top: 2px dashed var(--flow-off); }
+.power-flow__stage-label { fill: var(--foreground); font-size: 16px; font-weight: 700; }
+.power-flow__conduit, .power-flow__wire, .power-flow__pulse { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.power-flow__conduit { stroke: var(--border); stroke-width: 10; }
+.power-flow__wire { stroke: var(--primary); stroke-width: 2.5; }
+.dark .power-flow__wire { filter: drop-shadow(0 0 4px var(--primary)); }
+.power-flow__pulse { stroke: var(--flow-lit); stroke-width: 5; stroke-dasharray: 0.6 99.4; animation: power-flow-pulse 2.6s linear infinite; }
+.power-flow[data-paused="true"] .power-flow__pulse { animation-play-state: paused; }
+.power-flow .power-flow__feed[data-interrupted="true"] .power-flow__wire { stroke: var(--flow-off); stroke-dasharray: 5 7; filter: none; }
+.power-flow__feed[data-interrupted="true"] .power-flow__pulse { visibility: hidden; }
+.dark .power-flow__window { filter: drop-shadow(0 0 3px var(--flow-lit)); }
+.power-flow .power-flow__asset[data-interrupted="true"] .power-flow__window { fill: var(--muted-foreground); filter: none; }
+.power-flow__label rect { fill: var(--card); stroke: var(--muted-foreground); }
+.power-flow__label text { fill: var(--card-foreground); font-size: 16px; font-weight: 650; }
+.power-flow__asset:is(:hover, [data-selected="true"]) .power-flow__label rect { fill: var(--accent); stroke: var(--primary); }
+.power-flow__asset:focus-visible .power-flow__focus { stroke: var(--ring); stroke-width: 2; stroke-dasharray: 4 5; }
+
+@keyframes power-flow-pulse { to { stroke-dashoffset: -100; } }
+
+@media (min-width: 640px) and (max-width: 1279px) {
+  .power-flow__inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .power-flow__details { padding-block-start: 0; padding-inline-start: 0.75rem; border-block-start: 0; border-inline-start: 1px solid var(--border); }
+}
+
+@media (min-width: 1280px) {
+  .power-flow__board { grid-template-columns: minmax(0, 1fr) 16rem; }
+  .power-flow__inspector { border-inline-start: 1px solid var(--border); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .power-flow__pulse, .power-flow__motion { display: none; }
+}
