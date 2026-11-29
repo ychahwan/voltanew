@@ -234,8 +234,10 @@ function SettingsForm({
         // OpenAI-compatible credentials — same write-only pattern as the
         // Gemini key: only send when a new key was typed or a clear was asked.
         openaiBaseUrl: openaiBaseUrl.trim(),
-        ...(openaiKey.trim() !== "" || clearOpenaiKey
-          ? { openaiApiKey: openaiKey.trim() }
+        // A too-short value (autofill, stray paste) is ignored so the saved
+        // key is never overwritten and the save never fails because of it.
+        ...((openaiKey.trim().length >= 20 && !clearOpenaiKey) || clearOpenaiKey
+          ? { openaiApiKey: clearOpenaiKey ? "" : openaiKey.trim() }
           : {}),
         // Only send the Gemini key when the user typed a new one (or asked to clear
         // it) — the field is write-only and stays masked otherwise.
@@ -265,8 +267,10 @@ function SettingsForm({
         setHasGeminiKey(false);
         setClearGeminiKey(false);
       }
-      if (openaiKey.trim() !== "") {
+      if (openaiKey.trim().length >= 20) {
         setHasOpenaiKey(true);
+        setOpenaiKey("");
+      } else if (openaiKey.trim() !== "") {
         setOpenaiKey("");
       }
       if (clearOpenaiKey) {
@@ -764,7 +768,7 @@ function SettingsForm({
                   <Input
                     id="openai-key"
                     type="password"
-                    autoComplete="off"
+                    autoComplete="new-password"
                     className="sm:w-80 font-mono text-xs"
                     placeholder={hasOpenaiKey ? t("•••••••• (saved) — paste a new key to replace") : "sk-…"}
                     value={openaiKey}
