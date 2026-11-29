@@ -185,6 +185,7 @@ export default function Uploads() {
     upload: Upload,
     proposal: UploadProposal,
     action: "approve" | "reject",
+    manualValue?: number,
   ) => {
     const key = `${upload._id}:${proposal.switchId}`;
     setReviewingKey(key);
@@ -197,8 +198,14 @@ export default function Uploads() {
         await approveProposal(args);
         toast.success(t("AI meter proposal approved; reading recorded"));
       } else {
-        await rejectProposal(args);
-        toast.success(t("AI meter proposal rejected"));
+        await rejectProposal(
+          manualValue === undefined ? args : { ...args, manualValue },
+        );
+        toast.success(
+          manualValue === undefined
+            ? t("AI meter proposal rejected")
+            : t("AI proposal rejected; manual reading recorded"),
+        );
       }
     } catch (e) {
       toast.error(friendlyError(e, t("Could not review AI reading")));
@@ -276,8 +283,8 @@ export default function Uploads() {
         proposals={upload.proposals ?? []}
         reviewingKey={reviewingKey}
         uploadId={upload._id}
-        onReview={(proposal, action) =>
-          void reviewProposal(upload, proposal, action)
+        onReview={(proposal, action, manualValue) =>
+          void reviewProposal(upload, proposal, action, manualValue)
         }
       />
     );

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -37,9 +38,20 @@ export function UploadProposalTable({
   proposals: Proposal[];
   uploadId: Upload["_id"];
   reviewingKey: string | null;
-  onReview: (proposal: Proposal, action: "approve" | "reject") => void;
+  onReview: (
+    proposal: Proposal,
+    action: "approve" | "reject",
+    manualValue?: number,
+  ) => void;
 }) {
   const { t } = useLanguage();
+  // Rejecting opens an inline editor so the operator can type the correct
+  // reading instead of leaving the meter without one.
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [manual, setManual] = useState("");
+  const manualNumber = manual.trim() === "" ? null : Number(manual);
+  const manualValid =
+    manualNumber !== null && Number.isSafeInteger(manualNumber) && manualNumber >= 0;
   if (!proposals.length)
     return (
       <p className="p-3 text-sm text-muted-foreground">
@@ -112,7 +124,66 @@ export function UploadProposalTable({
                   )}
                 </td>
                 <td className="px-2 py-1 text-end">
-                  {proposal.status === "pending" ? (
+                  {proposal.status === "pending" && rejectingId === proposal.switchId ? (
+                    <div className="flex flex-wrap items-center justify-end gap-1" aria-busy={busy}>
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        step={1}
+                        autoFocus
+                        className="h-8 w-28 text-end tabular-nums"
+                        placeholder={t("Correct reading")}
+                        aria-label={t("Correct reading for {meter}", {
+                          meter: proposal.switchCode,
+                        })}
+                        value={manual}
+                        onChange={(e) => setManual(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setRejectingId(null);
+                          if (e.key === "Enter" && manualValid && !busy) {
+                            onReview(proposal, "reject", manualNumber);
+                            setRejectingId(null);
+                          }
+                        }}
+                        disabled={busy}
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-8"
+                        disabled={busy || !manualValid}
+                        onClick={() => {
+                          onReview(proposal, "reject", manualNumber ?? undefined);
+                          setRejectingId(null);
+                        }}
+                      >
+                        {t("Save reading")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-destructive"
+                        disabled={busy}
+                        onClick={() => {
+                          onReview(proposal, "reject");
+                          setRejectingId(null);
+                        }}
+                      >
+                        {t("Reject only")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-8"
+                        onClick={() => setRejectingId(null)}
+                      >
+                        {t("Cancel")}
+                      </Button>
+                    </div>
+                  ) : proposal.status === "pending" ? (
                     <div className="flex justify-end gap-1" aria-busy={busy}>
                       <Button
                         type="button"
@@ -138,7 +209,10 @@ export function UploadProposalTable({
                         aria-label={t("Reject {meter}", {
                           meter: proposal.switchCode,
                         })}
-                        onClick={() => onReview(proposal, "reject")}
+                        onClick={() => {
+                          setManual("");
+                          setRejectingId(proposal.switchId);
+                        }}
                       >
                         <X />
                       </Button>

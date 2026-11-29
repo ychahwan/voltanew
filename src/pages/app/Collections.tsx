@@ -426,14 +426,6 @@ export default function Collections() {
         ),
     },
     {
-      key: "clientCode",
-      header: t("Code"),
-      value: (p) => clientCode(p),
-      render: (p) => (
-        <span className="text-muted-foreground">{clientCode(p) || "—"}</span>
-      ),
-    },
-    {
       key: "period",
       header: t("Bill"),
       value: (p) => (p.billYear ? p.billYear * 100 + p.billMonth! : 0),

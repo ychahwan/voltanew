@@ -681,9 +681,17 @@ export const approveAiProposal = mutation({
   },
 });
 
-/** Reject one AI proposal without creating a reading. */
+/**
+ * Reject one AI proposal. With no `manualValue` no reading is created. With
+ * one, the operator's own typed reading is recorded as a manual reading in
+ * place of the AI value (same validation as manual entry).
+ */
 export const rejectAiProposal = mutation({
-  args: { uploadId: v.id("uploads"), switchId: v.id("switches") },
+  args: {
+    uploadId: v.id("uploads"),
+    switchId: v.id("switches"),
+    manualValue: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
     const { user, tenantId, upload } = await getReviewContext(ctx, args.uploadId);
     const proposals = upload.proposals ?? [];
@@ -692,23 +700,70 @@ export const rejectAiProposal = mutation({
       throw new Error("Proposal is no longer pending review");
     }
     const reviewedAt = Date.now();
+    let readingId: Id<"readings"> | undefined;
+    let clientId: Id<"clients"> | undefined;
+    if (args.manualValue !== undefined) {
+      if (!Number.isSafeInteger(args.manualValue) || args.manualValue < 0) {
+        throw new Error("Manual reading must be a whole number of 0 or more");
+      }
+      const sw = await ctx.db.get(proposals[index].switchId);
+      if (
+        !sw ||
+        sw.tenantId !== tenantId ||
+        sw.cabinetId !== upload.cabinetId ||
+        sw.status !== "active" ||
+        sw.billingMode !== "consumption" ||
+        !sw.clientId
+      ) {
+        throw new Error(
+          "Switch is no longer an active consumption switch assigned to this cabinet and tenant",
+        );
+      }
+      const client = await ctx.db.get(sw.clientId);
+      if (!client || client.tenantId !== tenantId) {
+        throw new Error("Client is no longer in this tenant");
+      }
+      clientId = sw.clientId;
+      const saved = await writeReadingWithChain(ctx, {
+        tenantId,
+        switchId: sw._id,
+        clientId: sw.clientId,
+        year: upload.year,
+        month: upload.month,
+        currValue: args.manualValue,
+        recordedBy: user._id,
+        via: "manual",
+      });
+      readingId = saved.id;
+    }
     const updated = proposals.map((p, i) => i === index
-      ? { ...p, status: "rejected" as const, reviewedBy: user._id, reviewedAt }
+      ? {
+          ...p,
+          status: "rejected" as const,
+          reviewedBy: user._id,
+          reviewedAt,
+          ...(readingId ? { readingId } : {}),
+        }
       : p);
     const allReviewed = updated.every((p) => p.status !== "pending");
     await ctx.db.patch(upload._id, {
       proposals: updated,
+      ...(readingId ? { readingsCreated: (upload.readingsCreated ?? 0) + 1 } : {}),
       status: allReviewed ? "done" : "review",
       processedAt: allReviewed ? reviewedAt : upload.processedAt,
     });
     await audit(ctx, {
       tenantId,
-      type: "reading.ai_rejected",
-      entity: "uploads",
-      entityId: upload._id,
+      type: readingId ? "reading.ai_rejected_manual" : "reading.ai_rejected",
+      entity: readingId ? "readings" : "uploads",
+      entityId: readingId ?? upload._id,
       actorId: user._id,
-      summary: `AI meter reading rejected for ${proposals[index].switchCode}, ${upload.month}/${upload.year}`,
+      ...(clientId ? { clientId } : {}),
+      summary: readingId
+        ? `AI meter reading rejected for ${proposals[index].switchCode}, ${upload.month}/${upload.year}; manual reading ${args.manualValue} recorded`
+        : `AI meter reading rejected for ${proposals[index].switchCode}, ${upload.month}/${upload.year}`,
     });
+    return readingId ? { readingId } : null;
   },
 });
 

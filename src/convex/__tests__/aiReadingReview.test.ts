@@ -284,6 +284,28 @@ it("rejects proposals without creating a reading", async () => {
   ]);
 });
 
+it("records a manual reading when an AI proposal is rejected with a typed value", async () => {
+  const { ctx, tables } = fixture();
+  await invoke(rejectAiProposal, ctx, {
+    uploadId: "upload-a",
+    switchId: "switch-a",
+    manualValue: 130,
+  });
+
+  expect(tables.readings).toHaveLength(2);
+  expect(tables.readings[1]).toMatchObject({ currValue: 130, prevValue: 100, via: "manual" });
+  expect(tables.uploads[0].proposals).toMatchObject([{ status: "rejected" }]);
+  expect(tables.events[0]).toMatchObject({ type: "reading.ai_rejected_manual" });
+});
+
+it("refuses an invalid manual value on reject and leaves the proposal pending", async () => {
+  const { ctx, tables } = fixture();
+  await expect(
+    invoke(rejectAiProposal, ctx, { uploadId: "upload-a", switchId: "switch-a", manualValue: -5 }),
+  ).rejects.toThrow(/whole number/);
+  expect(tables.readings).toHaveLength(1);
+});
+
 it("rejects cross-tenant upload review", async () => {
   const { ctx, tables } = fixture("field_operator", "tenant-b");
   await expect(

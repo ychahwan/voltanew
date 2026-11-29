@@ -6,7 +6,13 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -17,7 +23,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { parseMoneyToCents } from "@/lib/format";
-import { switchTypeLabel, switchTypeLabels, type SwitchTypeDef } from "@/lib/switch-types";
+import {
+  switchTypeLabel,
+  switchTypeLabels,
+  type SwitchTypeDef,
+} from "@/lib/switch-types";
 import { THEMES, normalizeTheme } from "@/lib/themes";
 import { LIMITS } from "@/lib/limits";
 import { cn } from "@/lib/utils";
@@ -26,7 +36,17 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Download, Plus, Save, Sparkles, UserCog, Wrench, X, MessageSquareText, Palette } from "lucide-react";
+import {
+  Download,
+  Plus,
+  Save,
+  Sparkles,
+  UserCog,
+  Wrench,
+  X,
+  MessageSquareText,
+  Palette,
+} from "lucide-react";
 import { getMobileAndroidDownload } from "@/lib/mobile-download";
 import { useLanguage } from "@/lib/i18n";
 import { appPageContainerClass } from "@/lib/app-shell-layout";
@@ -52,11 +72,12 @@ function isEditableSettings(
 export default function SettingsPage() {
   const settingsResult = useQuery(api.settings.get, {});
   const zoneStaffData = useQuery(api.settings.zoneStaff, {});
-  const settings = settingsResult === undefined
-    ? undefined
-    : settingsResult && isEditableSettings(settingsResult)
-      ? settingsResult
-      : null;
+  const settings =
+    settingsResult === undefined
+      ? undefined
+      : settingsResult && isEditableSettings(settingsResult)
+        ? settingsResult
+        : null;
 
   return (
     <SettingsForm
@@ -88,42 +109,75 @@ function SettingsForm({
   const assignZoneStaff = useMutation(api.settings.assignZoneStaff);
   const unassignZoneStaff = useMutation(api.settings.unassignZoneStaff);
 
-  const [currency, setCurrency] = useState<"USD" | "LBP">(settings?.currency ?? "USD");
-  const [cablePrice, setCablePrice] = useState(((settings?.defaultCablePrice ?? 500) / 100).toFixed(2));
-  const [kwhRate, setKwhRate] = useState(((settings?.kwhRate ?? 0) / 100).toFixed(2));
-  const [fixedCostPerSwitch, setFixedCostPerSwitch] = useState(((settings?.switchFixedCost ?? 0) / 100).toFixed(2));
-  const [usdLbpRate, setUsdLbpRate] = useState(settings?.usdToLbpRate !== undefined ? String(settings.usdToLbpRate) : "");
-  const [billDueDays, setBillDueDays] = useState(String(settings?.billDueDays ?? 20));
-  const [stationStatus, setStationStatus] = useState<"operational" | "maintenance" | "offline">(settings?.stationStatus ?? "operational");
+  const [currency, setCurrency] = useState<"USD" | "LBP">(
+    settings?.currency ?? "USD",
+  );
+  const [cablePrice, setCablePrice] = useState(
+    ((settings?.defaultCablePrice ?? 500) / 100).toFixed(2),
+  );
+  const [kwhRate, setKwhRate] = useState(
+    ((settings?.kwhRate ?? 0) / 100).toFixed(2),
+  );
+  const [fixedCostPerSwitch, setFixedCostPerSwitch] = useState(
+    ((settings?.switchFixedCost ?? 0) / 100).toFixed(2),
+  );
+  const [usdLbpRate, setUsdLbpRate] = useState(
+    settings?.usdToLbpRate !== undefined ? String(settings.usdToLbpRate) : "",
+  );
+  const [billDueDays, setBillDueDays] = useState(
+    String(settings?.billDueDays ?? 20),
+  );
+  const [stationStatus, setStationStatus] = useState<
+    "operational" | "maintenance" | "offline"
+  >(settings?.stationStatus ?? "operational");
   // Dynamic switch-type catalog draft rows (Settings → Electricity). The
   // admin can add unlimited types: each has a capacity (amperes), a wiring
   // kind (mono/triphase) and an optional fixed cost used for fixed-mode bills.
-  const [typeRows, setTypeRows] = useState<Array<{ capacity: string; kind: SwitchKind; fixedCost: string }>>(
+  const [typeRows, setTypeRows] = useState<
+    Array<{ capacity: string; kind: SwitchKind; fixedCost: string }>
+  >(
     (settings?.switchTypes ?? []).map((definition) => ({
       capacity: String(definition.capacity),
       kind: definition.kind,
-      fixedCost: definition.fixedCost !== undefined ? (definition.fixedCost / 100).toFixed(2) : "",
+      fixedCost:
+        definition.fixedCost !== undefined
+          ? (definition.fixedCost / 100).toFixed(2)
+          : "",
     })),
   );
-  const [aiModel, setAiModel] = useState<string>(settings?.aiModel ?? "gemini-flash-latest");
-  const [aiProvider, setAiProvider] = useState<"gemini" | "openai">(settings?.aiProvider === "openai" ? "openai" : "gemini");
-  const [aiPromptExtra, setAiPromptExtra] = useState(settings?.aiPromptExtra ?? "");
+  const [aiModel, setAiModel] = useState<string>(
+    settings?.aiModel ?? "gemini-flash-latest",
+  );
+  const [aiProvider, setAiProvider] = useState<"gemini" | "openai">(
+    settings?.aiProvider === "openai" ? "openai" : "gemini",
+  );
+  const [aiPromptExtra, setAiPromptExtra] = useState(
+    settings?.aiPromptExtra ?? "",
+  );
   const [geminiKey, setGeminiKey] = useState("");
-  const [hasGeminiKey, setHasGeminiKey] = useState(settings?.hasGeminiKey ?? false);
+  const [hasGeminiKey, setHasGeminiKey] = useState(
+    settings?.hasGeminiKey ?? false,
+  );
   const [clearGeminiKey, setClearGeminiKey] = useState(false);
   // OpenAI-compatible provider (OpenAI, Azure, OpenRouter, local gateways).
   // Key is write-only/masked like the Gemini key; the base URL is echoed back.
   const [openaiKey, setOpenaiKey] = useState("");
-  const [hasOpenaiKey, setHasOpenaiKey] = useState(settings?.hasOpenaiKey ?? false);
+  const [hasOpenaiKey, setHasOpenaiKey] = useState(
+    settings?.hasOpenaiKey ?? false,
+  );
   const [clearOpenaiKey, setClearOpenaiKey] = useState(false);
-  const [openaiBaseUrl, setOpenaiBaseUrl] = useState(settings?.openaiBaseUrl ?? "");
+  const [openaiBaseUrl, setOpenaiBaseUrl] = useState(
+    settings?.openaiBaseUrl ?? "",
+  );
   // Per-tenant WhatsApp Cloud API credentials — write-only, masked like the
   // Gemini key. All three fields are saved together (atomic: any partial
   // set is ignored by the dispatcher, which needs all three).
   const [waPhoneId, setWaPhoneId] = useState("");
   const [waToken, setWaToken] = useState("");
   const [waFrom, setWaFrom] = useState("");
-  const [hasWhatsappCredentials, setHasWhatsappCredentials] = useState(settings?.hasWhatsappCredentials ?? false);
+  const [hasWhatsappCredentials, setHasWhatsappCredentials] = useState(
+    settings?.hasWhatsappCredentials ?? false,
+  );
   const [clearWhatsapp, setClearWhatsapp] = useState(false);
   const [theme, setTheme] = useState<string>(normalizeTheme(settings?.theme));
   const [saving, setSaving] = useState(false);
@@ -151,17 +205,17 @@ function SettingsForm({
     setNewZone("");
     if (!v) return;
     if (zones.some((x) => x.toLowerCase() === v.toLowerCase())) {
-      toast.error(t("Zone \"{name}\" already exists", { name: v }));
+      toast.error(t('Zone "{name}" already exists', { name: v }));
       return;
     }
     if (await saveZones([...zones, v])) {
-      toast.success(t("Zone \"{name}\" saved", { name: v }));
+      toast.success(t('Zone "{name}" saved', { name: v }));
     }
   };
 
   const removeZone = async (z: string) => {
     if (await saveZones(zones.filter((x) => x !== z))) {
-      toast.success(t("Zone \"{name}\" removed", { name: z }));
+      toast.success(t('Zone "{name}" removed', { name: z }));
     }
   };
 
@@ -172,12 +226,19 @@ function SettingsForm({
       for (const row of typeRows) {
         const capacity = Number(row.capacity.trim());
         if (!Number.isInteger(capacity) || capacity <= 0 || capacity > 1000) {
-          throw new Error(t("Switch type capacity must be a whole number between 1 and 1000"));
+          throw new Error(
+            t("Switch type capacity must be a whole number between 1 and 1000"),
+          );
         }
-        const fixedCost = row.fixedCost.trim() === "" ? undefined : parseMoneyToCents(row.fixedCost);
+        const fixedCost =
+          row.fixedCost.trim() === ""
+            ? undefined
+            : parseMoneyToCents(row.fixedCost);
         if (
           row.fixedCost.trim() !== "" &&
-          (fixedCost === undefined || !Number.isInteger(fixedCost) || fixedCost < 0)
+          (fixedCost === undefined ||
+            !Number.isInteger(fixedCost) ||
+            fixedCost < 0)
         ) {
           throw new Error(t("Switch type fixed cost must be zero or more"));
         }
@@ -186,9 +247,15 @@ function SettingsForm({
           kind: row.kind,
           ...(fixedCost !== undefined ? { fixedCost } : {}),
         };
-        if (switchTypes.some((d) => d.capacity === capacity && d.kind === row.kind)) {
+        if (
+          switchTypes.some(
+            (d) => d.capacity === capacity && d.kind === row.kind,
+          )
+        ) {
           throw new Error(
-            t("Duplicate switch type: {label}", { label: switchTypeLabel(def) }),
+            t("Duplicate switch type: {label}", {
+              label: switchTypeLabel(def),
+            }),
           );
         }
         switchTypes.push(def);
@@ -215,7 +282,10 @@ function SettingsForm({
           }
           return r;
         })(),
-        billDueDays: Math.max(1, Math.min(365, parseInt(billDueDays, 10) || 20)),
+        billDueDays: Math.max(
+          1,
+          Math.min(365, parseInt(billDueDays, 10) || 20),
+        ),
         stationStatus,
         vatEnabled,
         vatRatePercent: (() => {
@@ -251,7 +321,9 @@ function SettingsForm({
               whatsappAccessToken: "",
               whatsappFromNumber: "",
             }
-          : waPhoneId.trim() !== "" && waToken.trim() !== "" && waFrom.trim() !== ""
+          : waPhoneId.trim() !== "" &&
+              waToken.trim() !== "" &&
+              waFrom.trim() !== ""
             ? {
                 whatsappPhoneNumberId: waPhoneId.trim(),
                 whatsappAccessToken: waToken.trim(),
@@ -297,9 +369,15 @@ function SettingsForm({
 
   if (settings === undefined) {
     return (
-      <div className={appPageContainerClass} aria-busy="true" aria-label={t("Loading settings") }>
+      <div
+        className={appPageContainerClass}
+        aria-busy="true"
+        aria-label={t("Loading settings")}
+      >
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {t("Settings")}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {t("Fees, currency and station status for your utility.")}
           </p>
@@ -320,14 +398,18 @@ function SettingsForm({
       return (
         <div className={appPageContainerClass}>
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {t("Settings")}
+            </h1>
             <p className="mt-1 text-sm text-muted-foreground">
               {t("Fees, currency and station status for your utility.")}
             </p>
           </div>
           <Card className="card-layered rounded-2xl">
             <CardContent className="p-10 text-center text-sm text-muted-foreground">
-              {t("No workspace selected. Use the Workspace switcher in the header (or create a tenant from Users & Tenants) to manage its settings.")}
+              {t(
+                "No workspace selected. Use the Workspace switcher in the header (or create a tenant from Users & Tenants) to manage its settings.",
+              )}
             </CardContent>
           </Card>
         </div>
@@ -336,14 +418,21 @@ function SettingsForm({
     return (
       <div className={appPageContainerClass}>
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {t("Settings")}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {t("Fees, currency and station status for your utility.")}
           </p>
         </div>
         <Card className="card-layered rounded-2xl">
-          <CardContent className="p-8 text-center text-sm text-muted-foreground" role="alert">
-            {t("Settings are unavailable for this workspace. Ask a platform administrator to initialize its settings.")}
+          <CardContent
+            className="p-8 text-center text-sm text-muted-foreground"
+            role="alert"
+          >
+            {t(
+              "Settings are unavailable for this workspace. Ask a platform administrator to initialize its settings.",
+            )}
           </CardContent>
         </Card>
       </div>
@@ -353,7 +442,9 @@ function SettingsForm({
   return (
     <div className={appPageContainerClass}>
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{t("Settings")}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {t("Settings")}
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           {t("Fees, currency and station status for your utility.")}
         </p>
@@ -363,11 +454,16 @@ function SettingsForm({
         <Card className="card-layered rounded-2xl">
           <CardHeader>
             <CardTitle className="text-base">{t("Mobile app")}</CardTitle>
-            <CardDescription>{t(mobileAppDownload.descriptionKey)}</CardDescription>
+            <CardDescription>
+              {t(mobileAppDownload.descriptionKey)}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             <Button asChild variant="outline">
-              <a href={mobileAppDownload.href} download={mobileAppDownload.filename}>
+              <a
+                href={mobileAppDownload.href}
+                download={mobileAppDownload.filename}
+              >
                 <Download className="size-4" /> {t(mobileAppDownload.labelKey)}
               </a>
             </Button>
@@ -378,14 +474,21 @@ function SettingsForm({
       <Card className="card-layered rounded-2xl">
         <CardHeader>
           <CardTitle className="text-base">{t("Billing")}</CardTitle>
-          <CardDescription>{t("Currency and default cable TV fee.")}</CardDescription>
+          <CardDescription>
+            {t("Currency and default cable TV fee.")}
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>{t("Currency")}</Label>
-              <Select value={currency} onValueChange={(v) => setCurrency(v as "USD" | "LBP")}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+              <Select
+                value={currency}
+                onValueChange={(v) => setCurrency(v as "USD" | "LBP")}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="USD">USD ($)</SelectItem>
                   <SelectItem value="LBP">LBP (ل.ل)</SelectItem>
@@ -394,9 +497,15 @@ function SettingsForm({
             </div>
             <div className="space-y-1.5">
               <Label>{t("Default TV cable fee")}</Label>
-              <Input maxLength={LIMITS.numeric} value={cablePrice} onChange={(e) => setCablePrice(e.target.value)} />
+              <Input
+                maxLength={LIMITS.numeric}
+                value={cablePrice}
+                onChange={(e) => setCablePrice(e.target.value)}
+              />
               <p className="text-xs text-muted-foreground">
-                {t("Per cable per month; override per cable on the Network page.")}
+                {t(
+                  "Per cable per month; override per cable on the Network page.",
+                )}
               </p>
             </div>
           </div>
@@ -412,7 +521,9 @@ function SettingsForm({
               data-testid="usd-lbp-rate"
             />
             <p className="text-xs text-muted-foreground">
-              {t("How many LBP one US dollar buys — used for currency reference. Leave empty if not used.")}
+              {t(
+                "How many LBP one US dollar buys — used for currency reference. Leave empty if not used.",
+              )}
             </p>
           </div>
         </CardContent>
@@ -420,9 +531,13 @@ function SettingsForm({
 
       <Card className="card-layered rounded-2xl">
         <CardHeader>
-          <CardTitle className="text-base">{t("TVA / VAT (optional)")}</CardTitle>
+          <CardTitle className="text-base">
+            {t("TVA / VAT (optional)")}
+          </CardTitle>
           <CardDescription>
-            {t("Off by default. When enabled, a VAT line is added to every new bill at the given rate. Tenants that don't charge TVA leave it off and no TVA ever appears on their bills.")}
+            {t(
+              "Off by default. When enabled, a VAT line is added to every new bill at the given rate. Tenants that don't charge TVA leave it off and no TVA ever appears on their bills.",
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -430,7 +545,9 @@ function SettingsForm({
             <div>
               <Label htmlFor="vat-enabled">{t("Charge TVA on bills")}</Label>
               <p className="text-xs text-muted-foreground">
-                {t("Applies to bills generated after saving — existing bills keep their original amounts.")}
+                {t(
+                  "Applies to bills generated after saving — existing bills keep their original amounts.",
+                )}
               </p>
             </div>
             <Switch
@@ -450,7 +567,9 @@ function SettingsForm({
                 placeholder={t("e.g. 10")}
               />
               <p className="text-xs text-muted-foreground">
-                {t("Whole or decimal percent between 0 and 100, e.g. 10 or 10.5.")}
+                {t(
+                  "Whole or decimal percent between 0 and 100, e.g. 10 or 10.5.",
+                )}
               </p>
             </div>
           )}
@@ -461,18 +580,28 @@ function SettingsForm({
         <CardHeader>
           <CardTitle className="text-base">{t("Electricity")}</CardTitle>
           <CardDescription>
-            {t("Consumption rate and the fixed cost charged per electricity switch.")}
+            {t(
+              "Consumption rate and the fixed cost charged per electricity switch.",
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>{t("Price per kWh")}</Label>
-              <Input maxLength={LIMITS.numeric} value={kwhRate} onChange={(e) => setKwhRate(e.target.value)} />
-              <p className="text-xs text-muted-foreground">{t("Can vary each month — update before billing.")}</p>
+              <Input
+                maxLength={LIMITS.numeric}
+                value={kwhRate}
+                onChange={(e) => setKwhRate(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("Can vary each month — update before billing.")}
+              </p>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="switch-fixed-cost">{t("Fixed cost per switch")}</Label>
+              <Label htmlFor="switch-fixed-cost">
+                {t("Fixed cost per switch")}
+              </Label>
               <Input
                 id="switch-fixed-cost"
                 maxLength={LIMITS.numeric}
@@ -482,7 +611,9 @@ function SettingsForm({
                 data-testid="switch-fixed-cost"
               />
               <p className="text-xs text-muted-foreground">
-                {t("Added to the bill once for every active switch — on top of the switch's own fee or consumption. 0 disables it.")}
+                {t(
+                  "Added to the bill once for every active switch — on top of the switch's own fee or consumption. 0 disables it.",
+                )}
               </p>
             </div>
           </div>
@@ -499,7 +630,9 @@ function SettingsForm({
                 onChange={(e) => setBillDueDays(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                {t("Days until an unpaid bill becomes overdue (drives the red Overdue badge).")}
+                {t(
+                  "Days until an unpaid bill becomes overdue (drives the red Overdue badge).",
+                )}
               </p>
             </div>
           </div>
@@ -508,7 +641,9 @@ function SettingsForm({
             <div>
               <Label className="mb-1 block">{t("Switch types")}</Label>
               <p className="text-xs text-muted-foreground">
-                {t("The switch types your teams can pick from — add as many as you need. Each type has a capacity (amperes) and a wiring kind; the fixed cost is the monthly price charged for fixed-mode switches of this type.")}
+                {t(
+                  "The switch types your teams can pick from — add as many as you need. Each type has a capacity (amperes) and a wiring kind; the fixed cost is the monthly price charged for fixed-mode switches of this type.",
+                )}
               </p>
             </div>
             {typeRows.length === 0 && (
@@ -519,55 +654,87 @@ function SettingsForm({
             {typeRows.map((row, i) => {
               const cap = Number(row.capacity);
               const preview =
-                Number.isInteger(cap) && cap > 0 ? switchTypeLabel({ capacity: cap, kind: row.kind }) : "—";
+                Number.isInteger(cap) && cap > 0
+                  ? switchTypeLabel({ capacity: cap, kind: row.kind })
+                  : "—";
               return (
-                <div key={i} className="grid min-w-0 grid-cols-2 items-end gap-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                <div
+                  key={i}
+                  className="grid min-w-0 grid-cols-2 items-end gap-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1fr)_auto]"
+                >
                   <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">{i === 0 ? t("Capacity (A)") : ""}</Label>
+                    <Label className="text-xs text-muted-foreground">
+                      {i === 0 ? t("Capacity (A)") : ""}
+                    </Label>
                     <Input
                       aria-label={t("Capacity (A)")}
                       maxLength={4}
                       inputMode="numeric"
                       value={row.capacity}
                       onChange={(e) =>
-                        setTypeRows((rows) => rows.map((r, j) => (j === i ? { ...r, capacity: e.target.value } : r)))
+                        setTypeRows((rows) =>
+                          rows.map((r, j) =>
+                            j === i ? { ...r, capacity: e.target.value } : r,
+                          ),
+                        )
                       }
                       placeholder="10"
                       data-testid={`switch-type-capacity-${i}`}
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">{i === 0 ? t("Wiring") : ""}</Label>
+                    <Label className="text-xs text-muted-foreground">
+                      {i === 0 ? t("Wiring") : ""}
+                    </Label>
                     <Select
                       value={row.kind}
                       onValueChange={(v) =>
-                        setTypeRows((rows) => rows.map((r, j) => (j === i ? { ...r, kind: v as SwitchKind } : r)))
+                        setTypeRows((rows) =>
+                          rows.map((r, j) =>
+                            j === i ? { ...r, kind: v as SwitchKind } : r,
+                          ),
+                        )
                       }
                     >
-                      <SelectTrigger aria-label={t("Wiring")} data-testid={`switch-type-kind-${i}`}>
+                      <SelectTrigger
+                        aria-label={t("Wiring")}
+                        data-testid={`switch-type-kind-${i}`}
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="mono">{t("Mono")}</SelectItem>
-                        <SelectItem value="triphase">{t("Triphase")}</SelectItem>
+                        <SelectItem value="triphase">
+                          {t("Triphase")}
+                        </SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">{i === 0 ? t("Fixed cost") : ""}</Label>
+                    <Label className="text-xs text-muted-foreground">
+                      {i === 0 ? t("Fixed cost") : ""}
+                    </Label>
                     <Input
                       aria-label={t("Fixed cost")}
                       maxLength={LIMITS.numeric}
                       value={row.fixedCost}
                       onChange={(e) =>
-                        setTypeRows((rows) => rows.map((r, j) => (j === i ? { ...r, fixedCost: e.target.value } : r)))
+                        setTypeRows((rows) =>
+                          rows.map((r, j) =>
+                            j === i ? { ...r, fixedCost: e.target.value } : r,
+                          ),
+                        )
                       }
                       placeholder="0.00"
                       data-testid={`switch-type-cost-${i}`}
                     />
                   </div>
                   <div className="col-span-2 flex min-w-0 items-center gap-2 pb-1 sm:col-span-1">
-                    <Badge variant="secondary" className="rounded-full font-mono" data-testid={`switch-type-label-${i}`}>
+                    <Badge
+                      variant="secondary"
+                      className="rounded-full font-mono"
+                      data-testid={`switch-type-label-${i}`}
+                    >
                       {preview}
                     </Badge>
                     <Button
@@ -575,8 +742,12 @@ function SettingsForm({
                       variant="ghost"
                       size="icon"
                       className="size-8 text-muted-foreground hover:text-destructive"
-                      onClick={() => setTypeRows((rows) => rows.filter((_, j) => j !== i))}
-                      aria-label={t("Remove switch type {label}", { label: preview })}
+                      onClick={() =>
+                        setTypeRows((rows) => rows.filter((_, j) => j !== i))
+                      }
+                      aria-label={t("Remove switch type {label}", {
+                        label: preview,
+                      })}
                       data-testid={`switch-type-remove-${i}`}
                     >
                       <X className="size-4" />
@@ -589,7 +760,12 @@ function SettingsForm({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setTypeRows((rows) => [...rows, { capacity: "", kind: "mono", fixedCost: "" }])}
+              onClick={() =>
+                setTypeRows((rows) => [
+                  ...rows,
+                  { capacity: "", kind: "mono", fixedCost: "" },
+                ])
+              }
               data-testid="switch-type-add"
             >
               <Plus className="size-4" /> {t("Add switch type")}
@@ -597,16 +773,28 @@ function SettingsForm({
             <p className="text-xs text-muted-foreground">
               {typeRows.length > 0
                 ? t("Types available on the Network page: {types}", {
-                    types: switchTypeLabels(typeRows.filter((r) => Number(r.capacity) > 0).map((r) => ({ capacity: Number(r.capacity), kind: r.kind })))?.join(", ") || "—",
+                    types:
+                      switchTypeLabels(
+                        typeRows
+                          .filter((r) => Number(r.capacity) > 0)
+                          .map((r) => ({
+                            capacity: Number(r.capacity),
+                            kind: r.kind,
+                          })),
+                      )?.join(", ") || "—",
                   })
                 : t("No switch types yet — add your first one below.")}
             </p>
           </div>
 
           <div className="border-t pt-4">
-            <Label className="mb-2 block">{t("Switch type prices (fixed mode)")}</Label>
+            <Label className="mb-2 block">
+              {t("Switch type prices (fixed mode)")}
+            </Label>
             <p className="mb-3 text-xs text-muted-foreground">
-              {t("Fixed-mode switches bill at their type's fixed cost above. The per-kWh rate applies to consumption switches.")}
+              {t(
+                "Fixed-mode switches bill at their type's fixed cost above. The per-kWh rate applies to consumption switches.",
+              )}
             </p>
           </div>
         </CardContent>
@@ -615,14 +803,18 @@ function SettingsForm({
       <Card className="card-layered rounded-2xl">
         <CardHeader>
           <CardTitle className="text-base">{t("Station status")}</CardTitle>
-          <CardDescription>{t("Shown to customers in realtime.")}</CardDescription>
+          <CardDescription>
+            {t("Shown to customers in realtime.")}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <Select
             value={stationStatus}
             onValueChange={(v) => setStationStatus(v as typeof stationStatus)}
           >
-            <SelectTrigger className="sm:w-56"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="sm:w-56">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               <SelectItem value="operational">{t("Operational")}</SelectItem>
               <SelectItem value="maintenance">{t("Maintenance")}</SelectItem>
@@ -636,7 +828,9 @@ function SettingsForm({
         <CardHeader>
           <CardTitle className="text-base">{t("Distribution zones")}</CardTitle>
           <CardDescription>
-            {t("Predefined zones for cabinets — used by the cabinet form dropdown, the network map filters, and staff assignment.")}
+            {t(
+              "Predefined zones for cabinets — used by the cabinet form dropdown, the network map filters, and staff assignment.",
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -686,7 +880,9 @@ function SettingsForm({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            {t("Zones are saved automatically. Cabinets keep their zone even if it is later removed from this list.")}
+            {t(
+              "Zones are saved automatically. Cabinets keep their zone even if it is later removed from this list.",
+            )}
           </p>
 
           {zones.length > 0 && (
@@ -694,7 +890,9 @@ function SettingsForm({
               <div>
                 <Label className="mb-1 block">{t("Zone staff")}</Label>
                 <p className="text-xs text-muted-foreground">
-                  {t("Assign a collector (records payments) and a field operator (maintenance and readings) to each zone. Staff assignments are saved immediately — no need to press Save settings.")}
+                  {t(
+                    "Assign a collector (records payments) and a field operator (maintenance and readings) to each zone. Staff assignments are saved immediately — no need to press Save settings.",
+                  )}
                 </p>
               </div>
               {zones.map((zone) => (
@@ -741,36 +939,57 @@ function SettingsForm({
             {t("AI agent (meter photo reading + analyst)")}
           </CardTitle>
           <CardDescription>
-            {t("Choose the AI provider and model that read your meter photos and power the analyst. Set your own API key below, or the platform key from the Keys panel is used.")}
+            {t(
+              "Choose the AI provider and model that read your meter photos and power the analyst. Set your own API key below, or the platform key from the Keys panel is used.",
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-1.5">
             <Label>{t("Provider")}</Label>
-            <Select value={aiProvider} onValueChange={(v) => setAiProvider(v === "openai" ? "openai" : "gemini")}>
-              <SelectTrigger className="sm:w-80" aria-label={t("Provider")} data-testid="ai-provider">
+            <Select
+              value={aiProvider}
+              onValueChange={(v) =>
+                setAiProvider(v === "openai" ? "openai" : "gemini")
+              }
+            >
+              <SelectTrigger
+                className="sm:w-80"
+                aria-label={t("Provider")}
+                data-testid="ai-provider"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="gemini">{t("Google Gemini")}</SelectItem>
-                <SelectItem value="openai">{t("OpenAI-compatible (OpenAI, Azure, OpenRouter…)")}</SelectItem>
+                <SelectItem value="openai">
+                  {t("OpenAI-compatible (OpenAI, Azure, OpenRouter…)")}
+                </SelectItem>
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              {t("Gemini uses a Google API key; OpenAI-compatible uses a key in the sk-… format and optionally a custom base URL.")}
+              {t(
+                "Gemini uses a Google API key; OpenAI-compatible uses a key in the sk-… format and optionally a custom base URL.",
+              )}
             </p>
           </div>
           {aiProvider === "openai" && (
             <div className="space-y-4 rounded-xl border bg-muted/20 p-3">
               <div className="space-y-1.5">
-                <Label htmlFor="openai-key">{t("OpenAI API key (optional)")}</Label>
+                <Label htmlFor="openai-key">
+                  {t("OpenAI API key (optional)")}
+                </Label>
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     id="openai-key"
                     type="password"
                     autoComplete="new-password"
                     className="sm:w-80 font-mono text-xs"
-                    placeholder={hasOpenaiKey ? t("•••••••• (saved) — paste a new key to replace") : "sk-…"}
+                    placeholder={
+                      hasOpenaiKey
+                        ? t("•••••••• (saved) — paste a new key to replace")
+                        : "sk-…"
+                    }
                     value={openaiKey}
                     onChange={(e) => {
                       setOpenaiKey(e.target.value);
@@ -783,25 +1002,39 @@ function SettingsForm({
                       type="button"
                       variant="outline"
                       size="sm"
-                      className={clearOpenaiKey ? "border-destructive text-destructive" : ""}
+                      className={
+                        clearOpenaiKey
+                          ? "border-destructive text-destructive"
+                          : ""
+                      }
                       onClick={() => {
                         setClearOpenaiKey((v) => !v);
                         setOpenaiKey("");
                       }}
                     >
-                      {clearOpenaiKey ? t("Will remove on save — undo?") : t("Remove saved key")}
+                      {clearOpenaiKey
+                        ? t("Will remove on save — undo?")
+                        : t("Remove saved key")}
                     </Button>
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {hasOpenaiKey
-                    ? t("A key is saved for your utility. It is used before the platform key and never shown again.")
-                    : t("No key saved — the platform OPENAI_API_KEY is used. Get a key at platform.openai.com/api-keys.")}{" "}
-                  {t("Stored per-tenant, write-only (never returned to the browser).")}
+                    ? t(
+                        "A key is saved for your utility. It is used before the platform key and never shown again.",
+                      )
+                    : t(
+                        "No key saved — the platform OPENAI_API_KEY is used. Get a key at platform.openai.com/api-keys.",
+                      )}{" "}
+                  {t(
+                    "Stored per-tenant, write-only (never returned to the browser).",
+                  )}
                 </p>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="openai-base-url">{t("Base URL (optional)")}</Label>
+                <Label htmlFor="openai-base-url">
+                  {t("Base URL (optional)")}
+                </Label>
                 <Input
                   id="openai-base-url"
                   autoComplete="off"
@@ -813,48 +1046,70 @@ function SettingsForm({
                   data-testid="openai-base-url"
                 />
                 <p className="text-xs text-muted-foreground">
-                  {t("Leave empty for the official OpenAI API. Custom gateways are disabled for security.")}
+                  {t(
+                    "Leave empty for the official OpenAI API. Custom gateways are disabled for security.",
+                  )}
                 </p>
               </div>
             </div>
           )}
-          <div className="space-y-1.5">
-            <Label htmlFor="gemini-key">{t("Gemini API key (optional)")}</Label>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                id="gemini-key"
-                type="password"
-                autoComplete="off"
-                className="sm:w-80"
-                placeholder={hasGeminiKey ? t("•••••••• (saved) — paste a new key to replace") : "AIza…"}
-                value={geminiKey}
-                onChange={(e) => {
-                  setGeminiKey(e.target.value);
-                  if (e.target.value) setClearGeminiKey(false);
-                }}
-              />
-              {hasGeminiKey && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className={clearGeminiKey ? "border-destructive text-destructive" : ""}
-                  onClick={() => {
-                    setClearGeminiKey((v) => !v);
-                    setGeminiKey("");
+          {aiProvider === "gemini" && (
+            <div className="space-y-1.5">
+              <Label htmlFor="gemini-key">
+                {t("Gemini API key (optional)")}
+              </Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  id="gemini-key"
+                  type="password"
+                  autoComplete="off"
+                  className="sm:w-80"
+                  placeholder={
+                    hasGeminiKey
+                      ? t("•••••••• (saved) — paste a new key to replace")
+                      : "AIza…"
+                  }
+                  value={geminiKey}
+                  onChange={(e) => {
+                    setGeminiKey(e.target.value);
+                    if (e.target.value) setClearGeminiKey(false);
                   }}
-                >
-                  {clearGeminiKey ? t("Will remove on save — undo?") : t("Remove saved key")}
-                </Button>
-              )}
+                />
+                {hasGeminiKey && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className={
+                      clearGeminiKey
+                        ? "border-destructive text-destructive"
+                        : ""
+                    }
+                    onClick={() => {
+                      setClearGeminiKey((v) => !v);
+                      setGeminiKey("");
+                    }}
+                  >
+                    {clearGeminiKey
+                      ? t("Will remove on save — undo?")
+                      : t("Remove saved key")}
+                  </Button>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {hasGeminiKey
+                  ? t(
+                      "A key is saved for your utility. It is used before the platform key and never shown again.",
+                    )
+                  : t(
+                      "No key saved — the platform GEMINI_API_KEY is used. Get a key at aistudio.google.com/apikey.",
+                    )}{" "}
+                {t(
+                  "Stored per-tenant, write-only (never returned to the browser).",
+                )}
+              </p>
             </div>
-            <p className="text-xs text-muted-foreground">
-              {hasGeminiKey
-                ? t("A key is saved for your utility. It is used before the platform key and never shown again.")
-                : t("No key saved — the platform GEMINI_API_KEY is used. Get a key at aistudio.google.com/apikey.")}{" "}
-              {t("Stored per-tenant, write-only (never returned to the browser).")}
-            </p>
-          </div>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="ai-model">{t("Model")}</Label>
             <Input
@@ -868,22 +1123,33 @@ function SettingsForm({
             />
             <p className="text-xs text-muted-foreground">
               {aiProvider === "openai"
-                ? t("Any model name available on your endpoint, e.g. gpt-4o-mini (recommended default), gpt-4o or gpt-4.1-mini. Vision-capable models are required for meter photos.")
-                : t("Any Gemini model name, e.g. gemini-flash-latest (recommended), gemini-flash-lite-latest or gemini-3.8-flash. Flash models are fastest and cheapest; Pro is most accurate for hard-to-read meters.")}
+                ? t(
+                    "Any model name available on your endpoint, e.g. gpt-4o-mini (recommended default), gpt-4o or gpt-4.1-mini. Vision-capable models are required for meter photos.",
+                  )
+                : t(
+                    "Any Gemini model name, e.g. gemini-flash-latest (recommended), gemini-flash-lite-latest or gemini-3.8-flash. Flash models are fastest and cheapest; Pro is most accurate for hard-to-read meters.",
+                  )}
             </p>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ai-extra">{t("Custom instructions (optional)")}</Label>
+            <Label htmlFor="ai-extra">
+              {t("Custom instructions (optional)")}
+            </Label>
             <Textarea
               id="ai-extra"
               rows={3}
               maxLength={1000}
-              placeholder={t("e.g. Meters are labelled with stickers like \"A1\" below each dial. Ignore disconnected wires.")}
+              placeholder={t(
+                'e.g. Meters are labelled with stickers like "A1" below each dial. Ignore disconnected wires.',
+              )}
               value={aiPromptExtra}
               onChange={(e) => setAiPromptExtra(e.target.value)}
             />
             <p className="text-xs text-muted-foreground">
-              {t("{count}/1000 characters — appended to the vision prompt for your tenant only.", { count: aiPromptExtra.length })}
+              {t(
+                "{count}/1000 characters — appended to the vision prompt for your tenant only.",
+                { count: aiPromptExtra.length },
+              )}
             </p>
           </div>
         </CardContent>
@@ -896,7 +1162,9 @@ function SettingsForm({
             {t("WhatsApp messages (Meta Cloud API)")}
           </CardTitle>
           <CardDescription>
-            {t("Send bill reminders over WhatsApp from your own Meta WhatsApp Business account. Saved credentials apply to every send by your staff; without them the platform keys are used, and without platform keys sends are simulated (logged, no real traffic).")}
+            {t(
+              "Send bill reminders over WhatsApp from your own Meta WhatsApp Business account. Saved credentials apply to every send by your staff; without them the platform keys are used, and without platform keys sends are simulated (logged, no real traffic).",
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -908,7 +1176,11 @@ function SettingsForm({
                 autoComplete="off"
                 maxLength={20}
                 className="font-mono text-xs"
-                placeholder={hasWhatsappCredentials ? t("•••• (saved) — paste a new ID to replace") : "123456789012345"}
+                placeholder={
+                  hasWhatsappCredentials
+                    ? t("•••• (saved) — paste a new ID to replace")
+                    : "123456789012345"
+                }
                 value={waPhoneId}
                 onChange={(e) => {
                   setWaPhoneId(e.target.value);
@@ -917,7 +1189,9 @@ function SettingsForm({
                 data-testid="wa-phone-id"
               />
               <p className="text-xs text-muted-foreground">
-                {t("The numeric ID from your Meta business (WhatsApp → API Setup).")}
+                {t(
+                  "The numeric ID from your Meta business (WhatsApp → API Setup).",
+                )}
               </p>
             </div>
             <div className="space-y-1.5">
@@ -927,7 +1201,11 @@ function SettingsForm({
                 type="password"
                 autoComplete="off"
                 maxLength={LIMITS.password}
-                placeholder={hasWhatsappCredentials ? t("•••••••• (saved) — paste a new token to replace") : "EAA… (permanent token)"}
+                placeholder={
+                  hasWhatsappCredentials
+                    ? t("•••••••• (saved) — paste a new token to replace")
+                    : "EAA… (permanent token)"
+                }
                 value={waToken}
                 onChange={(e) => {
                   setWaToken(e.target.value);
@@ -936,17 +1214,23 @@ function SettingsForm({
                 data-testid="wa-token"
               />
               <p className="text-xs text-muted-foreground">
-                {t("A permanent token from your WhatsApp Business account (starts with EAA).")}
+                {t(
+                  "A permanent token from your WhatsApp Business account (starts with EAA).",
+                )}
               </p>
             </div>
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="wa-from">{t("WhatsApp sender number")}</Label>
-            <Input
+              <Input
                 id="wa-from"
                 autoComplete="off"
                 maxLength={LIMITS.phone}
                 className="font-mono text-xs sm:w-80"
-                placeholder={hasWhatsappCredentials ? t("+1 415 523 8886 (saved)") : "+14155238886"}
+                placeholder={
+                  hasWhatsappCredentials
+                    ? t("+1 415 523 8886 (saved)")
+                    : "+14155238886"
+                }
                 value={waFrom}
                 onChange={(e) => {
                   setWaFrom(e.target.value);
@@ -955,7 +1239,9 @@ function SettingsForm({
                 data-testid="wa-from"
               />
               <p className="text-xs text-muted-foreground">
-                {t("Your WhatsApp business number in international format, e.g. +14155238886.")}
+                {t(
+                  "Your WhatsApp business number in international format, e.g. +14155238886.",
+                )}
               </p>
             </div>
           </div>
@@ -964,7 +1250,9 @@ function SettingsForm({
               type="button"
               variant="outline"
               size="sm"
-              className={clearWhatsapp ? "border-destructive text-destructive" : ""}
+              className={
+                clearWhatsapp ? "border-destructive text-destructive" : ""
+              }
               onClick={() => {
                 setClearWhatsapp((v) => !v);
                 setWaPhoneId("");
@@ -973,40 +1261,67 @@ function SettingsForm({
               }}
               data-testid="wa-clear"
             >
-              {clearWhatsapp ? t("Will remove on save — undo?") : t("Remove saved credentials")}
+              {clearWhatsapp
+                ? t("Will remove on save — undo?")
+                : t("Remove saved credentials")}
             </Button>
           )}
           <p className="text-xs text-muted-foreground" data-testid="wa-status">
             {clearWhatsapp
-              ? t("Saved credentials will be removed when you save — sends fall back to the platform keys.")
+              ? t(
+                  "Saved credentials will be removed when you save — sends fall back to the platform keys.",
+                )
               : hasWhatsappCredentials
-                ? t("Credentials are saved for your utility. They are used before the platform keys and never shown again.")
-                : t("No credentials saved — the platform WHATSAPP_* keys are used (sends are simulated if none).")}{" "}
-            {t("Stored per-tenant, write-only (never returned to the browser).")}
+                ? t(
+                    "Credentials are saved for your utility. They are used before the platform keys and never shown again.",
+                  )
+                : t(
+                    "No credentials saved — the platform WHATSAPP_* keys are used (sends are simulated if none).",
+                  )}{" "}
+            {t(
+              "Stored per-tenant, write-only (never returned to the browser).",
+            )}
           </p>
         </CardContent>
       </Card>
 
-      <Card className="card-layered rounded-2xl" data-testid="appearance-settings">
+      <Card
+        className="card-layered rounded-2xl"
+        data-testid="appearance-settings"
+      >
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <Palette className="size-4 text-primary" />
             {t("Appearance")}
           </CardTitle>
           <CardDescription>
-            {t("Pick the color theme for your utility's workspace. Everyone on the team sees the same theme; it applies after you save.")}
+            {t(
+              "Pick the color theme for your utility's workspace. Everyone on the team sees the same theme; it applies after you save.",
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor="workspace-theme">{t("Theme")}</Label>
-            <Select value={theme} onValueChange={setTheme} data-testid="theme-select">
-              <SelectTrigger id="workspace-theme" className="w-full sm:w-80" data-testid="theme-trigger">
+            <Select
+              value={theme}
+              onValueChange={setTheme}
+              data-testid="theme-select"
+            >
+              <SelectTrigger
+                id="workspace-theme"
+                className="w-full sm:w-80"
+                data-testid="theme-trigger"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {THEMES.map((t) => (
-                  <SelectItem key={t.id} value={t.id} data-testid={`theme-option-${t.id}`}>
+                  <SelectItem
+                    key={t.id}
+                    value={t.id}
+                    data-testid={`theme-option-${t.id}`}
+                  >
                     <span className="flex items-center gap-2">
                       <span
                         aria-hidden
@@ -1019,7 +1334,10 @@ function SettingsForm({
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground" data-testid="theme-hint">
+            <p
+              className="text-xs text-muted-foreground"
+              data-testid="theme-hint"
+            >
               {THEMES.find((t) => t.id === theme)?.description}
             </p>
           </div>
@@ -1041,7 +1359,10 @@ function SettingsForm({
                 <span
                   aria-hidden
                   className="mb-2 grid h-14 grid-cols-[1rem_minmax(0,1fr)] overflow-hidden rounded-md border border-border"
-                  style={{ backgroundColor: option.swatch[1], color: option.swatch[0] }}
+                  style={{
+                    backgroundColor: option.swatch[1],
+                    color: option.swatch[0],
+                  }}
                 >
                   <span className="bg-current opacity-25" />
                   <span className="grid content-center gap-1.5 px-2">
@@ -1071,15 +1392,31 @@ function SettingsForm({
 }
 
 const KIND_META = {
-  collector: { label: "Collector", icon: UserCog, hint: "Records payments from clients in this zone" },
-  field: { label: "Field operator", icon: Wrench, hint: "Maintenance and meter readings in this zone" },
+  collector: {
+    label: "Collector",
+    icon: UserCog,
+    hint: "Records payments from clients in this zone",
+  },
+  field: {
+    label: "Field operator",
+    icon: Wrench,
+    hint: "Maintenance and meter readings in this zone",
+  },
 } as const;
 
 function useKindMetaLabels() {
   const { t } = useLanguage();
   return {
-    collector: { ...KIND_META.collector, label: t(KIND_META.collector.label), hint: t(KIND_META.collector.hint) },
-    field: { ...KIND_META.field, label: t(KIND_META.field.label), hint: t(KIND_META.field.hint) },
+    collector: {
+      ...KIND_META.collector,
+      label: t(KIND_META.collector.label),
+      hint: t(KIND_META.collector.hint),
+    },
+    field: {
+      ...KIND_META.field,
+      label: t(KIND_META.field.label),
+      hint: t(KIND_META.field.hint),
+    },
   } as const;
 }
 
@@ -1113,7 +1450,9 @@ function ZoneStaffRow({
   const KIND_LABELED = useKindMetaLabels();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickedUserId, setPickedUserId] = useState("");
-  const [pickedKind, setPickedKind] = useState<"collector" | "field">("collector");
+  const [pickedKind, setPickedKind] = useState<"collector" | "field">(
+    "collector",
+  );
   const [roleFilter, setRoleFilter] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -1157,7 +1496,9 @@ function ZoneStaffRow({
             type="button"
             variant="outline"
             size="sm"
-            disabled={!savedZones.some((z) => z.toLowerCase() === zone.toLowerCase())}
+            disabled={
+              !savedZones.some((z) => z.toLowerCase() === zone.toLowerCase())
+            }
             onClick={() => setPickerOpen(true)}
           >
             <Plus className="size-3.5" /> {t("Add staff")}
@@ -1176,7 +1517,9 @@ function ZoneStaffRow({
                 {candidates.length === 0 && (
                   <div className="px-3 py-2 text-xs text-muted-foreground">
                     {roleFilter
-                      ? t("No available staff with this role — add one in Users.")
+                      ? t(
+                          "No available staff with this role — add one in Users.",
+                        )
                       : t("Everyone is already assigned to this zone.")}
                   </div>
                 )}
@@ -1219,7 +1562,12 @@ function ZoneStaffRow({
               </SelectContent>
             </Select>
             <div className="flex gap-2">
-              <Button type="button" size="sm" onClick={add} disabled={!pickedUserId || busy}>
+              <Button
+                type="button"
+                size="sm"
+                onClick={add}
+                disabled={!pickedUserId || busy}
+              >
                 {t("Assign")}
               </Button>
               <Button
@@ -1244,7 +1592,10 @@ function ZoneStaffRow({
             const meta = KIND_LABELED[a.kind];
             const Icon = meta.icon;
             return (
-              <li key={a._id} className="flex items-center justify-between gap-2 py-1.5">
+              <li
+                key={a._id}
+                className="flex items-center justify-between gap-2 py-1.5"
+              >
                 <div className="flex min-w-0 items-center gap-2">
                   <Icon className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="truncate text-sm">{a.userName}</span>
@@ -1257,7 +1608,10 @@ function ZoneStaffRow({
                 </div>
                 <button
                   type="button"
-                  aria-label={t("Remove {name} from {zone}", { name: a.userName, zone })}
+                  aria-label={t("Remove {name} from {zone}", {
+                    name: a.userName,
+                    zone,
+                  })}
                   className="rounded-full p-1 hover:bg-accent"
                   onClick={async () => {
                     setBusy(true);
