@@ -36,7 +36,7 @@ export function DirectoryMetrics({
           return (
           <div
             key={label}
-            className="flex min-w-0 items-center gap-2.5 rounded-xl border bg-card p-3 sm:gap-3 sm:p-4"
+            className="flex min-w-0 items-center gap-2.5 card-flat card-glow rounded-xl border bg-card p-3 sm:gap-3 sm:p-4"
           >
             <span
               className={`grid size-8 shrink-0 place-items-center rounded-full sm:size-10 ${tone}`}

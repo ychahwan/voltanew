@@ -706,7 +706,7 @@ export default function ClientDetail() {
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Card className="min-w-0 gap-3 rounded-xl py-4 shadow-none">
+        <Card className="card-flat min-w-0 gap-3 rounded-xl py-4">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base">
               <MapPin className="size-4 text-primary" /> {tr("Address")}
@@ -744,7 +744,7 @@ export default function ClientDetail() {
           </CardContent>
         </Card>
 
-        <Card className="min-w-0 gap-3 rounded-xl py-4 shadow-none">
+        <Card className="card-flat min-w-0 gap-3 rounded-xl py-4">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base">
               <Phone className="size-4 text-primary" /> {tr("Portal account")}

@@ -585,3 +585,51 @@
 [dir="rtl"] .text-right {
   text-align: left;
 }
+
+/* Futuristic polish: smooth transitions + animated edge light */
+@layer base {
+  button, a, [role="tab"], input, select, textarea {
+    transition: background-color .2s ease, color .2s ease, border-color .2s ease,
+      box-shadow .25s ease, transform .2s ease, opacity .2s ease;
+  }
+  .card-layered, .card-flat {
+    position: relative;
+    transition: transform .25s ease, box-shadow .3s ease, border-color .3s ease;
+  }
+  .card-layered:hover, .card-flat:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in oklch, var(--primary) 45%, var(--border));
+    box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 30%, transparent),
+      0 10px 34px -10px color-mix(in oklch, var(--primary) 45%, transparent);
+  }
+  .card-layered::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(115deg, transparent 40%,
+      color-mix(in oklch, var(--primary) 14%, transparent) 50%, transparent 60%);
+    background-size: 250% 100%;
+    background-position: 150% 0;
+    animation: light-sweep 7s ease-in-out infinite;
+  }
+  main > * { animation: page-in .35s ease both; }
+  button:active:not(:disabled) { transform: scale(.97); }
+}
+@keyframes light-sweep {
+  0%, 60% { background-position: 150% 0; }
+  100% { background-position: -50% 0; }
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-layered::after, main > * { animation: none; }
+  .card-layered:hover, .card-flat:hover { transform: none; }
+}
+.card-glow::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+  background:linear-gradient(115deg,transparent 40%,color-mix(in oklch,var(--primary) 14%,transparent) 50%,transparent 60%);
+  background-size:250% 100%; background-position:150% 0; animation:light-sweep 7s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .card-glow::after { animation:none; } }

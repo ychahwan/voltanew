@@ -1187,7 +1187,7 @@ export default function CabinetDetail() {
 
       {/* SECTION B — overview: 2/3 location+metrics, 1/3 photo (§7.1). */}
       <div className="grid gap-4 md:grid-cols-3">
-        <Card className="min-w-0 gap-3 py-4 md:col-span-2">
+        <Card className="card-flat min-w-0 gap-3 py-4 md:col-span-2">
           <CardHeader className="pb-1">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold">
               <MapPin className="size-4 text-primary" /> {t("Location")}
@@ -1245,7 +1245,7 @@ export default function CabinetDetail() {
           </CardContent>
         </Card>
 
-        <Card className="min-w-0 gap-3 overflow-hidden py-4">
+        <Card className="card-flat min-w-0 gap-3 overflow-hidden py-4">
           <CardHeader className="pb-1">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold">
               <Camera className="size-4 text-primary" /> {t("Cabinet photo")}

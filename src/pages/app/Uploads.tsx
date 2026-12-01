@@ -620,7 +620,7 @@ export default function Uploads() {
       </div>
 
       {!uploads && (
-        <Card>
+        <Card className="card-flat">
           <CardContent className="flex items-center justify-center p-10 text-sm text-muted-foreground">
             <Loader2 className="mr-2 size-4 animate-spin" />{" "}
             {t("Loading uploads…")}

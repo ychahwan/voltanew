@@ -850,7 +850,7 @@ export default function Expenses() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {totals.length > 0 ? (
               totals.map((tt) => (
-                <Card key={tt.currency} className="border shadow-sm">
+                <Card key={tt.currency} className="card-flat card-glow border">
                   <CardContent className="flex min-w-0 items-center gap-2.5 p-3">
                     <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
                       <TrendingDown className="size-4" />
@@ -870,7 +870,7 @@ export default function Expenses() {
                 </Card>
               ))
             ) : (
-              <Card className="border shadow-sm sm:col-span-2 xl:col-span-4">
+              <Card className="card-flat card-glow border sm:col-span-2 xl:col-span-4">
                 <CardContent className="flex items-center gap-3 p-4 text-sm text-muted-foreground">
                   <Receipt className="size-4" />
                   {t("No expenses in the current view yet — adjust filters or add one.")}
@@ -878,7 +878,7 @@ export default function Expenses() {
               </Card>
             )}
             {topCategories.map((topCategory) => (
-              <Card key={topCategory.currency} className="border shadow-sm">
+              <Card key={topCategory.currency} className="card-flat card-glow border">
                 <CardContent className="flex min-w-0 items-center gap-2.5 p-3">
                   <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <Tag className="size-4" />

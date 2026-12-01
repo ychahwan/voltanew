@@ -968,7 +968,7 @@ export default function Tasks() {
       <>
         {/* Mini stats */}
         <div className="grid gap-3 sm:grid-cols-3">
-          <Card className="gap-0 border py-3 shadow-sm">
+          <Card className="card-flat card-glow gap-0 border py-3">
             <CardContent className="flex items-center gap-3 p-3">
               <div className="flex size-10 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300">
                 <ListTodo className="size-5" />
@@ -983,7 +983,7 @@ export default function Tasks() {
               </div>
             </CardContent>
           </Card>
-          <Card className="gap-0 border py-3 shadow-sm">
+          <Card className="card-flat card-glow gap-0 border py-3">
             <CardContent className="flex items-center gap-3 p-3">
               <div className="flex size-10 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
                 <CalendarClock className="size-5" />
@@ -998,7 +998,7 @@ export default function Tasks() {
               </div>
             </CardContent>
           </Card>
-          <Card className="gap-0 border py-3 shadow-sm">
+          <Card className="card-flat card-glow gap-0 border py-3">
             <CardContent className="flex items-center gap-3 p-3">
               <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400">
                 <CheckCircle2 className="size-5" />
