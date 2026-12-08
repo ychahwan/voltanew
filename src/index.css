@@ -388,6 +388,21 @@
   .card-flat {
     box-shadow: none;
   }
+  /* Soft pale wash shared by every workspace page (semantic tokens only). */
+  .app-main-wash {
+    background-image:
+      radial-gradient(
+        60rem 32rem at 12% -8%,
+        color-mix(in oklab, var(--primary) 7%, transparent),
+        transparent 70%
+      ),
+      radial-gradient(
+        48rem 26rem at 92% 4%,
+        color-mix(in oklab, var(--chart-2) 9%, transparent),
+        transparent 72%
+      );
+    background-repeat: no-repeat;
+  }
   .grid-backdrop {
     background-image:
       linear-gradient(

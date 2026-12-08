@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NotificationBell } from "@/components/NotificationBell";
 import { LogoDropdown } from "@/components/LogoDropdown";
+import { QuickActionsPalette } from "@/components/QuickActionsPalette";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import {
   DropdownMenu,
@@ -427,10 +428,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             Backend guards remain the authorization boundary. */}
         <main
           key={tenantScopeKey(user?._id, user?.tenantId)}
-          className="flex-1 px-4 py-6 sm:px-6 lg:px-8"
+          className="app-main-wash flex-1 px-4 py-6 sm:px-6 lg:px-8"
         >
           {children}
         </main>
+        <QuickActionsPalette />
       </div>
     </div>
   );

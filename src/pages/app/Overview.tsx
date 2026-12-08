@@ -1,11 +1,9 @@
-import { useQuery, useAction } from "convex/react";
+import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import { usePeriod } from "@/hooks/use-period";
 import { fmtMoney, periodLabel } from "@/lib/format";
 import { ROLES } from "@/convex/schema";
-import { canLoadDemoData } from "@/lib/demo-access";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,23 +21,15 @@ import {
   YAxis,
 } from "recharts";
 import {
-  Cable,
   Boxes,
   HandCoins,
-  KanbanSquare,
-  ReceiptText,
   Users,
   Wallet,
-  Activity,
   TrendingUp,
-  CheckCircle2,
-  CircleDashed,
-  CircleDot,
-  BarChart3,
   Clock,
 } from "lucide-react";
 import { Link } from "react-router";
-import { useState } from "react";
+import type { CSSProperties } from "react";
 import { useLanguage } from "@/lib/i18n";
 import { OVERDUE_AGE_BAR, OVERDUE_AGE_LABEL } from "@/lib/bill-status";
 import {
@@ -52,11 +42,11 @@ import {
   ChartDot,
   ChartSkeleton,
   MetricCard,
-  OutcomeRow,
   PaymentMethodBreakdown,
 } from "./overview/parts";
 import CustomerOverview from "./overview/CustomerOverview";
 import PowerFlow from "./overview/PowerFlow";
+import "./overview/home.css";
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -65,25 +55,20 @@ export default function Overview() {
   const { t: tr } = useLanguage();
   const role = user?.role;
   const { year, month, label } = usePeriod();
-  const [seeding, setSeeding] = useState(false);
   const isCustomer = role === ROLES.CUSTOMER;
   const isAdmin = role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
-  const canSeedDemoData = canLoadDemoData(role);
   // Role-scoped quick actions — only surface shortcuts the role can actually use
-  const canManageClients = isAdmin || role === ROLES.OFFICE_OPERATOR;
   const canViewExpenses = isAdmin || role === ROLES.OFFICE_OPERATOR;
 
   const totals = useQuery(api.bills.totalsByPeriod, { year, month });
   const overviewSummary = useQuery(api.overview.summary, {});
   const settings = useQuery(api.settings.get, {});
-  const events = useQuery(api.events.recent, isAdmin ? { limit: 12 } : "skip");
   const analytics = useQuery(api.bills.analytics, {});
   const expensesByCategory = useQuery(
     api.bills.expensesByCategory,
     canViewExpenses ? {} : "skip",
   );
   const ageing = useQuery(api.bills.overdueAgeingSummary, {});
-  const seedDemo = useAction(api.demo.createDummyData);
   const currency = settings?.currency ?? "USD";
   const summaryAvailable = overviewSummary?.available === true;
   const billedPeriod = totals?.available
@@ -109,6 +94,29 @@ export default function Overview() {
         )
         .join(" · ")
     : undefined;
+  const collectionRate = (() => {
+    if (!totals?.available) return null;
+    const billable = totals.totals.filter((row) => row.total > 0);
+    if (billable.length === 0) return 0;
+    const currencies = new Set(billable.map((row) => row.currency));
+    if (currencies.size !== 1) return null;
+    const total = billable.reduce((sum, row) => sum + row.total, 0);
+    const paid = billable.reduce((sum, row) => sum + row.paid, 0);
+    if (total <= 0) return 0;
+    return Math.min(100, Math.max(0, Math.round((paid / total) * 100)));
+  })();
+  const collectionRateLabel =
+    totals === undefined
+      ? "…"
+      : totals?.available === false
+        ? tr("Unavailable")
+        : collectionRate === null
+          ? tr("Mixed currencies")
+          : `${collectionRate}%`;
+  const canViewPowerFlow =
+    isAdmin ||
+    role === ROLES.OFFICE_OPERATOR ||
+    role === ROLES.FIELD_OPERATOR;
   const analyticsUnavailableMessage =
     analytics && !analytics.available
       ? analytics.reason === "mixed_currencies"
@@ -126,7 +134,7 @@ export default function Overview() {
     analytics?.available === false && analytics.reason === "history_limit";
 
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-4 sm:space-y-5">
+    <div className="home-page mx-auto w-full max-w-[1600px] space-y-4 sm:space-y-5">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
@@ -158,23 +166,99 @@ export default function Overview() {
 
       {!isCustomer && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard
-              icon={ReceiptText}
-              label={tr("Billed ({period})", { period: label })}
-              value={billedPeriod}
-              sub={
-                totals?.available
-                  ? `${formatCount(totals.totals.reduce((sum, row) => sum + row.count, 0))} ${tr("bills")}`
-                  : undefined
-              }
-            />
-            <MetricCard
-              icon={HandCoins}
-              label={tr("Collected (paid)")}
-              value={paidPeriod}
-              sub={paidRates ? `${paidRates} ${tr("of billed")}` : undefined}
-            />
+          <section
+            className="home-hero card-layered"
+            aria-labelledby="home-hero-title"
+          >
+            <div
+              className={`home-hero__grid ${
+                canViewPowerFlow ? "" : "home-hero__grid--single"
+              }`}
+            >
+              <div className="flex min-w-0 flex-col justify-between gap-5">
+                <div className="space-y-2">
+                  <p className="home-hero__eyebrow">
+                    {periodLabel(year, month)}
+                  </p>
+                  <h2
+                    id="home-hero-title"
+                    className="text-xl font-semibold tracking-tight sm:text-2xl"
+                  >
+                    {tr("Collection progress")}
+                  </h2>
+                  <p className="text-sm text-muted-foreground">
+                    {tr("Collected against billed for the selected period.")}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      {tr("Collected (paid)")}
+                    </p>
+                    <p className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+                      {paidPeriod}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      {tr("Billed ({period})", { period: label })}
+                    </p>
+                    <p className="mt-1 text-base font-medium text-muted-foreground sm:text-lg">
+                      {billedPeriod}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-sm text-muted-foreground">
+                      {tr("Collection rate")}
+                    </span>
+                    <span className="text-sm font-semibold">
+                      {collectionRateLabel}
+                    </span>
+                  </div>
+                  <div
+                    className="home-progress"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={collectionRate ?? undefined}
+                    aria-label={tr("Collection rate")}
+                  >
+                    {collectionRate !== null && (
+                      <div
+                        className="home-progress__fill"
+                        style={
+                          {
+                            "--home-progress": `${collectionRate}%`,
+                          } as CSSProperties
+                        }
+                      />
+                    )}
+                  </div>
+                  {collectionRate === null && paidRates && (
+                    <p className="text-xs text-muted-foreground">
+                      {paidRates} {tr("of billed")}
+                    </p>
+                  )}
+                  <div className="flex justify-between text-[11px] uppercase tracking-wide text-muted-foreground">
+                    <span>0%</span>
+                    <span>100%</span>
+                  </div>
+                </div>
+              </div>
+
+              {canViewPowerFlow && (
+                <div className="min-w-0">
+                  <PowerFlow />
+                </div>
+              )}
+            </div>
+          </section>
+
+          <div className="grid gap-4 sm:grid-cols-2">
             <MetricCard
               icon={Users}
               label={tr("Active clients")}
@@ -215,8 +299,6 @@ export default function Overview() {
               )}
             </div>
           )}
-
-          {(isAdmin || role === ROLES.OFFICE_OPERATOR || role === ROLES.FIELD_OPERATOR) && <PowerFlow />}
 
           {/* ── Charts row 1: revenue trend + payment methods ── */}
           <div className="grid min-w-0 gap-4 xl:grid-cols-3">
@@ -402,74 +484,6 @@ export default function Overview() {
           <div
             className={`grid min-w-0 gap-4 sm:grid-cols-2 ${canViewExpenses ? "xl:grid-cols-12" : "xl:grid-cols-6"}`}
           >
-            <Card className="card-flat min-w-0 rounded-xl xl:col-span-3">
-              <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <BarChart3 className="size-4 text-primary" />
-                  {tr("Collection health ({period})", { period: label })}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {!analytics ||
-                !analytics.available ||
-                analytics.outcome.total === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    {analytics === undefined
-                      ? tr("Loading…")
-                      : analytics?.available
-                        ? tr("No bills for this period yet.")
-                        : analyticsUnavailableMessage}
-                  </p>
-                ) : (
-                  <>
-                    <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="bg-emerald-500 transition-all"
-                        style={{
-                          width: `${(analytics.outcome.paid / analytics.outcome.total) * 100}%`,
-                        }}
-                      />
-                      <div
-                        className="bg-sky-500 transition-all"
-                        style={{
-                          width: `${(analytics.outcome.partial / analytics.outcome.total) * 100}%`,
-                        }}
-                      />
-                      <div
-                        className="bg-amber-500 transition-all"
-                        style={{
-                          width: `${(analytics.outcome.open / analytics.outcome.total) * 100}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="space-y-2 text-sm">
-                      <OutcomeRow
-                        icon={CheckCircle2}
-                        tone="text-emerald-600"
-                        label={tr("Fully paid")}
-                        value={analytics.outcome.paid}
-                        total={analytics.outcome.total}
-                      />
-                      <OutcomeRow
-                        icon={CircleDot}
-                        tone="text-sky-600"
-                        label={tr("Partially paid")}
-                        value={analytics.outcome.partial}
-                        total={analytics.outcome.total}
-                      />
-                      <OutcomeRow
-                        icon={CircleDashed}
-                        tone="text-amber-600"
-                        label={tr("Still open")}
-                        value={analytics.outcome.open}
-                        total={analytics.outcome.total}
-                      />
-                    </div>
-                  </>
-                )}
-              </CardContent>
-            </Card>
-
             <Card
               className="card-flat min-w-0 rounded-xl xl:col-span-3"
               data-testid="overview-overdue-ageing"
@@ -661,165 +675,6 @@ export default function Overview() {
             )}
           </div>
 
-          <div className={`grid gap-4 ${isAdmin ? "lg:grid-cols-3" : "grid-cols-1"}`}>
-            {isAdmin && (
-              <Card className="card-flat min-w-0 rounded-xl lg:col-span-2">
-              <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Activity className="size-4 text-primary" />
-                  {tr("Activity feed (realtime)")}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {!events && (
-                  <p className="text-sm text-muted-foreground">
-                    {tr("Loading…")}
-                  </p>
-                )}
-                {events && events.length === 0 && (
-                  <div className="rounded-xl border border-dashed border-border p-8 text-center">
-                    <p className="text-sm text-muted-foreground">
-                      {tr(
-                        "No activity yet. Load demo data to explore the full flow: users, clients, cables & switches, bills, collections.",
-                      )}
-                    </p>
-                    {canSeedDemoData && (
-                      <Button
-                        size="sm"
-                        className="mt-4"
-                        disabled={seeding}
-                        onClick={async () => {
-                          setSeeding(true);
-                          try {
-                            const res = await seedDemo({});
-                            if (res.skipped) {
-                              toast.info(
-                                tr("Demo data already exists; no records were added."),
-                              );
-                              return;
-                            }
-                            const creds = res.users.filter((u) =>
-                              u.includes("/"),
-                            );
-                            if (creds.length > 0) {
-                              toast.info(
-                                tr("Demo users created: {creds}", {
-                                  creds: creds.join(" · "),
-                                }),
-                                { duration: 15000 },
-                              );
-                            }
-                          } catch (err) {
-                            toast.error(
-                              err instanceof Error
-                                ? err.message
-                                : tr("Seeding failed"),
-                            );
-                          } finally {
-                            setSeeding(false);
-                          }
-                        }}
-                      >
-                        {seeding ? tr("Seeding…") : tr("Load demo data")}
-                      </Button>
-                    )}
-                  </div>
-                )}
-                <div className="space-y-3">
-                  {(events ?? []).map((e) => (
-                    <div key={e._id} className="flex items-start gap-3 text-sm">
-                      <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary" />
-                      <div className="min-w-0">
-                        <p className="font-medium leading-tight">{e.type}</p>
-                        {e.summary && (
-                          <p className="truncate text-xs text-muted-foreground">
-                            {e.summary}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-              </Card>
-            )}
-
-            <div className="space-y-4">
-              <Card className="card-flat rounded-xl">
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">
-                    {tr("Quick actions")}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  {canManageClients && (
-                    <Button
-                      asChild
-                      variant="secondary"
-                      className="w-full justify-start"
-                    >
-                      <Link to="/app/clients">
-                        <Users className="size-4" /> {tr("Manage clients")}
-                      </Link>
-                    </Button>
-                  )}
-                  <Button
-                    asChild
-                    variant="secondary"
-                    className="w-full justify-start"
-                  >
-                    <Link to="/app/network">
-                      <Cable className="size-4" /> {tr("Cables & switches")}
-                    </Link>
-                  </Button>
-                  {isAdmin && (
-                    <Button
-                      asChild
-                      variant="secondary"
-                      className="w-full justify-start"
-                    >
-                      <Link to="/app/bills">
-                        <ReceiptText className="size-4" />{" "}
-                        {tr("Generate bills")}
-                      </Link>
-                    </Button>
-                  )}
-                  {isAdmin && (
-                    <Button
-                      asChild
-                      variant="secondary"
-                      className="w-full justify-start"
-                    >
-                      <Link to="/app/collections">
-                        <HandCoins className="size-4" />{" "}
-                        {tr("Approve collections")}
-                      </Link>
-                    </Button>
-                  )}
-                  <Button
-                    asChild
-                    variant="secondary"
-                    className="w-full justify-start"
-                  >
-                    <Link to="/app/tasks">
-                      <KanbanSquare className="size-4" /> {tr("Team tasks")}
-                    </Link>
-                  </Button>
-                  {canViewExpenses && (
-                    <Button
-                      asChild
-                      variant="secondary"
-                      className="w-full justify-start"
-                    >
-                      <Link to="/app/expenses">
-                        <Wallet className="size-4" /> {tr("Expenses")}
-                      </Link>
-                    </Button>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          </div>
         </>
       )}
     </div>

@@ -1,0 +1,91 @@
+/* Staff Home refresh — scoped visual layer.
+   Semantic tokens only so every workspace theme (and dark mode) keeps working. */
+
+.home-hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 1.5rem;
+  color: var(--card-foreground);
+  background:
+    radial-gradient(
+      38rem 20rem at 100% 0%,
+      color-mix(in oklab, var(--chart-2) 10%, transparent),
+      transparent 70%
+    ),
+    var(--card);
+}
+
+.home-hero__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  padding: 1.25rem;
+}
+
+@media (min-width: 1024px) {
+  .home-hero__grid {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 1.5rem;
+    padding: 1.5rem;
+  }
+}
+
+@media (min-width: 1440px) {
+  .home-hero__grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  }
+}
+
+/* Roles without the power-flow panel keep one readable column at every width. */
+@media (min-width: 1024px) {
+  .home-hero__grid--single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.home-hero__eyebrow {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.home-progress {
+  position: relative;
+  height: 0.75rem;
+  border-radius: 999px;
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--muted-foreground) 45%, transparent) 1.1px,
+    transparent 1.4px
+  );
+  background-size: 10px 10px;
+  background-repeat: repeat-x;
+  background-position: center;
+}
+
+.home-progress__fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--home-progress, 0%);
+  max-width: 100%;
+  border-radius: inherit;
+  background-image: radial-gradient(
+    circle,
+    var(--primary) 1.6px,
+    transparent 1.9px
+  );
+  background-size: 10px 10px;
+  background-repeat: repeat-x;
+  background-position: center;
+  transition: width 400ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-progress__fill {
+    transition: none;
+  }
+}
