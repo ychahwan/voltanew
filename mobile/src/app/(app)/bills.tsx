@@ -3,7 +3,8 @@ import { FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native
 import { Image } from "expo-image";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
-import { Card, Chip, ChipTone, Empty, Loading, Row, ScreenHeader, statusTone } from "@/components/ui";
+import { statusTone, type ChipTone } from "@/components/chipTones";
+import { Card, Chip, Empty, Loading, Row, ScreenHeader } from "@/components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/api";
 import { typeScale } from "@/lib/theme";

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { FunctionReturnType } from "convex/server";
 import {
   Check,
   Download,
@@ -12,7 +11,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import type { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -26,8 +24,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { useLanguage } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-type Upload = FunctionReturnType<typeof api.aiReading.listUploads>[number];
-type Proposal = NonNullable<Upload["proposals"]>[number];
+import { type Upload, type UploadProposal as Proposal } from "./types";
 
 export function UploadProposalTable({
   proposals,

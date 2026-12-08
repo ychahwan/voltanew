@@ -11,7 +11,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { translate } from "@/lib/i18n";
 
-const I18N_PATH = "src/lib/i18n.tsx";
+const I18N_PATH = "src/lib/i18n.ts";
 const SRC_ROOT = "src";
 
 function decodeStringLiteralBody(value: string): string {
@@ -20,7 +20,7 @@ function decodeStringLiteralBody(value: string): string {
 
 // ── AR dictionary extraction ─────────────────────────────────────────────────
 
-/** Parse the AR dict source (quoted + bare keys) without executing TSX. */
+/** Parse the AR dict source (quoted + bare keys) without executing it. */
 function parseArDict(): Map<string, string> {
   const src = readFileSync(I18N_PATH, "utf-8");
   const end = src.indexOf("};\n\n/** Translate an English UI string");
@@ -56,7 +56,7 @@ function collectUsedKeys(): string[] {
       const st = statSync(p);
       if (st.isDirectory()) {
         if (name !== "_generated") walk(p);
-      } else if (/\.tsx?$/.test(name) && name !== "i18n.tsx") {
+      } else if (/\.tsx?$/.test(name) && p !== I18N_PATH) {
         const text = readFileSync(p, "utf-8");
         for (const m of text.matchAll(call)) used.add(decodeStringLiteralBody(m[1]));
       }

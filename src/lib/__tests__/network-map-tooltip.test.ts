@@ -42,7 +42,7 @@ it.each(["parent", "child"])("renders %s cabinet markup as literal tooltip text 
         import React from 'react';
         import { createRoot } from 'react-dom/client';
         import { MemoryRouter } from 'react-router';
-         import { LanguageProvider } from '/src/lib/i18n';
+          import { LanguageProvider } from '/src/lib/LanguageProvider';
          import NetworkMap from '/src/pages/app/NetworkMap';
         createRoot(document.getElementById('root')).render(
           React.createElement(MemoryRouter, null,

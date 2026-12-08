@@ -1,6 +1,5 @@
 import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
@@ -49,34 +48,14 @@ import {
 } from "@/lib/job-status";
 import { appPageContainerClass } from "@/lib/app-shell-layout";
 
-type JobView = FunctionReturnType<typeof api.jobLogs.jobStatus>["jobs"][number];
-type LogView = FunctionReturnType<typeof api.jobLogs.jobStatus>["logs"][number];
-
-const HEALTH_STYLES: Record<JobView["health"], string> = {
-  healthy:
-    "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
-  stale:
-    "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-  failing: "border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-300",
-};
-
-const LEVEL_STYLES: Record<LogView["level"], string> = {
-  info: "border-primary/25 bg-primary/10 text-primary",
-  success: HEALTH_STYLES.healthy,
-  warn: HEALTH_STYLES.stale,
-  error: HEALTH_STYLES.failing,
-};
-
-const HEALTH_ICONS = { healthy: CheckCircle2, stale: Clock, failing: XCircle };
-
-/** ms since epoch → "12s ago" style, language-neutral. */
-function ago(ms: number, now: number): string {
-  const d = Math.max(0, now - ms);
-  if (d < 60_000) return `${Math.floor(d / 1000)}s`;
-  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m`;
-  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h`;
-  return `${Math.floor(d / 86_400_000)}d`;
-}
+import {
+  ago,
+  HEALTH_ICONS,
+  HEALTH_STYLES,
+  LEVEL_STYLES,
+  type JobView,
+  type LogView,
+} from "./job-status/job-status-utils";
 
 export default function JobStatus() {
   const { t, dir } = useLanguage();

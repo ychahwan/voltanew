@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -8,25 +8,12 @@ import { useTheme } from "@/lib/useTheme";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 import { roleLabel } from "@/lib/roles";
 import { signOutAndReset } from "@/lib/session";
+import { AccountMenuContext, useAccountMenu, type AccountMenuValue } from "./useAccountMenu";
 
 /**
  * Account menu, lifted out of the tab layout so any screen (the Home hero
  * avatar) can open it without duplicating the sheet.
  */
-
-interface AccountMenuValue {
-  open: () => void;
-  close: () => void;
-}
-
-const AccountMenuContext = createContext<AccountMenuValue>({
-  open: () => {},
-  close: () => {},
-});
-
-export function useAccountMenu(): AccountMenuValue {
-  return useContext(AccountMenuContext);
-}
 
 export function AccountMenuProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);

@@ -20,7 +20,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import { QueryBoundary } from "@/components/QueryBoundary";
-import { useAccountMenu } from "@/components/AccountMenu";
+import { useAccountMenu } from "@/components/useAccountMenu";
 import { Segmented } from "@/ui/Segmented";
 import { Section } from "@/ui/Section";
 import { useUiTheme, space, surface, type, withAlpha, type UiColors } from "@/ui/theme";

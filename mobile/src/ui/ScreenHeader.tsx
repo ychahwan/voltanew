@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 import { useCurrentUser } from "@/lib/useCurrentUser";
-import { useAccountMenu } from "@/components/AccountMenu";
+import { useAccountMenu } from "@/components/useAccountMenu";
 import { PressableScale } from "./PressableScale";
 import { useUiTheme, space, type, type UiColors } from "./theme";
 

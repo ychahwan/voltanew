@@ -1,15 +1,14 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
 import { Appearance } from "react-native";
-import { paletteFor, type Theme, type ThemeMode } from "./theme";
+import { paletteFor, type ThemeMode } from "./theme";
 import { secureKV } from "./secureStorage";
+import { ThemeContext, type ThemeCtx } from "./useTheme";
 
 /**
  * Theme mode (dark / light) with device persistence.
@@ -22,16 +21,6 @@ import { secureKV } from "./secureStorage";
  */
 
 const THEME_KEY = "volta.themeMode";
-
-interface ThemeCtx {
-  mode: ThemeMode;
-  /** Active palette — read colors from this. */
-  t: Theme;
-  setMode: (mode: ThemeMode) => void;
-  toggle: () => void;
-}
-
-const Ctx = createContext<ThemeCtx | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   // app.json sets userInterfaceStyle "automatic": follow the OS until the
@@ -67,15 +56,5 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     [mode, setMode],
   );
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
-}
-
-export function useTheme(): ThemeCtx {
-  const ctx = useContext(Ctx);
-  if (!ctx) {
-    // ThemeProvider wraps the whole app; this keeps types honest and gives a
-    // sane fallback if a component renders before the provider mounts.
-    return { mode: "dark", t: paletteFor("dark"), setMode: () => {}, toggle: () => {} };
-  }
-  return ctx;
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

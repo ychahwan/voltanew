@@ -12,6 +12,7 @@ import { normalizeTheme } from "@/lib/themes";
 import { useLanguage } from "@/lib/i18n";
 import { tenantScopeKey } from "@/lib/tenant-scope-key";
 import { desktopSidebarWidthClass } from "@/lib/app-shell-layout";
+import { ICONS } from "@/lib/nav-icons";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { ROLES, type Role } from "@/convex/schema";
 import { cn } from "@/lib/utils";
@@ -29,30 +30,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Bot,
-  Boxes,
-  Cable,
   Menu,
-  Gauge,
-  HandCoins,
-  History,
-  KanbanSquare,
   LayoutDashboard,
   LogOut,
-  Map,
-  ReceiptText,
-  Settings,
-  Sparkles,
-  Timer,
-  UserCog,
-  Users,
-  Wallet,
-  Building,
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import {
   Sheet,
@@ -62,26 +46,6 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-
-export const ICONS: Record<string, LucideIcon> = {
-  LayoutDashboard,
-  Boxes,
-  Building,
-  Users,
-  UserCog,
-  Cable,
-  Map,
-  Gauge,
-  Sparkles,
-  ReceiptText,
-  HandCoins,
-  History,
-  Wallet,
-  KanbanSquare,
-  Settings,
-  Bot,
-  Timer,
-};
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, signOut } = useAuth();

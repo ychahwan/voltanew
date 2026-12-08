@@ -24,7 +24,7 @@ it("keeps reading permissions, failed edits, and narrow layouts usable", async (
           import React from 'react';
           import { createRoot } from 'react-dom/client';
           import { MemoryRouter } from 'react-router';
-          import { LanguageProvider } from '/src/lib/i18n';
+          import { LanguageProvider } from '/src/lib/LanguageProvider';
           import Readings from '/src/pages/app/Readings';
           import Worksheet from '/src/pages/app/ReadingsWorksheet';
           import '/src/index.css';

@@ -1,5 +1,4 @@
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -52,22 +51,10 @@ import {
   readReadingsWorksheetFile,
 } from "@/lib/readings-xlsx";
 
-type WRow = FunctionReturnType<typeof api.readings.worksheet>["page"][number];
-
-const MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-];
+import {
+  MONTHS,
+  type WRow,
+} from "./readings-worksheet/types";
 
 export default function ReadingsWorksheet() {
   const { t } = useLanguage();

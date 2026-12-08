@@ -1,5 +1,4 @@
 import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useParams, Link } from "react-router";
@@ -11,8 +10,6 @@ import {
   BadgePercent,
   Banknote,
   Cable,
-  CheckCircle2,
-  Clock,
   Coins,
   Gauge,
   History,
@@ -69,37 +66,14 @@ import {
   type StatusTaskContext,
 } from "@/components/StatusTaskPrompt";
 
-type Detail = NonNullable<FunctionReturnType<typeof api.clients.detail>>;
-type ReadingRow = FunctionReturnType<typeof api.clients.readingsPage>["page"][number];
-type CableRow = Detail["cables"][number];
-type SwitchRow = Detail["switches"][number];
-type PaymentRow = FunctionReturnType<typeof api.clients.paymentHistoryPage>["page"][number];
-
-type BillWithState = FunctionReturnType<typeof api.bills.listForClientWithStatePage>["page"][number];
-
-function PayStateBadge({ b }: { b: BillWithState }) {
-  const { t } = useLanguage();
-  if (!b.paymentSummaryAvailable) {
-    return <span className="text-xs text-muted-foreground">{t("Unavailable")}</span>;
-  }
-  if (b.status === "paid" && b.dueAmount === 0)
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-        <CheckCircle2 className="size-3" /> {t("Paid")}
-      </span>
-    );
-  if ((b.paidAmount ?? 0) > 0)
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-950 dark:text-sky-300">
-        {t("Partial")}
-      </span>
-    );
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-      <Clock className="size-3" /> {t("Unpaid")}
-    </span>
-  );
-}
+import {
+  PayStateBadge,
+  type BillWithState,
+  type CableRow,
+  type PaymentRow,
+  type ReadingRow,
+  type SwitchRow,
+} from "./client-detail/client-detail-types";
 
 export default function ClientDetail() {
   const { id } = useParams();

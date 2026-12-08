@@ -190,10 +190,8 @@ export const update = mutation({
     theme: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const user = await requireTenantId(ctx, args?.tenantId ?? undefined).then((r) => r.user);
+    const { user, tenantId } = await requireTenantId(ctx, args?.tenantId ?? undefined);
     canManageSettings(user);
-    const { tenantId } = await requireTenantId(ctx, args?.tenantId ?? undefined);
-    requireRole(user, [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN]);
     if (!tenantId) {
       throw new Error("No tenant assigned to this account");
     }

@@ -1,5 +1,4 @@
 import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useState } from "react";
@@ -33,8 +32,10 @@ import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 import { FileSpreadsheet, Gauge, Pencil, Plus, Sparkles, Trash2, Zap } from "lucide-react";
 
-type Reading = FunctionReturnType<typeof api.readings.listByPeriodPage>["page"][number];
-type SwitchOption = FunctionReturnType<typeof api.readings.searchActiveConsumptionSwitches>[number];
+import {
+  type Reading,
+  type SwitchOption,
+} from "./readings/types";
 
 export default function Readings() {
   const { t } = useLanguage();

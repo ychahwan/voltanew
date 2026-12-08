@@ -24,7 +24,7 @@ it("reports partial collection approval and pages large statement batches", asyn
           import React from 'react';
           import { createRoot } from 'react-dom/client';
           import { MemoryRouter } from 'react-router';
-          import { LanguageProvider } from '/src/lib/i18n';
+          import { LanguageProvider } from '/src/lib/LanguageProvider';
           import Collections from '/src/pages/app/Collections';
           import { BillPopup } from '/src/components/BillPopup';
           import { Toaster } from '/src/components/ui/sonner';

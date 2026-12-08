@@ -1,5 +1,4 @@
 import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useRef, useState, useEffect, useCallback } from "react";
@@ -28,7 +27,7 @@ import {
 } from "@/components/ui/select";
 import { DataTable, type Column } from "@/components/DataTable";
 import { useAuth } from "@/hooks/use-auth";
-import { ROLES, type Role } from "@/convex/schema";
+import { ROLES } from "@/convex/schema";
 import { ROLE_LABELS } from "@/lib/nav";
 import { KeyRound, Pencil, Phone, Plus, Trash2, UserCog, Users as UsersIcon } from "lucide-react";
 import { LIMITS } from "@/lib/limits";
@@ -41,16 +40,12 @@ import {
   type CursorPageState,
 } from "@/lib/data-table-pagination";
 
-type AppUser = FunctionReturnType<typeof api.users.listPage>["page"][number];
-const ASSIGNABLE_ROLES = [
-  ROLES.TENANT_ADMIN,
-  ROLES.OFFICE_OPERATOR,
-  ROLES.FIELD_OPERATOR,
-  ROLES.COLLECTOR,
-  ROLES.CUSTOMER,
-] as const;
-const DIRECTORY_FILTER_ROLES = ASSIGNABLE_ROLES satisfies readonly Role[];
-type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
+import {
+  ASSIGNABLE_ROLES,
+  DIRECTORY_FILTER_ROLES,
+  type AppUser,
+  type AssignableRole,
+} from "./users/types";
 
 export default function Users() {
   const { user: me } = useAuth();

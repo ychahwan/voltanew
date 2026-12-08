@@ -187,13 +187,6 @@ export const NAV_ITEMS: NavItem[] = [
     roles: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
   },
   {
-    to: "/app/jobs",
-    label: "Cron Jobs",
-    icon: "Timer",
-    section: "administration",
-    roles: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
-  },
-  {
     to: "/app/users",
     label: "Users",
     icon: "UserCog",
@@ -209,6 +202,13 @@ export const NAV_ITEMS: NavItem[] = [
     icon: "Building",
     section: "administration",
     roles: [ROLES.PLATFORM_ADMIN],
+  },
+  {
+    to: "/app/jobs",
+    label: "Cron Jobs",
+    icon: "Timer",
+    section: "administration",
+    roles: [ROLES.TENANT_ADMIN, ROLES.PLATFORM_ADMIN],
   },
   {
     to: "/app/settings",

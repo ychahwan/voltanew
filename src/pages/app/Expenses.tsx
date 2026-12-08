@@ -1,6 +1,5 @@
 import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
 import { useAuthToken } from "@convex-dev/auth/react";
-import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -50,8 +49,6 @@ import {
   expensesByCategory,
   EXPENSE_CATEGORY_ICONS,
   EXPENSE_CATEGORY_COLORS,
-  type ExpenseCategoryIcon,
-  type ExpenseCategoryColor,
 } from "@/lib/expenses";
 import { toCsv, downloadCsv } from "@/lib/csv";
 import { useAuth } from "@/hooks/use-auth";
@@ -61,13 +58,7 @@ import { cn } from "@/lib/utils";
 import { MAX_EXPENSE_ATTACHMENT_BYTES } from "@/lib/security";
 import {
   Archive,
-  Building2,
-  Cable,
-  CircleEllipsis,
   Download,
-  Droplets,
-  Fuel,
-  Package,
   DollarSign,
   Paperclip,
   Pencil,
@@ -78,93 +69,23 @@ import {
   Tag,
   Trash2,
   TrendingDown,
-  Truck,
-  Users,
   Wallet,
-  Wrench,
-  Zap,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 
-const CATEGORY_ICONS: Record<ExpenseCategoryIcon, LucideIcon> = {
-  Fuel,
-  Droplets,
-  Wrench,
-  Package,
-  Zap,
-  Cable,
-  Users,
-  Building2,
-  Truck,
-  CircleEllipsis,
-  Tag,
-};
+import { CategoryIcon } from "./expenses/CategoryIcon";
+import {
+  isCategoryColor,
+  isCategoryIcon,
+  isCurrency,
+  isExpenseStatus,
+  localDateValue,
+  type CategoryEditForm,
+  type CategoryRow,
+  type ExpenseForm,
+  type ExpenseRow,
+} from "./expenses/expense-form";
 
-const CATEGORY_CHIP: Record<ExpenseCategoryColor, string> = {
-  amber: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  orange: "bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300",
-  sky: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-  violet: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
-  yellow: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300",
-  cyan: "bg-cyan-100 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300",
-  emerald: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-  rose: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-  indigo: "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300",
-  slate: "bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-300",
-};
 
-type ExpenseRow = FunctionReturnType<typeof api.expenses.listPage>["page"][number];
-type CategoryRow = FunctionReturnType<typeof api.expenses.listCategories>[number];
-type Currency = "USD" | "LBP";
-type CategoryEditForm = { name: string; icon: ExpenseCategoryIcon; color: ExpenseCategoryColor };
-
-function localDateValue(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function isCurrency(value: string): value is Currency {
-  return value === "USD" || value === "LBP";
-}
-
-function isExpenseStatus(value: string): value is ExpenseForm["status"] {
-  return value === "pending" || value === "paid";
-}
-
-function isCategoryIcon(value: string): value is ExpenseCategoryIcon {
-  return EXPENSE_CATEGORY_ICONS.some((icon) => icon === value);
-}
-
-function isCategoryColor(value: string): value is ExpenseCategoryColor {
-  return EXPENSE_CATEGORY_COLORS.some((color) => color === value);
-}
-
-type ExpenseForm = {
-  categoryId: Id<"expenseCategories"> | "";
-  amount: string;
-  currency: Currency;
-  date: string;
-  description: string;
-  refCode: string;
-  dueDate: string;
-  status: "pending" | "paid";
-};
-
-function CategoryIcon({ icon, color }: { icon: string; color: string }) {
-  const Icon = CATEGORY_ICONS[isCategoryIcon(icon) ? icon : "Tag"] ?? Tag;
-  const chip = CATEGORY_CHIP[isCategoryColor(color) ? color : "slate"];
-  return (
-    <span
-      className={`inline-flex size-7 shrink-0 items-center justify-center rounded-lg ${
-        chip
-      }`}
-    >
-      <Icon className="size-4" />
-    </span>
-  );
-}
 
 export default function Expenses() {
   const accessToken = useAuthToken();

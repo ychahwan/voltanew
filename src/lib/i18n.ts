@@ -7,20 +7,9 @@
  *   so `t("Save")` renders "Save" in English and the Arabic equivalent in ar.
  * - `t(key, vars)` substitutes {placeholders}.
  */
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
-import { DirectionProvider } from "@radix-ui/react-direction";
+import { createContext, useContext } from "react";
 
 export type Lang = "en" | "ar";
-
-const STORAGE_KEY = "Volta.lang";
 
 /** Arabic dictionary. Keys are the exact English strings used in the UI. */
 export const AR: Record<string, string> = {
@@ -2716,7 +2705,7 @@ export function translate(
   return raw.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? `{${k}}`));
 }
 
-const LanguageContext = createContext<{
+export const LanguageContext = createContext<{
   lang: Lang;
   setLang: (l: Lang) => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
@@ -2727,47 +2716,6 @@ const LanguageContext = createContext<{
   t: (k) => k,
   dir: "ltr",
 });
-
-export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(() => {
-    if (typeof window === "undefined") return "en";
-    return (localStorage.getItem(STORAGE_KEY) as Lang) || "en";
-  });
-
-  useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
-    localStorage.setItem(STORAGE_KEY, lang);
-  }, [lang]);
-
-  const setLang = useCallback((l: Lang) => setLangState(l), []);
-  const t = useCallback(
-    (key: string, vars?: Record<string, string | number>) =>
-      translate(lang, key, vars),
-    [lang],
-  );
-
-  const value = useMemo(
-    () => ({
-      lang,
-      setLang,
-      t,
-      dir: (lang === "ar" ? "rtl" : "ltr") as "ltr" | "rtl",
-    }),
-    [lang, setLang, t],
-  );
-
-  // DirectionProvider teaches every Radix primitive (Tabs, Select, Dialog,
-  // Popover…) the current direction — they default to `dir="ltr"` regardless
-  // of the html attribute, which otherwise pins composed UI LTR in Arabic.
-  return (
-    <DirectionProvider dir={lang === "ar" ? "rtl" : "ltr"}>
-      <LanguageContext.Provider value={value}>
-        {children}
-      </LanguageContext.Provider>
-    </DirectionProvider>
-  );
-}
 
 export function useLanguage() {
   return useContext(LanguageContext);

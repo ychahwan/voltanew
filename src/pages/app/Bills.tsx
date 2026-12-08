@@ -1,7 +1,6 @@
 import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
@@ -68,7 +67,6 @@ import {
 } from "@/lib/receipt";
 import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
-import { billServiceTypeFromLines } from "@/lib/bill-math";
 import { shouldShowBillPeriodNotice } from "@/lib/bill-period-empty-state";
 import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
 import {
@@ -77,56 +75,15 @@ import {
   Banknote,
   Ban,
   Printer,
-  Trash2,
   Hash,
-  CalendarClock,
   Clock,
-  Tv,
-  Zap,
-  Shuffle,
 } from "lucide-react";
 
-/** "cable" | "electricity" | "mixed" — what a bill charges for, per its lines. */
-type BillKind = "tv" | "electricity" | "mixed";
-const BILL_KIND_LABEL: Record<BillKind, string> = {
-  tv: "Cable",
-  electricity: "Electricity",
-  mixed: "Mixed",
-};
-const billKind = (b: { lines: { key: string }[] }): BillKind =>
-  billServiceTypeFromLines(b.lines);
-
-/**
- * Status column: derived six-state model (lib/bill-status.ts) —
- * Due / Partially paid / Payment pending / Paid / Overdue / Cancelled —
- * computed from the stored status + live payment totals, so the Status
- * filter matches exactly what the user sees.
- */
-
-const BILL_KIND_BADGE: Record<BillKind, string> = {
-  tv: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-  electricity:
-    "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  mixed:
-    "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
-};
-
-function BillKindBadge({ kind }: { kind: BillKind }) {
-  const { t } = useLanguage();
-  const Icon = kind === "tv" ? Tv : kind === "electricity" ? Zap : Shuffle;
-  return (
-    <Badge
-      variant="outline"
-      title={t("{kind} bill", { kind: t(BILL_KIND_LABEL[kind]) })}
-      className={cn("gap-1 border-0 font-normal", BILL_KIND_BADGE[kind])}
-    >
-      <Icon className="size-3" />
-      {t(BILL_KIND_LABEL[kind])}
-    </Badge>
-  );
-}
-
-type Bill = FunctionReturnType<typeof api.bills.list>["page"][number];
+import { billServiceTypeFromLines } from "@/lib/bill-math";
+import { BillKindBadge } from "./bills/bill-kind";
+import { BillDetailDialog, type Bill } from "./bills/bill-detail-dialog";
+import { BillVoidDialog } from "./bills/bill-void-dialog";
+import { BillOverrideDialog } from "./bills/bill-override-dialog";
 
 export default function Bills() {
   const { t, lang } = useLanguage();
@@ -576,8 +533,8 @@ export default function Bills() {
     {
       key: "type",
       header: t("Type"),
-      value: (b) => billKind(b),
-      render: (b) => <BillKindBadge kind={billKind(b)} />,
+      value: (b) => billServiceTypeFromLines(b.lines),
+      render: (b) => <BillKindBadge kind={billServiceTypeFromLines(b.lines)} />,
     },
     {
       key: "dueDate",
@@ -1118,7 +1075,7 @@ export default function Bills() {
                     { value: "mixed", label: "Mixed" },
                   ] as const
                 ).map((o) => ({ value: o.value, label: t(o.label) })),
-                match: (b, v) => billKind(b) === v,
+                match: (b, v) => billServiceTypeFromLines(b.lines) === v,
               },
               {
                 key: "overdue",
@@ -1191,210 +1148,21 @@ export default function Bills() {
         </div>
       )}
 
-      {/* Bill detail dialog */}
-      <AlertDialog
-        open={!!voidTarget}
-        onOpenChange={(open) => {
-          if (!open && !voidingId) setVoidTarget(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Void this bill?")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {voidTarget &&
-                t(
-                  "Void the bill for {client} ({period}, {amount})? Bills with any recorded collection cannot be voided.",
-                  {
-                    client: clientName(voidTarget.clientId),
-                    period: periodLabel(voidTarget.year, voidTarget.month),
-                    amount: fmtMoney(voidTarget.total, voidTarget.currency),
-                  },
-                )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={!!voidingId}>
-              {t("Cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={!!voidingId}
-              onClick={(event) => {
-                event.preventDefault();
-                void doVoidBill();
-              }}
-            >
-              {voidingId ? t("Voiding…") : t("Void bill")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <Dialog open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>
-              {t("Bill detail")}
-              {detail?.number !== undefined && (
-                <span className="ml-2 font-mono text-sm text-muted-foreground">
-                  #{detail.number}
-                </span>
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {detail &&
-                `${periodLabel(detail.year, detail.month)} · ${clientName(detail.clientId)}`}
-            </DialogDescription>
-          </DialogHeader>
-          {detail && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <BillKindBadge kind={billKind(detail)} />
-                {!detail.paymentSummaryAvailable && detail.status !== "void" ? (
-                  <p className="text-xs text-muted-foreground">
-                    {t("Payment summary unavailable")}
-                  </p>
-                ) : (
-                  detail.paidAmount !== undefined &&
-                  detail.status !== "void" &&
-                  (() => {
-                    const paid = detail.paidAmount ?? 0;
-                    const due =
-                      detail.dueAmount ?? Math.max(0, detail.total - paid);
-                    return (
-                      <p className="text-xs text-muted-foreground">
-                        {paid > 0 && (
-                          <span className="text-emerald-600 dark:text-emerald-300">
-                            {fmtMoney(paid, detail.currency)} {t("paid")}
-                          </span>
-                        )}
-                        {paid > 0 && due > 0 && " · "}
-                        {due > 0 && (
-                          <span className="text-rose-600 dark:text-rose-300">
-                            {fmtMoney(due, detail.currency)} {t("due")}
-                          </span>
-                        )}
-                        {paid === 0 && due === 0 && t("No payments yet")}
-                      </p>
-                    );
-                  })()
-                )}
-              </div>
-              <div className="rounded-xl border border-border/60">
-                {detail.lines
-                  .filter((l) => l.key !== "vat")
-                  .map((l) => (
-                    <div
-                      key={l.key}
-                      className="flex items-center justify-between border-b border-border/40 px-4 py-2 text-sm last:border-0"
-                    >
-                      <span>{l.label}</span>
-                      <span className="font-medium">
-                        {fmtMoney(l.amount, detail.currency)}
-                      </span>
-                    </div>
-                  ))}
-                {(() => {
-                  const vatLine = detail.lines.find((l) => l.key === "vat");
-                  const net = detail.lines
-                    .filter((l) => l.key !== "vat")
-                    .reduce((s, l) => s + l.amount, 0);
-                  return (
-                    <>
-                      <div className="flex items-center justify-between border-t border-border/60 bg-muted/30 px-4 py-2 text-sm">
-                        <span className="text-muted-foreground">
-                          {t("Subtotal")}
-                        </span>
-                        <span className="font-medium">
-                          {fmtMoney(net, detail.currency)}
-                        </span>
-                      </div>
-                      {vatLine && (
-                        <div className="flex items-center justify-between border-t border-border/40 px-4 py-2 text-sm">
-                          <span className="text-muted-foreground">
-                            {vatLine.label}
-                          </span>
-                          <span className="font-medium">
-                            {fmtMoney(vatLine.amount, detail.currency)}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between bg-muted/50 px-4 py-2.5 text-sm font-semibold">
-                        <span>{t("Total")}</span>
-                        <span>{fmtMoney(detail.total, detail.currency)}</span>
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-              {detail.kwh !== undefined && (
-                <p className="text-xs text-muted-foreground">
-                  {t("Based on {kwh} kWh consumption.", { kwh: detail.kwh })}
-                </p>
-              )}
-              {detail.status !== "paid" && detail.status !== "void" && (
-                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <CalendarClock className="size-3.5" />
-                  {t("Due")} {formatDueDate(detail.dueDate)}
-                  {isBillOverdueLike(detail) && (
-                    <span className="font-medium text-rose-600 dark:text-rose-400">
-                      · {t("overdue")}
-                    </span>
-                  )}
-                </p>
-              )}
-              {canOverride && detail.clientInfo?.status !== "archived" && (
-                <div className="flex items-center justify-between border-t pt-3">
-                  <p className="text-xs text-muted-foreground">
-                    {t(
-                      "Deleting removes the bill permanently — only possible while no payments were recorded.",
-                    )}
-                  </p>
-                  <AlertDialog>
-                    <AlertDialogTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        data-testid="delete-bill"
-                      >
-                        <Trash2 className="size-3.5" />
-                        {t("Delete bill")}
-                      </Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>
-                          {t("Delete this bill?")}
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                          {t(
-                            "The bill for {client} ({period}, {amount}) will be removed permanently. A bill with any recorded collection must be retained.",
-                            {
-                              client: clientName(detail.clientId),
-                              period: periodLabel(detail.year, detail.month),
-                              amount: fmtMoney(detail.total, detail.currency),
-                            },
-                          )}
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-                        <AlertDialogAction
-                          onClick={() => doDeleteBill(detail)}
-                          disabled={!!deletingId}
-                          data-testid="delete-bill-confirm"
-                        >
-                          {t("Delete permanently")}
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                </div>
-              )}
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      <BillVoidDialog
+        target={voidTarget}
+        pending={!!voidingId}
+        clientName={clientName}
+        onClose={() => setVoidTarget(null)}
+        onConfirm={doVoidBill}
+      />
+      <BillDetailDialog
+        detail={detail}
+        canOverride={canOverride}
+        deletingId={deletingId}
+        clientName={clientName}
+        onClose={() => setDetail(null)}
+        onDelete={doDeleteBill}
+      />
 
       {/* Collect dialog — supports partial payments against the remaining due */}
       <Dialog
@@ -1551,179 +1319,58 @@ export default function Bills() {
         </DialogContent>
       </Dialog>
 
-      {/* Status override dialog (admin) — mark paid / partially paid / reopen */}
-      <Dialog
-        open={!!overrideFor}
-        onOpenChange={(o) => !o && setOverrideFor(null)}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Banknote className="size-4 text-primary" /> {t("Pay bill")}
-            </DialogTitle>
-            <DialogDescription>
-              {t(
-                "Office adjustment. Payments are reconciled automatically — the collected total lands exactly on the target you pick, real collector payments are kept, and the client's balance is recalculated.",
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          {overrideFor &&
-            (() => {
-              const cur = overrideFor.currency;
-              const paid = overrideFor.paidAmount ?? 0;
-              const due = Math.max(0, overrideFor.total - paid);
-              return (
-                <div className="space-y-3">
-                  <p className="text-sm text-muted-foreground">
-                    {clientName(overrideFor.clientId)} ·{" "}
-                    {periodLabel(overrideFor.year, overrideFor.month)} ·{" "}
-                    <span className="font-medium text-foreground">
-                      {fmtMoney(overrideFor.total, cur)}
-                    </span>{" "}
-                    {t("total, {paid} approved, {due} due", {
-                      paid: fmtMoney(paid, cur),
-                      due: fmtMoney(due, cur),
-                    })}
-                  </p>
-                  <div className="space-y-1.5">
-                    <Label>{t("New status")}</Label>
-                    <Select
-                      value={overrideStatus}
-                      onValueChange={(v) => {
-                        if (v === "paid" || v === "partial" || v === "open")
-                          setOverrideStatus(v);
-                      }}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="paid">
-                          {t("Paid in full")}
-                        </SelectItem>
-                        <SelectItem value="partial">
-                          {t("Partially paid")}
-                        </SelectItem>
-                        <SelectItem value="open">
-                          {t("Reopen (undo override)")}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {overrideStatus === "partial" && (
-                    <div className="space-y-1.5">
-                      <Label>{t("Total collected so far")}</Label>
-                      <Input
-                        maxLength={LIMITS.numeric}
-                        value={overrideAmount}
-                        onChange={(e) => setOverrideAmount(e.target.value)}
-                        inputMode="decimal"
-                        placeholder="e.g. 8.00"
-                      />
-                      <div className="flex gap-2 text-xs">
-                        <button
-                          type="button"
-                          className="text-primary hover:underline"
-                          onClick={() =>
-                            setOverrideAmount((paid / 100).toFixed(2))
-                          }
-                        >
-                          {t("Keep approved ({amount})", {
-                            amount: fmtMoney(paid, cur),
-                          })}
-                        </button>
-                        <span className="text-muted-foreground">·</span>
-                        <span className="text-muted-foreground">
-                          {t("Remaining: {amount}", {
-                            amount: fmtMoney(
-                              Math.max(
-                                0,
-                                overrideFor.total -
-                                  (parseFloat(overrideAmount) * 100 || 0),
-                              ),
-                              cur,
-                            ),
-                          })}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                  <div className="space-y-1.5">
-                    <Label>{t("Note (optional)")}</Label>
-                    <Input
-                      maxLength={LIMITS.shortText}
-                      value={overrideNote}
-                      onChange={(e) => setOverrideNote(e.target.value)}
-                      placeholder="e.g. settled at office"
-                    />
-                  </div>
-                  {overrideStatus === "paid" && due > 0 && (
-                    <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                      {t(
-                        "{amount} is still uncollected — marking paid will record an office adjustment payment of that amount.",
-                        { amount: fmtMoney(due, cur) },
-                      )}
-                    </p>
-                  )}
-                </div>
-              );
-            })()}
-          <DialogFooter className="items-center gap-3 sm:justify-between">
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                className="size-3.5 accent-primary"
-                checked={printAfterOverride}
-                onChange={(e) => setPrintAfterOverride(e.target.checked)}
-              />
-              {t("Print receipt after applying")}
-            </label>
-            <Button
-              disabled={overriding || overrideFor?.clientInfo?.status === "archived"}
-              onClick={async () => {
-                if (!overrideFor) return;
-                setOverriding(true);
-                try {
-                  let collected: number | undefined;
-                  if (overrideStatus === "partial") {
-                    try {
-                      collected = parseMoneyToCents(overrideAmount);
-                    } catch {
-                      toast.error(t("Enter a valid collected amount"));
-                      return;
-                    }
-                  }
-                  await override({
-                    id: overrideFor._id,
-                    status: overrideStatus,
-                    collected,
-                    note: overrideNote || undefined,
-                  });
-                  toast.success(
-                    overrideStatus === "paid"
-                      ? t("Bill marked paid")
-                      : overrideStatus === "partial"
-                        ? t("Bill marked partially paid")
-                        : t("Bill reopened"),
-                  );
-                  // Print the up-to-date receipt after the override lands
-                  // (listForPrint reflects the new paid/due state reactively).
-                  if (printAfterOverride && overrideStatus !== "open") {
-                    requestReceiptPrint(overrideFor._id);
-                  }
-                  setOverrideFor(null);
-                } catch (e) {
-                  toast.error(friendlyError(e, t("Override failed")));
-                } finally {
-                  setOverriding(false);
-                }
-              }}
-            >
-              {overriding ? t("Applying…") : t("Apply")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <BillOverrideDialog
+        target={overrideFor}
+        clientName={clientName}
+        status={overrideStatus}
+        onStatusChange={setOverrideStatus}
+        amount={overrideAmount}
+        onAmountChange={setOverrideAmount}
+        note={overrideNote}
+        onNoteChange={setOverrideNote}
+        printReceipt={printAfterOverride}
+        onPrintReceiptChange={setPrintAfterOverride}
+        pending={overriding}
+        onClose={() => setOverrideFor(null)}
+        onApply={async () => {
+          if (!overrideFor) return;
+          setOverriding(true);
+          try {
+            let collected: number | undefined;
+            if (overrideStatus === "partial") {
+              try {
+                collected = parseMoneyToCents(overrideAmount);
+              } catch {
+                toast.error(t("Enter a valid collected amount"));
+                return;
+              }
+            }
+            await override({
+              id: overrideFor._id,
+              status: overrideStatus,
+              collected,
+              note: overrideNote || undefined,
+            });
+            toast.success(
+              overrideStatus === "paid"
+                ? t("Bill marked paid")
+                : overrideStatus === "partial"
+                  ? t("Bill marked partially paid")
+                  : t("Bill reopened"),
+            );
+            // Print the up-to-date receipt after the override lands
+            // (listForPrint reflects the new paid/due state reactively).
+            if (printAfterOverride && overrideStatus !== "open") {
+              requestReceiptPrint(overrideFor._id);
+            }
+            setOverrideFor(null);
+          } catch (e) {
+            toast.error(friendlyError(e, t("Override failed")));
+          } finally {
+            setOverriding(false);
+          }
+        }}
+      />
     </div>
   );
 }

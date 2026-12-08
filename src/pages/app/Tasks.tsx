@@ -1,6 +1,5 @@
 import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { useAuthToken } from "@convex-dev/auth/react";
-import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useMemo, useRef, useState, useEffect } from "react";
@@ -80,16 +79,15 @@ import {
   Plus,
   Redo2,
   Trash2,
-  UserRound,
   LayoutTemplate,
+  type LucideIcon,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
-
-type TaskRow = FunctionReturnType<typeof api.tasks.listPage>["page"][number];
-type TemplateRow = FunctionReturnType<
-  typeof api.tasks.templateDirectory
->[number];
+import {
+  Avatar,
+  DueChip,
+  type TaskRow,
+  type TemplateRow,
+} from "./tasks/task-ui";
 
 const STATUS_ICON: Record<TaskStatus, LucideIcon> = {
   todo: ListTodo,
@@ -102,49 +100,6 @@ const STATUS_CHIP: Record<TaskStatus, string> = {
   in_progress: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
   done: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
 };
-
-function Avatar({ name }: { name: string | null }) {
-  const { t } = useLanguage();
-  if (!name) {
-    return (
-      <span
-        className="inline-flex size-6 items-center justify-center rounded-full border border-dashed text-muted-foreground"
-        title={t("Unassigned")}
-      >
-        <UserRound className="size-3.5" />
-      </span>
-    );
-  }
-  return (
-    <span
-      title={name}
-      className="inline-flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
-    >
-      {name.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
-function DueChip({ due, status }: { due?: string; status: TaskStatus }) {
-  if (!due) return null;
-  const overdue = isOverdue({ dueDate: due, status });
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 text-xs",
-        overdue
-          ? "font-semibold text-rose-600 dark:text-rose-400"
-          : "text-muted-foreground",
-      )}
-    >
-      <CalendarClock className="size-3" />
-      {new Date(`${due}T00:00:00`).toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "short",
-      })}
-    </span>
-  );
-}
 
 export default function Tasks() {
   const accessToken = useAuthToken();

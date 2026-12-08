@@ -44,10 +44,10 @@ import { useLanguage } from "@/lib/i18n";
 import { OVERDUE_AGE_BAR, OVERDUE_AGE_LABEL } from "@/lib/bill-status";
 import {
   CHART_COLORS,
-  MoneyTooltip,
   fmtShortMoney,
   formatCount,
 } from "./overview/format";
+import { MoneyTooltip } from "./overview/MoneyTooltip";
 import {
   ChartDot,
   ChartSkeleton,

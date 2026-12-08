@@ -182,9 +182,7 @@ export const numberingStatus = query({
 export const assignMissingNumbers = mutation({
   args: {},
   handler: async (ctx) => {
-    await requireTenantAdmin(ctx);
-    const { tenantId } = await requireTenantId(ctx);
-    if (!tenantId) throw new Error("No tenant assigned to this account");
+    const { tenantId } = await requireTenantAdmin(ctx);
 
     const bills = await ctx.db
       .query("bills")

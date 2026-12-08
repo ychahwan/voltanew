@@ -1,5 +1,4 @@
 import { useQuery, useMutation } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useState, useMemo, useEffect } from "react";
@@ -60,55 +59,22 @@ import {
   Zap,
 } from "lucide-react";
 
-type TvCable = FunctionReturnType<
-  typeof api.network.tvCablePage
->["page"][number];
-type Switch = FunctionReturnType<typeof api.network.switchPage>["page"][number];
-type PricingMode = "official" | "fixed" | "percent";
-type AssetStatus = "active" | "suspended" | "archived";
-type CableForm = {
-  clientId: Id<"clients"> | "";
-  cabinetId: Id<"cabinets"> | "";
-  code: string;
-  price: string;
-  priceMode: PricingMode;
-  percentOf: string;
-  status: AssetStatus;
-};
-type SwitchForm = CableForm & {
-  cableCode: string;
-  type: string;
-  billingMode: "fixed" | "consumption";
-};
+import {
+  ASSET_STATUSES,
+  CABLE_STATUS_STYLE,
+  EMPTY_CABLES,
+  EMPTY_SWITCHES,
+  SWITCH_BILLING_MODES,
+  isAssetStatus,
+  isBillingMode,
+  isPricingMode,
+  type CableForm,
+  type Switch,
+  type SwitchForm,
+  type TvCable,
+} from "./network/network-types";
 
-const EMPTY_CABLES: TvCable[] = [];
-const EMPTY_SWITCHES: Switch[] = [];
 
-function isPricingMode(value: string): value is PricingMode {
-  return value === "official" || value === "fixed" || value === "percent";
-}
-
-function isAssetStatus(value: string): value is AssetStatus {
-  return value === "active" || value === "suspended" || value === "archived";
-}
-
-function isBillingMode(value: string): value is "fixed" | "consumption" {
-  return value === "fixed" || value === "consumption";
-}
-
-// Switch-type options come from the tenant's dynamic catalog
-// (settings.switchTypes, edited in Settings → Electricity) plus any legacy
-// label still present on existing switches.
-
-const CABLE_STATUS_STYLE: Record<string, string> = {
-  active:
-    "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
-  suspended:
-    "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
-  archived: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
-};
-const ASSET_STATUSES = ["active", "suspended", "archived"] as const;
-const SWITCH_BILLING_MODES = ["fixed", "consumption"] as const;
 
 export default function Network() {
   const { user } = useAuth();

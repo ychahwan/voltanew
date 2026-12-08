@@ -17,5 +17,6 @@ data/
 docs/
 .pnpm-store/
 e2e/
-tasks/
+/tasks/
 convex/__tests__
+screenshots

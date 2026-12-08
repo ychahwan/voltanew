@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { typeScale, radius } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
 import { ScreenHeader as SharedScreenHeader } from "@/ui/ScreenHeader";
+import type { ChipTone } from "./chipTones";
 
 // ── Icon ────────────────────────────────────────────────────────────────────
 export type IconName = React.ComponentProps<typeof Ionicons>["name"];
@@ -144,8 +145,6 @@ export function Card({
 }
 
 // ── Chip ────────────────────────────────────────────────────────────────────
-export type ChipTone = "neutral" | "success" | "danger" | "warning" | "info" | "primary";
-
 export function Chip({
   label,
   tone = "neutral",
@@ -180,43 +179,6 @@ export function Chip({
       <Text style={[s.chipText, { color: fg[tone] }]}>{label}</Text>
     </View>
   );
-}
-
-export function statusTone(status: string): ChipTone {
-  switch (status) {
-    case "done":
-    case "approved":
-    case "paid":
-    case "operational":
-      return "success";
-    case "rejected":
-    case "failed":
-    case "offline":
-      return "danger";
-    case "in_progress":
-    case "processing":
-    case "maintenance":
-    case "partial":
-      return "warning";
-    case "pending":
-    case "open":
-      return "info";
-    default:
-      return "neutral";
-  }
-}
-
-export function priorityTone(p: string): ChipTone {
-  switch (p) {
-    case "urgent":
-      return "danger";
-    case "high":
-      return "warning";
-    case "medium":
-      return "info";
-    default:
-      return "neutral";
-  }
 }
 
 // ── Button ──────────────────────────────────────────────────────────────────

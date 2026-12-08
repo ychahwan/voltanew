@@ -1,6 +1,5 @@
 import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
 import { useAuthToken } from "@convex-dev/auth/react";
-import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useParams, Link } from "react-router";
@@ -12,8 +11,6 @@ import {
   BadgePercent,
   Cable,
   Camera,
-  Ellipsis,
-  Eye,
   Gauge,
   GitFork,
   History,
@@ -38,12 +35,7 @@ import { ROLES } from "@/convex/schema";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CabinetTree } from "@/components/CabinetTree";
@@ -62,16 +54,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -87,95 +69,24 @@ import { useLanguage } from "@/lib/i18n";
 import { isValidMapCoordinate } from "@/lib/network-map-viewport";
 import { uploadAuthenticatedFile } from "@/lib/storage-upload";
 import { InternalNotesPanel } from "@/components/InternalNotesPanel";
-import type { ReactNode } from "react";
+import {
+  AssetActionButton,
+  AssetActions,
+} from "./cabinet-detail/asset-actions";
 
-type SwitchRow = FunctionReturnType<
-  typeof api.cabinets.switchesPage
->["page"][number];
-type CableRow = FunctionReturnType<
-  typeof api.cabinets.cablesPage
->["page"][number];
-type UploadRow = FunctionReturnType<
-  typeof api.cabinets.uploadsPage
->["page"][number];
-type PricingMode = "official" | "fixed" | "percent";
-const isPricingMode = (value: string): value is PricingMode =>
-  value === "official" || value === "fixed" || value === "percent";
-type MappingItem = FunctionReturnType<
-  typeof api.network.mappingCandidates
->[number];
-type ClientId = Id<"clients">;
-
-function AssetActions({
-  to,
-  viewLabel,
-  directActions,
-  children,
-}: {
-  to: string;
-  viewLabel: string;
-  directActions?: ReactNode;
-  children?: ReactNode;
-}) {
-  const { t } = useLanguage();
-  return (
-    <div className="flex items-center gap-1">
-      <Button
-        asChild
-        variant="ghost"
-        size="icon"
-        className="size-8 text-muted-foreground"
-      >
-        <Link to={to} aria-label={viewLabel} title={viewLabel}>
-          <Eye className="size-4" />
-        </Link>
-      </Button>
-      {directActions}
-      {children && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              aria-label={t("More actions")}
-            >
-              <Ellipsis className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">{children}</DropdownMenuContent>
-        </DropdownMenu>
-      )}
-    </div>
-  );
-}
-
-function AssetActionButton({
-  label,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      className="size-8 text-muted-foreground"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
-  );
-}
+import {
+  isPricingMode,
+  type CableRow,
+  type ClientId,
+  type MappingItem,
+  type PricingMode,
+  type SwitchRow,
+  type UploadRow,
+} from "./cabinet-detail/types";
+import {
+  ClearSwitchHistoryDialog,
+  RemoveSwitchDialog,
+} from "./cabinet-detail/confirm-dialogs";
 
 export default function CabinetDetail() {
   const accessToken = useAuthToken();
@@ -1965,95 +1876,49 @@ export default function CabinetDetail() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
-        open={switchToRemove !== null}
-        onOpenChange={(open) => !open && setSwitchToRemove(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Remove switch {code}?", { code: switchToRemove?.code ?? "" })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                "Switches with meter readings are archived to preserve billing history.",
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={assetActionPending}>
-              {t("Cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={assetActionPending}
-              onClick={async () => {
-                if (!switchToRemove) return;
-                setAssetActionPending(true);
-                try {
-                  await removeSwitch({ id: switchToRemove._id });
-                  toast.success(t("Switch removed"));
-                  setSwitchToRemove(null);
-                } catch (e) {
-                  toast.error(friendlyError(e, t("Failed")));
-                } finally {
-                  setAssetActionPending(false);
-                }
-              }}
-            >
-              {t("Remove switch")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <RemoveSwitchDialog
+        target={switchToRemove}
+        pending={assetActionPending}
+        onCancel={() => setSwitchToRemove(null)}
+        onConfirm={async () => {
+          if (!switchToRemove) return;
+          setAssetActionPending(true);
+          try {
+            await removeSwitch({ id: switchToRemove._id });
+            toast.success(t("Switch removed"));
+            setSwitchToRemove(null);
+          } catch (e) {
+            toast.error(friendlyError(e, t("Failed")));
+          } finally {
+            setAssetActionPending(false);
+          }
+        }}
+      />
 
-      <AlertDialog
-        open={switchHistoryToClear !== null}
-        onOpenChange={(open) => !open && setSwitchHistoryToClear(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete the history of {code}?", {
-                code: switchHistoryToClear?.code ?? "",
-              })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                "This permanently removes this switch's past history. The removal itself will be recorded.",
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={assetActionPending}>
-              {t("Cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={assetActionPending}
-              onClick={async () => {
-                if (!switchHistoryToClear) return;
-                setAssetActionPending(true);
-                try {
-                  const res = await clearSwitchHistory({
-                    id: switchHistoryToClear._id,
-                  });
-                  toast.success(
-                    t("Deleted {count} history entry(ies)", {
-                      count: res.removed,
-                    }),
-                  );
-                  setSwitchHistoryToClear(null);
-                } catch (e) {
-                  toast.error(friendlyError(e, t("Delete failed")));
-                } finally {
-                  setAssetActionPending(false);
-                }
-              }}
-            >
-              {t("Delete history")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ClearSwitchHistoryDialog
+        target={switchHistoryToClear}
+        pending={assetActionPending}
+        onCancel={() => setSwitchHistoryToClear(null)}
+        onConfirm={async () => {
+          if (!switchHistoryToClear) return;
+          setAssetActionPending(true);
+          try {
+            const res = await clearSwitchHistory({
+              id: switchHistoryToClear._id,
+            });
+            toast.success(
+              t("Deleted {count} history entry(ies)", {
+                count: res.removed,
+              }),
+            );
+            setSwitchHistoryToClear(null);
+          } catch (e) {
+            toast.error(friendlyError(e, t("Delete failed")));
+          } finally {
+            setAssetActionPending(false);
+          }
+        }}
+      />
     </div>
   );
 }

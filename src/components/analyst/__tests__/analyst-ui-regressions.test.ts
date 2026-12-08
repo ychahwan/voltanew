@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseMarkdownForTests } from "../Markdownish";
+import { parseMarkdown as parseMarkdownForTests } from "../parse-markdown";
 import type { AnalystRun } from "../AnalystRunCard";
 
 /**

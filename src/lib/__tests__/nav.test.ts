@@ -13,9 +13,9 @@ import {
   shouldShowRoleBadge,
 } from "../nav";
 import { ROLES } from "@/convex/schema";
-import { ICONS } from "@/components/AppShell";
+import { ICONS } from "../nav-icons";
 
-const MAIN_TSX = readFileSync("src/main.tsx", "utf-8");
+const APP_TSX = readFileSync("src/App.tsx", "utf-8");
 const APP_SHELL_TSX = readFileSync("src/components/AppShell.tsx", "utf-8");
 const WORKSPACE_SWITCHER_TSX = readFileSync(
   "src/components/WorkspaceSwitcher.tsx",
@@ -25,7 +25,7 @@ const WORKSPACE_SWITCHER_TSX = readFileSync(
 /** Route paths registered in the router (path="/app/..."). */
 function routerPaths(): Set<string> {
   const paths = new Set<string>();
-  for (const m of MAIN_TSX.matchAll(/path="(\/[^"]*)"/g)) paths.add(m[1]);
+  for (const m of APP_TSX.matchAll(/path="(\/[^"]*)"/g)) paths.add(m[1]);
   return paths;
 }
 
@@ -118,10 +118,17 @@ describe("nav ↔ router consistency", () => {
     expect(unregistered.map((i) => `${i.label}: ${i.icon}`)).toEqual([]);
   });
 
-  it("keeps Settings last, with the platform Tenants entry directly above it", () => {
+  it("keeps Settings last, with Tenants and Cron Jobs immediately above it", () => {
     const labels = NAV_ITEMS.map((i) => i.label);
     expect(labels[labels.length - 1]).toBe("Settings");
-    expect(labels.slice(-3)).toEqual(["Users", "Tenants", "Settings"]);
+    expect(labels.slice(-4)).toEqual([
+      "Users",
+      "Tenants",
+      "Cron Jobs",
+      "Settings",
+    ]);
+    const tenantsIndex = NAV_ITEMS.findIndex((i) => i.to === "/app/tenants");
+    expect(NAV_ITEMS[tenantsIndex + 1]?.to).toBe("/app/jobs");
   });
 
   it("has no duplicate nav paths or labels", () => {

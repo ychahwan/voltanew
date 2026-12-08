@@ -2,10 +2,7 @@ import {
   useAction,
   useMutation,
   usePaginatedQuery,
-  useQuery,
 } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
-import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -42,24 +39,8 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { appPageContainerClass } from "@/lib/app-shell-layout";
-
-type TenantRow = FunctionReturnType<
-  typeof api.tenants.listPage
->["page"][number];
-type TenantStatsResult = FunctionReturnType<typeof api.tenantAdmin.stats>;
-
-const STAT_KEYS = [
-  "users",
-  "clients",
-  "bills",
-  "payments",
-  "readings",
-  "switches",
-  "tvCables",
-  "cabinets",
-  "tasks",
-  "expenses",
-] as const;
+import { type TenantRow } from "./tenants/types";
+import { TenantStats } from "./tenants/tenant-stats";
 
 export default function Tenants() {
   const { user } = useAuth();
@@ -528,42 +509,6 @@ export default function Tenants() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-/** Loads per-table counts for one tenant (backend enforces platform admin). */
-function TenantStats({ tenantId }: { tenantId: Id<"tenants"> }) {
-  const { t } = useLanguage();
-  const stats: TenantStatsResult | undefined = useQuery(api.tenantAdmin.stats, {
-    tenantId,
-  });
-
-  if (stats === undefined) {
-    return <p className="py-4 text-sm text-muted-foreground">Loading…</p>;
-  }
-  if (stats === null) {
-    return (
-      <p className="py-4 text-sm text-muted-foreground">Tenant not found.</p>
-    );
-  }
-  return (
-    <div className="grid grid-cols-2 gap-2 py-1">
-      {STAT_KEYS.map((key) => (
-        <div
-          key={key}
-          className="flex items-center justify-between rounded-lg border bg-muted/40 px-3 py-1.5 text-sm"
-        >
-          <span className="text-muted-foreground">{key}</span>
-          <span className="font-medium tabular-nums">
-            {stats.counts[key] === "500+"
-              ? t("500+")
-              : stats.counts[key] === null
-                ? t("Unavailable")
-                : (stats.counts[key] ?? 0).toLocaleString()}
-          </span>
-        </div>
-      ))}
     </div>
   );
 }

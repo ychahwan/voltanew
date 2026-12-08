@@ -2,7 +2,6 @@ import { useQuery, useMutation, useAction } from "convex/react";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { FunctionReturnType } from "convex/server";
 import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
@@ -66,10 +65,12 @@ import { friendlyError } from "@/lib/auth-error";
 import { usePeriod } from "@/hooks/use-period";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useLanguage } from "@/lib/i18n";
-import { UploadProposalTable, UploadPhotoDialog } from "./upload-review";
+import { UploadProposalTable, UploadPhotoDialog } from "./uploads/upload-review";
 
-type Upload = FunctionReturnType<typeof api.aiReading.listUploads>[number];
-type UploadProposal = NonNullable<Upload["proposals"]>[number];
+import {
+  type Upload,
+  type UploadProposal,
+} from "./uploads/types";
 
 export default function Uploads() {
   const accessToken = useAuthToken();

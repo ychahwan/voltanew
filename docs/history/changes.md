@@ -1,5 +1,15 @@
 # Engineering changes
 
+## 2026-12-08 — Split page modules, slow motion, and audit Settings/Bills
+
+- Moved page-local presentational pieces and shared types out of the page-level monoliths into per-page modules under `src/pages/app/`: `bills/` (detail dialog, kind), `cabinet-detail/` (asset actions, confirm dialogs, types), `cabinets/` (connections table, cabinet types), `client-detail/` (types), `clients/` (types), `collections/` (types), `expenses/` (UI helpers), `history/` (utils), `job-status/` (utils), `network-map/` (summary, types), `network/` (types), `readings/` and `readings-worksheet/` (types), `settings/` (settings form, types), `tenants/` (stats, types), `uploads/` and `users/` (types). Page behavior, queries, mutations, route registration, and authorization checks are unchanged; the extraction is a file-boundary change only.
+- Removed imports orphaned by that extraction across `Bills`, `Cabinets`, `CabinetDetail`, `ClientDetail`, `Expenses`, `Network`, `Tasks`, and `settings/settings-form`, and restored `DropdownMenuItem` in `CabinetDetail`, which the cleanup had dropped while dropdown menu items remained in use.
+- Reordered the administration group so Cron Jobs follows Tenants (directly above Settings), matching its operational grouping; visibility roles are unchanged and the nav test now asserts the `Users → Tenants → Cron Jobs → Settings` tail.
+- Slowed the global interaction transitions and entrance motion in `src/index.css` (0.45–0.7s with an eased curve, light sweep at 14s) so the existing futuristic polish reads as intentional rather than jumpy. Reduced-motion behavior and layout are unchanged.
+- Audited the Settings and Bills surfaces end to end: tenant scoping, role gates, input validation, bill/payment state transitions, bulk approval limits, and print/void/override boundaries. No P0/P1 security or financial-integrity defect was found. Applied two semantics-preserving authorization cleanups in `src/convex/settings.ts` and `src/convex/billNumbers.ts` that reuse the existing tenant/admin helpers.
+- Residual risk recorded rather than changed: zero-zone collectors retain tenant-wide bill visibility under the existing UI contract. The Settings page's P2 layout/responsive polish remains open.
+- Verification: `tsc -b` passed, full ESLint passed with 0 errors / 43 warnings (remaining warnings are the accepted `react-refresh/only-export-components` component/helper co-location), the canonical full suite passed (241 files / 1,674 tests), the production build passed, and `git diff --check` was clean. No schema, tariff, financial-rule, migration, or deployment change was made.
+
 ## 2026-11-15 — Place Dora demo cabinets on land and connect the demo trees
 
 - Moved the seeded GPS clusters from the old west-of-Dora coordinates to three deterministic Dora-area zone centers, based on the Dora populated-place reference coordinate. Cabinet positions retain bounded seeded jitter so each run produces the same map.
@@ -2156,3 +2166,5 @@ roots 3, brokenParentLinks 0, tenants ["Dora, Lebanon"].
 ## 2026-10-31 — Repair Expenses filter/table JSX structure
 
 - Closed the responsive filter/action row before the expenses table, preserving the surrounding table card. Full lint now passes with 0 errors / 24 warnings; full Vitest passes (215 files / 1,562 tests), and typecheck/build pass.
+
+

@@ -1,7 +1,6 @@
 import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { FunctionReturnType } from "convex/server";
 import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/auth-error";
@@ -55,9 +54,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router";
 
-type Payment = FunctionReturnType<
-  typeof api.payments.listWithBillPage
->["page"][number];
+import { type Payment } from "./collections/types";
 
 export default function Collections() {
   const { t, lang } = useLanguage();

@@ -27,7 +27,8 @@ import { prepareMeterImage, uploadTaskImage, type PreparedImage } from "@/lib/up
 import { ScreenHeader } from "@/ui/ScreenHeader";
 import { Segmented } from "@/ui/Segmented";
 import { space } from "@/ui/theme";
-import { parseLocalDay, TaskCard, type TaskRow } from "@/features/tasks/components/TaskCard";
+import { TaskCard } from "@/features/tasks/components/TaskCard";
+import { parseLocalDay, type TaskRow } from "@/features/tasks/taskDates";
 import { TaskFilters } from "@/features/tasks/components/TaskFilters";
 import { TasksEmpty } from "@/features/tasks/components/TasksEmpty";
 import { TasksSkeleton } from "@/features/tasks/components/TasksSkeleton";
