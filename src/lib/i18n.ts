@@ -547,6 +547,7 @@ export const AR: Record<string, string> = {
   "Older than 30 days": "أقدم من 30 يومًا",
   "No zone": "بدون منطقة",
   "Approve all": "الموافقة على الكل",
+  "Pending selected": "المعلق المحدد",
   "Bill details": "تفاصيل الفاتورة",
 
   // ── Expenses ─────────────────────────────────────────────────────────────

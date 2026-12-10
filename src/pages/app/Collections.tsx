@@ -235,6 +235,31 @@ export default function Collections() {
           ? pendingCount
           : 0;
 
+  const selectedBreakdown = useMemo(() => {
+    const counts = { pending: 0, approved: 0, rejected: 0 };
+    for (const id of selectedIds) {
+      if (!visibleKeySet.has(id)) continue;
+      const status = paymentsById.get(id)?.status;
+      if (
+        status === "pending" ||
+        status === "approved" ||
+        status === "rejected"
+      )
+        counts[status] += 1;
+    }
+    return counts;
+  }, [selectedIds, visibleKeySet, paymentsById]);
+
+  const selectedTotals = useMemo(
+    () =>
+      paymentTotals(
+        selectedVisiblePending
+          .map((id) => paymentsById.get(id))
+          .filter((p): p is Payment => p !== undefined),
+      ),
+    [selectedVisiblePending, paymentsById],
+  );
+
   // Filtered totals are derived from loaded rows and explicitly labeled;
   // unfiltered totals come from the authoritative all-time server aggregate.
   const visibleTotals = useMemo(
@@ -261,15 +286,19 @@ export default function Collections() {
     [allTotals, visibleTotals, narrowed, ownCollectorView, canReview],
   );
 
-  const scopeRefreshing = collectionSearchInput.trim() !== collectionSearch ||
+  const scopeRefreshing =
+    collectionSearchInput.trim() !== collectionSearch ||
     paymentPage.status === "LoadingFirstPage";
   const reviewBusy = approving || deleting || reviewingIds.size > 0;
 
   const doApproveBulk = async () => {
     if (
-      !canReview || scopeRefreshing || bulkInFlightRef.current ||
+      !canReview ||
+      scopeRefreshing ||
+      bulkInFlightRef.current ||
       reviewingIdsRef.current.size > 0
-    ) return;
+    )
+      return;
     bulkInFlightRef.current = true;
     setApproving(true);
     let approved = 0;
@@ -311,11 +340,18 @@ export default function Collections() {
       setSelectedIds([]);
     } catch (e) {
       const message = friendlyError(e, t("Bulk approval failed"));
-      toast.error(approved + rejected > 0
-        ? t("Processed {approved} approved and {rejected} rejected collection(s) before an error: {error}. Refresh the list before retrying.", {
-            approved, rejected, error: message,
-          })
-        : message);
+      toast.error(
+        approved + rejected > 0
+          ? t(
+              "Processed {approved} approved and {rejected} rejected collection(s) before an error: {error}. Refresh the list before retrying.",
+              {
+                approved,
+                rejected,
+                error: message,
+              },
+            )
+          : message,
+      );
     } finally {
       bulkInFlightRef.current = false;
       setApproving(false);
@@ -324,9 +360,13 @@ export default function Collections() {
 
   const doDeleteSelected = async () => {
     if (
-      !canReview || scopeRefreshing || bulkInFlightRef.current ||
-      reviewingIdsRef.current.size > 0 || selectedDeletableIds.length === 0
-    ) return;
+      !canReview ||
+      scopeRefreshing ||
+      bulkInFlightRef.current ||
+      reviewingIdsRef.current.size > 0 ||
+      selectedDeletableIds.length === 0
+    )
+      return;
     bulkInFlightRef.current = true;
     setDeleting(true);
     let removed = 0;
@@ -358,7 +398,8 @@ export default function Collections() {
 
   const reviewOne = async (payment: Payment, action: "approve" | "reject") => {
     if (
-      !canReview || bulkInFlightRef.current ||
+      !canReview ||
+      bulkInFlightRef.current ||
       reviewingIdsRef.current.has(payment._id) ||
       payment.status !== "pending" ||
       payment.clientStatus === "archived"
@@ -384,7 +425,13 @@ export default function Collections() {
 
   const changeApproved = async (status: "pending" | "rejected") => {
     const payment = statusChangePayment;
-    if (!canReview || bulkInFlightRef.current || !payment || reviewingIdsRef.current.has(payment._id)) return;
+    if (
+      !canReview ||
+      bulkInFlightRef.current ||
+      !payment ||
+      reviewingIdsRef.current.has(payment._id)
+    )
+      return;
     reviewingIdsRef.current.add(payment._id);
     setReviewingIds(new Set(reviewingIdsRef.current));
     try {
@@ -573,9 +620,7 @@ export default function Collections() {
                     className="size-8 text-primary"
                     title={t("Change status")}
                     aria-label={t("Change status")}
-                    disabled={
-                      reviewBusy || p.clientStatus === "archived"
-                    }
+                    disabled={reviewBusy || p.clientStatus === "archived"}
                     onClick={() => setStatusChangePayment(p)}
                   >
                     <Pencil className="size-3.5" />
@@ -587,6 +632,110 @@ export default function Collections() {
         ] satisfies Column<Payment>[])
       : []),
   ];
+
+  const bulkDialog = (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant="default" disabled={reviewBusy || scopeRefreshing}>
+          <CheckCheck className="mr-1.5 size-4" />
+          {approving
+            ? t("Approving…")
+            : bulkScope === "all"
+              ? t("Approve all ({count})", { count: bulkCount })
+              : bulkScope === "filtered"
+                ? t("Approve filtered ({count})", { count: bulkCount })
+                : bulkScope === "loaded"
+                  ? t("Approve loaded ({count})", { count: bulkCount })
+                  : t("Approve selected ({count})", {
+                      count: bulkCount,
+                    })}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {bulkScope === "all"
+              ? t("Approve all pending collections?")
+              : bulkScope === "loaded"
+                ? t("Approve {count} loaded pending collection(s)?", {
+                    count: bulkCount,
+                  })
+                : bulkScope === "filtered"
+                  ? t("Approve {count} filtered pending collection(s)?", {
+                      count: bulkCount,
+                    })
+                  : t("Approve {count} selected collection(s)?", {
+                      count: bulkCount,
+                    })}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {t(
+              "{count} pending collection(s) will be approved and the covered bills marked paid. If any pending amount exceeds a bill's remaining due, those are rejected instead. This cannot be undone in one click.",
+              { count: bulkCount },
+            )}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={doApproveBulk}
+            disabled={reviewBusy || scopeRefreshing}
+          >
+            {t("Approve")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
+  const deleteDialog = (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button
+          variant="destructive"
+          disabled={
+            reviewBusy || scopeRefreshing || selectedDeletableIds.length === 0
+          }
+          title={
+            selectedDeletableIds.length === 0
+              ? t("Approved collections cannot be deleted")
+              : undefined
+          }
+        >
+          <Trash2 className="mr-1.5 size-4" />
+          {deleting
+            ? t("Deleting…")
+            : t("Delete selected ({count})", {
+                count: selectedDeletableIds.length,
+              })}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {t("Delete {count} selected collection(s)?", {
+              count: selectedDeletableIds.length,
+            })}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {t(
+              "Only pending and rejected collections will be deleted. Approved collections remain in financial history. This cannot be undone.",
+            )}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            disabled={reviewBusy || scopeRefreshing}
+            onClick={doDeleteSelected}
+          >
+            {t("Delete")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-6">
@@ -604,103 +753,10 @@ export default function Collections() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-          {canReview && selectedIds.length > 0 && (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button
-                  variant="destructive"
-                  disabled={
-                    reviewBusy || scopeRefreshing || selectedDeletableIds.length === 0
-                  }
-                  title={
-                    selectedDeletableIds.length === 0
-                      ? t("Approved collections cannot be deleted")
-                      : undefined
-                  }
-                >
-                  <Trash2 className="mr-1.5 size-4" />
-                  {deleting
-                    ? t("Deleting…")
-                    : t("Delete selected ({count})", {
-                        count: selectedDeletableIds.length,
-                      })}
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    {t("Delete {count} selected collection(s)?", {
-                      count: selectedDeletableIds.length,
-                    })}
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {t(
-                      "Only pending and rejected collections will be deleted. Approved collections remain in financial history. This cannot be undone.",
-                    )}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-                  <AlertDialogAction
-                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    disabled={reviewBusy || scopeRefreshing}
-                    onClick={doDeleteSelected}
-                  >
-                    {t("Delete")}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          )}
-          {canReview && bulkCount > 0 && (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="default" disabled={reviewBusy || scopeRefreshing}>
-                  <CheckCheck className="mr-1.5 size-4" />
-                  {approving
-                    ? t("Approving…")
-                    : bulkScope === "all"
-                      ? t("Approve all ({count})", { count: bulkCount })
-                      : bulkScope === "filtered"
-                        ? t("Approve filtered ({count})", { count: bulkCount })
-                        : bulkScope === "loaded"
-                          ? t("Approve loaded ({count})", { count: bulkCount })
-                          : t("Approve selected ({count})", {
-                              count: bulkCount,
-                            })}
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    {bulkScope === "all"
-                      ? t("Approve all pending collections?")
-                      : bulkScope === "loaded"
-                        ? t("Approve {count} loaded pending collection(s)?", {
-                            count: bulkCount,
-                          })
-                        : bulkScope === "filtered"
-                          ? t("Approve {count} filtered pending collection(s)?", { count: bulkCount })
-                        : t("Approve {count} selected collection(s)?", {
-                            count: bulkCount,
-                          })}
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {t(
-                      "{count} pending collection(s) will be approved and the covered bills marked paid. If any pending amount exceeds a bill's remaining due, those are rejected instead. This cannot be undone in one click.",
-                      { count: bulkCount },
-                    )}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-                  <AlertDialogAction onClick={doApproveBulk} disabled={reviewBusy || scopeRefreshing}>
-                    {t("Approve")}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          )}
+          {canReview &&
+            bulkCount > 0 &&
+            bulkScope !== "selection" &&
+            bulkDialog}
         </div>
       </div>
 
@@ -723,13 +779,37 @@ export default function Collections() {
               <div key={tt.currency} className="space-y-2">
                 <p className="text-xs font-medium text-muted-foreground">
                   <bdi>{tt.currency}</bdi> ·{" "}
-                  {narrowed ? t("Filtered") : ownCollectorView ? t("Loaded") : t("All-time")}
+                  {narrowed
+                    ? t("Filtered")
+                    : ownCollectorView
+                      ? t("Loaded")
+                      : t("All-time")}
                 </p>
-                <DirectoryMetrics locale={lang} metrics={[
-                  { label: t("Collected total"), icon: Banknote, testId: "collected-total", amounts: [fmtMoney(tt.total, tt.currency)] },
-                  { label: t("Pending"), icon: Clock, testId: "collected-pending", amounts: [fmtMoney(tt.pending, tt.currency)], tone: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
-                  { label: t("Approved"), icon: BadgeCheck, testId: "collected-approved", amounts: [fmtMoney(tt.approved, tt.currency)], tone: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
-                ]} />
+                <DirectoryMetrics
+                  locale={lang}
+                  metrics={[
+                    {
+                      label: t("Collected total"),
+                      icon: Banknote,
+                      testId: "collected-total",
+                      amounts: [fmtMoney(tt.total, tt.currency)],
+                    },
+                    {
+                      label: t("Pending"),
+                      icon: Clock,
+                      testId: "collected-pending",
+                      amounts: [fmtMoney(tt.pending, tt.currency)],
+                      tone: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                    },
+                    {
+                      label: t("Approved"),
+                      icon: BadgeCheck,
+                      testId: "collected-approved",
+                      amounts: [fmtMoney(tt.approved, tt.currency)],
+                      tone: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                    },
+                  ]}
+                />
               </div>
             ))}
           </div>
@@ -739,7 +819,60 @@ export default function Collections() {
           className="min-w-0 rounded-2xl border bg-card p-4 shadow-sm [&_table]:min-w-[900px] lg:[&_table]:min-w-0"
           data-testid="collections-table"
         >
-          {canReview && pendingTotal > 0 && (
+          {canReview && selectedIds.length > 0 ? (
+            <div
+              className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2"
+              data-testid="selection-bar"
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <span className="font-semibold">
+                  {t("{count} selected", { count: selectedIds.length })}
+                </span>
+                {selectedBreakdown.pending > 0 && (
+                  <Badge
+                    variant="outline"
+                    className={PAYMENT_STATUS_STYLE.pending}
+                  >
+                    {t("pending")} {selectedBreakdown.pending}
+                  </Badge>
+                )}
+                {selectedBreakdown.rejected > 0 && (
+                  <Badge
+                    variant="outline"
+                    className={PAYMENT_STATUS_STYLE.rejected}
+                  >
+                    {t("rejected")} {selectedBreakdown.rejected}
+                  </Badge>
+                )}
+                {selectedBreakdown.approved > 0 && (
+                  <Badge
+                    variant="outline"
+                    className={PAYMENT_STATUS_STYLE.approved}
+                  >
+                    {t("approved")} {selectedBreakdown.approved}
+                  </Badge>
+                )}
+                {selectedTotals.length > 0 && (
+                  <span className="text-muted-foreground">
+                    {t("Pending selected")}:{" "}
+                    {selectedTotals.map((x, i) => (
+                      <span key={x.currency}>
+                        {i > 0 ? " · " : ""}
+                        <bdi className="font-medium text-foreground">
+                          {fmtMoney(x.pending, x.currency)}
+                        </bdi>
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedDeletableIds.length > 0 && deleteDialog}
+                {selectedVisiblePending.length > 0 && bulkDialog}
+              </div>
+            </div>
+          ) : null}
+          {canReview && pendingTotal > 0 && selectedIds.length === 0 && (
             <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
               <Clock className="size-4 text-amber-600" />
               {hasMore
