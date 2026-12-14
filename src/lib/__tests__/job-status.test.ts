@@ -12,15 +12,12 @@ import {
 } from "../job-status";
 
 describe("shouldLogIdle", () => {
-  it("logs at most once per 5-minute window (heartbeat throttling)", () => {
-    // Start of a 5-min window → inside the first minute → log.
+  it("logs at most about once per hour (heartbeat throttling)", () => {
     expect(shouldLogIdle(0)).toBe(true);
-    expect(shouldLogIdle(30_000)).toBe(true);
-    // Later in the window → already logged → stay quiet.
-    expect(shouldLogIdle(61_000)).toBe(false);
-    expect(shouldLogIdle(4 * 60_000)).toBe(false);
-    // Next window starts → log again.
-    expect(shouldLogIdle(5 * 60_000)).toBe(true);
+    expect(shouldLogIdle(10 * 60_000)).toBe(true);
+    expect(shouldLogIdle(30 * 60_000)).toBe(false);
+    expect(shouldLogIdle(59 * 60_000)).toBe(false);
+    expect(shouldLogIdle(60 * 60_000)).toBe(true);
   });
 });
 

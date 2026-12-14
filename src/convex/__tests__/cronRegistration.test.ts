@@ -15,11 +15,11 @@ describe("Convex cron registration", () => {
 });
 
 describe("job schedule helpers", () => {
-  it("defaults to 10/10/60 minutes, enabled", () => {
+  it("defaults to 10/30/60 minutes, enabled", () => {
     const s = resolveSchedules([]);
     expect(s.map((x) => [x.key, x.intervalMinutes, x.enabled])).toEqual([
       ["aiMeterReading", 10, true],
-      ["whatsappRecovery", 10, true],
+      ["whatsappRecovery", 30, true],
       ["jobLogPrune", 60, true],
     ]);
   });

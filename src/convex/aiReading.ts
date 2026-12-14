@@ -783,7 +783,7 @@ export const processOneUpload = internalAction({
       tenantId: args.tenantId,
     });
     if (!uploadId) {
-      // Heartbeat: log the idle tick at most ~once per 5 minutes so the Cron
+      // Heartbeat: log the idle tick at most ~once per hour so the Cron
       // Jobs page can show liveness without flooding the log.
       if (shouldLogIdle(startedAt)) {
         await ctx.runMutation(internal.jobLogsInternal.appendLog, {

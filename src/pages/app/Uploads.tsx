@@ -512,18 +512,7 @@ export default function Uploads() {
             )}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {selectedIds.length > 0 && (
-            <Button
-              variant="destructive"
-              onClick={() => setBulkConfirm(true)}
-              disabled={deleting}
-              data-testid="uploads-delete-selected"
-            >
-              <Trash2 className="size-4" />{" "}
-              {t("Delete selected ({count})", { count: selectedIds.length })}
-            </Button>
-          )}
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button variant="outline" onClick={runNow}>
             <Zap className="size-4" /> {t("Process now")}
           </Button>
@@ -631,6 +620,26 @@ export default function Uploads() {
       {uploads && (
         <Card className="card-layered">
           <CardContent className="p-4">
+            {selectedIds.length > 0 && (
+              <div
+                className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2"
+                data-testid="selection-bar"
+              >
+                <span className="text-sm font-semibold">
+                  {t("{count} selected", { count: selectedIds.length })}
+                </span>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setBulkConfirm(true)}
+                  disabled={deleting}
+                  data-testid="uploads-delete-selected"
+                >
+                  <Trash2 className="size-4" />{" "}
+                  {t("Delete selected ({count})", { count: selectedIds.length })}
+                </Button>
+              </div>
+            )}
             <DataTable
               columns={columns}
               rows={uploads}

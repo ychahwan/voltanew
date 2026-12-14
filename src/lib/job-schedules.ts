@@ -1,7 +1,7 @@
 /** Configurable background-job schedules (platform admin, Cron Jobs page). */
 export const JOB_SCHEDULE_DEFAULTS = {
   aiMeterReading: { label: "AI meter uploads", intervalMinutes: 10 },
-  whatsappRecovery: { label: "WhatsApp reminder recovery", intervalMinutes: 10 },
+  whatsappRecovery: { label: "WhatsApp reminder recovery", intervalMinutes: 30 },
   jobLogPrune: { label: "Job log pruning", intervalMinutes: 60 },
 } as const;
 

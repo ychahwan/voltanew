@@ -23,15 +23,15 @@ export type JobStats = {
 };
 
 /** A cron tick with nothing to do — the heartbeat — logs at most this often. */
-export const IDLE_LOG_INTERVAL_MS = 5 * 60 * 1000;
+export const IDLE_LOG_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
  * True when this tick should write the periodic idle heartbeat.
- * Cron ticks every minute; we log "queue empty" roughly once per 5 minutes
+ * Jobs tick every ~10 minutes; we log "queue empty" roughly once per hour
  * (jittery by design — good enough for liveness, bounded table growth).
  */
-export function shouldLogIdle(now: number): boolean {
-  return now % IDLE_LOG_INTERVAL_MS < 60_000;
+export function shouldLogIdle(now: number, windowMs = 15 * 60_000): boolean {
+  return now % IDLE_LOG_INTERVAL_MS < windowMs;
 }
 
 /** Rows must carry level + createdAt; anything else is ignored. */
