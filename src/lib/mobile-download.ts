@@ -7,15 +7,21 @@ export interface MobileAndroidDownload {
   labelKey: string;
 }
 
+/** APKs are hosted in each deployment's Convex storage (never committed to git). */
+function apkHref(): string {
+  const site = (import.meta.env.VITE_CONVEX_SITE_URL as string | undefined)?.replace(/\/$/, "");
+  return site ? `${site}/apk` : "/apk";
+}
+
 const MOBILE_ANDROID_DOWNLOADS: Record<MobileAppEnvironment, MobileAndroidDownload> = {
   dev: {
-    href: "/assets/volta-dev.apk",
+    href: apkHref(),
     filename: "volta-dev.apk",
     descriptionKey: "Android development build connected to the Volta development environment.",
     labelKey: "Download Android app (dev)",
   },
   prod: {
-    href: "/assets/volta-prod.apk",
+    href: apkHref(),
     filename: "volta-prod.apk",
     descriptionKey: "Android production build connected to the Volta production environment.",
     labelKey: "Download Android app (production)",

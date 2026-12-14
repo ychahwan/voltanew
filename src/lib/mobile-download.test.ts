@@ -4,7 +4,7 @@ import { getMobileAndroidDownload } from "./mobile-download";
 describe("getMobileAndroidDownload", () => {
   it("points dev Settings at the development APK", () => {
     expect(getMobileAndroidDownload("dev")).toMatchObject({
-      href: "/assets/volta-dev.apk",
+      href: expect.stringMatching(/\/apk$/),
       filename: "volta-dev.apk",
       labelKey: "Download Android app (dev)",
     });
@@ -12,7 +12,7 @@ describe("getMobileAndroidDownload", () => {
 
   it("points production Settings at the production APK", () => {
     expect(getMobileAndroidDownload("prod")).toMatchObject({
-      href: "/assets/volta-prod.apk",
+      href: expect.stringMatching(/\/apk$/),
       filename: "volta-prod.apk",
       labelKey: "Download Android app (production)",
     });

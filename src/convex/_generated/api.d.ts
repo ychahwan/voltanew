@@ -11,6 +11,7 @@
 import type * as adminSetTempPassword from "../adminSetTempPassword.js";
 import type * as aiReading from "../aiReading.js";
 import type * as analyst from "../analyst.js";
+import type * as apkHosting from "../apkHosting.js";
 import type * as auth from "../auth.js";
 import type * as auth_phonePassword from "../auth/phonePassword.js";
 import type * as billNumbers from "../billNumbers.js";
@@ -63,6 +64,7 @@ declare const fullApi: ApiFromModules<{
   adminSetTempPassword: typeof adminSetTempPassword;
   aiReading: typeof aiReading;
   analyst: typeof analyst;
+  apkHosting: typeof apkHosting;
   auth: typeof auth;
   "auth/phonePassword": typeof auth_phonePassword;
   billNumbers: typeof billNumbers;
