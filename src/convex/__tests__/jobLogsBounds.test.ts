@@ -59,6 +59,14 @@ function fixture(
                 rows = rows.filter((row) => row[field] === value);
                 return q;
               },
+              lt: (_f: string, value: number) => {
+                rows = rows.filter((row) => row.createdAt < value);
+                return q;
+              },
+              lte: (_f: string, value: number) => {
+                rows = rows.filter((row) => row.createdAt <= value);
+                return q;
+              },
             };
             select(q);
             return cursor;
@@ -192,23 +200,22 @@ describe("bounded job log operations", () => {
     expect(tables.jobLogs.map((row) => row._id)).toEqual(["foreign", "other-job"]);
   });
 
-  it("prunes an oversized job backlog from a bounded oldest-first page", async () => {
-    const logs = Array.from({ length: 2_500 }, (_, index) => ({
+  it("prunes expired and over-cap rows with bounded reads", async () => {
+    const now = Date.now();
+    const logs = Array.from({ length: 800 }, (_, index) => ({
       _id: `log-${index}`,
       job: "aiMeterReading",
       level: "success" as const,
       message: "run",
-      createdAt: index,
+      createdAt: now - (800 - index) * 1_000,
     }));
     const { ctx, tables, readLimits, deleted } = fixture(logs);
-    const originalCount = tables.jobLogs.length;
 
     await run(pruneOld, ctx);
 
-    expect(readLimits).toEqual([2_001]);
+    expect(readLimits.every((limit) => limit <= 501)).toBe(true);
     expect(deleted.length).toBeGreaterThan(0);
-    expect(deleted.length).toBeLessThanOrEqual(2_000);
-    expect(tables.jobLogs.length).toBeLessThan(originalCount);
+    expect(tables.jobLogs.length).toBeLessThanOrEqual(500);
   });
 
   it("loads bounded recent status rows for both global and tenant job telemetry", async () => {

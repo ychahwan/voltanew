@@ -7,7 +7,15 @@ describe("Convex cron registration", () => {
     expect(crons.crons["process AI meter uploads"]).toEqual({
       name: "aiReading:processOneUpload",
       args: [{}],
-      schedule: { minutes: 1, type: "interval" },
+      schedule: { minutes: 10, type: "interval" },
+    });
+  });
+
+  it("prunes job logs on its own hourly cron", () => {
+    expect(crons.crons["prune job logs"]).toEqual({
+      name: "jobLogs:pruneOld",
+      args: [{}],
+      schedule: { hours: 1, type: "interval" },
     });
   });
 
@@ -15,7 +23,7 @@ describe("Convex cron registration", () => {
     expect(crons.crons["recover pending WhatsApp reminders"]).toEqual({
       name: "whatsapp:retryPendingSweep",
       args: [{}],
-      schedule: { minutes: 1, type: "interval" },
+      schedule: { minutes: 10, type: "interval" },
     });
   });
 });

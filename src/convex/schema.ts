@@ -1023,7 +1023,8 @@ const schema = defineSchema(
     })
       .index("by_tenant_recent", ["tenantId"])
       .index("by_tenant_and_job", ["tenantId", "job"])
-      .index("by_job", ["job"]),
+      .index("by_job", ["job"])
+      .index("by_job_and_createdAt", ["job", "createdAt"]),
   },
   {
     schemaValidation: false,

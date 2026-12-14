@@ -22,7 +22,7 @@ import type { Doc } from "./_generated/dataModel";
 import {
   computeJobStats,
   jobHealth,
-  pruneOldLogs,
+  MAX_AGE_DAYS,
   RETAIN_PER_JOB,
   type JobHealth,
   type JobLogLevel,
@@ -198,30 +198,40 @@ async function clearJobLogs(
 }
 
 /**
- * Housekeeping: called by the worker after each run. Prunes each job's log
- * to RETAIN_PER_JOB newest rows and drops rows older than MAX_AGE_DAYS.
- * Bounded per tick so pruning itself can never blow mutation limits.
+ * Housekeeping: run by its own hourly cron (not by the upload worker).
+ * Reads only rows past the age cutoff (createdAt-bounded) plus the oldest
+ * rows beyond the newest RETAIN_PER_JOB, in bounded batches.
  */
 export const pruneOld = internalMutation({
   args: {},
   handler: async (ctx) => {
-    // Only this job's rows are relevant per tick — read them via the index.
-    const rows = await ctx.db
+    const now = Date.now();
+    const cutoff = now - MAX_AGE_DAYS * 86_400_000;
+    const expired = await ctx.db
       .query("jobLogs")
-      .withIndex("by_job", (q) => q.eq("job", "aiMeterReading"))
-      .order("asc")
-      .take(2_001);
-    const plan = pruneOldLogs(
-      rows.map((row) => ({ id: row._id, job: row.job, createdAt: row.createdAt })),
-      Date.now(),
-    );
-    const deleteIds = new Set(plan);
+      .withIndex("by_job_and_createdAt", (q) => q.eq("job", "aiMeterReading").lt("createdAt", cutoff))
+      .take(500);
     let deleted = 0;
-    for (const row of rows) {
-      if (!deleteIds.has(row._id)) continue;
-      if (deleted >= 2000) break;
+    for (const row of expired) {
       await ctx.db.delete(row._id);
       deleted++;
+    }
+    // Count cap: only look at the oldest slice beyond the retained newest rows.
+    const newest = await ctx.db
+      .query("jobLogs")
+      .withIndex("by_job_and_createdAt", (q) => q.eq("job", "aiMeterReading"))
+      .order("desc")
+      .take(RETAIN_PER_JOB + 1);
+    if (newest.length > RETAIN_PER_JOB) {
+      const boundary = newest[RETAIN_PER_JOB]!.createdAt;
+      const excess = await ctx.db
+        .query("jobLogs")
+        .withIndex("by_job_and_createdAt", (q) => q.eq("job", "aiMeterReading").lte("createdAt", boundary))
+        .take(500);
+      for (const row of excess) {
+        await ctx.db.delete(row._id);
+        deleted++;
+      }
     }
     return { deleted };
   },

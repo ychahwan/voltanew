@@ -63,6 +63,7 @@ function fixture(options: {
   const generateStorageUrl = vi.fn(async () => "https://upload.example/intent");
   const ctx = {
     auth: { getUserIdentity: async () => ({ subject: "user-a" }) },
+    scheduler: { runAfter: async () => undefined },
     db: {
       get: async (id: string) => Object.values(tables).flat().find((row) => row._id === id) ?? null,
       normalizeId: (table: string, id: string) =>

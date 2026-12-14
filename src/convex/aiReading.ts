@@ -115,6 +115,10 @@ export const createUpload = mutation({
       uploadedBy: userId,
       createdAt: Date.now(),
     });
+    // Event-driven: process right away; the cron is only a slower safety net.
+    await ctx.scheduler.runAfter(0, internal.aiReading.processOneUpload, {
+      tenantId: user.tenantId,
+    });
     return uploadId;
   },
 });
@@ -775,8 +779,6 @@ export const processOneUpload = internalAction({
   args: { tenantId: v.optional(v.id("tenants")) },
   handler: async (ctx, args): Promise<{ processed: boolean; proposed?: number }> => {
     const startedAt = Date.now();
-    // Retention housekeeping first (bounded; keeps the log table small).
-    await ctx.runMutation(internal.jobLogs.pruneOld, {});
     const uploadId = await ctx.runQuery(internal.aiReading.nextPendingUpload, {
       tenantId: args.tenantId,
     });

@@ -95,7 +95,7 @@ export function fmtDuration(ms: number): string {
 /** Keep at most this many newest rows per job (runs + heartbeats). */
 export const RETAIN_PER_JOB = 500;
 /** Drop rows older than this many days regardless of count. */
-export const MAX_AGE_DAYS = 14;
+export const MAX_AGE_DAYS = 7;
 /** Maximum sequential clear/purge requests issued by one UI interaction. */
 export const MAX_LOG_CLEANUP_BATCHES = 20;
 
