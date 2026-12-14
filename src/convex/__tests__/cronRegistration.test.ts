@@ -1,29 +1,40 @@
 import { describe, expect, it } from "vitest";
 import crons from "../crons";
+import { isDue, resolveSchedules, isValidInterval } from "../../lib/job-schedules";
 
 describe("Convex cron registration", () => {
-  it("registers the AI meter worker through the dedicated cron module", () => {
+  it("registers a single dispatcher that honours configured schedules", () => {
     expect(crons.isCrons).toBe(true);
-    expect(crons.crons["process AI meter uploads"]).toEqual({
-      name: "aiReading:processOneUpload",
+    expect(Object.keys(crons.crons)).toEqual(["dispatch scheduled jobs"]);
+    expect(crons.crons["dispatch scheduled jobs"]).toEqual({
+      name: "jobSchedules:tick",
       args: [{}],
-      schedule: { minutes: 10, type: "interval" },
+      schedule: { minutes: 1, type: "interval" },
     });
   });
+});
 
-  it("prunes job logs on its own hourly cron", () => {
-    expect(crons.crons["prune job logs"]).toEqual({
-      name: "jobLogs:pruneOld",
-      args: [{}],
-      schedule: { hours: 1, type: "interval" },
-    });
+describe("job schedule helpers", () => {
+  it("defaults to 10/10/60 minutes, enabled", () => {
+    const s = resolveSchedules([]);
+    expect(s.map((x) => [x.key, x.intervalMinutes, x.enabled])).toEqual([
+      ["aiMeterReading", 10, true],
+      ["whatsappRecovery", 10, true],
+      ["jobLogPrune", 60, true],
+    ]);
   });
-
-  it("registers recovery for stale WhatsApp reminder deliveries", () => {
-    expect(crons.crons["recover pending WhatsApp reminders"]).toEqual({
-      name: "whatsapp:retryPendingSweep",
-      args: [{}],
-      schedule: { minutes: 10, type: "interval" },
-    });
+  it("is due only when enabled and interval elapsed", () => {
+    const base = { intervalMinutes: 10, enabled: true };
+    expect(isDue({ ...base }, 1000)).toBe(true);
+    expect(isDue({ ...base, lastRunAt: 0 }, 5 * 60_000)).toBe(false);
+    expect(isDue({ ...base, lastRunAt: 0 }, 10 * 60_000)).toBe(true);
+    expect(isDue({ ...base, enabled: false }, 10 ** 9)).toBe(false);
+  });
+  it("validates intervals", () => {
+    expect(isValidInterval(1)).toBe(true);
+    expect(isValidInterval(1440)).toBe(true);
+    expect(isValidInterval(0)).toBe(false);
+    expect(isValidInterval(1.5)).toBe(false);
+    expect(isValidInterval(1441)).toBe(false);
   });
 });

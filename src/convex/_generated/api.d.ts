@@ -32,6 +32,7 @@ import type * as financialAggregates from "../financialAggregates.js";
 import type * as http from "../http.js";
 import type * as jobLogs from "../jobLogs.js";
 import type * as jobLogsInternal from "../jobLogsInternal.js";
+import type * as jobSchedules from "../jobSchedules.js";
 import type * as network from "../network.js";
 import type * as notes from "../notes.js";
 import type * as notifications from "../notifications.js";
@@ -85,6 +86,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   jobLogs: typeof jobLogs;
   jobLogsInternal: typeof jobLogsInternal;
+  jobSchedules: typeof jobSchedules;
   network: typeof network;
   notes: typeof notes;
   notifications: typeof notifications;

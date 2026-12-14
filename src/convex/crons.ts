@@ -3,25 +3,16 @@ import { internal } from "./_generated/api";
 
 const crons = cronJobs();
 
-// Convex discovers recurring schedules from this module. Keep the upload
-// processor's established one-per-minute cadence and human-review flow.
+// Convex cron definitions are static, so a single cheap per-minute dispatcher
+// starts the AI-upload worker, WhatsApp recovery and log pruning according to
+// the intervals a platform admin configures on the Cron Jobs page
+// (jobSchedules table; defaults 10 / 10 / 60 minutes). Human-review flow and
+// at-least-once delivery semantics are unchanged.
 crons.interval(
-  "process AI meter uploads",
-  { minutes: 10 },
-  internal.aiReading.processOneUpload,
+  "dispatch scheduled jobs",
+  { minutes: 1 },
+  internal.jobSchedules.tick,
   {},
 );
-
-// Recover pending outbound messages after a worker interruption. Dispatch
-// claims prevent overlapping workers; provider acceptance followed by a lost
-// response remains at-least-once and is documented as a delivery limitation.
-crons.interval(
-  "recover pending WhatsApp reminders",
-  { minutes: 10 },
-  internal.whatsapp.retryPendingSweep,
-  {},
-);
-
-crons.interval("prune job logs", { hours: 1 }, internal.jobLogs.pruneOld, {});
 
 export default crons;

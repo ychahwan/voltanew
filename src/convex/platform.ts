@@ -134,6 +134,7 @@ export const PURGE_TABLES = [
   "notifications",
   "analystRuns",
   "jobLogs",
+  "jobSchedules",
   "events",
   "internalNotes",
   "cabinets",

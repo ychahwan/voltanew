@@ -1025,6 +1025,14 @@ const schema = defineSchema(
       .index("by_tenant_and_job", ["tenantId", "job"])
       .index("by_job", ["job"])
       .index("by_job_and_createdAt", ["job", "createdAt"]),
+
+    // Platform-configurable background-job schedules (see jobSchedules.ts).
+    jobSchedules: defineTable({
+      key: v.string(),
+      intervalMinutes: v.number(),
+      enabled: v.boolean(),
+      lastRunAt: v.optional(v.number()),
+    }).index("by_key", ["key"]),
   },
   {
     schemaValidation: false,

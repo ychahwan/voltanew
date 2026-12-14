@@ -46,6 +46,7 @@ import {
   runLogCleanupBatches,
   STALE_AFTER_MS,
 } from "@/lib/job-status";
+import { JobSchedules } from "./job-status/JobSchedules";
 import { appPageContainerClass } from "@/lib/app-shell-layout";
 
 import {
@@ -209,6 +210,8 @@ export default function JobStatus() {
           })}
         </div>
       )}
+
+      <JobSchedules />
 
       {/* Log viewer */}
       <Card className="card-flat min-w-0 gap-4 rounded-xl py-4">

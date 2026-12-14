@@ -30,7 +30,7 @@ import {
 
 /** Registered background jobs shown on the Cron Jobs page. */
 export const KNOWN_JOBS = [
-  { id: "aiMeterReading", schedule: "every 1 minute" },
+  { id: "aiMeterReading", schedule: "configurable (default every 10 minutes)" },
 ] as const;
 
 export type JobId = (typeof KNOWN_JOBS)[number]["id"];
