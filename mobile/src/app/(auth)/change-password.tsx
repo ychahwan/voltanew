@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Redirect } from "expo-router";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useAction } from "convex/react";
@@ -66,9 +66,13 @@ export default function ChangePassword() {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: t.bg }}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
-      <View style={s.center}>
+      <ScrollView
+        contentContainerStyle={s.center}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* Card — mirrors the web /auth change-password screen */}
         <View style={[s.card, { backgroundColor: t.surface, borderColor: t.border }]}>
           <View style={[s.iconWrap, { backgroundColor: t.primarySoft }]}>
@@ -120,14 +124,14 @@ export default function ChangePassword() {
             onPress={() => void signOutAndReset(signOut)}
           />
         </View>
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const s = StyleSheet.create({
   center: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: "center",
     padding: 24,
   },

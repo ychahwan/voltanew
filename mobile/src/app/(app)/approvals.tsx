@@ -100,10 +100,9 @@ export default function Approvals() {
     }
   };
 
-  // Approvals reviews field collections: only rows recorded by an actual
-  // Collector role appear here. Collections entered by admins stay visible
-  // in the web Collections screen; they are not this screen's concern.
-  const collectorRows = payments.filter((p) => p.collectorRole === "collector");
+  // Every pending collection is listed so the screen always matches the
+  // tab badge (which counts all pending rows). The collector chips filter by name.
+  const collectorRows = payments;
   const totals = totalsByCurrency(collectorRows);
   const collectors = [...new Set(collectorRows.map((p) => p.collectorName).filter(Boolean))] as string[];
   const visible = collectorRows.filter((p) => collectorFilter === "all" || p.collectorName === collectorFilter);

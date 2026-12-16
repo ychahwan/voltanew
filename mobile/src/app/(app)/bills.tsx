@@ -34,6 +34,20 @@ export default function MyBills() {
   );
   const [photo, setPhoto] = useState<{ url: string; label: string } | null>(null);
 
+  // Approved meter photos per billing month, so each bill card can show the
+  // photo of the customer's switch for that period.
+  const photosByPeriod = useMemo(() => {
+    const map = new Map<string, { url: string; switchCode: string }[]>();
+    for (const r of readingPage.results ?? []) {
+      if (!r.imageUrl) continue;
+      const key = `${r.year}-${r.month}`;
+      const list = map.get(key) ?? [];
+      list.push({ url: r.imageUrl, switchCode: r.switchCode });
+      map.set(key, list);
+    }
+    return map;
+  }, [readingPage.results]);
+
   const billList = useMemo(() => bills?.available ? bills.bills : [], [bills]);
 
   // "This month" re-evaluates the calendar each time the bills data
@@ -190,6 +204,22 @@ export default function MyBills() {
               <Row label="Due" value={formatMoney(b.dueAmount, b.currency)} tone="warning" />
             ) : null}
           </View>
+          {(photosByPeriod.get(`${b.year}-${b.month}`) ?? []).map((p) => (
+            <Pressable
+              key={`${p.switchCode}-${p.url}`}
+              accessibilityRole="button"
+              accessibilityLabel={`View switch photo for ${p.switchCode}, ${monthLabel(b.year, b.month)}`}
+              onPress={() => setPhoto({ url: p.url, label: `${p.switchCode} · ${monthLabel(b.year, b.month)}` })}
+              style={[s.photoButton, { borderColor: t.border, backgroundColor: t.surfaceAlt }]}
+            >
+              <Image source={{ uri: p.url }} style={s.photoThumb} contentFit="cover" />
+              <View style={{ flex: 1 }}>
+                <Text style={[s.photoTitle, { color: t.text }]}>Switch {p.switchCode}</Text>
+                <Text style={[s.muted, { color: t.textMuted }]}>Tap to view meter photo</Text>
+              </View>
+              <Ionicons name="open-outline" size={18} color={t.primary} />
+            </Pressable>
+          ))}
         </Card>
         );
       }}

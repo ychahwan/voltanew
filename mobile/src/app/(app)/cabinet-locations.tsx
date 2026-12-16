@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   FlatList,
   Linking,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -136,7 +137,24 @@ export default function CabinetLocationsRoute() {
                 <Text style={styles.cabinetName}>{selected.code} · {selected.name}</Text>
                 <Text style={styles.caption}>{[selected.zone, selected.location].filter(Boolean).join(" — ") || "No address recorded"}</Text>
                 {selected.gpsLat !== undefined && selected.gpsLng !== undefined ? (
-                  <Text style={styles.coordinateText}>Saved: {selected.gpsLat.toFixed(6)}, {selected.gpsLng.toFixed(6)}</Text>
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel="Open cabinet location in maps"
+                    onPress={() => {
+                      const { gpsLat, gpsLng } = selected;
+                      const q = `${gpsLat},${gpsLng}`;
+                      const url = Platform.OS === "ios"
+                        ? `http://maps.apple.com/?ll=${q}&q=${encodeURIComponent(selected.code)}`
+                        : `geo:${q}?q=${q}(${encodeURIComponent(selected.code)})`;
+                      void Linking.openURL(url).catch(() =>
+                        Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${q}`).catch(() => {}),
+                      );
+                    }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+                  >
+                    <Ionicons name="map" size={16} color={color.text} />
+                    <Text style={[styles.coordinateText, { textDecorationLine: "underline" }]}>Saved: {selected.gpsLat.toFixed(6)}, {selected.gpsLng.toFixed(6)} · Open in Maps</Text>
+                  </Pressable>
                 ) : <Text style={styles.caption}>No coordinates saved yet</Text>}
                 {draft ? <Text style={styles.coordinateText}>New position: {draft.gpsLat.toFixed(6)}, {draft.gpsLng.toFixed(6)}{draft.accuracy === null ? "" : ` · ±${Math.round(draft.accuracy)} m`}</Text> : null}
                 <View style={styles.actions}>
