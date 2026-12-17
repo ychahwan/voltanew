@@ -1,269 +1,408 @@
-## Overview
+# Volta
 
-This project uses the following tech stack:
-- Vite
-- Typescript
-- React Router v7 (all imports from `react-router` instead of `react-router-dom`)
-- React 19 (for frontend components)
-- Tailwind v4 (for styling)
-- Shadcn UI (for UI components library)
-- Lucide Icons (for icons)
-- Convex (for backend & database)
-- Convex Auth (for authentication)
-- Framer Motion (for animations)
-- Three js (for 3d models)
+Volta is a web and mobile app for running a neighbourhood electricity and cable service. It manages customers, cabinets, switches, meter readings, bills, collections, expenses and tasks. One installation serves many companies (called **tenants**).
 
-All relevant files live in the 'src' directory.
+This guide has everything you need to run, change, release and look after the app.
 
-Use bun for the package manager.
+**Contents**
 
-## Setup
+1. [What is in the project](#1-what-is-in-the-project)
+2. [Environments](#2-environments)
+3. [First-time setup](#3-first-time-setup)
+4. [Run the app on your computer](#4-run-the-app-on-your-computer)
+5. [Daily checks before you save work](#5-daily-checks-before-you-save-work)
+6. [Release the web app and backend](#6-release-the-web-app-and-backend)
+7. [Build and publish the Android app (APK)](#7-build-and-publish-the-android-app-apk)
+8. [Manage Convex (backend and data)](#8-manage-convex-backend-and-data)
+9. [Secrets and settings](#9-secrets-and-settings)
+10. [Move to a new Convex project](#10-move-to-a-new-convex-project)
+11. [Troubleshooting](#11-troubleshooting)
+12. [More documents](#12-more-documents)
 
-This project is set up already and running on a cloud environment, as well as a convex development in the sandbox.
+---
 
-## Environment Variables
+## 1. What is in the project
 
-The project is set up with project specific CONVEX_DEPLOYMENT and VITE_CONVEX_URL environment variables on the client side.
+| Part | Technology | Where |
+| --- | --- | --- |
+| Website | React, Vite, Tailwind | `src/` |
+| Backend and database | Convex | `src/convex/` |
+| Mobile app (Android) | Expo / React Native | `mobile/` |
+| Website hosting | Render (static site) | `render.yaml`, `scripts/deploy-render.mjs` |
+| Helper scripts | Node and bash | `scripts/` |
+| Documents | Markdown | `docs/` |
 
-The convex server has a separate set of environment variables that are accessible by the convex backend.
+Important rules:
 
-Currently, these variables include auth-specific keys: JWKS, JWT_PRIVATE_KEY, and SITE_URL.
+- **Never edit** `src/convex/_generated`. Convex writes it for you.
+- **Never commit** APK files, passwords or keys. APKs are ignored by git on purpose (they are over 100 MB).
+- Every backend function must check who the user is, which tenant they belong to, and their role. Hiding a button is not security.
 
+## 2. Environments
 
-# Using Authentication (Important!)
+There are two separate environments. They have different data.
 
-You must follow these conventions when using authentication.
+| | Dev | Prod |
+| --- | --- | --- |
+| Purpose | Testing | Real customers |
+| Convex project | `sincere-kiwi-140` | `robust-stingray-664` |
+| Convex URL | `https://sincere-kiwi-140.convex.cloud` | `https://robust-stingray-664.convex.cloud` |
+| Convex site URL | `https://sincere-kiwi-140.convex.site` | `https://robust-stingray-664.convex.site` |
+| Website | `https://volta-dev.onrender.com` | `https://voltapp.onrender.com` |
+| Settings file | `.env.local` | `.env.render` |
+| Mobile settings | `mobile/.env.dev` | `mobile/.env.prod` |
+| APK file | `artifacts/volta-dev.apk` | `artifacts/volta-prod.apk` |
 
-## Auth is already set up.
+Always check which environment you are touching before you run a command. **Prod changes real customer data.**
 
-Convex Auth is configured for phone/password and anonymous users. Update
-`src/convex/auth.ts` and `src/convex/auth.config.ts` when adding a provider.
+## 3. First-time setup
 
-## Using Convex Auth on the backend
+### 3.1 Install these tools
 
-On the `src/convex/users.ts` file, you can use the `getCurrentUser` function to get the current user's data.
+- **Node.js 20 or newer** and **pnpm** (`npm install -g pnpm`)
+- **Git**
+- For the Android app only:
+  - **Android Studio** (it installs the Android SDK)
+  - **Java 19** (Amazon Corretto 19)
 
-## Using Convex Auth on the frontend
+### 3.2 Get the code and install packages
 
-The `/auth` page is already set up to use auth. Navigate to `/auth` for all log in / sign up sequences.
-
-You MUST use this hook to get user data. Never do this yourself without the hook:
-```typescript
-import { useAuth } from "@/hooks/use-auth";
-
-const { isLoading, isAuthenticated, user, signIn, signOut } = useAuth();
+```bash
+git clone https://github.com/ychahwan/voltanew.git
+cd voltanew
+pnpm install
 ```
 
-## Protected Routes
+### 3.3 Create the settings files
 
-The starter `/dashboard` route is protected with `RequireAuth`, which sends
-signed-out users to `/auth?returnTo=<current route>`. Extend that page for the
-product's authenticated experience, and reuse `RequireAuth` when adding another
-protected route.
+The two files below are **not in git**. Ask the current owner for them, or create them yourself with the values from the Convex and Render dashboards.
 
-## Auth Page
+`.env.local` (dev):
 
-The auth page is defined in `src/pages/Auth.tsx`. Send sign-in and sign-up actions
-to `/auth`.
-
-## Authorization
-
-You can perform authorization checks on the frontend and backend.
-
-On the frontend, you can use the `useAuth` hook to get the current user's data and authentication state.
-
-You should also be protecting queries, mutations, and actions at the base level, checking for authorization securely.
-
-## Adding a redirect after auth
-
-The `/auth` route in `src/main.tsx` redirects to `/dashboard` by default. If the
-product's main authenticated route is different, update `redirectAfterAuth` to
-that route. A validated same-origin `returnTo` query parameter takes priority so
-users can resume the protected page they originally requested. Never leave an
-authenticated product redirecting back to the public landing page.
-
-## Complete authenticated products
-
-When the requested product implies accounts, a workspace, a dashboard, or other
-signed-in functionality, the task is not complete with only a landing page and
-auth form. Build the main authenticated experience, protect its route, and verify
-that signing in reaches it.
-
-# Frontend Conventions
-
-You will be using the Vite frontend with React 19, Tailwind v4, and Shadcn UI.
-
-Generally, pages should be in the `src/pages` folder, and components should be in the `src/components` folder.
-
-Shadcn primitives are located in the `src/components/ui` folder and should be used by default.
-
-## Page routing
-
-Your page component should go under the `src/pages` folder.
-
-When adding a page, update the react router configuration in `src/main.tsx` to include the new route you just added.
-
-## Shad CN conventions
-
-Follow these conventions when using Shad CN components, which you should use by default.
-- Remember to use "cursor-pointer" to make the element clickable
-- For title text, use the "tracking-tight font-bold" class to make the text more readable
-- Always make apps MOBILE RESPONSIVE. This is important
-- AVOID NESTED CARDS. Try and not to nest cards, borders, components, etc. Nested cards add clutter and make the app look messy.
-- AVOID SHADOWS. Avoid adding any shadows to components. stick with a thin border without the shadow.
-- Avoid skeletons; instead, use the loader2 component to show a spinning loading state when loading data.
-
-
-## Landing Pages
-
-You must always create good-looking designer-level styles to your application. 
-- Make it well animated and fit a certain "theme", ie neo brutalist, retro, neumorphism, glass morphism, etc
-
-Use known images and emojis from online.
-
-If the user is logged in already, show the get started button to say "Dashboard" or "Profile" instead to take them there.
-
-## Responsiveness and formatting
-
-Make sure pages are wrapped in a container to prevent the width stretching out on wide screens. Always make sure they are centered aligned and not off-center.
-
-Always make sure that your designs are mobile responsive. Verify the formatting to ensure it has correct max and min widths as well as mobile responsiveness.
-
-- Always create sidebars for protected dashboard pages and navigate between pages
-- Always create navbars for landing pages
-- On these bars, the created logo should be clickable and redirect to the index page
-
-## Animating with Framer Motion
-
-You must add animations to components using Framer Motion. It is already installed and configured in the project.
-
-To use it, import the `motion` component from `framer-motion` and use it to wrap the component you want to animate.
-
-
-### Other Items to animate
-- Fade in and Fade Out
-- Slide in and Slide Out animations
-- Rendering animations
-- Button clicks and UI elements
-
-Animate for all components, including on landing page and app pages.
-
-## Three JS Graphics
-
-Your app comes with three js by default. You can use it to create 3D graphics for landing pages, games, etc.
-
-
-## Colors
-
-You can override colors in: `src/index.css`
-
-This uses the oklch color format for tailwind v4.
-
-Always use these color variable names.
-
-Make sure all ui components are set up to be mobile responsive and compatible with both light and dark mode.
-
-Set theme using `dark` or `light` variables at the parent className.
-
-## Styling and Theming
-
-When changing the theme, always change the underlying theme of the shad cn components app-wide under `src/components/ui` and the colors in the index.css file.
-
-Avoid hardcoding in colors unless necessary for a use case, and properly implement themes through the underlying shad cn ui components.
-
-When styling, ensure buttons and clickable items have pointer-click on them (don't by default).
-
-Always follow a set theme style and ensure it is tuned to the user's liking.
-
-## Toasts
-
-You should always use toasts to display results to the user, such as confirmations, results, errors, etc.
-
-Use the shad cn Sonner component as the toaster. For example:
-
-```
-import { toast } from "sonner"
-
-import { Button } from "@/components/ui/button"
-export function SonnerDemo() {
-  return (
-    <Button
-      variant="outline"
-      onClick={() =>
-        toast("Event has been created", {
-          description: "Sunday, December 03, 2023 at 9:00 AM",
-          action: {
-            label: "Undo",
-            onClick: () => console.log("Undo"),
-          },
-        })
-      }
-    >
-      Show Toast
-    </Button>
-  )
-}
+```bash
+VITE_CONVEX_URL=https://sincere-kiwi-140.convex.cloud
+VITE_CONVEX_SITE_URL=https://sincere-kiwi-140.convex.site
+CONVEX_DEPLOYMENT=dev:sincere-kiwi-140
+CONVEX_DEPLOY_KEY=<dev deploy key from the Convex dashboard>
+RENDER_API_KEY=<from the Render dashboard>
+RENDER_DEV_SERVICE_ID=<Render dev site id>
 ```
 
-Remember to import { toast } from "sonner". Usage: `toast("Event has been created.")`
+`.env.render` (prod):
 
-## Dialogs
-
-Always ensure your larger dialogs have a scroll in its content to ensure that its content fits the screen size. Make sure that the content is not cut off from the screen.
-
-Ideally, instead of using a new page, use a Dialog instead. 
-
-# Using the Convex backend
-
-You will be implementing the convex backend. Follow your knowledge of convex and the documentation to implement the backend.
-
-## The Convex Schema
-
-You must correctly follow the convex schema implementation.
-
-The schema is defined in `src/convex/schema.ts`.
-
-Do not include the `_id` and `_creationTime` fields in your queries (it is included by default for each table).
-Do not index `_creationTime` as it is indexed for you. Never have duplicate indexes.
-
-
-## Convex Actions: Using CRUD operations
-
-When running anything that involves external connections, you must use a convex action with "use node" at the top of the file.
-
-You cannot have queries or mutations in the same file as a "use node" action file. Thus, you must use pre-built queries and mutations in other files.
-
-You can also use the pre-installed internal crud functions for the database:
-
-```ts
-// in convex/users.ts
-import { crud } from "convex-helpers/server/crud";
-import schema from "./schema.ts";
-
-export const { create, read, update, destroy } = crud(schema, "users");
-
-// in some file, in an action:
-const user = await ctx.runQuery(internal.users.read, { id: userId });
-
-await ctx.runMutation(internal.users.update, {
-  id: userId,
-  patch: {
-    status: "inactive",
-  },
-});
+```bash
+VITE_CONVEX_URL=https://robust-stingray-664.convex.cloud
+VITE_CONVEX_SITE_URL=https://robust-stingray-664.convex.site
+CONVEX_DEPLOYMENT=prod:robust-stingray-664
+CONVEX_DEPLOY_KEY=<prod deploy key from the Convex dashboard>
+RENDER_API_KEY=<from the Render dashboard>
+RENDER_PROD_SERVICE_ID=<Render prod site id>
 ```
 
+Where to find the values:
 
-## Common Convex Mistakes To Avoid
+- **Deploy key:** Convex dashboard, choose the project, then *Settings*, then *Deploy keys*.
+- **Render API key:** Render dashboard, *Account settings*, then *API keys*.
+- **Render service id:** the id in the Render site URL (it starts with `srv-`).
 
-When using convex, make sure:
-- Document IDs are referenced as `_id` field, not `id`.
-- Document ID types are referenced as `Id<"TableName">`, not `string`.
-- Document object types are referenced as `Doc<"TableName">`.
-- Keep schemaValidation to false in the schema file.
-- You must correctly type your code so that it passes the type checker.
-- You must handle null / undefined cases of your convex queries for both frontend and backend, or else it will throw an error that your data could be null or undefined.
-- Always use the `@/folder` path, with `@/convex/folder/file.ts` syntax for importing convex files.
-- This includes importing generated files like `@/convex/_generated/server`, `@/convex/_generated/api`
-- Remember to import functions like useQuery, useMutation, useAction, etc. from `convex/react`
-- NEVER have return type validators.
+### 3.4 Mobile settings
+
+These files are in git and hold only public URLs:
+
+```
+mobile/.env.dev   EXPO_PUBLIC_CONVEX_URL=https://sincere-kiwi-140.convex.cloud
+mobile/.env.prod  EXPO_PUBLIC_CONVEX_URL=https://robust-stingray-664.convex.cloud
+```
+
+## 4. Run the app on your computer
+
+Local work uses the **dev** Convex project.
+
+**Option A: one command (recommended)**
+
+```bash
+pnpm dev:local
+```
+
+This starts the website and keeps the dev backend in sync with your code. Open **http://127.0.0.1:5173** (Vite prints the exact address; it moves to the next port if 5173 is busy).
+
+**Option B: two terminals**
+
+```bash
+# Terminal 1: backend. Pushes your functions to dev and watches for changes.
+npx convex dev --env-file .env.local
+
+# Terminal 2: website
+pnpm dev
+```
+
+Sign in at `/auth`. If you need test data, use the demo commands:
+
+```bash
+pnpm demo:admin           # make sure the platform admin exists
+pnpm demo:create          # add demo tenants, customers and bills (keeps existing data)
+pnpm demo:reset:create    # DELETE all dev data, then add demo data
+pnpm demo:purge           # DELETE all dev data
+```
+
+> Only run the `reset` and `purge` commands against **dev**. They delete data.
+
+### Run the mobile app on a phone or emulator
+
+```bash
+cd mobile
+pnpm install
+pnpm start
+```
+
+Use an Android emulator or the Expo Go app. The app talks to the Convex URL in `mobile/.env` (copied from `.env.dev` or `.env.prod` when you build).
+
+## 5. Daily checks before you save work
+
+Run these from the project folder. All must pass.
+
+```bash
+pnpm typecheck     # finds type errors
+pnpm lint          # finds code problems
+pnpm test          # runs the automated tests
+pnpm build         # makes sure the website builds
+```
+
+For the mobile app:
+
+```bash
+cd mobile
+npx tsc --noEmit
+```
+
+Save your work with git:
+
+```bash
+git status
+git add <the files you changed>
+git commit -m "Short description of the change"
+git push origin main
+```
+
+Do not add `.DS_Store`, `.opencode/`, `.env*` files or any `.apk`.
+
+## 6. Release the web app and backend
+
+One command updates **Convex and the Render website** for an environment.
+
+### Release to dev (testing)
+
+```bash
+pnpm deploy:render:dev
+```
+
+### Release to prod (real customers)
+
+Test on dev first. Then:
+
+```bash
+pnpm deploy:render:prod
+```
+
+What each command does, in order:
+
+1. Checks that your settings file is complete.
+2. Pushes the Convex functions and database rules to that Convex project.
+3. Tells Render to build and publish the website.
+
+Render needs a few minutes. Watch progress in the Render dashboard. Open the website after it finishes and sign in to confirm it works.
+
+If you only changed the backend and want to skip Render:
+
+```bash
+npx convex dev --env-file .env.local --once      # dev
+npx convex deploy --env-file .env.render         # prod
+```
+
+## 7. Build and publish the Android app (APK)
+
+The APK is too large for git, so it is stored in **Convex file storage**. People download it from a stable link:
+
+- Dev: `https://sincere-kiwi-140.convex.site/apk`
+- Prod: `https://robust-stingray-664.convex.site/apk`
+
+That link always serves the **newest** uploaded APK. The website's download buttons point to the same link.
+
+### 7.1 One-time Android setup
+
+Add these to your shell profile (for example `~/.zshrc`), then open a new terminal:
+
+```bash
+export ANDROID_HOME=$HOME/Library/Android/sdk
+export JAVA_HOME="$HOME/Library/Java/JavaVirtualMachines/corretto-19.0.2/Contents/Home"
+```
+
+> Use Java 19. Newer Java versions fail to build the app.
+
+### 7.2 Build
+
+```bash
+pnpm apk:dev     # creates artifacts/volta-dev.apk
+pnpm apk:prod    # creates artifacts/volta-prod.apk
+```
+
+The script picks the right Convex URL from `mobile/.env.dev` or `mobile/.env.prod`. The build takes a few minutes.
+
+### 7.3 Upload
+
+```bash
+bash scripts/upload-apk.sh dev
+bash scripts/upload-apk.sh prod
+```
+
+Success prints a line like `{"storageId":"..."}`. If prod prints a network error, run the same command again.
+
+### 7.4 Check the link works
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://sincere-kiwi-140.convex.site/apk
+curl -s -o /dev/null -w "%{http_code}\n" https://robust-stingray-664.convex.site/apk
+```
+
+Both should print `302`. A `302` means the link redirects to the file.
+
+### 7.5 Full APK release in four lines
+
+```bash
+pnpm apk:dev && pnpm apk:prod
+bash scripts/upload-apk.sh dev
+bash scripts/upload-apk.sh prod
+# then run the two curl checks above
+```
+
+### Google Play bundle (optional)
+
+```bash
+pnpm aab:dev
+pnpm aab:prod
+```
+
+## 8. Manage Convex (backend and data)
+
+Add `--env-file .env.local` for dev or `--env-file .env.render` for prod to every command below.
+
+### Look around
+
+```bash
+npx convex dashboard --env-file .env.local      # open the dashboard
+npx convex logs --env-file .env.local           # live function logs
+npx convex data --env-file .env.local           # list tables
+npx convex data jobLogs --env-file .env.local   # show rows of one table
+npx convex insights --env-file .env.local       # find slow or costly functions
+```
+
+The dashboard also has the **Usage** page. Watch **Database I/O**, because the Pro plan includes 2 GB per month.
+
+### Run a function
+
+```bash
+npx convex run --env-file .env.local platform:ensurePlatformAdmin '{}'
+```
+
+### Backups
+
+Make a backup before any risky change, especially on prod.
+
+```bash
+npx convex export --env-file .env.render --path ~/Downloads/prod-backup.zip
+```
+
+Restore a backup. **This replaces all data in that environment.** Do it on dev first.
+
+```bash
+npx convex import --replace-all -y --env-file .env.local ~/Downloads/backup.zip
+```
+
+### Convex settings (environment variables)
+
+```bash
+npx convex env list --env-file .env.local
+npx convex env get NAME --env-file .env.local
+npx convex env set NAME "value" --env-file .env.local
+# If the value starts with dashes (like JWT_PRIVATE_KEY), put -- before the name:
+npx convex env set --env-file .env.local -- JWT_PRIVATE_KEY "$VALUE"
+```
+
+### Scheduled jobs (cron)
+
+Jobs are controlled from the app: sign in as **platform admin**, open **Cron Jobs**, and use the **Job schedules** card. Every job has a run interval in minutes. A single timer runs each minute and starts only the jobs that are due.
+
+| Job | Default | What it does |
+| --- | --- | --- |
+| AI meter reading uploads | every 10 min | Safety net. Uploads are also processed right away. |
+| WhatsApp reminder recovery | every 30 min | Resends reminders that did not go out. |
+| Job log cleanup | every 60 min | Deletes old log rows (older than 7 days or beyond the newest 500). |
+
+Keeping these intervals long keeps database usage low.
+
+## 9. Secrets and settings
+
+### Convex environment variables (set in each Convex project)
+
+| Name | Purpose |
+| --- | --- |
+| `JWKS`, `JWT_PRIVATE_KEY` | Sign-in tokens. Do not change them, or everyone is signed out. |
+| `SITE_URL` | The website address. |
+| `OWNER_PHONE`, `OWNER_PASSWORD` | The first platform admin account. |
+| `GEMINI_API_KEY` or `OPENAI_API_KEY` | Reads meter photos (AI). |
+| `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_FROM_NUMBER` | Sends WhatsApp messages. |
+
+(Older names `WA_ACCESS_TOKEN`, `WA_PHONE_NUMBER_ID`, `WA_FROM_NUMBER` are also read.)
+
+### Rules
+
+- Keep `.env.local` and `.env.render` private. Never put them in git, chat or email.
+- If a key leaks, **rotate it** in its dashboard (Convex, Render, WhatsApp, AI provider) and update the files.
+- Dev and prod use different keys. Do not mix them.
+
+## 10. Move to a new Convex project
+
+Use this if you ever need a new Convex project with the same data. Do **dev first**, then prod.
+
+1. Create the new project in the Convex dashboard. Note its two URLs and make a deploy key.
+2. In the **old** project, export the data (see Backups) and copy the settings you need:
+   `npx convex env list --env-file <old env file>`
+3. Update the settings files (`.env.local` or `.env.render`) with the new URLs, deployment name and deploy key. Keep a backup copy of the old file.
+4. Set the same Convex environment variables on the new project (see section 8).
+5. Push the code: `npx convex deploy --env-file <new env file> -y`
+6. Import the data: `npx convex import --replace-all -y --env-file <new env file> <backup.zip>`
+7. Update `mobile/.env.dev` or `mobile/.env.prod` with the new Convex URL.
+8. Release the website (`pnpm deploy:render:dev` or `:prod`).
+9. Rebuild and upload the APKs (section 7). Old APKs still point to the old project.
+10. Check sign-in, a bill, a collection and the APK link.
+
+Files stored in Convex (photos, APKs) are not in the data export. Upload the APKs again.
+
+## 11. Troubleshooting
+
+| Problem | What to do |
+| --- | --- |
+| `convex` asks you to log in | Use `--env-file` with the right file, or run `npx convex login`. |
+| Website shows old content after release | Wait for Render to finish. Hard-refresh the page. |
+| APK build fails with a Java or `jlink` error | Use Java 19 (Corretto) and set `JAVA_HOME` as in section 7.1. |
+| APK link returns `404` or no redirect | Upload an APK again with `scripts/upload-apk.sh`. |
+| APK upload shows `PROTOCOL_ERROR` | Run the upload command again. |
+| `git push` is rejected for file size | An APK or large file was committed. Remove it from the commit. APKs must stay out of git. |
+| App says user is not allowed | Check the user's role and tenant. Rules are enforced in `src/convex/`. |
+| Database I/O is high in Convex Usage | Check `npx convex insights`. Increase job intervals in **Cron Jobs**. Avoid reading whole tables in new code. |
+| Port is already in use | Stop the other Vite or Convex process, then start again. |
+| Mobile keyboard hides a field | Wrap the screen in a `ScrollView` and `KeyboardAvoidingView` (see `mobile/src/app/(auth)/login.tsx`). |
+
+## 12. More documents
+
+Start with `AGENTS.md` for the safety rules. The `docs/` folder is kept on the owner's computer and is not in git, so ask the owner for a copy. It contains:
+
+- `docs/architecture/overview.md` — how the system fits together
+- `docs/architecture/convex-backend.md` — backend structure
+- `docs/architecture/security-and-tenancy.md` — roles and tenant rules
+- `docs/architecture/domain-model.md` — customers, bills, collections
+- `docs/inventory/` — routes, features and functions
+- `docs/workflows/` — step-by-step business flows
+- `docs/architecture/starter-conventions.md` — the original coding conventions for the UI and Convex code
+
+Money, tariff and meter rules, and approval states must only change with a clearly agreed business rule.
