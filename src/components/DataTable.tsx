@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useLanguage } from "@/lib/i18n";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   Table,
   TableBody,
@@ -148,6 +149,7 @@ export function DataTable<T>({
   renderRowDetails,
 }: DataTableProps<T>) {
   const { t } = useLanguage();
+  const isMobile = useIsMobile();
   const [query, setQuery] = React.useState("");
   const [sortKey, setSortKey] = React.useState<string | null>(null);
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc");
@@ -378,9 +380,9 @@ export function DataTable<T>({
   return (
     <div className="min-w-0 space-y-3" aria-busy={isLoading}>
       {(searchable || filters.length > 0) && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-1 gap-2 max-sm:[&>*]:w-full max-sm:[&>*]:min-w-0 sm:flex sm:flex-wrap sm:items-center">
           {searchable && (
-            <div className="relative">
+            <div className="relative w-full sm:w-auto">
               <Search className="absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
@@ -394,7 +396,7 @@ export function DataTable<T>({
                   );
                 }}
                 placeholder={searchPlaceholder}
-                className="w-56 ps-8"
+                className="w-full ps-8 sm:w-56"
               />
               {onSearchChange &&
                 query.trim().length > 0 &&
@@ -417,7 +419,7 @@ export function DataTable<T>({
                 setFilterValues((m) => ({ ...m, [f.key]: e.target.value }));
                 setPage(0);
               }}
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-9 min-w-0 flex-1 basis-[calc(50%-0.25rem)] rounded-md border border-input bg-background px-3 text-sm shadow-xs sm:flex-none sm:basis-auto outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               <option value="">
                 {t(f.label)}: {t("all")}
@@ -438,12 +440,12 @@ export function DataTable<T>({
           {t("Loading…")}
         </span>
       )}
-      <div className="min-w-0 overflow-hidden rounded-xl border bg-card">
-        <Table className="tabular-nums" containerClassName="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-          <TableHeader>
-            <TableRow className="bg-muted/50 hover:bg-muted/50">
-              {selectable && (
-                <TableHead className="w-10 text-center">
+      {isMobile ? (
+        <div className="min-w-0 space-y-2">
+          {(selectable || columns.some((c) => c.sortable !== false)) && (
+            <div className="flex items-center justify-between gap-2 px-1">
+              {selectable ? (
+                <label className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Checkbox
                     aria-label={t("Select all rows")}
                     checked={
@@ -455,191 +457,379 @@ export function DataTable<T>({
                     }
                     onCheckedChange={toggleAll}
                   />
-                </TableHead>
+                  {t("Select all rows")}
+                </label>
+              ) : (
+                <span />
               )}
-              {columns.map((col) => {
-                const active = sortKey === col.key;
-                const sortable = col.sortable !== false;
-                const Icon = active ? (sortDir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
-                return (
-                  <TableHead
-                    key={col.key}
-                    scope="col"
-                    aria-sort={sortable && active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
-                    className={cn(
-                      "relative h-10 px-3",
-                      col.align === "right" && "text-end",
-                      col.align === "center" && "text-center",
-                      col.className,
-                    )}
-                    style={
-                      colWidths[col.key] !== undefined
-                        ? { width: colWidths[col.key] }
-                        : undefined
+              <div className={cn("flex items-center gap-1", !selectable && "w-full", selectable && "min-w-0 flex-1 justify-end")}>
+                <select
+                  aria-label={t("Sort by")}
+                  value={sortKey ?? ""}
+                  onChange={(e) => {
+                    setSortKey(e.target.value || null);
+                    setSortDir("asc");
+                  }}
+                  className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <option value="">{t("Sort by")}</option>
+                  {columns
+                    .filter(
+                      (c) =>
+                        c.sortable !== false &&
+                        typeof c.header === "string" &&
+                        c.header.trim(),
+                    )
+                    .map((c) => (
+                      <option key={c.key} value={c.key}>
+                        {c.header}
+                      </option>
+                    ))}
+                </select>
+                {sortKey && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="size-8"
+                    aria-label={sortDir === "asc" ? "Ascending" : "Descending"}
+                    onClick={() =>
+                      setSortDir((d) => (d === "asc" ? "desc" : "asc"))
                     }
                   >
-                    {!sortable ? (
-                      col.header
+                    {sortDir === "asc" ? (
+                      <ArrowUp className="size-4" />
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => toggleSort(col.key)}
-                        className={cn(
-                          "inline-flex min-h-8 items-center gap-1.5 rounded-sm font-medium transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-                          active && "text-primary",
-                          col.align === "right" && "flex-row-reverse",
-                        )}
-                      >
-                        {col.header}
-                        <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", !active && "text-muted-foreground")} />
-                      </button>
+                      <ArrowDown className="size-4" />
                     )}
-                    <span
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={t("Resize column: {column}", {
-                        column: col.key,
-                      })}
-                      title={t("Drag to resize · double-click to reset")}
-                      tabIndex={0}
-                      className="absolute inset-y-1 end-0 z-10 w-1.5 cursor-col-resize touch-none rounded-full hover:bg-ring/60 focus-visible:bg-ring/60 focus-visible:outline-none"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const th = e.currentTarget.parentElement;
-                        if (!th) return;
-                        const startX = e.clientX;
-                        const startWidth = th.getBoundingClientRect().width;
-                        const isRtl =
-                          getComputedStyle(th).direction === "rtl" ? -1 : 1;
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        const onMove = (ev: PointerEvent) => {
-                          const delta = (ev.clientX - startX) * isRtl;
-                          setColumnWidth(col.key, startWidth + delta);
-                        };
-                        const onUp = () => {
-                          window.removeEventListener("pointermove", onMove);
-                          window.removeEventListener("pointerup", onUp);
-                          window.removeEventListener("pointercancel", onUp);
-                        };
-                        window.addEventListener("pointermove", onMove);
-                        window.addEventListener("pointerup", onUp);
-                        window.addEventListener("pointercancel", onUp);
-                      }}
-                      onDoubleClick={() => clearColumnWidth(col.key)}
-                      onKeyDown={(e) => {
-                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight")
-                          return;
-                        e.preventDefault();
-                        const th = e.currentTarget.parentElement;
-                        if (!th) return;
-                        const isRtl =
-                          getComputedStyle(th).direction === "rtl" ? -1 : 1;
-                        const delta =
-                          (e.key === "ArrowRight"
-                            ? KEYBOARD_RESIZE_STEP
-                            : -KEYBOARD_RESIZE_STEP) * isRtl;
-                        const currentWidth =
-                          colWidths[col.key] ??
-                          th.getBoundingClientRect().width;
-                        setColumnWidth(col.key, currentWidth + delta);
-                      }}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+          {loadingRowCount > 0 ? (
+            Array.from({ length: loadingRowCount }, (_, i) => (
+              <div
+                key={`loading-${i}`}
+                aria-hidden="true"
+                className="space-y-2 rounded-xl border bg-card p-3"
+              >
+                <span className="block h-4 w-1/2 animate-pulse rounded bg-muted" />
+                <span className="block h-4 w-3/4 animate-pulse rounded bg-muted" />
+                <span className="block h-4 w-2/3 animate-pulse rounded bg-muted" />
+              </div>
+            ))
+          ) : pageRows.length === 0 ? (
+            <div className="flex h-32 items-center justify-center rounded-xl border bg-card text-center">
+              {emptyState ?? (
+                <span className="text-sm text-muted-foreground">
+                  {t("No results")}
+                </span>
+              )}
+            </div>
+          ) : (
+            pageRows.map((row) => {
+              const key = rowKey(row);
+              const details = renderRowDetails?.(row);
+              const renderCell = (col: Column<T>) =>
+                col.render
+                  ? col.render(row)
+                  : String(
+                      col.value
+                        ? (col.value(row) ?? "—")
+                        : (rowValue(row, col.key) ?? "—"),
+                    );
+              const labelled = (col: Column<T>) =>
+                typeof col.header === "string" && col.header.trim() !== "";
+              const [titleCol, ...restCols] = columns;
+              return (
+                <div
+                  key={key}
+                  onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  className={cn(
+                    "min-w-0 rounded-xl border bg-card p-3 text-sm",
+                    onRowClick && "cursor-pointer active:bg-muted/50",
+                    selectable &&
+                      selected.has(key) &&
+                      "border-primary/50 bg-primary/5",
+                  )}
+                >
+                  <div className="flex items-start gap-3">
+                    {selectable && (
+                      <Checkbox
+                        aria-label={t("Select row")}
+                        className="mt-0.5"
+                        checked={selected.has(key)}
+                        onClick={(e) => e.stopPropagation()}
+                        onCheckedChange={() => toggleOne(key)}
+                      />
+                    )}
+                    {titleCol && (
+                      <div className="min-w-0 flex-1 break-words font-medium">
+                        {renderCell(titleCol)}
+                      </div>
+                    )}
+                  </div>
+                  <dl className="mt-2 space-y-1.5">
+                    {restCols.map((col) =>
+                      labelled(col) ? (
+                        <div
+                          key={col.key}
+                          className="flex min-w-0 items-start justify-between gap-3"
+                        >
+                          <dt className="shrink-0 text-muted-foreground">
+                            {col.header}
+                          </dt>
+                          <dd className="min-w-0 break-words text-end tabular-nums">
+                            {renderCell(col)}
+                          </dd>
+                        </div>
+                      ) : (
+                        <div
+                          key={col.key}
+                          className="flex min-w-0 justify-end pt-1"
+                        >
+                          {renderCell(col)}
+                        </div>
+                      ),
+                    )}
+                  </dl>
+                  {details && (
+                    <div className="-mx-3 -mb-3 mt-3 overflow-hidden rounded-b-xl bg-muted/30">
+                      {details}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        <div className="min-w-0 overflow-hidden rounded-xl border bg-card">
+          <Table
+            className="tabular-nums"
+            containerClassName="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          >
+            <TableHeader>
+              <TableRow className="bg-muted/50 hover:bg-muted/50">
+                {selectable && (
+                  <TableHead className="w-10 text-center">
+                    <Checkbox
+                      aria-label={t("Select all rows")}
+                      checked={
+                        allSelected
+                          ? true
+                          : someSelected
+                            ? "indeterminate"
+                            : false
+                      }
+                      onCheckedChange={toggleAll}
                     />
                   </TableHead>
-                );
-              })}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loadingRowCount > 0 ? (
-              <>
-                {Array.from({ length: loadingRowCount }, (_, rowIndex) => (
-                  <TableRow key={`loading-${rowIndex}`} aria-hidden="true">
-                    {selectable && (
-                      <TableCell className="text-center">
-                        <span className="mx-auto block size-4 animate-pulse rounded-sm bg-muted" />
-                      </TableCell>
-                    )}
-                    {columns.map((column) => (
-                      <TableCell key={column.key} className={cn("px-3", column.className)}>
-                        <span className="block h-4 w-3/4 animate-pulse rounded bg-muted" />
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </>
-            ) : pageRows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={span} className="h-32 text-center">
-                  {emptyState ?? (
-                    <span className="text-sm text-muted-foreground">
-                      {t("No results")}
-                    </span>
-                  )}
-                </TableCell>
-              </TableRow>
-            ) : (
-              pageRows.map((row) => {
-                const key = rowKey(row);
-                const details = renderRowDetails?.(row);
-                return (
-                  <React.Fragment key={key}>
-                    <TableRow
-                      onClick={onRowClick ? () => onRowClick(row) : undefined}
-                      className={cn(onRowClick && "cursor-pointer")}
+                )}
+                {columns.map((col) => {
+                  const active = sortKey === col.key;
+                  const sortable = col.sortable !== false;
+                  const Icon = active
+                    ? sortDir === "asc"
+                      ? ArrowUp
+                      : ArrowDown
+                    : ArrowUpDown;
+                  return (
+                    <TableHead
+                      key={col.key}
+                      scope="col"
+                      aria-sort={
+                        sortable && active
+                          ? sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : undefined
+                      }
+                      className={cn(
+                        "relative h-10 px-3",
+                        col.align === "right" && "text-end",
+                        col.align === "center" && "text-center",
+                        col.className,
+                      )}
+                      style={
+                        colWidths[col.key] !== undefined
+                          ? { width: colWidths[col.key] }
+                          : undefined
+                      }
                     >
+                      {!sortable ? (
+                        col.header
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleSort(col.key)}
+                          className={cn(
+                            "inline-flex min-h-8 items-center gap-1.5 rounded-sm font-medium transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                            active && "text-primary",
+                            col.align === "right" && "flex-row-reverse",
+                          )}
+                        >
+                          {col.header}
+                          <Icon
+                            aria-hidden="true"
+                            className={cn(
+                              "size-3.5 shrink-0",
+                              !active && "text-muted-foreground",
+                            )}
+                          />
+                        </button>
+                      )}
+                      <span
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={t("Resize column: {column}", {
+                          column: col.key,
+                        })}
+                        title={t("Drag to resize · double-click to reset")}
+                        tabIndex={0}
+                        className="absolute inset-y-1 end-0 z-10 w-1.5 cursor-col-resize touch-none rounded-full hover:bg-ring/60 focus-visible:bg-ring/60 focus-visible:outline-none"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const th = e.currentTarget.parentElement;
+                          if (!th) return;
+                          const startX = e.clientX;
+                          const startWidth = th.getBoundingClientRect().width;
+                          const isRtl =
+                            getComputedStyle(th).direction === "rtl" ? -1 : 1;
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          const onMove = (ev: PointerEvent) => {
+                            const delta = (ev.clientX - startX) * isRtl;
+                            setColumnWidth(col.key, startWidth + delta);
+                          };
+                          const onUp = () => {
+                            window.removeEventListener("pointermove", onMove);
+                            window.removeEventListener("pointerup", onUp);
+                            window.removeEventListener("pointercancel", onUp);
+                          };
+                          window.addEventListener("pointermove", onMove);
+                          window.addEventListener("pointerup", onUp);
+                          window.addEventListener("pointercancel", onUp);
+                        }}
+                        onDoubleClick={() => clearColumnWidth(col.key)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight")
+                            return;
+                          e.preventDefault();
+                          const th = e.currentTarget.parentElement;
+                          if (!th) return;
+                          const isRtl =
+                            getComputedStyle(th).direction === "rtl" ? -1 : 1;
+                          const delta =
+                            (e.key === "ArrowRight"
+                              ? KEYBOARD_RESIZE_STEP
+                              : -KEYBOARD_RESIZE_STEP) * isRtl;
+                          const currentWidth =
+                            colWidths[col.key] ??
+                            th.getBoundingClientRect().width;
+                          setColumnWidth(col.key, currentWidth + delta);
+                        }}
+                      />
+                    </TableHead>
+                  );
+                })}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {loadingRowCount > 0 ? (
+                <>
+                  {Array.from({ length: loadingRowCount }, (_, rowIndex) => (
+                    <TableRow key={`loading-${rowIndex}`} aria-hidden="true">
                       {selectable && (
                         <TableCell className="text-center">
-                          <Checkbox
-                            aria-label={t("Select row")}
-                            checked={selected.has(key)}
-                            onClick={(e) => e.stopPropagation()}
-                            onCheckedChange={() => toggleOne(key)}
-                          />
+                          <span className="mx-auto block size-4 animate-pulse rounded-sm bg-muted" />
                         </TableCell>
                       )}
-                      {columns.map((col) => (
+                      {columns.map((column) => (
                         <TableCell
-                          key={col.key}
-                          className={cn(
-                            "px-3",
-                            col.align === "right" && "text-end",
-                            col.align === "center" && "text-center",
-                            col.className,
-                          )}
-                          style={
-                            colWidths[col.key] !== undefined
-                              ? { width: colWidths[col.key] }
-                              : undefined
-                          }
+                          key={column.key}
+                          className={cn("px-3", column.className)}
                         >
-                          {col.render
-                            ? col.render(row)
-                            : String(
-                                col.value
-                                  ? (col.value(row) ?? "—")
-                                  : (rowValue(row, col.key) ?? "—"),
-                              )}
+                          <span className="block h-4 w-3/4 animate-pulse rounded bg-muted" />
                         </TableCell>
                       ))}
                     </TableRow>
-                    {details && (
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
-                        <TableCell
-                          colSpan={span}
-                          className="whitespace-normal p-0"
-                        >
-                          {details}
-                        </TableCell>
-                      </TableRow>
+                  ))}
+                </>
+              ) : pageRows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={span} className="h-32 text-center">
+                    {emptyState ?? (
+                      <span className="text-sm text-muted-foreground">
+                        {t("No results")}
+                      </span>
                     )}
-                  </React.Fragment>
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
-      </div>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                pageRows.map((row) => {
+                  const key = rowKey(row);
+                  const details = renderRowDetails?.(row);
+                  return (
+                    <React.Fragment key={key}>
+                      <TableRow
+                        onClick={onRowClick ? () => onRowClick(row) : undefined}
+                        className={cn(onRowClick && "cursor-pointer")}
+                      >
+                        {selectable && (
+                          <TableCell className="text-center">
+                            <Checkbox
+                              aria-label={t("Select row")}
+                              checked={selected.has(key)}
+                              onClick={(e) => e.stopPropagation()}
+                              onCheckedChange={() => toggleOne(key)}
+                            />
+                          </TableCell>
+                        )}
+                        {columns.map((col) => (
+                          <TableCell
+                            key={col.key}
+                            className={cn(
+                              "px-3",
+                              col.align === "right" && "text-end",
+                              col.align === "center" && "text-center",
+                              col.className,
+                            )}
+                            style={
+                              colWidths[col.key] !== undefined
+                                ? { width: colWidths[col.key] }
+                                : undefined
+                            }
+                          >
+                            {col.render
+                              ? col.render(row)
+                              : String(
+                                  col.value
+                                    ? (col.value(row) ?? "—")
+                                    : (rowValue(row, col.key) ?? "—"),
+                                )}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                      {details && (
+                        <TableRow className="bg-muted/30 hover:bg-muted/30">
+                          <TableCell
+                            colSpan={span}
+                            className="whitespace-normal p-0"
+                          >
+                            {details}
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3">

@@ -168,7 +168,7 @@ export default function HistoryPage() {
                 setSelected([]);
                 setResetKey((k) => k + 1);
               }}
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-9 w-full rounded-md sm:w-auto border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               <option value="">{t("All changes")}</option>
               {KIND_OPTIONS.map((k) => (

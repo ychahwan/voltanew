@@ -884,7 +884,7 @@ export default function Collections() {
                   })}
             </p>
           )}
-          <p className="mb-2 text-xs text-muted-foreground lg:hidden">
+          <p className="mb-2 hidden text-xs text-muted-foreground md:block lg:hidden">
             {t("Swipe horizontally to see all columns")}
           </p>
           <DataTable

@@ -926,7 +926,7 @@ export function SettingsForm({
               }
             >
               <SelectTrigger
-                className="sm:w-80"
+                className="w-full min-w-0 sm:w-80"
                 aria-label={t("Provider")}
                 data-testid="ai-provider"
               >

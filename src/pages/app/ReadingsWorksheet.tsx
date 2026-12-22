@@ -426,9 +426,9 @@ export default function ReadingsWorksheet() {
 
       {/* Toolbar: filters + actions */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3">
-        <div className="flex flex-col gap-0.5">
+        <div className="flex w-full flex-col gap-0.5 sm:w-auto">
           <Select value={zoneFilter} onValueChange={setZoneFilter}>
-            <SelectTrigger className="h-9 w-40">
+            <SelectTrigger className="h-9 w-full sm:w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -444,9 +444,9 @@ export default function ReadingsWorksheet() {
             {t("Zone filter")}
           </span>
         </div>
-        <div className="flex flex-col gap-0.5">
+        <div className="flex w-full flex-col gap-0.5 sm:w-auto">
           <Select value={collectorFilter} onValueChange={setCollectorFilter}>
-            <SelectTrigger className="h-9 w-44">
+            <SelectTrigger className="h-9 w-full sm:w-44">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -462,21 +462,21 @@ export default function ReadingsWorksheet() {
             {t("Collector filter")}
           </span>
         </div>
-        <div className="flex flex-col gap-0.5">
+        <div className="flex w-full flex-col gap-0.5 sm:w-auto">
           <Input
             maxLength={LIMITS.shortText}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("Switch or client…")}
-            className="h-9 w-48"
+            className="h-9 w-full sm:w-48"
           />
           <span className="text-[10px] leading-none text-muted-foreground">
             {t("Search")}
           </span>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div className="mr-1 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-1.5">
+        <div className="flex w-full flex-wrap items-start gap-2 sm:ml-auto sm:w-auto sm:items-center">
+          <div className="mr-1 flex w-full items-center sm:w-auto gap-2 rounded-lg border bg-muted/40 px-3 py-1.5">
             <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
               <div
                 className="h-full rounded-full bg-primary transition-all"
@@ -769,7 +769,7 @@ function ToolBtn({
   return (
     <div className="flex flex-col items-center gap-0.5">
       {children}
-      <span className="max-w-24 truncate text-center text-[9px] leading-none text-muted-foreground">
+      <span className="hidden max-w-24 truncate text-center text-[9px] sm:block leading-none text-muted-foreground">
         {label}
       </span>
     </div>

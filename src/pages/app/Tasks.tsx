@@ -976,7 +976,7 @@ export default function Tasks() {
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-card/60 p-2.5">
           <Select value={assigneeFilter} onValueChange={setAssigneeFilter}>
             <SelectTrigger
-              className="w-48"
+              className="w-full sm:w-48"
               aria-label={tr("Filter tasks by assignee")}
             >
               <SelectValue placeholder={tr("Assignee: everyone")} />
@@ -995,7 +995,7 @@ export default function Tasks() {
             </SelectContent>
           </Select>
           <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-            <SelectTrigger className="w-36">
+            <SelectTrigger className="w-full sm:w-36">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1008,7 +1008,10 @@ export default function Tasks() {
             </SelectContent>
           </Select>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-36" data-testid="task-status-filter">
+            <SelectTrigger
+              className="w-full sm:w-36"
+              data-testid="task-status-filter"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1020,7 +1023,7 @@ export default function Tasks() {
               ))}
             </SelectContent>
           </Select>
-          <div className="w-44">
+          <div className="w-full sm:w-44">
             <Label className="sr-only" htmlFor="task-due-filter">
               {tr("Filter tasks by due date")}
             </Label>

@@ -1,6 +1,6 @@
 export function ImpactMetric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline gap-1.5">
+    <div className="flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:gap-1.5">
       <span className="text-muted-foreground">{label}</span>
       <span className="font-semibold tabular-nums text-foreground">{value}</span>
     </div>

@@ -42,6 +42,7 @@ import {
   X,
   Maximize,
   Minimize,
+  ChevronDown,
 } from "lucide-react";
 
 import { STATUS_COLORS, cabinetPinIcon, type Cabinet } from "./network-map/network-map-types";
@@ -68,6 +69,8 @@ export default function NetworkMap() {
   const loadMoreTopologyStats = topologyStatsPages.loadMore;
   const settings = useQuery(api.settings.get, {});
 
+  // Mobile: the simulate/impact section stays collapsed until asked for.
+  const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [zoneFilter, setZoneFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -558,12 +561,12 @@ export default function NetworkMap() {
         </div>
       </div>
 
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-[26rem] flex-1 sm:min-h-0">
         {/* Always mounted — the map effect targets this node via ref. */}
         <div ref={containerRef} id="cabinet-map" className="absolute inset-0 z-0 overflow-hidden rounded-2xl border shadow-sm" />
 
         {/* Legend: compact, tucked in the top-left corner over the map. */}
-        <div className="absolute start-14 top-3 z-[450] flex max-w-[calc(100%-15rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-background/95 px-2.5 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur">
+        <div className="absolute start-14 top-3 z-[450] hidden max-w-[calc(100%-15rem)] flex-wrap sm:flex items-center gap-x-3 gap-y-1 rounded-lg border bg-background/95 px-2.5 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur">
           <span className="flex items-center gap-1"><Tv className="size-3.5 text-sky-500" />{t("TV symbol")}</span>
           <span className="flex items-center gap-1"><Zap className="size-3.5 text-amber-500" />{t("Electricity symbol")}</span>
           {(["operational", "maintenance", "offline"] as const).map((status) => (
@@ -638,7 +641,7 @@ export default function NetworkMap() {
         {/* Selection + impact float over the map so selecting never shifts the
             page layout (a shift would break double-clicks mid-interaction). */}
         {selectedMapCabinet && (
-          <div className="absolute inset-x-3 bottom-3 z-[500] flex max-w-3xl flex-col gap-2 rounded-xl border border-primary/30 bg-background/95 p-3 shadow-lg backdrop-blur">
+          <div className="absolute inset-x-2 bottom-2 z-[500] flex max-h-[75%] max-w-3xl flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl sm:inset-x-3 sm:bottom-3 border border-primary/30 bg-background/95 p-3 shadow-lg backdrop-blur">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <LocateFixed className="size-4 shrink-0 text-primary" />
@@ -652,12 +655,13 @@ export default function NetworkMap() {
                 </div>
                 <Badge className={`shrink-0 border-0 ${CABINET_STATUS_STYLE[selectedMapCabinet.status]}`}>{t(selectedMapCabinet.status)}</Badge>
               </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-sm:w-full max-sm:shrink">
                 <Button size="sm" onClick={() => navigate(`/app/cabinets/${selectedMapCabinet._id}`)}>
                   <ArrowUpRight className="mr-1 size-3.5" /> {t("Open details")}
                 </Button>
                 <Button
                   size="sm"
+                  className={mobileDetailsOpen ? undefined : "max-sm:hidden"}
                   variant={effectiveSimulatedCabinetIds.has(selectedMapCabinet._id) ? "outline" : "destructive"}
                   disabled={pendingSimulationId !== null && !completeNetworkLoaded}
                   onClick={toggleSelectedSimulation}
@@ -674,18 +678,21 @@ export default function NetworkMap() {
                     {t("Clear simulations")}
                   </Button>
                 )}
+                <Button size="sm" variant="ghost" className="sm:hidden" aria-expanded={mobileDetailsOpen} aria-label={t("Simulation and impact")} onClick={() => setMobileDetailsOpen((open) => !open)}>
+                  <ChevronDown className={`size-4 transition-transform ${mobileDetailsOpen ? "rotate-180" : ""}`} />
+                </Button>
                 <Button size="sm" variant="ghost" onClick={() => setSelected(null)}>{t("Clear")}</Button>
               </div>
             </div>
-            <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-t pt-2 text-xs" aria-live="polite">
+            <div className={`flex flex-wrap items-start gap-x-6 gap-y-2 border-t pt-2 text-xs max-sm:flex-col max-sm:items-stretch ${mobileDetailsOpen ? "" : "max-sm:hidden"}`} aria-live="polite">
               <div className="flex items-center gap-3 text-muted-foreground" title={t("Switch rating total and linked customers for this cabinet.")}>
                 <span className="inline-flex items-center gap-1"><Gauge className="size-3" />{formatMetric(selectedCabinetSummary?.amperage, " A")}</span>
                 <span>{formatMetric(selectedCabinetSummary?.switchCount)} {t("switches")}</span>
                 <span className="inline-flex items-center gap-1"><UsersRound className="size-3" />{formatMetric(selectedCabinetSummary?.customerCount)} {t("Clients").toLowerCase()}</span>
               </div>
               {completeNetworkLoaded && impact ? (
-                <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1" aria-label={simulating ? t("Simulated impact totals") : t("Potential impact totals")}>
-                  <span className={`inline-flex items-center gap-1 font-medium ${simulating ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`} title={t("Estimate follows this cabinet's recorded downstream links. It does not represent live supply.") + " " + t("Customer links are summed per cabinet and can repeat across cabinets.")}>
+                <div className="grid min-w-0 flex-1 grid-cols-2 items-start gap-x-5 gap-y-1 sm:flex sm:flex-wrap" aria-label={simulating ? t("Simulated impact totals") : t("Potential impact totals")}>
+                  <span className={`col-span-2 inline-flex items-center gap-1 font-medium ${simulating ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`} title={t("Estimate follows this cabinet's recorded downstream links. It does not represent live supply.") + " " + t("Customer links are summed per cabinet and can repeat across cabinets.")}>
                     <AlertTriangle className="size-3.5" />{simulating ? t("Simulated impact totals") : t("Potential impact totals")}
                   </span>
                   <ImpactMetric label={t("Total rated amperage")} value={formatMetric(impact.amperage, " A")} />
