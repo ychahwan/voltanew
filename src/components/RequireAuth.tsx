@@ -2,8 +2,42 @@ import { useAuth } from "@/hooks/use-auth";
 import { ROLES } from "@/convex/schema";
 import type { Role } from "@/convex/schema";
 import { Loader2 } from "lucide-react";
-import type { ReactNode } from "react";
-import { Navigate, useLocation } from "react-router";
+import { useState, type ReactNode } from "react";
+import { Navigate, useLocation, useNavigate } from "react-router";
+import { useAction } from "convex/react";
+import { toast } from "sonner";
+import { api } from "@/convex/_generated/api";
+import { Button } from "@/components/ui/button";
+import { friendlyError } from "@/lib/auth-error";
+import { useLanguage } from "@/lib/i18n";
+
+function WorkspaceRecovery() {
+  const { t } = useLanguage();
+  const navigate = useNavigate();
+  const setActiveTenant = useAction(api.users.setActiveTenant);
+  const [returning, setReturning] = useState(false);
+
+  async function returnToPlatform() {
+    setReturning(true);
+    try {
+      await setActiveTenant({ tenantId: null });
+      navigate("/app", { replace: true });
+    } catch (error) {
+      toast.error(friendlyError(error, t("Could not exit the workspace")));
+    } finally {
+      setReturning(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-4 px-4 text-center">
+      <h1 className="text-xl font-semibold">{t("This workspace is no longer available")}</h1>
+      <Button disabled={returning} onClick={() => void returnToPlatform()}>
+        {t("Exit to platform overview")}
+      </Button>
+    </main>
+  );
+}
 
 /**
  * Auth + role guard. Unauthenticated -> /auth?returnTo=...
@@ -43,6 +77,10 @@ export function RequireAuth({
         replace
       />
     );
+  }
+
+  if (user?.role === ROLES.PLATFORM_ADMIN && user.activeWorkspaceUnavailable) {
+    return <WorkspaceRecovery />;
   }
 
   if (roles && roles.length > 0) {

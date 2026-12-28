@@ -106,6 +106,7 @@ async function setup() {
     return {
       tenantA,
       adminA,
+      adminB,
       officeA,
       collectorA,
       clientA,
@@ -120,6 +121,51 @@ async function setup() {
 }
 
 describe("payment recording and approval authorization through public Convex endpoints", () => {
+  it("records, reviews, refreshes balances, and prints statements within tenant scope", async () => {
+    const { t, adminA, adminB, collectorA, billA, billB, clientA, clientB } = await setup();
+    const collector = t.withIdentity({ subject: collectorA });
+    const admin = t.withIdentity({ subject: adminA });
+    const foreignAdmin = t.withIdentity({ subject: adminB });
+
+    const paymentId = await collector.mutation(api.payments.record, {
+      billId: billA,
+      amount: 25,
+      method: "cash",
+    });
+    const pendingRows = await admin.query(api.payments.listWithBillPage, {
+      status: "pending",
+      paginationOpts: { cursor: null, numItems: 50 },
+    });
+    expect(pendingRows.page.some((payment) => payment._id === paymentId)).toBe(true);
+    await expect(collector.mutation(api.payments.approve, { id: paymentId }))
+      .rejects.toThrow(/Forbidden/);
+    await expect(foreignAdmin.mutation(api.payments.approve, { id: paymentId }))
+      .rejects.toThrow(/wrong tenant/);
+    await expect(foreignAdmin.query(api.bills.listForPrint, { ids: [billA] }))
+      .resolves.toEqual([]);
+    await expect(admin.query(api.clients.balance, { clientId: clientA }))
+      .resolves.toMatchObject({ status: "available", amount: 100, byCurrency: [{ currency: "USD", amount: 100 }] });
+
+    await admin.mutation(api.payments.approve, { id: paymentId });
+
+    await expect(admin.query(api.clients.balance, { clientId: clientA }))
+      .resolves.toMatchObject({ status: "available", amount: 75, byCurrency: [{ currency: "USD", amount: 75 }] });
+    await expect(foreignAdmin.query(api.clients.balance, { clientId: clientA }))
+      .resolves.toBeNull();
+    await expect(foreignAdmin.query(api.clients.balance, { clientId: clientB }))
+      .resolves.toMatchObject({ status: "available", amount: 100 });
+    await expect(admin.query(api.bills.listForPrint, { ids: [billA] }))
+      .resolves.toMatchObject([{ status: "partial", total: 100, paidAmount: 25, dueAmount: 75, paymentHistory: [{ amount: 25, currency: "USD", source: "collection" }] }]);
+    await expect(admin.query(api.bills.listForPrint, { ids: [billB] }))
+      .resolves.toEqual([]);
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(billA)).toMatchObject({ status: "partial" });
+      expect(await ctx.db.get(clientA)).toMatchObject({ balanceDue: 75 });
+      expect(await ctx.db.get(billB)).toMatchObject({ status: "open" });
+      expect(await ctx.db.get(clientB)).toMatchObject({ balanceDue: 100 });
+    });
+  });
+
   it("rejects anonymous access to both financial mutations", async () => {
     const { t, billA, paymentA } = await setup();
 

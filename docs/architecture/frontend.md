@@ -42,6 +42,8 @@ Route inventory and current audit notes: `../inventory/pages.md`. Shared compone
 
 Searchable, cursor-paginated grids keep `DataTable` mounted while first-page query arguments refresh. Show loading status inside the table body and render inert placeholder rows for the active page size; this preserves search/filter state and table height while Convex resolves the new cursor query.
 
+When a search term is shorter than the server minimum, `DataTable` places the hint under the input in the toolbar layout and associates it with the input for assistive technology.
+
 The web Cabinets directory shows tenant-wide totals above its existing filters, using `overview.summary` and `network.directoryCounts`. Offline and maintenance remain distinct; unavailable counts display a dash. The directory has a direct View action alongside the role-gated Edit and Delete actions. GPS remains available in the cabinet forms and details.
 
 The Clients and TV Cables & Switches directories show tenant-wide metrics from the same existing summary queries. Counts are independent of table filters and pagination. The admin-only Client balance review starts collapsed and opens inline; preview queries still start only on request, and each correction uses the existing individual confirmation and audit workflow.

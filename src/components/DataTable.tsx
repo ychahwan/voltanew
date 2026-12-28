@@ -151,6 +151,10 @@ export function DataTable<T>({
   const { t } = useLanguage();
   const isMobile = useIsMobile();
   const [query, setQuery] = React.useState("");
+  const searchHintId = React.useId();
+  const showSearchHint = Boolean(
+    onSearchChange && query.trim() && !normalizeServerSearchTerm(query, serverSearchMinLength),
+  );
   const [sortKey, setSortKey] = React.useState<string | null>(null);
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc");
   const [page, setPage] = React.useState(0);
@@ -382,32 +386,33 @@ export function DataTable<T>({
       {(searchable || filters.length > 0) && (
         <div className="grid grid-cols-1 gap-2 max-sm:[&>*]:w-full max-sm:[&>*]:min-w-0 sm:flex sm:flex-wrap sm:items-center">
           {searchable && (
-            <div className="relative w-full sm:w-auto">
-              <Search className="absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                aria-label={searchPlaceholder}
-                onChange={(e) => {
-                  const nextQuery = e.target.value;
-                  setQuery(nextQuery);
-                  setPage(0);
-                  onSearchChange?.(
-                    normalizeServerSearchTerm(nextQuery, serverSearchMinLength),
-                  );
-                }}
-                placeholder={searchPlaceholder}
-                className="w-full ps-8 sm:w-56"
-              />
-              {onSearchChange &&
-                query.trim().length > 0 &&
-                !normalizeServerSearchTerm(query, serverSearchMinLength) && (
-                  <span className="pointer-events-none absolute start-0 top-full z-10 mt-1 whitespace-nowrap rounded bg-background px-1 py-0.5 text-xs text-muted-foreground shadow-sm">
-                    {t(
-                      "Type at least {count} characters to search the full directory.",
-                      { count: serverSearchMinLength },
-                    )}
-                  </span>
-                )}
+            <div className="relative w-full sm:w-56">
+              <div className="relative">
+                <Search className="absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  aria-label={searchPlaceholder}
+                  aria-describedby={showSearchHint ? searchHintId : undefined}
+                  onChange={(e) => {
+                    const nextQuery = e.target.value;
+                    setQuery(nextQuery);
+                    setPage(0);
+                    onSearchChange?.(
+                      normalizeServerSearchTerm(nextQuery, serverSearchMinLength),
+                    );
+                  }}
+                  placeholder={searchPlaceholder}
+                  className="w-full ps-8"
+                />
+              </div>
+              {showSearchHint && (
+                <p id={searchHintId} className="mt-1 text-xs text-muted-foreground">
+                  {t(
+                    "Type at least {count} characters to search the full directory.",
+                    { count: serverSearchMinLength },
+                  )}
+                </p>
+              )}
             </div>
           )}
           {filters.map((f) => (
@@ -492,7 +497,7 @@ export function DataTable<T>({
                     variant="outline"
                     size="icon"
                     className="size-8"
-                    aria-label={sortDir === "asc" ? "Ascending" : "Descending"}
+                    aria-label={t(sortDir === "asc" ? "Ascending" : "Descending")}
                     onClick={() =>
                       setSortDir((d) => (d === "asc" ? "desc" : "asc"))
                     }

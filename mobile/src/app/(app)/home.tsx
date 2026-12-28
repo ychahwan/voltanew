@@ -208,7 +208,7 @@ function HomeScreen() {
         </Reveal>
 
         <Reveal index={4}>
-          <Section title="Collections by collector">
+          <Section title="Collections by collector" action={{ label: "Approvals", onPress: openApprovals }}>
             <ListCard>
               {summary.collectionActivityLoading ? (
                 <Text style={styles.loadingText}>Loading collection activity…</Text>

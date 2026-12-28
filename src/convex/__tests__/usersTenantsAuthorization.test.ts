@@ -3,6 +3,7 @@ import { getFunctionName } from "convex/server";
 import {
   list as listUsers,
   listPage as listUsersPage,
+  me,
   createTenant,
   setActiveTenant,
   setActiveTenantInternal,
@@ -302,5 +303,26 @@ describe("user and tenant administration authorization", () => {
       tenantId: "tenant-b",
     })).rejects.toThrow(/permanently deleted/);
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it.each(["deleting", "missing"])("reports an unavailable %s platform workspace for recovery", async (state) => {
+    const { ctx, tables } = fixture("platform_admin", "tenant-a");
+    if (state === "deleting") {
+      tables.tenants[0].deletionStartedAt = 123;
+    } else {
+      tables.tenants.shift();
+    }
+
+    await expect(invoke(me, ctx)).resolves.toMatchObject({
+      tenantId: "tenant-a",
+      activeWorkspaceUnavailable: true,
+    });
+    await expect(invoke(listUsersPage, ctx, {
+      paginationOpts: { numItems: 25, cursor: null },
+    })).rejects.toThrow(/permanently deleted|Workspace not found/);
+
+    await invoke(setActiveTenantInternal, ctx, { userId: "user-a" });
+    await expect(invoke(me, ctx)).resolves.toMatchObject({ tenantId: undefined });
+    await expect(invoke(listTenants, ctx)).resolves.toBeInstanceOf(Array);
   });
 });

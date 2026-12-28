@@ -8,9 +8,13 @@ Tenant IDs supplied by a client are not authorization. Scope reads and writes th
 
 When a platform administrator switches active workspace, `AppShell` remounts the page subtree using the authenticated active tenant key, clearing page-local selections, cursors, and dialogs. This prevents stale UI state from carrying between workspaces but is not an authorization mechanism; Convex continues to derive scope from the authenticated user and validate target ownership.
 
+If a platform administrator's selected workspace is missing or locked for deletion, `users.me` reports that the active workspace is unavailable. The web route guard replaces the workspace page with a recovery action that clears the stored selection and returns to the platform overview.
+
 The current audit specifically hardened AI upload processing/review roles and upload tenant scope, archived-tenant account actions, and Analyst provider field minimization. The scheduled AI meter worker also skips archived/deletion-locked tenants and checks lifecycle before storage/provider work and before proposal/status writes; an archival race pauses a claimed upload for later recovery. New storage uploads are created and ownership-bound by the authenticated HTTP action; hosted HTTP/Auth/CORS behavior and interruption recovery remain unverified in `../history/known-issues.md`. This is not an all-handler penetration test.
 
 Temporary-password accounts may authenticate only to read their own account/archive state and rotate their password. Shared Convex guards and direct public admin/action entry points enforce this on the server; `users.changeMyPassword` verifies the current password, requires a different replacement, and clears the flag after the credential update. UI redirects are not the security boundary.
+
+The web auth hook waits for the account query only after Convex Auth reports an authenticated session. Signed-out visitors can reach sign-in from a protected URL even when the workspace backend is unavailable.
 
 The shared tenant resolver now rejects both missing and unrecognized role values before tenant-scoped data reads. Tenant-wide payment history and totals additionally require collector or administrator permission; customers retain only their linked-client payment read. Mobile tabs and deep-link redirects mirror these policies for usability but never replace backend guards. `tabsForRole` returns no screens for platform-admin, unknown, or missing roles; the app layout also blocks these roles before rendering tabs.
 

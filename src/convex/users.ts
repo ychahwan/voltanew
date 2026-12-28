@@ -42,10 +42,18 @@ export const currentUserRole = query({
 
 export const me = query({
   args: {},
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<(Doc<"users"> & { activeWorkspaceUnavailable?: true }) | null> => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
-    return await ctx.db.get(userId);
+    const user = await ctx.db.get(userId);
+    if (user?.role !== ROLES.PLATFORM_ADMIN || !user.tenantId || user.mustChangePassword) {
+      return user;
+    }
+    const tenant = await ctx.db.get(user.tenantId);
+    if (!tenant || tenant.deletionStartedAt !== undefined) {
+      return { ...user, activeWorkspaceUnavailable: true };
+    }
+    return user;
   },
 });
 

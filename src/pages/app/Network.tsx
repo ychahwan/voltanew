@@ -762,14 +762,14 @@ export default function Network() {
         ]}
       />
 
-      <Tabs defaultValue="cables">
+      <Tabs defaultValue="switches">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList>
-            <TabsTrigger value="cables" className="gap-1.5">
-              <Cable className="size-4" /> {t("TV cables")}
-            </TabsTrigger>
             <TabsTrigger value="switches" className="gap-1.5">
               <Zap className="size-4" /> {t("Switches")}
+            </TabsTrigger>
+            <TabsTrigger value="cables" className="gap-1.5">
+              <Cable className="size-4" /> {t("TV cables")}
             </TabsTrigger>
           </TabsList>
 

@@ -9,9 +9,12 @@ test.describe("Authentication (all profiles)", () => {
     await expect(page.getByText("USD + LBP")).toBeVisible();
   });
 
-  test("protected route redirects to /auth with returnTo preserved", async ({ page }) => {
-    await page.goto("/app/clients");
-    await expect(page).toHaveURL(/\/auth\?returnTo=%2Fapp%2Fclients/);
+  test("protected route preserves returnTo while the backend is unavailable", async ({ page }) => {
+    await page.routeWebSocket(/\/api\/[^/]+\/sync$/, (socket) => socket.close());
+    await page.goto("/app/clients?status=active");
+    await expect(page).toHaveURL((url) =>
+      url.pathname === "/auth" && url.searchParams.get("returnTo") === "/app/clients?status=active",
+    );
   });
 
   test("sign-in rejects invalid credentials", async ({ page }) => {

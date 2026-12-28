@@ -774,6 +774,13 @@ export const AR: Record<string, string> = {
   "No meter readings for your account yet.": "لا قراءات عدادات لحسابك بعد.",
   "Loading charts…": "جارٍ تحميل الرسوم…",
   "Loading…": "جارٍ التحميل…",
+  "Sort by": "الفرز حسب",
+  "Ascending": "تصاعدي",
+  "Descending": "تنازلي",
+  "Simulation and impact": "المحاكاة والأثر",
+  "This workspace is no longer available": "مساحة العمل هذه لم تعد متاحة",
+  "Exit to platform overview": "الخروج إلى نظرة عامة على المنصة",
+  "Could not exit the workspace": "تعذّر الخروج من مساحة العمل",
   "Your account is not linked to a client record yet. Please contact your operator.":
     "حسابك غير مرتبط بسجل عميل بعد. يرجى التواصل مع موظفك.",
 
