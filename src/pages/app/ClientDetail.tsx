@@ -89,6 +89,7 @@ export default function ClientDetail() {
   const { t: tr } = useLanguage();
   const isAdmin =
     user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
+  const isTenantAdmin = user?.role === ROLES.TENANT_ADMIN;
   const canManageNetwork =
     user?.role === ROLES.OFFICE_OPERATOR ||
     user?.role === ROLES.TENANT_ADMIN ||
@@ -124,6 +125,7 @@ export default function ClientDetail() {
     { initialNumItems: 25 },
   );
   const settlePrevious = useMutation(api.bills.settlePrevious);
+  const generateSingleClientBill = useMutation(api.bills.generateForPeriod);
   const overrideStatusMutation = useMutation(api.bills.overrideStatus);
   const updateClient = useMutation(api.clients.update);
   const updateCable = useMutation(api.network.updateTvCable);
@@ -216,6 +218,7 @@ export default function ClientDetail() {
   const readings = readingPages.results ?? [];
   const payments = paymentPages.results ?? [];
   const [settling, setSettling] = useState(false);
+  const [generatingClientBill, setGeneratingClientBill] = useState(false);
   const [popupIds, setPopupIds] = useState<string[] | null>(null);
 
   const saveClientNote = async (body: string) => {
@@ -323,6 +326,26 @@ export default function ClientDetail() {
       toast.error(friendlyError(e, tr("Failed to settle")));
     } finally {
       setSettling(false);
+    }
+  };
+
+  const handleGenerateClientBill = async () => {
+    if (!isTenantAdmin || clientArchived || c.waived || generatingClientBill) return;
+    const now = new Date();
+    setGeneratingClientBill(true);
+    try {
+      const result = await generateSingleClientBill({
+        year: now.getFullYear(),
+        month: now.getMonth() + 1,
+        clientIds: [c._id],
+      });
+      toast[result.created > 0 ? "success" : "info"](
+        tr(result.created > 0 ? "Bill generated" : "No new bill was generated"),
+      );
+    } catch (e) {
+      toast.error(friendlyError(e, tr("Generation failed")));
+    } finally {
+      setGeneratingClientBill(false);
     }
   };
 
@@ -1027,20 +1050,35 @@ export default function ClientDetail() {
                 </p>
               </div>
             </div>
-            {isAdmin && lastUnpaid && canSettlePrevious && !clientArchived && (
-              <Button
-                onClick={handleSettlePrevious}
-                disabled={settling}
-                size="sm"
-              >
-                <Stamp className="mr-1.5 size-4" />
-                {settling
-                  ? tr("Saving…")
-                  : tr("Settle previous & print{count}", {
-                      count: unpaid.length > 1 ? ` (${unpaid.length})` : "",
-                    })}
-              </Button>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {isTenantAdmin && (
+                <Button
+                  onClick={handleGenerateClientBill}
+                  disabled={generatingClientBill || clientArchived || c.waived}
+                  size="sm"
+                  variant="outline"
+                >
+                  <ReceiptText className="mr-1.5 size-4" />
+                  {generatingClientBill
+                    ? tr("Generating…")
+                    : tr("Generate current bill")}
+                </Button>
+              )}
+              {isAdmin && lastUnpaid && canSettlePrevious && !clientArchived && (
+                <Button
+                  onClick={handleSettlePrevious}
+                  disabled={settling}
+                  size="sm"
+                >
+                  <Stamp className="mr-1.5 size-4" />
+                  {settling
+                    ? tr("Saving…")
+                    : tr("Settle previous & print{count}", {
+                        count: unpaid.length > 1 ? ` (${unpaid.length})` : "",
+                      })}
+                </Button>
+              )}
+            </div>
           </div>
           {billHistoryComplete && !billSummariesComplete && (
             <p

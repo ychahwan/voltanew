@@ -775,6 +775,7 @@ export const AR: Record<string, string> = {
   "Manage clients": "إدارة العملاء",
   "Cables & switches": "الكابلات والمفاتيح",
   "Generate bills": "إنشاء الفواتير",
+  "Generate current bill": "إنشاء فاتورة الشهر الحالي",
   "Approve collections": "اعتماد التحصيلات",
   "Team tasks": "مهام الفريق",
   "TV cables": "كابلات التلفاز",
@@ -1282,6 +1283,8 @@ export const AR: Record<string, string> = {
   "updates live as payments are approved.": "تتحدث مباشرة عند اعتماد الدفعات.",
   "{count} overdue bill(s)": "{count} فاتورة متأخرة",
   "Generating…": "جارٍ الإنشاء…",
+  "Bill generated": "تم إنشاء الفاتورة",
+  "No new bill was generated": "لم يتم إنشاء فاتورة جديدة",
   "Rebuild unpaid bills of this month from current cables, switches, readings and prices":
     "إعادة بناء الفواتير غير المدفوعة لهذا الشهر من الكابلات والمفاتيح والقراءات والأسعار الحالية",
   "Regenerate month": "إعادة إنشاء الشهر",
