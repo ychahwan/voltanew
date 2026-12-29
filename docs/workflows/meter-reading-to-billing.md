@@ -42,6 +42,8 @@ Large period bill generation uses a durable tenant/period job. Each worker mutat
 
 Tenant and platform admins can generate the current month's bill for one client from Client Details. This uses the existing tenant-scoped single-client mutation, so an existing bill is skipped and normal client, service, and tariff validations still apply. Archived and waived clients cannot use the action. Admins can void an eligible unpaid bill from the same tab; the existing server mutation rejects bills with any recorded collection. Voided bills remain stored but are hidden from the Client Details bill list, and generation can create a replacement for that period.
 
+Printed bill statements use A5 landscape paper. When bills carry USD and LBP values, each amount keeps its currencies together in a stacked pair to prevent labels splitting across lines.
+
 Each active switch's type fixed charge is included in its monthly bill. Consumption switches receive the type charge even when their monthly reading is missing; when present, kWh usage is billed separately. Fixed-mode switches use the type charge as their electricity charge. New services are prorated from their activation date.
 
 The model output remains untrusted; validate every field. Period ordering, rollover/replacement, manual correction, and invoice reconciliation policies are not established by this change and must not be inferred. Relevant regression tests: `src/convex/__tests__/aiReading.test.ts`, `aiReadingReview.test.ts`, and `src/lib/__tests__/ai-meter.test.ts`.

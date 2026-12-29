@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { paymentReceiptHtml, receiptHtml, type ReceiptBill } from "../receipt";
+import {
+  paymentReceiptHtml,
+  PREVIEW_CSS,
+  PRINT_CSS,
+  receiptHtml,
+  type ReceiptBill,
+} from "../receipt";
 
 const bill: ReceiptBill = {
   _id: "bill-a", year: 2026, month: 9, currency: "USD", lines: [], total: 1000,
@@ -28,9 +34,16 @@ describe("financial print wording", () => {
       dueAmount: 315_400_000,
     }, "Tenant", "operational");
 
-    expect(html).toContain("3,154,000 LBP · 35.16 USD");
+    expect(html).toContain('<span class="money-pair">');
+    expect(html).toContain('<span class="money-secondary">35.16 USD</span>');
     expect(html).toContain("Rate used: 1 USD = 89,700 LBP");
     expect(html).toContain("Remaining due");
+  });
+
+  it("prints statements on A5 landscape and keeps paired currencies on their own lines", () => {
+    expect(PRINT_CSS).toContain("size: A5 landscape");
+    expect(PRINT_CSS).toContain("white-space: nowrap");
+    expect(PREVIEW_CSS).toContain("money-pair");
   });
 
   it("marks a voided bill cancelled even if its remaining due is zero", () => {

@@ -56,8 +56,18 @@ function money(cents: number, currency: string): string {
 }
 
 export function receiptHtml(b: ReceiptBill, tenant: string, station: string): string {
-  const billMoney = (amount: number, usdAmount?: number) =>
-    fmtBillMoney(amount, b.currency, b.usdToLbpRate, b.displayCurrency ?? "LBP", usdAmount);
+  const billMoney = (amount: number, usdAmount?: number) => {
+    const formatted = fmtBillMoney(
+      amount,
+      b.currency,
+      b.usdToLbpRate,
+      b.displayCurrency ?? "LBP",
+      usdAmount,
+    ).split(" · ");
+    return formatted.length === 2
+      ? `<span class="money-pair"><span>${esc(formatted[0])}</span><span class="money-secondary">${esc(formatted[1])}</span></span>`
+      : esc(formatted[0]);
+  };
   const rows = b.lines
     .map(
       (l) => `
@@ -207,11 +217,13 @@ export function paymentReceiptHtml(opts: {
 export const PRINT_CSS = `
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #17212b; background: #eef2f5; padding: 16px 8px; }
-  .receipt { background: #fff; width: 100%; max-width: 148mm; margin: 0 auto 24px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); }
+  .receipt { background: #fff; width: 100%; max-width: 198mm; margin: 0 auto 24px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); }
   h1 { font-size: 20px; letter-spacing: -.02em; color: #102a43; }
   h2 { font-size: 15px; margin-top: 3px; font-weight: 650; color: #102a43; }
   .muted { color: #52616f; font-size: 11px; }
   .r { text-align: right; }
+  .money-pair { display: inline-grid; justify-items: end; gap: 1px; line-height: 1.15; white-space: nowrap; }
+  .money-secondary { color: #52616f; font-size: 9px; font-weight: 400; }
   .mono { font-family: ui-monospace, monospace; font-size: 12px; }
   .receipt-header { border-bottom: 2px solid #1c5d79; padding-bottom: 8px; margin-bottom: 10px; }
   .receipt-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 5px; }
@@ -232,16 +244,16 @@ export const PRINT_CSS = `
   .vat-note td { color: #52525b; font-size: 11px; font-style: italic; border-bottom: none; }
   .foot { margin-top: 10px; text-align: center; }
   .receipt-header, .meta, .receipt-lines tr, .payment-history { break-inside: avoid; }
-  .receipt-lines th:nth-child(1) { width: 38%; }
-  .receipt-lines th:nth-child(2) { width: 25%; }
-  .receipt-lines th:nth-child(3) { width: 9%; }
-  .receipt-lines th:nth-child(4) { width: 28%; }
+  .receipt-lines th:nth-child(1) { width: 36%; }
+  .receipt-lines th:nth-child(2) { width: 27%; }
+  .receipt-lines th:nth-child(3) { width: 8%; }
+  .receipt-lines th:nth-child(4) { width: 29%; }
   .payment-history table { font-size: 9px; }
   .payment-history th { font-size: 8px; }
   @media print {
-    @page { margin: 7mm; }
+    @page { size: A5 landscape; margin: 6mm; }
     body { background: #fff; padding: 0; }
-    .receipt { width: 100%; max-width: 148mm; border: none; box-shadow: none; margin: 0 auto; padding: 0; }
+    .receipt { width: 100%; max-width: none; border: none; box-shadow: none; margin: 0; padding: 0; }
   }
 `;
 
@@ -251,11 +263,13 @@ export const PRINT_CSS = `
  */
 export const PREVIEW_CSS = `
   .receipt-preview { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #17212b; }
-  .receipt-preview .receipt { background: #fff; width: 100%; max-width: 148mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
+  .receipt-preview .receipt { background: #fff; width: 100%; max-width: 198mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
   .receipt-preview h1 { font-size: 20px; letter-spacing: -.02em; color: #102a43; }
   .receipt-preview h2 { font-size: 15px; margin-top: 3px; font-weight: 650; color: #102a43; }
   .receipt-preview .muted { color: #52616f; font-size: 11px; }
   .receipt-preview .r { text-align: right; }
+  .receipt-preview .money-pair { display: inline-grid; justify-items: end; gap: 1px; line-height: 1.15; white-space: nowrap; }
+  .receipt-preview .money-secondary { color: #52616f; font-size: 9px; font-weight: 400; }
   .receipt-preview .mono { font-family: ui-monospace, monospace; font-size: 12px; }
   .receipt-preview .receipt-header { border-bottom: 2px solid #1c5d79; padding-bottom: 8px; margin-bottom: 10px; }
   .receipt-preview .receipt-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 5px; }
@@ -268,10 +282,10 @@ export const PREVIEW_CSS = `
   .receipt-preview table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10px; }
   .receipt-preview th { text-align: left; border-bottom: 1px solid #cbd5df; padding: 5px 3px; font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: #405261; }
   .receipt-preview td { padding: 5px 3px; border-bottom: 1px solid #e8edf1; overflow-wrap: anywhere; }
-  .receipt-preview .receipt-lines th:nth-child(1) { width: 38%; }
-  .receipt-preview .receipt-lines th:nth-child(2) { width: 25%; }
-  .receipt-preview .receipt-lines th:nth-child(3) { width: 9%; }
-  .receipt-preview .receipt-lines th:nth-child(4) { width: 28%; }
+  .receipt-preview .receipt-lines th:nth-child(1) { width: 36%; }
+  .receipt-preview .receipt-lines th:nth-child(2) { width: 27%; }
+  .receipt-preview .receipt-lines th:nth-child(3) { width: 8%; }
+  .receipt-preview .receipt-lines th:nth-child(4) { width: 29%; }
   .receipt-preview tfoot td { font-weight: 500; }
   .receipt-preview .total td { font-weight: 700; font-size: 12px; border-top: 2px solid #1c5d79; color: #102a43; }
   .receipt-preview .paid td { color: #075e45; font-weight: 700; letter-spacing: .05em; text-align: center; background: #edf8f3; }
