@@ -5,8 +5,9 @@
  * A switch type is { capacity, kind, fixedCost? }:
  * - capacity: amperes (5, 10, 15, 20, 30…)
  * - kind: "mono" (single-phase) | "triphase" (three-phase)
- * - fixedCost: the type's monthly fixed-mode price in integer cents — the
- *   price charged for fixed-mode switches of this type. Absent/0 = free.
+ * - fixedCost: the type's monthly fixed charge in integer cents. Fixed-mode
+ *   switches use it as their electricity charge; consumption switches add it
+ *   to the measured usage charge. Absent/0 = free.
  *
  * The canonical string stored on switches.type is derived from the two
  * attributes so display everywhere is a single source of truth:
@@ -19,7 +20,7 @@ export type SwitchKind = "mono" | "triphase";
 export interface SwitchTypeDef {
   capacity: number;
   kind: SwitchKind;
-  /** fixed-mode monthly price in integer cents (0/absent = no fee) */
+  /** monthly fixed charge in integer cents (0/absent = no fee) */
   fixedCost?: number;
 }
 
@@ -90,7 +91,7 @@ export function switchTypeLabels(catalog: readonly SwitchTypeDef[]): string[] {
 }
 
 /**
- * Resolve the fixed-mode price for a stored switch type label.
+ * Resolve the monthly fixed charge for a stored switch type label.
  * Matches by capacity+kind, so a catalog entry always wins regardless of the
  * label string. Returns the type's fixedCost (0 when the entry has none) or
  * null when no catalog entry matches — the switch's type is no longer in the

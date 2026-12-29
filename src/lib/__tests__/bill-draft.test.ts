@@ -117,7 +117,7 @@ describe("buildBillDraftLines", () => {
     expect(lines[0].unitPrice).toBe(0);
   });
 
-  it("uses the reading for consumption switches and the official kWh rate", () => {
+  it("adds the type fixed charge and reading-based usage for consumption switches", () => {
     const lines = buildBillDraftLines(
       services({
         switches: [
@@ -135,6 +135,13 @@ describe("buildBillDraftLines", () => {
     );
     expect(lines).toEqual([
       {
+        key: "sw:SW-C:type-fixed-cost",
+        label: "Switch SW-C fixed cost (10A)",
+        unitPrice: 1500,
+        quantity: 1,
+        currency: "LBP",
+      },
+      {
         key: "sw:SW-C:kwh",
         label: "Electricity SW-C (120 kWh)",
         unitPrice: 100,
@@ -144,7 +151,7 @@ describe("buildBillDraftLines", () => {
     ]);
   });
 
-  it("emits no line for a consumption switch without a reading", () => {
+  it("bills a consumption switch type's monthly fixed charge without a reading", () => {
     const lines = buildBillDraftLines(
       services({
         switches: [
@@ -159,7 +166,15 @@ describe("buildBillDraftLines", () => {
       }),
       baseSettings,
     );
-    expect(lines).toEqual([]);
+    expect(lines).toEqual([
+      {
+        key: "sw:SW-N:type-fixed-cost",
+        label: "Switch SW-N fixed cost (10A)",
+        unitPrice: 1500,
+        quantity: 1,
+        currency: "LBP",
+      },
+    ]);
   });
 
   it("adds the tenant-wide per-switch fixed cost once per switch when enabled", () => {
@@ -195,7 +210,7 @@ describe("buildBillDraftLines", () => {
       }),
       baseSettings,
     );
-    expect(lines[0].unitPrice).toBe(50);
+    expect(lines.find((line) => line.key.endsWith(":kwh"))?.unitPrice).toBe(50);
   });
 
   it("composes a full mixed bill whose total passes through computeBillLines", () => {

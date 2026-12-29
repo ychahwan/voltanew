@@ -17,6 +17,27 @@ const MAX_HISTORY_DELETE_BATCH = 5_000;
 const MAX_HISTORY_DELETE_IDS = 500;
 const SETTINGS_HISTORY_PAGE_SIZE = 50;
 
+type EventInput = {
+  tenantId: Id<"tenants">;
+  type: string;
+  entity: string;
+  entityId: string;
+  clientId?: Id<"clients">;
+  actorId?: Id<"users">;
+  at: number;
+  summary?: string;
+};
+
+/** The single write gate for every event row; absent platform setting means on. */
+export async function writeEvent(ctx: MutationCtx, event: EventInput) {
+  const settings = await ctx.db
+    .query("platformSettings")
+    .withIndex("by_key", (q) => q.eq("key", "global"))
+    .first();
+  if (settings?.eventsEnabled === false) return;
+  await ctx.db.insert("events", event);
+}
+
 function historyLimit(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
   return Math.min(MAX_HISTORY_QUERY_LIMIT, Math.max(1, Math.floor(value)));
@@ -367,7 +388,7 @@ export async function audit(
     summary: string;
   },
 ) {
-  await ctx.db.insert("events", {
+  await writeEvent(ctx, {
     tenantId: opts.tenantId,
     type: opts.type,
     entity: opts.entity,

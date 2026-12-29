@@ -68,8 +68,8 @@ export interface ClientServices {
 }
 
 /**
- * Compose the bill lines for one client. Consumption switches without a
- * reading produce no line. Returns an empty array for a client with nothing
+ * Compose the bill lines for one client. Consumption usage requires a reading;
+ * configured monthly fixed charges do not. Returns no lines when nothing is
  * billable — callers turn that into "no bill" rather than a $0.00 bill.
  */
 export function buildBillDraftLines(
@@ -136,10 +136,25 @@ export function buildBillDraftLines(
 
   for (const sw of billableServices(services.switches as Array<SwitchLike>)) {
     const reading = services.readings.find((r) => r.switchId === sw._id);
-    // Fixed-mode official price: the type's fixedCost from the tenant's
-    // dynamic switch-type catalog. A type missing from the catalog yields
-    // null → 0 (the admin removed/misnamed it; no silent legacy pricing).
+    // Resolve the type's monthly fixed charge from this tenant's catalog. A
+    // type missing from the catalog yields null → 0 (no legacy fallback).
     const officialFixed = resolveSwitchFixedCost(sw.type, catalog) ?? 0;
+
+    // Consumption switches also carry the type's monthly fixed charge, even
+    // when the period has no meter reading. Fixed-mode switches use this same
+    // catalog price as their sole electricity charge below.
+    if (sw.billingMode === "consumption" && officialFixed > 0) {
+      fixedLine(
+        {
+          key: `sw:${sw.code}:type-fixed-cost`,
+          label: `Switch ${sw.code} fixed cost (${sw.type})`,
+          unitPrice: officialFixed,
+          quantity: 1,
+          currency: "LBP",
+        },
+        sw.activationDate,
+      );
+    }
 
     // Tenant-wide fixed cost per switch (set in Settings → Electricity):
     // an infrastructure fee charged once per active switch, on top of the

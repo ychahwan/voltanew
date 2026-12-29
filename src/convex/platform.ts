@@ -2,6 +2,8 @@ import { v } from "convex/values";
 import {
   internalAction,
   internalQuery,
+  mutation,
+  query,
 } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { anyApi } from "convex/server";
@@ -11,6 +13,7 @@ import {
 } from "@convex-dev/auth/server";
 import { normalizePhone } from "./auth/phonePassword";
 import { ROLES } from "./schema";
+import { requireRole, requireUser } from "./roles";
 import { deleteStorageIfUnreferenced } from "./storageReferences";
 import { removeFinancialAggregatesForPurge } from "./financialAggregates";
 
@@ -22,6 +25,36 @@ const api = anyApi;
 const PLATFORM_PHONE = process.env.OWNER_PHONE;
 const PLATFORM_PASSWORD = process.env.OWNER_PASSWORD;
 const LEGACY_PHONE = process.env.OWNER_LEGACY_PHONE;
+
+/** Platform-wide event logging defaults on until a platform admin changes it. */
+export const eventLoggingSettings = query({
+  args: {},
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    requireRole(user, [ROLES.PLATFORM_ADMIN]);
+    const settings = await ctx.db
+      .query("platformSettings")
+      .withIndex("by_key", (q) => q.eq("key", "global"))
+      .first();
+    return { eventsEnabled: settings?.eventsEnabled ?? true };
+  },
+});
+
+export const setEventLoggingEnabled = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, { enabled }) => {
+    const user = await requireUser(ctx);
+    requireRole(user, [ROLES.PLATFORM_ADMIN]);
+    const settings = await ctx.db
+      .query("platformSettings")
+      .withIndex("by_key", (q) => q.eq("key", "global"))
+      .first();
+    const values = { eventsEnabled: enabled, updatedAt: Date.now(), updatedBy: user._id };
+    if (settings) await ctx.db.patch(settings._id, values);
+    else await ctx.db.insert("platformSettings", { key: "global", ...values });
+    return { eventsEnabled: enabled };
+  },
+});
 
 /**
  * Ensure the platform admin account exists (re-runnable from the CLI).

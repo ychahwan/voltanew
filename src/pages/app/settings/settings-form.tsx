@@ -51,6 +51,7 @@ import {
 import { getMobileAndroidDownload } from "@/lib/mobile-download";
 import { useLanguage } from "@/lib/i18n";
 import { appPageContainerClass } from "@/lib/app-shell-layout";
+import { PlatformEventLogging } from "./platform-event-logging";
 
 export type Settings = Extract<
   NonNullable<FunctionReturnType<typeof api.settings.get>>,
@@ -385,6 +386,7 @@ export function SettingsForm({
               )}
             </CardContent>
           </Card>
+          <PlatformEventLogging />
         </div>
       );
     }
@@ -422,6 +424,8 @@ export function SettingsForm({
           {t("Fees, currency and station status for your utility.")}
         </p>
       </div>
+
+      {isPlatformAdmin && <PlatformEventLogging />}
 
       {mobileAppDownload && (
         <Card className="card-layered rounded-2xl">

@@ -2,6 +2,8 @@
 
 Roles currently declared in `src/convex/schema.ts`: `platform_admin`, `tenant_admin`, `office_operator`, `field_operator`, `collector`, and `customer`. `src/convex/roles.ts` centralizes several role/scope helpers, but every public function still needs its own appropriate guard. Platform-wide authority must not be inferred for tenant users missing a tenant ID.
 
+Platform admins can enable or disable new `events` rows through the platform event logging control in Settings. It defaults to enabled; the setting is stored globally and enforced by the shared event writer for every tenant. Turning it off preserves existing rows and suppresses new audit/activity rows, so tenant administrators cannot change or bypass the policy.
+
 The phone/password provider relies on the installed `@convex-dev/auth` credentials flow for failed-login throttling. In the installed package, the default is 10 failed password attempts per hour per existing auth-account ID, with one attempt replenished every six minutes; a successful sign-in clears that account's counter. This is not an IP/device-wide throttle, and unknown phone numbers do not create account-keyed counters. The provider returns the same generic invalid-credentials message for missing accounts and wrong passwords. Review this policy against the deployment's abuse controls before increasing account lockout strictness; no custom limiter or hosted abuse test is currently established.
 
 Tenant IDs supplied by a client are not authorization. Scope reads and writes through the authenticated user, validate related records, and avoid returning more data than a screen needs. AI providers receive tenant data; minimize sensitive fields and preserve provider/configuration boundaries.

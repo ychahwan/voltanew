@@ -14,6 +14,7 @@ import {
   canApprovePayments,
 } from "./roles";
 import { ROLES, currencyValidator } from "./schema";
+import { writeEvent } from "./events";
 import { isSyntheticOfficePayment } from "./overrideReconcile";
 import { LIMITS } from "../lib/limits";
 import {
@@ -858,7 +859,7 @@ export const record = aggregateMutation({
       createdAt: Date.now(),
     });
 
-    await ctx.db.insert("events", {
+    await writeEvent(ctx, {
       tenantId: bill.tenantId,
       type: "payment.created",
       entity: "payments",
@@ -1032,7 +1033,7 @@ export const approve = aggregateMutation({
       historyReadBudget,
     );
 
-    await ctx.db.insert("events", {
+    await writeEvent(ctx, {
       tenantId: payment.tenantId,
       type: "payment.approved",
       entity: "payments",
@@ -1215,7 +1216,7 @@ async function doApproveMany(
         reviewedAt: now,
       });
       rejectedCount++;
-      await ctx.db.insert("events", {
+      await writeEvent(ctx, {
         tenantId: p.tenantId,
         type: "payment.rejected",
         entity: "payments",
@@ -1238,7 +1239,7 @@ async function doApproveMany(
       billsChanged.add(p.billId);
       approvedCount++;
       approvedTotal += p.amount;
-      await ctx.db.insert("events", {
+      await writeEvent(ctx, {
         tenantId: p.tenantId,
         type: "payment.approved",
         entity: "payments",
@@ -1255,7 +1256,7 @@ async function doApproveMany(
         reviewedAt: now,
       });
       rejectedCount++;
-      await ctx.db.insert("events", {
+      await writeEvent(ctx, {
         tenantId: p.tenantId,
         type: "payment.rejected",
         entity: "payments",
@@ -1377,7 +1378,7 @@ export const recordInternal = aggregateInternalMutation({
       collectedBy: args.collectedBy,
       createdAt: Date.now(),
     });
-    await ctx.db.insert("events", {
+    await writeEvent(ctx, {
       tenantId: args.tenantId,
       type: "payment.created",
       entity: "payments",
@@ -1448,7 +1449,7 @@ export const approveInternal = aggregateInternalMutation({
       bill.clientId,
       historyReadBudget,
     );
-    await ctx.db.insert("events", {
+    await writeEvent(ctx, {
       tenantId: payment.tenantId,
       type: "payment.approved",
       entity: "payments",
@@ -1508,7 +1509,7 @@ export const reject = aggregateMutation({
       note: args.reason ?? payment.note,
     });
 
-    await ctx.db.insert("events", {
+    await writeEvent(ctx, {
       tenantId: payment.tenantId,
       type: "payment.rejected",
       entity: "payments",
@@ -1590,7 +1591,7 @@ export const changeApprovedStatus = aggregateMutation({
       bill.clientId,
       historyReadBudget,
     );
-    await ctx.db.insert("events", {
+    await writeEvent(ctx, {
       tenantId: payment.tenantId,
       type: "payment.status_changed",
       entity: "payments",
@@ -1660,7 +1661,7 @@ export const removeMany = aggregateMutation({
     for (const payment of payments) {
       if (!payment) continue;
       await ctx.db.delete(payment._id);
-      await ctx.db.insert("events", {
+      await writeEvent(ctx, {
         tenantId,
         type: "payment.deleted",
         entity: "payments",

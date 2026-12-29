@@ -59,6 +59,7 @@ import {
   canCollect,
 } from "./roles";
 import { BILL_STATUSES, ROLES, currencyValidator } from "./schema";
+import { writeEvent } from "./events";
 import {
   MAX_BALANCE_HISTORY_DOCUMENTS,
   recalculateClientBalance,
@@ -1504,7 +1505,7 @@ async function logEvent(
   summary?: string,
   actorId?: Id<"users">,
 ) {
-  await ctx.db.insert("events", {
+  await writeEvent(ctx, {
     tenantId,
     type,
     entity,

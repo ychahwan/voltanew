@@ -106,6 +106,14 @@ const schema = defineSchema(
         filterFields: ["tenantId", "role"],
       }),
 
+    // Singleton platform policy. Missing row defaults event recording to on.
+    platformSettings: defineTable({
+      key: v.literal("global"),
+      eventsEnabled: v.boolean(),
+      updatedAt: v.number(),
+      updatedBy: v.id("users"),
+    }).index("by_key", ["key"]),
+
     // ── Tenancy ──────────────────────────────────────────────────────────────
     tenants: defineTable({
       name: v.string(),
