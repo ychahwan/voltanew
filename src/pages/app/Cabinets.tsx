@@ -53,6 +53,7 @@ import {
   CircleCheck,
   CircleOff,
   Eye,
+  Globe,
   MapPin,
   Pencil,
   PlugZap,
@@ -82,8 +83,6 @@ import {
   type CabinetEditTarget,
   type CabinetOption,
 } from "./cabinets/cabinet-types";
-
-
 
 export default function Cabinets() {
   const { user } = useAuth();
@@ -146,6 +145,7 @@ export default function Cabinets() {
   });
   const overviewCounts = useQuery(api.overview.summary, {});
   const deviceCounts = useQuery(api.network.directoryCounts, {});
+  const internetCounts = useQuery(api.internet.counts, {});
   const total = overviewCounts?.available ? overviewCounts.cabinetCount : null;
   const offline = overviewCounts?.available
     ? overviewCounts.offlineCabinetCount
@@ -156,8 +156,12 @@ export default function Cabinets() {
       overviewCounts.maintenanceCabinetCount
     : null;
   const devices =
-    deviceCounts?.switches != null && deviceCounts.tvCables != null
-      ? deviceCounts.switches + deviceCounts.tvCables
+    deviceCounts?.switches != null &&
+    deviceCounts.tvCables != null &&
+    internetCounts?.total != null
+      ? deviceCounts.switches +
+        deviceCounts.tvCables +
+        (internetCounts?.total ?? 0)
       : null;
   const numberFormat = new Intl.NumberFormat(lang);
   const cabinets = cabinetPage?.page ?? [];
@@ -174,7 +178,7 @@ export default function Cabinets() {
   const [taskCtx, setTaskCtx] = useState<StatusTaskContext | null>(null);
   const [parentCabinetSearch, setParentCabinetSearch] = useState("");
   const [form, setForm] = useState({
-    kind: "tv" as "tv" | "electricity",
+    kind: "tv" as "tv" | "electricity" | "internet",
     status: "operational" as Cabinet["status"],
     name: "",
     code: "",
@@ -204,10 +208,23 @@ export default function Cabinets() {
         }
       : "skip",
   );
+  const internetCabinetOptions = useQuery(
+    api.network.searchCabinetOptions,
+    canManageNetwork
+      ? {
+          q: parentCabinetSearch,
+          kind: "internet",
+          selectedIds: form.parentCabinetId ? [form.parentCabinetId] : [],
+        }
+      : "skip",
+  );
   const parentCabinetOptions: CabinetOption[] =
-    (form.kind === "tv" ? tvCabinetOptions : electricityCabinetOptions)?.filter(
-      (cabinet) => !edit || cabinet._id !== edit._id,
-    ) ?? [];
+    (form.kind === "internet"
+      ? internetCabinetOptions
+      : form.kind === "tv"
+        ? tvCabinetOptions
+        : electricityCabinetOptions
+    )?.filter((cabinet) => !edit || cabinet._id !== edit._id) ?? [];
 
   const openEdit = useCallback((c: CabinetEditTarget) => {
     setEdit(c);
@@ -371,14 +388,26 @@ export default function Cabinets() {
       render: (c) => (
         <Badge
           variant="outline"
-          className={`gap-1 ${c.kind === "tv" ? "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300" : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"}`}
+          className={`gap-1 ${
+            c.kind === "tv"
+              ? "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300"
+              : c.kind === "internet"
+                ? "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-300"
+                : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+          }`}
         >
           {c.kind === "tv" ? (
             <Tv className="size-3" />
+          ) : c.kind === "internet" ? (
+            <Globe className="size-3" />
           ) : (
             <Zap className="size-3" />
           )}
-          {c.kind === "tv" ? t("TV") : t("Electricity")}
+          {c.kind === "internet"
+            ? t("Internet")
+            : c.kind === "tv"
+              ? t("TV")
+              : t("Electricity")}
         </Badge>
       ),
     },
@@ -407,14 +436,23 @@ export default function Cabinets() {
             className="inline-flex items-center gap-1.5 text-muted-foreground"
             title={
               c.deviceCountAvailable
-                ? t(c.kind === "tv" ? "TV cables: {n}" : "Switches: {n}", {
-                    n: n ?? 0,
-                  })
+                ? t(
+                    c.kind === "internet"
+                      ? "Internet cables: {n}"
+                      : c.kind === "tv"
+                        ? "TV cables: {n}"
+                        : "Switches: {n}",
+                    {
+                      n: n ?? 0,
+                    },
+                  )
                 : t("Device count unavailable")
             }
           >
             {c.kind === "tv" ? (
               <Tv className="size-3.5" />
+            ) : c.kind === "internet" ? (
+              <Globe className="size-3.5" />
             ) : (
               <Zap className="size-3.5" />
             )}
@@ -557,13 +595,17 @@ export default function Cabinets() {
                     value={form.kind}
                     disabled={!!edit}
                     onValueChange={(v) =>
-                      setForm({ ...form, kind: v as "tv" | "electricity" })
+                      setForm({
+                        ...form,
+                        kind: v as "tv" | "electricity" | "internet",
+                      })
                     }
                   >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="internet">{t("Internet")}</SelectItem>
                       <SelectItem value="tv">{t("TV")}</SelectItem>
                       <SelectItem value="electricity">
                         {t("Electricity")}
@@ -578,7 +620,7 @@ export default function Cabinets() {
                     value={form.code}
                     disabled={!!edit}
                     onChange={(e) => setForm({ ...form, code: e.target.value })}
-                    placeholder="TV-A"
+                    placeholder="CAB-001"
                   />
                 </div>
               </div>
@@ -589,7 +631,7 @@ export default function Cabinets() {
                   maxLength={LIMITS.name}
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="TV Cabinet A"
+                  placeholder={t("Main cabinet")}
                 />
               </div>
               <div className="space-y-1.5">
@@ -601,7 +643,7 @@ export default function Cabinets() {
                   onChange={(e) =>
                     setForm({ ...form, location: e.target.value })
                   }
-                  placeholder="Main street, bldg 12"
+                  placeholder={t("Main street, bldg 12")}
                 />
               </div>
               <div className="space-y-1.5">
@@ -837,7 +879,10 @@ export default function Cabinets() {
                   label: t("Kind"),
                   options: CABINET_KINDS.map((kind) => ({
                     value: kind,
-                    label: t(kind === "tv" ? "TV" : "Electricity"),
+                    label:
+                      kind === "internet"
+                        ? t("Internet")
+                        : t(kind === "tv" ? "TV" : "Electricity"),
                   })),
                   match: (c, v) => c.kind === v,
                 },

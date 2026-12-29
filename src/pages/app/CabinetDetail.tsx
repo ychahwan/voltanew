@@ -1,3 +1,4 @@
+import { InternetServices } from "./network/internet-services";
 import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { api } from "@/convex/_generated/api";
@@ -13,6 +14,7 @@ import {
   Camera,
   Gauge,
   GitFork,
+  Globe,
   History,
   Link2,
   MapPin,
@@ -93,6 +95,7 @@ export default function CabinetDetail() {
   const { t } = useLanguage();
   const { id } = useParams();
   const { user } = useAuth();
+  const [internetOpen, setInternetOpen] = useState(false);
   const canManageNetwork =
     user?.role === ROLES.TENANT_ADMIN ||
     user?.role === ROLES.PLATFORM_ADMIN ||
@@ -105,7 +108,12 @@ export default function CabinetDetail() {
   } | null>(null);
   const data = useQuery(api.cabinets.detailHeader, { id: id ?? "" });
   const currentCabinetId = data?.cabinet._id;
-  const defaultTab = data?.cabinet.kind === "tv" ? "cables" : "switches";
+  const defaultTab =
+    data?.cabinet.kind === "internet"
+      ? "internet"
+      : data?.cabinet.kind === "tv"
+        ? "cables"
+        : "switches";
   const activeTab =
     currentCabinetId && tabSelection?.cabinetId === currentCabinetId
       ? tabSelection.value
@@ -224,6 +232,7 @@ export default function CabinetDetail() {
       allCabinets.map((cabinet) => ({
         ...cabinet,
         amperage: topologyStatsById.get(cabinet._id)?.amperage,
+        internetCount: topologyStatsById.get(cabinet._id)?.internetCount,
         switchCount: topologyStatsById.get(cabinet._id)?.switchCount,
         customerCount: topologyStatsById.get(cabinet._id)?.customerCount,
         alertSwitches: suspendedSwitchCounts.get(cabinet._id) ?? 0,
@@ -757,81 +766,84 @@ export default function CabinetDetail() {
         <AssetActions
           to={`/app/network/switches/${s._id}`}
           viewLabel={t("View switch details")}
-          directActions={canManageNetwork && (
-            <>
-              <AssetActionButton
-                label={
-                  s.waived
-                    ? t("Remove waiver (resume billing)")
-                    : t("Waive from billing")
-                }
-                disabled={
-                  pendingAssetActions.has(s._id) ||
-                  s.clientStatus === "archived"
-                }
-                onClick={() =>
-                  void performAssetAction(s._id, async () => {
-                    try {
-                      await updateSwitchMut({ id: s._id, waived: !s.waived });
-                      toast.success(
-                        !s.waived
-                          ? t("{code} waived — excluded from billing", {
-                              code: s.code,
-                            })
-                          : t("{code} back on normal billing", {
-                              code: s.code,
-                            }),
-                      );
-                    } catch (e) {
-                      toast.error(friendlyError(e, t("Update failed")));
-                    }
-                  })
-                }
-              >
-                <BadgePercent />
-              </AssetActionButton>
-              <AssetActionButton
-                label={
-                  s.status === "active"
-                    ? t("Disable switch")
-                    : t("Enable switch")
-                }
-                disabled={
-                  s.status === "archived" || pendingAssetActions.has(s._id)
-                }
-                onClick={() =>
-                  void performAssetAction(s._id, async () => {
-                    // Archived switches are out of service for good; don't
-                    // offer the enable/disable toggle (valid transitions
-                    // only: active ↔ suspended).
-                    if (s.status !== "active" && s.status !== "suspended")
-                      return;
-                    const next = s.status === "active" ? "suspended" : "active";
-                    try {
-                      await updateSwitchMut({ id: s._id, status: next });
-                      toast.success(
-                        t("{code} {state}", {
-                          code: s.code,
-                          state:
-                            next === "active" ? t("enabled") : t("disabled"),
-                        }),
-                      );
-                      setTaskCtx({
-                        entityLabel: `${t("Switch")} ${s.code}`,
-                        status: next,
-                        zone: cab.zone,
-                        tenantId: user?.tenantId,
-                      });
-                    } catch (e) {
-                      toast.error(friendlyError(e, t("Update failed")));
-                    }
-                  })
-                }
-              >
-                {s.status === "active" ? <PowerOff /> : <Power />}
-              </AssetActionButton>
-            </>
-          )}
+          directActions={
+            canManageNetwork && (
+              <>
+                <AssetActionButton
+                  label={
+                    s.waived
+                      ? t("Remove waiver (resume billing)")
+                      : t("Waive from billing")
+                  }
+                  disabled={
+                    pendingAssetActions.has(s._id) ||
+                    s.clientStatus === "archived"
+                  }
+                  onClick={() =>
+                    void performAssetAction(s._id, async () => {
+                      try {
+                        await updateSwitchMut({ id: s._id, waived: !s.waived });
+                        toast.success(
+                          !s.waived
+                            ? t("{code} waived — excluded from billing", {
+                                code: s.code,
+                              })
+                            : t("{code} back on normal billing", {
+                                code: s.code,
+                              }),
+                        );
+                      } catch (e) {
+                        toast.error(friendlyError(e, t("Update failed")));
+                      }
+                    })
+                  }
+                >
+                  <BadgePercent />
+                </AssetActionButton>
+                <AssetActionButton
+                  label={
+                    s.status === "active"
+                      ? t("Disable switch")
+                      : t("Enable switch")
+                  }
+                  disabled={
+                    s.status === "archived" || pendingAssetActions.has(s._id)
+                  }
+                  onClick={() =>
+                    void performAssetAction(s._id, async () => {
+                      // Archived switches are out of service for good; don't
+                      // offer the enable/disable toggle (valid transitions
+                      // only: active ↔ suspended).
+                      if (s.status !== "active" && s.status !== "suspended")
+                        return;
+                      const next =
+                        s.status === "active" ? "suspended" : "active";
+                      try {
+                        await updateSwitchMut({ id: s._id, status: next });
+                        toast.success(
+                          t("{code} {state}", {
+                            code: s.code,
+                            state:
+                              next === "active" ? t("enabled") : t("disabled"),
+                          }),
+                        );
+                        setTaskCtx({
+                          entityLabel: `${t("Switch")} ${s.code}`,
+                          status: next,
+                          zone: cab.zone,
+                          tenantId: user?.tenantId,
+                        });
+                      } catch (e) {
+                        toast.error(friendlyError(e, t("Update failed")));
+                      }
+                    })
+                  }
+                >
+                  {s.status === "active" ? <PowerOff /> : <Power />}
+                </AssetActionButton>
+              </>
+            )
+          }
         >
           {canManageNetwork && (
             <>
@@ -910,79 +922,84 @@ export default function CabinetDetail() {
         <AssetActions
           to={`/app/network/cables/${c._id}`}
           viewLabel={t("View cable details")}
-          directActions={canManageNetwork && (
-            <>
-              <AssetActionButton
-                label={
-                  c.waived
-                    ? t("Remove waiver (resume billing)")
-                    : t("Waive from billing")
-                }
-                disabled={
-                  pendingAssetActions.has(c._id) ||
-                  c.clientStatus === "archived"
-                }
-                onClick={() =>
-                  void performAssetAction(c._id, async () => {
-                    try {
-                      await updateCable({ id: c._id, waived: !c.waived });
-                      toast.success(
-                        !c.waived
-                          ? t("{code} waived — excluded from billing", {
-                              code: c.code,
-                            })
-                          : t("{code} back on normal billing", {
-                              code: c.code,
-                            }),
-                      );
-                    } catch (e) {
-                      toast.error(friendlyError(e, t("Update failed")));
-                    }
-                  })
-                }
-              >
-                <BadgePercent />
-              </AssetActionButton>
-              <AssetActionButton
-                label={
-                  c.status === "active" ? t("Disable cable") : t("Enable cable")
-                }
-                disabled={
-                  c.status === "archived" || pendingAssetActions.has(c._id)
-                }
-                onClick={() =>
-                  void performAssetAction(c._id, async () => {
-                    // Archived cables are out of service for good; don't
-                    // offer the enable/disable toggle (valid transitions
-                    // only: active ↔ suspended).
-                    if (c.status !== "active" && c.status !== "suspended")
-                      return;
-                    const next = c.status === "active" ? "suspended" : "active";
-                    try {
-                      await updateCable({ id: c._id, status: next });
-                      toast.success(
-                        t("{code} {state}", {
-                          code: c.code,
-                          state:
-                            next === "active" ? t("enabled") : t("disabled"),
-                        }),
-                      );
-                      setTaskCtx({
-                        entityLabel: `${t("TV cable")} ${c.code}`,
-                        status: next,
-                        zone: cab.zone,
-                        tenantId: user?.tenantId,
-                      });
-                    } catch (e) {
-                      toast.error(friendlyError(e, t("Update failed")));
-                    }
-                  })
-                }
-              >
-                {c.status === "active" ? <PowerOff /> : <Power />}
-              </AssetActionButton>
-            </>
-          )}
+          directActions={
+            canManageNetwork && (
+              <>
+                <AssetActionButton
+                  label={
+                    c.waived
+                      ? t("Remove waiver (resume billing)")
+                      : t("Waive from billing")
+                  }
+                  disabled={
+                    pendingAssetActions.has(c._id) ||
+                    c.clientStatus === "archived"
+                  }
+                  onClick={() =>
+                    void performAssetAction(c._id, async () => {
+                      try {
+                        await updateCable({ id: c._id, waived: !c.waived });
+                        toast.success(
+                          !c.waived
+                            ? t("{code} waived — excluded from billing", {
+                                code: c.code,
+                              })
+                            : t("{code} back on normal billing", {
+                                code: c.code,
+                              }),
+                        );
+                      } catch (e) {
+                        toast.error(friendlyError(e, t("Update failed")));
+                      }
+                    })
+                  }
+                >
+                  <BadgePercent />
+                </AssetActionButton>
+                <AssetActionButton
+                  label={
+                    c.status === "active"
+                      ? t("Disable cable")
+                      : t("Enable cable")
+                  }
+                  disabled={
+                    c.status === "archived" || pendingAssetActions.has(c._id)
+                  }
+                  onClick={() =>
+                    void performAssetAction(c._id, async () => {
+                      // Archived cables are out of service for good; don't
+                      // offer the enable/disable toggle (valid transitions
+                      // only: active ↔ suspended).
+                      if (c.status !== "active" && c.status !== "suspended")
+                        return;
+                      const next =
+                        c.status === "active" ? "suspended" : "active";
+                      try {
+                        await updateCable({ id: c._id, status: next });
+                        toast.success(
+                          t("{code} {state}", {
+                            code: c.code,
+                            state:
+                              next === "active" ? t("enabled") : t("disabled"),
+                          }),
+                        );
+                        setTaskCtx({
+                          entityLabel: `${t("TV cable")} ${c.code}`,
+                          status: next,
+                          zone: cab.zone,
+                          tenantId: user?.tenantId,
+                        });
+                      } catch (e) {
+                        toast.error(friendlyError(e, t("Update failed")));
+                      }
+                    })
+                  }
+                >
+                  {c.status === "active" ? <PowerOff /> : <Power />}
+                </AssetActionButton>
+              </>
+            )
+          }
         />
       ),
     },
@@ -1060,10 +1077,16 @@ export default function CabinetDetail() {
             <Badge variant="outline" className="gap-1">
               {cab.kind === "tv" ? (
                 <Tv className="size-3" />
+              ) : cab.kind === "internet" ? (
+                <Globe className="size-3" />
               ) : (
                 <Zap className="size-3" />
               )}
-              {cab.kind === "tv" ? t("TV") : t("Electricity")}
+              {cab.kind === "internet"
+                ? t("Internet")
+                : cab.kind === "tv"
+                  ? t("TV")
+                  : t("Electricity")}
             </Badge>
             <StatusBadge status={cab.status} />
           </p>
@@ -1078,6 +1101,7 @@ export default function CabinetDetail() {
             <Button
               variant="outline"
               size="sm"
+              disabled={cab.kind === "internet"}
               onClick={() => setMapKind(cab.kind === "tv" ? "cable" : "switch")}
             >
               <Link2 className="size-4" /> {t("Map existing")}
@@ -1085,12 +1109,17 @@ export default function CabinetDetail() {
             <Button
               size="sm"
               onClick={() => {
-                if (cab.kind === "tv") setAddCableOpen(true);
+                if (cab.kind === "internet") setInternetOpen(true);
+                else if (cab.kind === "tv") setAddCableOpen(true);
                 else setAddSwitchOpen(true);
               }}
             >
               <Plus className="size-4" />
-              {cab.kind === "tv" ? t("New cable") : t("New switch")}
+              {cab.kind === "internet"
+                ? t("New Internet cable")
+                : cab.kind === "tv"
+                  ? t("New cable")
+                  : t("New switch")}
             </Button>
           </div>
         )}
@@ -1113,7 +1142,9 @@ export default function CabinetDetail() {
                 </p>
                 {isValidMapCoordinate(cab.gpsLat, cab.gpsLng) && (
                   <Button asChild size="sm" variant="outline">
-                    <Link to={`/app/map?cabinet=${encodeURIComponent(cab._id)}`}>
+                    <Link
+                      to={`/app/map?cabinet=${encodeURIComponent(cab._id)}`}
+                    >
                       <MapPin className="size-4" /> {t("View on map")}
                     </Link>
                   </Button>
@@ -1245,6 +1276,11 @@ export default function CabinetDetail() {
                 >
                   {switchRows.length}
                 </Badge>
+              </TabsTrigger>
+            )}
+            {cab.kind === "internet" && (
+              <TabsTrigger value="internet" className="h-7 gap-1.5 px-3 text-sm">
+                <Globe className="size-3.5" /> {t("Internet Cables")}
               </TabsTrigger>
             )}
             {cab.kind === "tv" && (
@@ -1413,6 +1449,16 @@ export default function CabinetDetail() {
                   )}
                 </p>
               )}
+          </TabsContent>
+        )}
+        {cab.kind === "internet" && (
+          <TabsContent value="internet" className="mt-4">
+            <InternetServices
+              canManage={canManageNetwork}
+              cabinetId={cab._id}
+              open={internetOpen}
+              onOpenChange={setInternetOpen}
+            />
           </TabsContent>
         )}
         {cab.kind === "tv" && (

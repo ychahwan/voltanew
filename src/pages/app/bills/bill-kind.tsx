@@ -5,12 +5,14 @@ import { cn } from "@/lib/utils";
 import { Shuffle, Tv, Zap } from "lucide-react";
 
 const BILL_KIND_LABEL: Record<BillServiceType, string> = {
+  internet: "Internet",
   tv: "Cable",
   electricity: "Electricity",
   mixed: "Mixed",
 };
 
 const BILL_KIND_BADGE: Record<BillServiceType, string> = {
+  internet: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
   tv: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
   electricity:
     "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",

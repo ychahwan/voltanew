@@ -44,7 +44,7 @@ export interface ComputedBill {
   total: Money;
 }
 
-export type BillServiceType = "tv" | "electricity" | "mixed";
+export type BillServiceType = "tv" | "electricity" | "internet" | "mixed";
 
 /**
  * What a bill (or any set of bill lines) charges for, derived from the line
@@ -59,14 +59,18 @@ export type BillServiceType = "tv" | "electricity" | "mixed";
 export function billServiceTypeFromLines(
   lines: Array<{ key: string }>,
 ): BillServiceType {
+  let hasInternet = false;
   let hasTv = false;
   let hasElec = false;
   for (const l of lines) {
     if (l.key === "vat") continue;
-    if (l.key.startsWith("tv:")) hasTv = true;
-    else if (l.key.startsWith("sw:") || l.key.startsWith("elec:")) hasElec = true;
+    if (l.key.startsWith("internet:")) hasInternet = true;
+    else if (l.key.startsWith("tv:")) hasTv = true;
+    else if (l.key.startsWith("sw:") || l.key.startsWith("elec:"))
+      hasElec = true;
   }
-  if (hasTv && hasElec) return "mixed";
+  if (Number(hasTv) + Number(hasElec) + Number(hasInternet) > 1) return "mixed";
+  if (hasInternet) return "internet";
   if (hasElec) return "electricity";
   return "tv";
 }
@@ -76,14 +80,22 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
     input.kwh !== null &&
     (!Number.isSafeInteger(input.kwh) || input.kwh < 0)
   ) {
-    throw new Error("Consumption must be a non-negative safe integer kWh value");
+    throw new Error(
+      "Consumption must be a non-negative safe integer kWh value",
+    );
   }
   for (const line of input.lines) {
     if (!Number.isFinite(line.quantity) || line.quantity < 0) {
       throw new Error("Bill line quantity must be finite and non-negative");
     }
-    if (line.key.startsWith("sw:") && line.key.endsWith(":kwh") && !Number.isSafeInteger(line.quantity)) {
-      throw new Error("Consumption line quantity must be a non-negative safe integer kWh value");
+    if (
+      line.key.startsWith("sw:") &&
+      line.key.endsWith(":kwh") &&
+      !Number.isSafeInteger(line.quantity)
+    ) {
+      throw new Error(
+        "Consumption line quantity must be a non-negative safe integer kWh value",
+      );
     }
   }
   const lines: BillLine[] = input.lines.map((l) => ({
@@ -96,13 +108,14 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
   const consumptionLines = lines.filter(
     (line) => line.key.startsWith("sw:") && line.key.endsWith(":kwh"),
   );
-  const switchConsumption = consumptionLines
-    .reduce((sum, line) => {
-      const next = sum + line.quantity;
-      if (!Number.isSafeInteger(next)) throw new Error("Bill consumption exceeds safe integer kWh");
-      return next;
-    }, 0);
-  let kwh: number | null = consumptionLines.length > 0 ? switchConsumption : null;
+  const switchConsumption = consumptionLines.reduce((sum, line) => {
+    const next = sum + line.quantity;
+    if (!Number.isSafeInteger(next))
+      throw new Error("Bill consumption exceeds safe integer kWh");
+    return next;
+  }, 0);
+  let kwh: number | null =
+    consumptionLines.length > 0 ? switchConsumption : null;
   if (input.kwh !== null && input.kwhRate !== null) {
     kwh = input.kwh;
     const amount = mulMoney(input.kwhRate, input.kwh);
@@ -183,7 +196,8 @@ export function aggregatePaymentsByBill(
       throw new Error("Payment amount must be positive safe integer cents");
     }
     const agg = byBill.get(p.billId) ?? { paidAmount: 0, pendingAmount: 0 };
-    const next = (p.status === "approved" ? agg.paidAmount : agg.pendingAmount) + p.amount;
+    const next =
+      (p.status === "approved" ? agg.paidAmount : agg.pendingAmount) + p.amount;
     if (!Number.isSafeInteger(next)) {
       throw new Error("Payment total exceeds safe integer cents");
     }

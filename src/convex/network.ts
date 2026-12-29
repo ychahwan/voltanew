@@ -1,3 +1,5 @@
+import { validateActivationDate } from "../lib/service-proration";
+import { internetPlanForMonth } from "../lib/internet-plan";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { query, type QueryCtx } from "./_generated/server";
@@ -548,7 +550,11 @@ export const searchClientOptions = query({
 export const searchCabinetOptions = query({
   args: {
     q: v.string(),
-    kind: v.union(v.literal("tv"), v.literal("electricity")),
+    kind: v.union(
+      v.literal("tv"),
+      v.literal("electricity"),
+      v.literal("internet"),
+    ),
     selectedIds: v.array(v.id("cabinets")),
   },
   handler: async (ctx, args) => {
@@ -635,6 +641,7 @@ const priceModeValidator = v.union(
 
 export const createTvCable = mutation({
   args: {
+    activationDate: v.optional(v.string()),
     clientId: v.id("clients"),
     cabinetId: v.id("cabinets"),
     code: v.string(),
@@ -682,6 +689,9 @@ export const createTvCable = mutation({
       priceMode: args.priceMode ?? "official",
       percentOf: args.priceMode === "percent" ? args.percentOf : undefined,
       waived: args.waived ?? false,
+      activationDate: args.activationDate
+        ? validateActivationDate(args.activationDate)
+        : undefined,
       status: "active",
     });
     await audit(ctx, {
@@ -709,6 +719,7 @@ export const createTvCable = mutation({
 
 export const updateTvCable = mutation({
   args: {
+    activationDate: v.optional(v.string()),
     id: v.string(),
     price: v.optional(v.number()),
     priceMode: v.optional(priceModeValidator),
@@ -751,6 +762,10 @@ export const updateTvCable = mutation({
       );
     }
     const patch: Partial<typeof cable> = {};
+    if (args.activationDate !== undefined)
+      patch.activationDate = args.activationDate
+        ? validateActivationDate(args.activationDate)
+        : undefined;
     const pricingChanged =
       args.price !== undefined ||
       args.priceMode !== undefined ||
@@ -802,6 +817,7 @@ export const updateTvCable = mutation({
     await ctx.db.patch(cableId, patch);
 
     const changes: string[] = [];
+    if (args.activationDate !== undefined) changes.push(`activation date → ${args.activationDate || "full month"}`);
     if (args.status !== undefined && args.status !== cable.status)
       changes.push(`status ${cable.status} → ${args.status}`);
     if (args.waived !== undefined && args.waived !== (cable.waived ?? false))
@@ -1148,7 +1164,11 @@ export const mappingCandidates = query({
 /** Bounded tenant-scoped candidate search for mapping an asset to a client. */
 export const clientMappingCandidates = query({
   args: {
-    kind: v.union(v.literal("cable"), v.literal("switch")),
+    kind: v.union(
+      v.literal("cable"),
+      v.literal("switch"),
+      v.literal("internet"),
+    ),
     clientId: v.id("clients"),
     search: v.optional(v.string()),
   },
@@ -1163,10 +1183,90 @@ export const clientMappingCandidates = query({
     // Avoid loading a tenant-wide candidate page while the operator is still
     // entering a search term. Codes are canonical uppercase prefixes.
     if (search && search.length < 2) return [];
-    const source = args.kind === "cable" ? "tvCables" : "switches";
+    if (args.kind === "internet") {
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      const rows = await ctx.db
+        .query("internetCables")
+        .withIndex("by_tenant_code", (q) => {
+          const range = q.eq("tenantId", tenantId);
+          return search
+            ? range.gte("code", search).lt("code", `${search}\uffff`)
+            : range;
+        })
+        .take(100);
+      const candidates = rows
+        .filter((row) => row.clientId !== targetClient._id)
+        .slice(0, 30);
+      return Promise.all(
+        candidates.map(async (row) => {
+          const [owner, cabinet, plan] = await Promise.all([
+            ctx.db.get(row.clientId),
+            ctx.db.get(row.cabinetId),
+            ctx.db.get(internetPlanForMonth(row, currentMonth)),
+          ]);
+          return {
+            kind: "internet" as const,
+            id: row._id,
+            code: row.code,
+            meta: plan?.tenantId === tenantId ? plan.name : "Internet cable",
+            status: row.status,
+            clientName:
+              owner?.tenantId === tenantId
+                ? `${owner.name} ${owner.family ?? ""}`
+                    .replace(/\s+/g, " ")
+                    .trim()
+                : "—",
+            currentCabinetCode:
+              cabinet?.tenantId === tenantId ? cabinet.code : "—",
+          };
+        }),
+      );
+    }
+    if (args.kind === "cable") {
+      const rows = search
+        ? await ctx.db
+            .query("tvCables")
+            .withIndex("by_tenant_code", (q) =>
+              q
+                .eq("tenantId", tenantId)
+                .gte("code", search)
+                .lt("code", `${search}\uffff`),
+            )
+            .take(100)
+        : await ctx.db
+            .query("tvCables")
+            .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+            .take(100);
+      const candidates = rows
+        .filter((row) => row.clientId !== targetClient._id)
+        .slice(0, 30);
+      return Promise.all(
+        candidates.map(async (row) => {
+          const [owner, cabinet] = await Promise.all([
+            ctx.db.get(row.clientId),
+            ctx.db.get(row.cabinetId),
+          ]);
+          return {
+            kind: "cable" as const,
+            id: row._id,
+            code: row.code,
+            meta: "TV cable",
+            status: row.status,
+            clientName:
+              owner?.tenantId === tenantId
+                ? `${owner.name} ${owner.family ?? ""}`
+                    .replace(/\s+/g, " ")
+                    .trim()
+                : "—",
+            currentCabinetCode:
+              cabinet?.tenantId === tenantId ? cabinet.code : "—",
+          };
+        }),
+      );
+    }
     const rows = search
       ? await ctx.db
-          .query(source)
+          .query("switches")
           .withIndex("by_tenant_code", (q) =>
             q
               .eq("tenantId", tenantId)
@@ -1175,7 +1275,7 @@ export const clientMappingCandidates = query({
           )
           .take(100)
       : await ctx.db
-          .query(source)
+          .query("switches")
           .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
           .take(100);
     const candidates = rows
@@ -1188,10 +1288,10 @@ export const clientMappingCandidates = query({
           ctx.db.get(row.cabinetId),
         ]);
         return {
-          kind: args.kind,
+          kind: "switch" as const,
           id: row._id,
           code: row.code,
-          meta: "type" in row ? row.type : "TV cable",
+          meta: row.type,
           status: row.status,
           clientName:
             owner?.tenantId === tenantId
@@ -1235,6 +1335,7 @@ export const suspendedSwitchCounts = query({
 
 export const createSwitch = mutation({
   args: {
+    activationDate: v.optional(v.string()),
     clientId: v.id("clients"),
     cabinetId: v.id("cabinets"),
     code: v.string(),
@@ -1293,6 +1394,9 @@ export const createSwitch = mutation({
       priceMode: args.priceMode ?? "official",
       percentOf: args.priceMode === "percent" ? args.percentOf : undefined,
       waived: args.waived ?? false,
+      activationDate: args.activationDate
+        ? validateActivationDate(args.activationDate)
+        : undefined,
       status: "active",
     });
     await audit(ctx, {
@@ -1320,6 +1424,7 @@ export const createSwitch = mutation({
 
 export const updateSwitch = mutation({
   args: {
+    activationDate: v.optional(v.string()),
     id: v.string(),
     cableCode: v.optional(v.string()),
     type: v.optional(v.string()), // canonical label from the tenant's catalog
@@ -1377,6 +1482,10 @@ export const updateSwitch = mutation({
       }
     }
     const patch: Partial<typeof sw> = {};
+    if (args.activationDate !== undefined)
+      patch.activationDate = args.activationDate
+        ? validateActivationDate(args.activationDate)
+        : undefined;
     if (args.cableCode !== undefined)
       patch.cableCode = args.cableCode.trim().toUpperCase();
     if (args.type !== undefined) patch.type = args.type;
@@ -1432,6 +1541,7 @@ export const updateSwitch = mutation({
     await ctx.db.patch(switchId, patch);
 
     const changes: string[] = [];
+    if (args.activationDate !== undefined) changes.push(`activation date → ${args.activationDate || "full month"}`);
     if (args.status !== undefined && args.status !== sw.status)
       changes.push(`status ${sw.status} → ${args.status}`);
     if (args.waived !== undefined && args.waived !== (sw.waived ?? false))

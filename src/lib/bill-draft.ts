@@ -1,3 +1,4 @@
+import { prorateMonthlyFee } from "./service-proration";
 /**
  * Bill draft-line composition — the single source of truth used by both
  * billing paths (tenant-wide generation and the per-client chunked
@@ -14,6 +15,7 @@ import { resolveSwitchFixedCost, type SwitchTypeDef } from "./switch-types";
 
 /** Structural subset of a tvCables doc (keeps the builder testable). */
 export interface CableLike {
+  activationDate?: string;
   code: string;
   price?: number;
   priceMode?: "official" | "fixed" | "percent";
@@ -23,6 +25,7 @@ export interface CableLike {
 
 /** Structural subset of a switches doc. */
 export interface SwitchLike {
+  activationDate?: string;
   _id: string;
   code: string;
   type: string;
@@ -53,6 +56,14 @@ export interface ClientServices {
   cables: CableLike[];
   switches: SwitchLike[];
   readings: ReadingLike[];
+  internet?: Array<{
+    code: string;
+    activationDate: string;
+    name: string;
+    allowanceGb: number;
+    monthlyPrice: number;
+    waived?: boolean;
+  }>;
 }
 
 /**
@@ -63,10 +74,35 @@ export interface ClientServices {
 export function buildBillDraftLines(
   services: ClientServices,
   settings: BillPricingSettings,
+  period?: { year: number; month: number },
 ): DraftLine[] {
   const catalog = settings.switchTypes ?? [];
   const switchFixedCost = settings.switchFixedCost ?? 0;
   const draftLines: DraftLine[] = [];
+  function fixedLine(line: DraftLine, activationDate?: string) {
+    if (!period && activationDate)
+      throw new Error("Billing period required for proration");
+    const prorated = period
+      ? prorateMonthlyFee(
+          line.unitPrice,
+          activationDate,
+          period.year,
+          period.month,
+        )
+      : { amount: line.unitPrice, note: "" };
+    if (
+      period &&
+      activationDate &&
+      activationDate.slice(0, 7) >
+        `${period.year}-${String(period.month).padStart(2, "0")}`
+    )
+      return;
+    draftLines.push({
+      ...line,
+      unitPrice: prorated.amount,
+      label: line.label + prorated.note,
+    });
+  }
 
   // Waived cables/switches are skipped individually — a bill only charges
   // non-waived services.
@@ -77,15 +113,23 @@ export function buildBillDraftLines(
         : cable.priceMode === "percent"
           ? { mode: "percent", value: cable.percentOf ?? 100 }
           : undefined;
-    const official = cable.priceMode === "fixed" ? null : settings.defaultCablePrice;
-    const unitPrice = resolveServicePrice(override, official) ?? settings.defaultCablePrice;
-    const pctNote = cable.priceMode === "percent" && cable.percentOf ? ` (${cable.percentOf}% fee)` : "";
-    draftLines.push({
-      key: `tv:${cable.code}`,
-      label: `TV cable ${cable.code}${pctNote}`,
-      unitPrice,
-      quantity: 1,
-    });
+    const official =
+      cable.priceMode === "fixed" ? null : settings.defaultCablePrice;
+    const unitPrice =
+      resolveServicePrice(override, official) ?? settings.defaultCablePrice;
+    const pctNote =
+      cable.priceMode === "percent" && cable.percentOf
+        ? ` (${cable.percentOf}% fee)`
+        : "";
+    fixedLine(
+      {
+        key: `tv:${cable.code}`,
+        label: `TV cable ${cable.code}${pctNote}`,
+        unitPrice,
+        quantity: 1,
+      },
+      cable.activationDate,
+    );
   }
 
   for (const sw of billableServices(services.switches as Array<SwitchLike>)) {
@@ -99,12 +143,15 @@ export function buildBillDraftLines(
     // an infrastructure fee charged once per active switch, on top of the
     // switch's own fixed price or consumption bill. Zero/absent = disabled.
     if (switchFixedCost > 0) {
-      draftLines.push({
-        key: `sw:${sw.code}:fixed-cost`,
-        label: `Switch ${sw.code} fixed cost`,
-        unitPrice: switchFixedCost,
-        quantity: 1,
-      });
+      fixedLine(
+        {
+          key: `sw:${sw.code}:fixed-cost`,
+          label: `Switch ${sw.code} fixed cost`,
+          unitPrice: switchFixedCost,
+          quantity: 1,
+        },
+        sw.activationDate,
+      );
     }
     const override: PriceOverride | undefined =
       sw.priceMode === "fixed"
@@ -123,8 +170,13 @@ export function buildBillDraftLines(
               ? { mode: "fixed", value: sw.price }
               : undefined;
         const rate =
-          resolveServicePrice(rateOverride, settings.kwhRate ?? 0) ?? settings.kwhRate ?? 0;
-        const pctNote = sw.priceMode === "percent" && sw.percentOf ? ` (${sw.percentOf}% fee)` : "";
+          resolveServicePrice(rateOverride, settings.kwhRate ?? 0) ??
+          settings.kwhRate ??
+          0;
+        const pctNote =
+          sw.priceMode === "percent" && sw.percentOf
+            ? ` (${sw.percentOf}% fee)`
+            : "";
         draftLines.push({
           key: `sw:${sw.code}:kwh`,
           label: `Electricity ${sw.code} (${reading.kwh} kWh)${pctNote}`,
@@ -133,19 +185,37 @@ export function buildBillDraftLines(
         });
       }
     } else {
-      const fixedPrice = resolveServicePrice(
-        override,
-        sw.priceMode === "fixed" ? null : officialFixed,
-      ) ?? officialFixed;
-      const pctNote = sw.priceMode === "percent" && sw.percentOf ? ` (${sw.percentOf}% fee)` : "";
-      draftLines.push({
-        key: `sw:${sw.code}:fixed`,
-        label: `Electricity ${sw.code} (${sw.type})${pctNote}`,
-        unitPrice: fixedPrice,
-        quantity: 1,
-      });
+      const fixedPrice =
+        resolveServicePrice(
+          override,
+          sw.priceMode === "fixed" ? null : officialFixed,
+        ) ?? officialFixed;
+      const pctNote =
+        sw.priceMode === "percent" && sw.percentOf
+          ? ` (${sw.percentOf}% fee)`
+          : "";
+      fixedLine(
+        {
+          key: `sw:${sw.code}:fixed`,
+          label: `Electricity ${sw.code} (${sw.type})${pctNote}`,
+          unitPrice: fixedPrice,
+          quantity: 1,
+        },
+        sw.activationDate,
+      );
     }
   }
 
+  for (const cable of billableServices(services.internet ?? [])) {
+    fixedLine(
+      {
+        key: `internet:${cable.code}`,
+        label: `Internet ${cable.code} — ${cable.name} (${cable.allowanceGb} GB)`,
+        unitPrice: cable.monthlyPrice,
+        quantity: 1,
+      },
+      cable.activationDate,
+    );
+  }
   return draftLines;
 }

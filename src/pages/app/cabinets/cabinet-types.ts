@@ -23,7 +23,7 @@ export type TopologyCabinet = FunctionReturnType<
 export type CabinetOption = FunctionReturnType<
   typeof api.network.searchCabinetOptions
 >[number];
-export const CABINET_KINDS = ["tv", "electricity"] as const;
+export const CABINET_KINDS = ["tv", "electricity", "internet"] as const;
 export const CABINET_STATES: Cabinet["status"][] = [
   "operational",
   "maintenance",

@@ -9,6 +9,7 @@ export type Switch = FunctionReturnType<typeof api.network.switchPage>["page"][n
 export type PricingMode = "official" | "fixed" | "percent";
 export type AssetStatus = "active" | "suspended" | "archived";
 export type CableForm = {
+  activationDate?: string;
   clientId: Id<"clients"> | "";
   cabinetId: Id<"cabinets"> | "";
   code: string;

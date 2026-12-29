@@ -36,6 +36,24 @@ describe("DataTable resettable selection", () => {
 });
 
 describe("bounded cursor page navigation", () => {
+  it.each([
+    [2026, 11, "", 25],
+    [2025, 12, "", 25],
+    [2026, 12, "client-42", 25],
+    [2026, 12, "", 10],
+  ])("resets Bills to its first page when period, search or size changes (%j)", (...scope) => {
+    const state = {
+      queryKey: JSON.stringify([2026, 12, "", 25]),
+      cursors: [null, "bill-page-2"],
+      pageIndex: 1,
+    };
+    expect(getCursorPageState(state, JSON.stringify(scope))).toEqual({
+      queryKey: JSON.stringify(scope),
+      cursors: [null],
+      pageIndex: 0,
+    });
+  });
+
   it("resets cursor history when the query scope changes", () => {
     const state = { queryKey: "tenant-a", cursors: [null, "cursor-a"], pageIndex: 1 };
     expect(getCursorPageState(state, "tenant-b")).toEqual({

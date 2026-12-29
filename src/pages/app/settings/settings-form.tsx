@@ -1,3 +1,4 @@
+import { InternetPlans } from "../network/internet-services";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -447,7 +448,7 @@ export function SettingsForm({
         <CardHeader>
           <CardTitle className="text-base">{t("Billing")}</CardTitle>
           <CardDescription>
-            {t("Currency and default cable TV fee.")}
+            {t("Billing currency and exchange rate.")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -468,83 +469,51 @@ export function SettingsForm({
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>{t("Default TV cable fee")}</Label>
+              <Label htmlFor="usd-lbp-rate">
+                {t("USD → LBP exchange rate")}
+              </Label>
               <Input
+                id="usd-lbp-rate"
                 maxLength={LIMITS.numeric}
-                value={cablePrice}
-                onChange={(e) => setCablePrice(e.target.value)}
+                value={usdLbpRate}
+                onChange={(e) => setUsdLbpRate(e.target.value)}
+                inputMode="decimal"
+                placeholder={t("e.g. 89000")}
+                data-testid="usd-lbp-rate"
               />
               <p className="text-xs text-muted-foreground">
                 {t(
-                  "Per cable per month; override per cable on the Network page.",
+                  "How many LBP one US dollar buys — used for currency reference. Leave empty if not used.",
                 )}
               </p>
             </div>
-          </div>
-          <div className="space-y-1.5 sm:max-w-xs">
-            <Label htmlFor="usd-lbp-rate">{t("USD → LBP exchange rate")}</Label>
-            <Input
-              id="usd-lbp-rate"
-              maxLength={LIMITS.numeric}
-              value={usdLbpRate}
-              onChange={(e) => setUsdLbpRate(e.target.value)}
-              inputMode="decimal"
-              placeholder={t("e.g. 89000")}
-              data-testid="usd-lbp-rate"
-            />
-            <p className="text-xs text-muted-foreground">
-              {t(
-                "How many LBP one US dollar buys — used for currency reference. Leave empty if not used.",
-              )}
-            </p>
           </div>
         </CardContent>
       </Card>
 
+      <InternetPlans />
+
       <Card className="card-layered rounded-2xl">
         <CardHeader>
-          <CardTitle className="text-base">
-            {t("TVA / VAT (optional)")}
-          </CardTitle>
+          <CardTitle className="text-base">{t("TV cables")}</CardTitle>
           <CardDescription>
-            {t(
-              "Off by default. When enabled, a VAT line is added to every new bill at the given rate. Tenants that don't charge TVA leave it off and no TVA ever appears on their bills.",
-            )}
+            {t("Default monthly fee for TV cables.")}
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between gap-4 rounded-xl border bg-muted/30 px-4 py-3">
-            <div>
-              <Label htmlFor="vat-enabled">{t("Charge TVA on bills")}</Label>
-              <p className="text-xs text-muted-foreground">
-                {t(
-                  "Applies to bills generated after saving — existing bills keep their original amounts.",
-                )}
-              </p>
-            </div>
-            <Switch
-              id="vat-enabled"
-              checked={vatEnabled}
-              onCheckedChange={setVatEnabled}
+        <CardContent>
+          <div className="space-y-1.5 sm:max-w-xs">
+            <Label>{t("Default TV cable fee")}</Label>
+            <Input
+              maxLength={LIMITS.numeric}
+              value={cablePrice}
+              onChange={(e) => setCablePrice(e.target.value)}
             />
+            <p className="text-xs text-muted-foreground">
+              {t(
+                "Per cable per month; override per cable on the Network page.",
+              )}
+            </p>
           </div>
-          {vatEnabled && (
-            <div className="space-y-1.5 sm:max-w-xs">
-              <Label>{t("TVA rate (%)")}</Label>
-              <Input
-                maxLength={LIMITS.numeric}
-                value={vatRate}
-                onChange={(e) => setVatRate(e.target.value)}
-                inputMode="decimal"
-                placeholder={t("e.g. 10")}
-              />
-              <p className="text-xs text-muted-foreground">
-                {t(
-                  "Whole or decimal percent between 0 and 100, e.g. 10 or 10.5.",
-                )}
-              </p>
-            </div>
-          )}
         </CardContent>
       </Card>
 
@@ -769,6 +738,53 @@ export function SettingsForm({
               )}
             </p>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="card-layered rounded-2xl">
+        <CardHeader>
+          <CardTitle className="text-base">
+            {t("TVA / VAT (optional)")}
+          </CardTitle>
+          <CardDescription>
+            {t(
+              "Off by default. When enabled, a VAT line is added to every new bill at the given rate. Tenants that don't charge TVA leave it off and no TVA ever appears on their bills.",
+            )}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center justify-between gap-4 rounded-xl border bg-muted/30 px-4 py-3">
+            <div>
+              <Label htmlFor="vat-enabled">{t("Charge TVA on bills")}</Label>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "Applies to bills generated after saving — existing bills keep their original amounts.",
+                )}
+              </p>
+            </div>
+            <Switch
+              id="vat-enabled"
+              checked={vatEnabled}
+              onCheckedChange={setVatEnabled}
+            />
+          </div>
+          {vatEnabled && (
+            <div className="space-y-1.5 sm:max-w-xs">
+              <Label>{t("TVA rate (%)")}</Label>
+              <Input
+                maxLength={LIMITS.numeric}
+                value={vatRate}
+                onChange={(e) => setVatRate(e.target.value)}
+                inputMode="decimal"
+                placeholder={t("e.g. 10")}
+              />
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "Whole or decimal percent between 0 and 100, e.g. 10 or 10.5.",
+                )}
+              </p>
+            </div>
+          )}
         </CardContent>
       </Card>
 

@@ -17,7 +17,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { assessCabinetImpact, assessCabinetOutage } from "@/lib/cabinet-impact";
 import { CABINET_STATUS_STYLE } from "@/lib/format";
 import {
@@ -45,7 +49,11 @@ import {
   ChevronDown,
 } from "lucide-react";
 
-import { STATUS_COLORS, cabinetPinIcon, type Cabinet } from "./network-map/network-map-types";
+import {
+  STATUS_COLORS,
+  cabinetPinIcon,
+  type Cabinet,
+} from "./network-map/network-map-types";
 import { ImpactMetric, SummaryItem } from "./network-map/network-map-summary";
 
 export default function NetworkMap() {
@@ -91,7 +99,9 @@ export default function NetworkMap() {
   const [simulatedCabinetIds, setSimulatedCabinetIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [pendingSimulationId, setPendingSimulationId] = useState<string | null>(null);
+  const [pendingSimulationId, setPendingSimulationId] = useState<string | null>(
+    null,
+  );
   // Both map views need the complete tenant topology so filters, connections,
   // impact estimates, and map pins never silently represent only page one.
   useEffect(() => {
@@ -105,13 +115,17 @@ export default function NetworkMap() {
   const requestedCabinetId = searchParams.get("cabinet");
   const focusedLocation = useRef<string | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const markersRef = useRef<Map<string, { marker: L.Marker; kind: string; status: string }>>(new Map());
-  const flowLinesRef = useRef<Array<{
-    line: L.Polyline;
-    fromId: string;
-    toId: string;
-    degraded: boolean;
-  }>>([]);
+  const markersRef = useRef<
+    Map<string, { marker: L.Marker; kind: string; status: string }>
+  >(new Map());
+  const flowLinesRef = useRef<
+    Array<{
+      line: L.Polyline;
+      fromId: string;
+      toId: string;
+      degraded: boolean;
+    }>
+  >([]);
 
   // Zone options: configured zones first, then any zone seen on cabinets.
   const zoneOptions = useMemo(() => {
@@ -145,39 +159,48 @@ export default function NetworkMap() {
     if (pendingSimulationId) return;
     if (
       topologyStatsStatus === "CanLoadMore" &&
-      (topologyStatsResults.length < cabinets.length || cabinetPageStatus === "Exhausted")
+      (topologyStatsResults.length < cabinets.length ||
+        cabinetPageStatus === "Exhausted")
     ) {
       const missingSummaries = cabinets.length - topologyStatsResults.length;
-      loadMoreTopologyStats(missingSummaries > 0 ? Math.min(8, missingSummaries) : 8);
+      loadMoreTopologyStats(
+        missingSummaries > 0 ? Math.min(8, missingSummaries) : 8,
+      );
     }
-  }, [cabinets.length, cabinetPageStatus, topologyStatsStatus, topologyStatsResults.length, loadMoreTopologyStats, pendingSimulationId]);
+  }, [
+    cabinets.length,
+    cabinetPageStatus,
+    topologyStatsStatus,
+    topologyStatsResults.length,
+    loadMoreTopologyStats,
+    pendingSimulationId,
+  ]);
 
   const impactInputs = useMemo(
-    () => cabinets.map((cabinet) => ({
-      id: cabinet._id,
-      parentId: cabinet.parentCabinetId,
-      amperage: topologyStatsById.get(cabinet._id)?.amperage,
-      switchCount: topologyStatsById.get(cabinet._id)?.switchCount,
-      customerCount: topologyStatsById.get(cabinet._id)?.customerCount,
-    })),
+    () =>
+      cabinets.map((cabinet) => ({
+        id: cabinet._id,
+        parentId: cabinet.parentCabinetId,
+        amperage: topologyStatsById.get(cabinet._id)?.amperage,
+        internetCount: topologyStatsById.get(cabinet._id)?.internetCount,
+        switchCount: topologyStatsById.get(cabinet._id)?.switchCount,
+        customerCount: topologyStatsById.get(cabinet._id)?.customerCount,
+      })),
     [cabinets, topologyStatsById],
   );
 
   const impactAssessment = useMemo(
-    () =>
-      selected
-        ? assessCabinetImpact(impactInputs, selected)
-        : null,
+    () => (selected ? assessCabinetImpact(impactInputs, selected) : null),
     [impactInputs, selected],
   );
 
   const completeNetworkLoaded =
-    cabinetPages.status === "Exhausted" &&
-    topologyStatsStatus === "Exhausted";
+    cabinetPages.status === "Exhausted" && topologyStatsStatus === "Exhausted";
 
   const effectiveSimulatedCabinetIds = useMemo(() => {
     const ids = new Set(simulatedCabinetIds);
-    if (pendingSimulationId && completeNetworkLoaded) ids.add(pendingSimulationId);
+    if (pendingSimulationId && completeNetworkLoaded)
+      ids.add(pendingSimulationId);
     return ids;
   }, [simulatedCabinetIds, pendingSimulationId, completeNetworkLoaded]);
   const outageAssessment = useMemo(
@@ -200,7 +223,11 @@ export default function NetworkMap() {
       loadMoreTopologyStats(8);
       return;
     }
-    if (topologyStatsStatus === "LoadingFirstPage" || topologyStatsStatus === "LoadingMore") return;
+    if (
+      topologyStatsStatus === "LoadingFirstPage" ||
+      topologyStatsStatus === "LoadingMore"
+    )
+      return;
     // Once both streams are exhausted, the pending ID is included in the
     // derived simulation set. User interaction commits or clears it.
   }, [
@@ -238,14 +265,25 @@ export default function NetworkMap() {
   const geo = useMemo(() => {
     if (cabinetPages.status === "Exhausted") {
       return filteredCabinets
-        .filter((c) => c.gpsLat != null && c.gpsLng != null && isValidMapCoordinate(c.gpsLat, c.gpsLng))
+        .filter(
+          (c) =>
+            c.gpsLat != null &&
+            c.gpsLng != null &&
+            isValidMapCoordinate(c.gpsLat, c.gpsLng),
+        )
         .map((c) => ({ id: c._id, lat: c.gpsLat!, lng: c.gpsLng! }));
     }
     return [];
   }, [cabinetPages.status, filteredCabinets]);
 
   const missing = useMemo(
-    () => filteredCabinets.filter((c) => c.gpsLat == null || c.gpsLng == null || !isValidMapCoordinate(c.gpsLat, c.gpsLng)),
+    () =>
+      filteredCabinets.filter(
+        (c) =>
+          c.gpsLat == null ||
+          c.gpsLng == null ||
+          !isValidMapCoordinate(c.gpsLat, c.gpsLng),
+      ),
     [filteredCabinets],
   );
 
@@ -258,8 +296,19 @@ export default function NetworkMap() {
     for (const c of filteredCabinets) {
       if (!c.parentCabinetId || !visible.has(c.parentCabinetId)) continue;
       const parent = cabinetById.get(c.parentCabinetId);
-      if (!parent || parent.gpsLat == null || parent.gpsLng == null || !isValidMapCoordinate(parent.gpsLat, parent.gpsLng)) continue;
-      if (c.gpsLat == null || c.gpsLng == null || !isValidMapCoordinate(c.gpsLat, c.gpsLng)) continue;
+      if (
+        !parent ||
+        parent.gpsLat == null ||
+        parent.gpsLng == null ||
+        !isValidMapCoordinate(parent.gpsLat, parent.gpsLng)
+      )
+        continue;
+      if (
+        c.gpsLat == null ||
+        c.gpsLng == null ||
+        !isValidMapCoordinate(c.gpsLat, c.gpsLng)
+      )
+        continue;
       edges.push({ from: parent, to: c });
     }
     return edges;
@@ -271,7 +320,12 @@ export default function NetworkMap() {
     setSelected(cabinetId);
     const map = mapRef.current;
     const cab = cabinetById.get(cabinetId);
-    if (map && cab?.gpsLat != null && cab.gpsLng != null && isValidMapCoordinate(cab.gpsLat, cab.gpsLng)) {
+    if (
+      map &&
+      cab?.gpsLat != null &&
+      cab.gpsLng != null &&
+      isValidMapCoordinate(cab.gpsLat, cab.gpsLng)
+    ) {
       map.flyTo([cab.gpsLat, cab.gpsLng], Math.max(map.getZoom(), 15), {
         duration: 0.6,
       });
@@ -301,7 +355,10 @@ export default function NetworkMap() {
       return; // container already initialized (StrictMode remount edge)
     }
     mapRef.current = map;
-    map.setView([DEFAULT_NETWORK_MAP_CENTER.lat, DEFAULT_NETWORK_MAP_CENTER.lng], 12);
+    map.setView(
+      [DEFAULT_NETWORK_MAP_CENTER.lat, DEFAULT_NETWORK_MAP_CENTER.lng],
+      12,
+    );
     const streets = L.tileLayer(NETWORK_MAP_TILE_URL, {
       attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
@@ -310,10 +367,13 @@ export default function NetworkMap() {
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
       { attribution: "Tiles &copy; Esri", maxZoom: 19 },
     );
-    const terrain = L.tileLayer("https://tile.opentopomap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenTopoMap, OpenStreetMap contributors",
-      maxZoom: 17,
-    });
+    const terrain = L.tileLayer(
+      "https://tile.opentopomap.org/{z}/{x}/{y}.png",
+      {
+        attribution: "&copy; OpenTopoMap, OpenStreetMap contributors",
+        maxZoom: 17,
+      },
+    );
     streets.addTo(map);
     L.control
       .layers(
@@ -335,7 +395,9 @@ export default function NetworkMap() {
     for (const e of flowEdges) {
       const broken =
         e.to.status !== "operational" || e.from.status !== "operational";
-      const impacted = simulatedAffectedIds.has(e.from._id) || simulatedAffectedIds.has(e.to._id);
+      const impacted =
+        simulatedAffectedIds.has(e.from._id) ||
+        simulatedAffectedIds.has(e.to._id);
       const line = L.polyline(
         [
           [e.from.gpsLat!, e.from.gpsLng!],
@@ -363,14 +425,21 @@ export default function NetworkMap() {
 
     {
       for (const c of filteredCabinets) {
-        if (c.gpsLat == null || c.gpsLng == null || !isValidMapCoordinate(c.gpsLat, c.gpsLng)) continue;
+        if (
+          c.gpsLat == null ||
+          c.gpsLng == null ||
+          !isValidMapCoordinate(c.gpsLat, c.gpsLng)
+        )
+          continue;
         const marker = L.marker([c.gpsLat, c.gpsLng], {
           icon: cabinetPinIcon(
             c.kind,
             c.status,
             selectedRef.current === c._id,
             simulatedAffectedIds.has(c._id)
-              ? effectiveSimulatedCabinetIds.has(c._id) ? "tripped" : "no-supply"
+              ? effectiveSimulatedCabinetIds.has(c._id)
+                ? "tripped"
+                : "no-supply"
               : undefined,
           ),
           title: `${c.code} · ${c.status}`,
@@ -392,7 +461,11 @@ export default function NetworkMap() {
       if (mapRef.current !== map) return;
       map.invalidateSize({ pan: false });
       // Wait until topology paging is finished so a later page cannot reset the initial focus.
-      if (requestedCabinetId && cabinetPagesLoaded && focusedLocation.current !== locationKey) {
+      if (
+        requestedCabinetId &&
+        cabinetPagesLoaded &&
+        focusedLocation.current !== locationKey
+      ) {
         const entry = markerRegistry.get(requestedCabinetId);
         if (entry) {
           focusedLocation.current = locationKey;
@@ -427,15 +500,20 @@ export default function NetworkMap() {
     for (const [id, entry] of markersRef.current) {
       const isSel = id === selected;
       const simulated = simulatedAffectedIds.has(id)
-        ? effectiveSimulatedCabinetIds.has(id) ? "tripped" : "no-supply"
+        ? effectiveSimulatedCabinetIds.has(id)
+          ? "tripped"
+          : "no-supply"
         : undefined;
-      entry.marker.setIcon(cabinetPinIcon(entry.kind, entry.status, isSel, simulated));
+      entry.marker.setIcon(
+        cabinetPinIcon(entry.kind, entry.status, isSel, simulated),
+      );
     }
   }, [selected, simulatedAffectedIds, effectiveSimulatedCabinetIds]);
 
   useEffect(() => {
     for (const { line, fromId, toId, degraded } of flowLinesRef.current) {
-      const impacted = simulatedAffectedIds.has(fromId) || simulatedAffectedIds.has(toId);
+      const impacted =
+        simulatedAffectedIds.has(fromId) || simulatedAffectedIds.has(toId);
       line.setStyle({
         color: impacted ? "#ef4444" : degraded ? "#f59e0b" : "#6366f1",
         weight: impacted ? 3 : degraded ? 2 : 2.5,
@@ -448,7 +526,9 @@ export default function NetworkMap() {
   const [maximized, setMaximized] = useState(false);
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const frame = window.requestAnimationFrame(() => mapRef.current?.invalidateSize({ pan: false }));
+    const frame = window.requestAnimationFrame(() =>
+      mapRef.current?.invalidateSize({ pan: false }),
+    );
     if (!maximized) return () => window.cancelAnimationFrame(frame);
     const root = document.documentElement;
     const previousOverflow = root.style.overflow;
@@ -467,12 +547,14 @@ export default function NetworkMap() {
   }, [maximized]);
 
   const toggleSelectedSimulation = () => {
-    if (!selectedCabinet || (pendingSimulationId && !completeNetworkLoaded)) return;
+    if (!selectedCabinet || (pendingSimulationId && !completeNetworkLoaded))
+      return;
     const next = new Set(effectiveSimulatedCabinetIds);
     if (next.has(selectedCabinet._id)) {
       next.delete(selectedCabinet._id);
       setSimulatedCabinetIds(next);
-      if (pendingSimulationId === selectedCabinet._id) setPendingSimulationId(null);
+      if (pendingSimulationId === selectedCabinet._id)
+        setPendingSimulationId(null);
       return;
     }
     next.add(selectedCabinet._id);
@@ -481,19 +563,26 @@ export default function NetworkMap() {
   };
 
   const matchingSearch = cabinets.filter((cabinet) =>
-    [cabinet.code, cabinet.name, cabinet.zone ?? "", cabinet.location ?? ""].some((value) =>
+    [
+      cabinet.code,
+      cabinet.name,
+      cabinet.zone ?? "",
+      cabinet.location ?? "",
+    ].some((value) =>
       value.toLowerCase().includes(cabinetSearch.trim().toLowerCase()),
     ),
   );
   const selectedMapCabinet = selected ? cabinetById.get(selected) : undefined;
-  const impact = (outageAssessment ?? impactAssessment) ?? null;
+  const impact = outageAssessment ?? impactAssessment ?? null;
   const simulating = effectiveSimulatedCabinetIds.size > 0;
 
   return (
     <div
       className={cn(
         "flex w-full min-w-0 flex-col gap-3",
-        maximized ? "fixed inset-0 z-50 overflow-auto bg-background p-3" : "h-[calc(100dvh-7.5rem)] min-h-[520px]",
+        maximized
+          ? "fixed inset-0 z-50 overflow-auto bg-background p-3"
+          : "h-[calc(100dvh-7.5rem)] min-h-[520px]",
       )}
       data-maximized={maximized}
     >
@@ -507,14 +596,42 @@ export default function NetworkMap() {
             {t("Click a pin to locate it · double-click to open details.")}
           </p>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-label={t("Network cabinet summary")}>
+        <div
+          className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+          aria-label={t("Network cabinet summary")}
+        >
           <SummaryItem label={t("Cabinets")} value={cabinets.length} />
-          <SummaryItem label={t("Operational")} value={cabinets.filter((cabinet) => cabinet.status === "operational").length} tone="good" />
-          <SummaryItem label={t("Need attention")} value={cabinets.filter((cabinet) => cabinet.status !== "operational").length} tone="warn" />
-          <SummaryItem label={t("Matching cabinets")} value={filteredCabinets.length} />
-          <Button asChild variant="outline" size="sm"><Link to="/app/map/diagram">{t("Network diagram")}</Link></Button>
-          <Button ref={fullscreenButton} variant="outline" size="sm" onClick={() => setMaximized(!maximized)}>
-            {maximized ? <Minimize /> : <Maximize />}{t(maximized ? "Exit full screen" : "Full screen")}
+          <SummaryItem
+            label={t("Operational")}
+            value={
+              cabinets.filter((cabinet) => cabinet.status === "operational")
+                .length
+            }
+            tone="good"
+          />
+          <SummaryItem
+            label={t("Need attention")}
+            value={
+              cabinets.filter((cabinet) => cabinet.status !== "operational")
+                .length
+            }
+            tone="warn"
+          />
+          <SummaryItem
+            label={t("Matching cabinets")}
+            value={filteredCabinets.length}
+          />
+          <Button asChild variant="outline" size="sm">
+            <Link to="/app/map/diagram">{t("Network diagram")}</Link>
+          </Button>
+          <Button
+            ref={fullscreenButton}
+            variant="outline"
+            size="sm"
+            onClick={() => setMaximized(!maximized)}
+          >
+            {maximized ? <Minimize /> : <Maximize />}
+            {t(maximized ? "Exit full screen" : "Full screen")}
           </Button>
         </div>
       </div>
@@ -522,67 +639,179 @@ export default function NetworkMap() {
       <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-card p-2">
         <div className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input type="search" value={cabinetSearch} onFocus={() => setSearchOpen(true)}
-            onChange={(event) => { setCabinetSearch(event.target.value); setSearchOpen(true); }}
-            aria-label={t("Search cabinets")} placeholder={t("Search code, name, or zone…")}
-            className="h-9 w-full ps-8 pe-8" />
-          {cabinetSearch && <button type="button" onClick={() => { setCabinetSearch(""); setSearchOpen(false); }} aria-label={t("Clear search")} className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>}
+          <Input
+            type="search"
+            value={cabinetSearch}
+            onFocus={() => setSearchOpen(true)}
+            onChange={(event) => {
+              setCabinetSearch(event.target.value);
+              setSearchOpen(true);
+            }}
+            aria-label={t("Search cabinets")}
+            placeholder={t("Search code, name, or zone…")}
+            className="h-9 w-full ps-8 pe-8"
+          />
+          {cabinetSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                setCabinetSearch("");
+                setSearchOpen(false);
+              }}
+              aria-label={t("Clear search")}
+              className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
           {searchOpen && cabinetSearch.trim().length > 0 && (
             <div className="absolute inset-x-0 top-11 z-[1000] max-h-72 overflow-auto rounded-xl border bg-popover p-1 shadow-xl">
               {matchingSearch.slice(0, 10).map((cabinet) => (
-                <button key={cabinet._id} type="button" onClick={() => { selectCabinet(cabinet._id); setCabinetSearch(cabinet.code); setSearchOpen(false); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-accent">
-                  <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: STATUS_COLORS[cabinet.status] }} />
-                  <span className="font-mono font-semibold">{cabinet.code}</span><span className="min-w-0 flex-1 truncate">{cabinet.name}</span><span className="text-xs text-muted-foreground">{cabinet.zone}</span>
+                <button
+                  key={cabinet._id}
+                  type="button"
+                  onClick={() => {
+                    selectCabinet(cabinet._id);
+                    setCabinetSearch(cabinet.code);
+                    setSearchOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-accent"
+                >
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: STATUS_COLORS[cabinet.status] }}
+                  />
+                  <span className="font-mono font-semibold">
+                    {cabinet.code}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {cabinet.name}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {cabinet.zone}
+                  </span>
                 </button>
               ))}
-              {matchingSearch.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">{t("No cabinets match that search.")}</p>}
+              {matchingSearch.length === 0 && (
+                <p className="px-3 py-4 text-sm text-muted-foreground">
+                  {t("No cabinets match that search.")}
+                </p>
+              )}
             </div>
           )}
         </div>
         <Select value={kindFilter} onValueChange={setKindFilter}>
-          <SelectTrigger className="h-9 w-[150px]"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-9 w-[150px]">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{t("All kinds")}</SelectItem>
-            <SelectItem value="electricity">{t("Electricity cabinets")}</SelectItem>
+            <SelectItem value="electricity">
+              {t("Electricity cabinets")}
+            </SelectItem>
+            <SelectItem value="internet">{t("Internet cabinets")}</SelectItem>
             <SelectItem value="tv">{t("TV cabinets")}</SelectItem>
           </SelectContent>
         </Select>
         <Select value={zoneFilter} onValueChange={setZoneFilter}>
-          <SelectTrigger className="h-9 w-[150px]"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-9 w-[150px]">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{t("All zones")}</SelectItem>
-            {zoneOptions.map((zone) => <SelectItem key={zone} value={zone}>{zone}</SelectItem>)}
+            {zoneOptions.map((zone) => (
+              <SelectItem key={zone} value={zone}>
+                {zone}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
-        <div className="flex flex-wrap gap-1" role="group" aria-label={t("Filter by cabinet status")}>
-          {[["all", t("All")], ["operational", t("Operational")], ["maintenance", t("Maintenance")], ["offline", t("Offline")]].map(([value, label]) => (
-            <Button key={value} size="sm" variant={statusFilter === value ? "secondary" : "ghost"} className="h-8 px-2.5" aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>{label}</Button>
+        <div
+          className="flex flex-wrap gap-1"
+          role="group"
+          aria-label={t("Filter by cabinet status")}
+        >
+          {[
+            ["all", t("All")],
+            ["operational", t("Operational")],
+            ["maintenance", t("Maintenance")],
+            ["offline", t("Offline")],
+          ].map(([value, label]) => (
+            <Button
+              key={value}
+              size="sm"
+              variant={statusFilter === value ? "secondary" : "ghost"}
+              className="h-8 px-2.5"
+              aria-pressed={statusFilter === value}
+              onClick={() => setStatusFilter(value)}
+            >
+              {label}
+            </Button>
           ))}
         </div>
       </div>
 
       <div className="relative min-h-[26rem] flex-1 sm:min-h-0">
         {/* Always mounted — the map effect targets this node via ref. */}
-        <div ref={containerRef} id="cabinet-map" className="absolute inset-0 z-0 overflow-hidden rounded-2xl border shadow-sm" />
+        <div
+          ref={containerRef}
+          id="cabinet-map"
+          className="absolute inset-0 z-0 overflow-hidden rounded-2xl border shadow-sm"
+        />
 
         {/* Legend: compact, tucked in the top-left corner over the map. */}
         <div className="absolute start-14 top-3 z-[450] hidden max-w-[calc(100%-15rem)] flex-wrap sm:flex items-center gap-x-3 gap-y-1 rounded-lg border bg-background/95 px-2.5 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur">
-          <span className="flex items-center gap-1"><Tv className="size-3.5 text-sky-500" />{t("TV symbol")}</span>
-          <span className="flex items-center gap-1"><Zap className="size-3.5 text-amber-500" />{t("Electricity symbol")}</span>
-          {(["operational", "maintenance", "offline"] as const).map((status) => (
-            <span key={status} className="flex items-center gap-1">
-              <span className="inline-block size-2.5 rounded-full" style={{ background: STATUS_COLORS[status] }} />{t(status)}
-            </span>
-          ))}
           <span className="flex items-center gap-1">
-            <svg width="22" height="8" aria-hidden><line x1="0" y1="4" x2="22" y2="4" stroke="#6366f1" strokeWidth="2" strokeDasharray="5 5" /></svg>{t("feed: parent → child")}
+            <Tv className="size-3.5 text-sky-500" />
+            {t("TV symbol")}
           </span>
           <span className="flex items-center gap-1">
-            <svg width="22" height="8" aria-hidden><line x1="0" y1="4" x2="22" y2="4" stroke="#f59e0b" strokeWidth="2" strokeDasharray="5 5" /></svg>{t("degraded feed")}
+            <Zap className="size-3.5 text-amber-500" />
+            {t("Electricity symbol")}
+          </span>
+          {(["operational", "maintenance", "offline"] as const).map(
+            (status) => (
+              <span key={status} className="flex items-center gap-1">
+                <span
+                  className="inline-block size-2.5 rounded-full"
+                  style={{ background: STATUS_COLORS[status] }}
+                />
+                {t(status)}
+              </span>
+            ),
+          )}
+          <span className="flex items-center gap-1">
+            <svg width="22" height="8" aria-hidden>
+              <line
+                x1="0"
+                y1="4"
+                x2="22"
+                y2="4"
+                stroke="#6366f1"
+                strokeWidth="2"
+                strokeDasharray="5 5"
+              />
+            </svg>
+            {t("feed: parent → child")}
+          </span>
+          <span className="flex items-center gap-1">
+            <svg width="22" height="8" aria-hidden>
+              <line
+                x1="0"
+                y1="4"
+                x2="22"
+                y2="4"
+                stroke="#f59e0b"
+                strokeWidth="2"
+                strokeDasharray="5 5"
+              />
+            </svg>
+            {t("degraded feed")}
           </span>
           {simulating && (
             <span className="flex items-center gap-1 text-destructive">
-              <span className="inline-block size-2.5 rounded-full border-2 border-dashed border-destructive bg-destructive/30" />{t("Simulated off / no supply")}
+              <span className="inline-block size-2.5 rounded-full border-2 border-dashed border-destructive bg-destructive/30" />
+              {t("Simulated off / no supply")}
             </span>
           )}
         </div>
@@ -591,20 +820,37 @@ export default function NetworkMap() {
         <div className="absolute end-3 bottom-8 z-[450]">
           <Popover>
             <PopoverTrigger asChild>
-              <Button size="sm" variant="outline" className="h-8 bg-background/95 shadow-sm backdrop-blur">
-                <MapPin className="size-3.5 text-amber-500" /> {t("Missing GPS")} ({missing.length})
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 bg-background/95 shadow-sm backdrop-blur"
+              >
+                <MapPin className="size-3.5 text-amber-500" />{" "}
+                {t("Missing GPS")} ({missing.length})
               </Button>
             </PopoverTrigger>
-            <PopoverContent side="top" align="end" className="z-[1000] w-80 p-2">
+            <PopoverContent
+              side="top"
+              align="end"
+              className="z-[1000] w-80 p-2"
+            >
               {missing.length === 0 ? (
-                <p className="p-2 text-sm text-muted-foreground">{t("Every cabinet in this filter is mapped.")}</p>
+                <p className="p-2 text-sm text-muted-foreground">
+                  {t("Every cabinet in this filter is mapped.")}
+                </p>
               ) : (
                 <div className="grid max-h-64 gap-1 overflow-auto">
                   {missing.map((c) => (
-                    <Link key={c._id} to={`/app/cabinets/${c._id}`} className="flex min-w-0 items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-sm transition-colors hover:bg-accent/50">
+                    <Link
+                      key={c._id}
+                      to={`/app/cabinets/${c._id}`}
+                      className="flex min-w-0 items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-sm transition-colors hover:bg-accent/50"
+                    >
                       <Radio className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="truncate font-medium">{c.code}</span>
-                      <span className="truncate text-xs text-muted-foreground">{t("add coordinates")}</span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        {t("add coordinates")}
+                      </span>
                     </Link>
                   ))}
                 </div>
@@ -618,8 +864,14 @@ export default function NetworkMap() {
             <Card className="card-layered max-w-sm">
               <CardContent className="flex items-center gap-3 p-4">
                 <Skeleton className="size-8 shrink-0 rounded-full" />
-                <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
-                  {t("Loading all tenant cabinets… {count} loaded", { count: cabinets.length })}
+                <p
+                  className="text-sm text-muted-foreground"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {t("Loading all tenant cabinets… {count} loaded", {
+                    count: cabinets.length,
+                  })}
                 </p>
               </CardContent>
             </Card>
@@ -631,7 +883,9 @@ export default function NetworkMap() {
               <CardContent className="flex flex-col items-center p-10 text-center">
                 <MapPin className="size-8 text-muted-foreground" />
                 <p className="mt-3 text-sm text-muted-foreground">
-                  {t("No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.")}
+                  {t(
+                    "No cabinets match the current filters, or none have GPS coordinates yet. Add latitude/longitude on the Cabinets page.",
+                  )}
                 </p>
               </CardContent>
             </Card>
@@ -647,68 +901,189 @@ export default function NetworkMap() {
                 <LocateFixed className="size-4 shrink-0 text-primary" />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">
-                    {selectedMapCabinet.name} <span className="font-mono text-xs text-muted-foreground">({selectedMapCabinet.code})</span>
+                    {selectedMapCabinet.name}{" "}
+                    <span className="font-mono text-xs text-muted-foreground">
+                      ({selectedMapCabinet.code})
+                    </span>
                   </p>
                   <p className="truncate text-xs text-muted-foreground">
-                    {selectedMapCabinet.location}{selectedMapCabinet.zone ? ` · ${selectedMapCabinet.zone}` : ""}
+                    {selectedMapCabinet.location}
+                    {selectedMapCabinet.zone
+                      ? ` · ${selectedMapCabinet.zone}`
+                      : ""}
                   </p>
                 </div>
-                <Badge className={`shrink-0 border-0 ${CABINET_STATUS_STYLE[selectedMapCabinet.status]}`}>{t(selectedMapCabinet.status)}</Badge>
+                <Badge
+                  className={`shrink-0 border-0 ${CABINET_STATUS_STYLE[selectedMapCabinet.status]}`}
+                >
+                  {t(selectedMapCabinet.status)}
+                </Badge>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-sm:w-full max-sm:shrink">
-                <Button size="sm" onClick={() => navigate(`/app/cabinets/${selectedMapCabinet._id}`)}>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    navigate(`/app/cabinets/${selectedMapCabinet._id}`)
+                  }
+                >
                   <ArrowUpRight className="mr-1 size-3.5" /> {t("Open details")}
                 </Button>
                 <Button
                   size="sm"
                   className={mobileDetailsOpen ? undefined : "max-sm:hidden"}
-                  variant={effectiveSimulatedCabinetIds.has(selectedMapCabinet._id) ? "outline" : "destructive"}
-                  disabled={pendingSimulationId !== null && !completeNetworkLoaded}
+                  variant={
+                    effectiveSimulatedCabinetIds.has(selectedMapCabinet._id)
+                      ? "outline"
+                      : "destructive"
+                  }
+                  disabled={
+                    pendingSimulationId !== null && !completeNetworkLoaded
+                  }
                   onClick={toggleSelectedSimulation}
-                  aria-label={effectiveSimulatedCabinetIds.has(selectedMapCabinet._id)
-                    ? t("Restore simulated outage for {code}", { code: selectedMapCabinet.code })
-                    : t("Simulate {code} off", { code: selectedMapCabinet.code })}
+                  aria-label={
+                    effectiveSimulatedCabinetIds.has(selectedMapCabinet._id)
+                      ? t("Restore simulated outage for {code}", {
+                          code: selectedMapCabinet.code,
+                        })
+                      : t("Simulate {code} off", {
+                          code: selectedMapCabinet.code,
+                        })
+                  }
                 >
-                  {pendingSimulationId === selectedMapCabinet._id && !completeNetworkLoaded
+                  {pendingSimulationId === selectedMapCabinet._id &&
+                  !completeNetworkLoaded
                     ? t("Loading network…")
-                    : effectiveSimulatedCabinetIds.has(selectedMapCabinet._id) ? t("Restore cabinet") : t("Simulate off")}
+                    : effectiveSimulatedCabinetIds.has(selectedMapCabinet._id)
+                      ? t("Restore cabinet")
+                      : t("Simulate off")}
                 </Button>
                 {simulating && (
-                  <Button size="sm" variant="outline" onClick={() => { setSimulatedCabinetIds(new Set()); setPendingSimulationId(null); }}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setSimulatedCabinetIds(new Set());
+                      setPendingSimulationId(null);
+                    }}
+                  >
                     {t("Clear simulations")}
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" className="sm:hidden" aria-expanded={mobileDetailsOpen} aria-label={t("Simulation and impact")} onClick={() => setMobileDetailsOpen((open) => !open)}>
-                  <ChevronDown className={`size-4 transition-transform ${mobileDetailsOpen ? "rotate-180" : ""}`} />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="sm:hidden"
+                  aria-expanded={mobileDetailsOpen}
+                  aria-label={t("Simulation and impact")}
+                  onClick={() => setMobileDetailsOpen((open) => !open)}
+                >
+                  <ChevronDown
+                    className={`size-4 transition-transform ${mobileDetailsOpen ? "rotate-180" : ""}`}
+                  />
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setSelected(null)}>{t("Clear")}</Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelected(null)}
+                >
+                  {t("Clear")}
+                </Button>
               </div>
             </div>
-            <div className={`flex flex-wrap items-start gap-x-6 gap-y-2 border-t pt-2 text-xs max-sm:flex-col max-sm:items-stretch ${mobileDetailsOpen ? "" : "max-sm:hidden"}`} aria-live="polite">
-              <div className="flex items-center gap-3 text-muted-foreground" title={t("Switch rating total and linked customers for this cabinet.")}>
-                <span className="inline-flex items-center gap-1"><Gauge className="size-3" />{formatMetric(selectedCabinetSummary?.amperage, " A")}</span>
-                <span>{formatMetric(selectedCabinetSummary?.switchCount)} {t("switches")}</span>
-                <span className="inline-flex items-center gap-1"><UsersRound className="size-3" />{formatMetric(selectedCabinetSummary?.customerCount)} {t("Clients").toLowerCase()}</span>
+            <div
+              className={`flex flex-wrap items-start gap-x-6 gap-y-2 border-t pt-2 text-xs max-sm:flex-col max-sm:items-stretch ${mobileDetailsOpen ? "" : "max-sm:hidden"}`}
+              aria-live="polite"
+            >
+              <div
+                className="flex items-center gap-3 text-muted-foreground"
+                title={t(
+                  "Switch rating total and linked customers for this cabinet.",
+                )}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Gauge className="size-3" />
+                  {formatMetric(selectedCabinetSummary?.amperage, " A")}
+                </span>
+                <span>
+                  {formatMetric(
+                    selectedCabinet?.kind === "internet"
+                      ? selectedCabinetSummary?.internetCount
+                      : selectedCabinetSummary?.switchCount,
+                  )}{" "}
+                  {selectedCabinet?.kind === "internet"
+                    ? t("Internet cables")
+                    : t("switches")}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <UsersRound className="size-3" />
+                  {formatMetric(selectedCabinetSummary?.customerCount)}{" "}
+                  {t("Clients").toLowerCase()}
+                </span>
               </div>
               {completeNetworkLoaded && impact ? (
-                <div className="grid min-w-0 flex-1 grid-cols-2 items-start gap-x-5 gap-y-1 sm:flex sm:flex-wrap" aria-label={simulating ? t("Simulated impact totals") : t("Potential impact totals")}>
-                  <span className={`col-span-2 inline-flex items-center gap-1 font-medium ${simulating ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`} title={t("Estimate follows this cabinet's recorded downstream links. It does not represent live supply.") + " " + t("Customer links are summed per cabinet and can repeat across cabinets.")}>
-                    <AlertTriangle className="size-3.5" />{simulating ? t("Simulated impact totals") : t("Potential impact totals")}
+                <div
+                  className="grid min-w-0 flex-1 grid-cols-2 items-start gap-x-5 gap-y-1 sm:flex sm:flex-wrap"
+                  aria-label={
+                    simulating
+                      ? t("Simulated impact totals")
+                      : t("Potential impact totals")
+                  }
+                >
+                  <span
+                    className={`col-span-2 inline-flex items-center gap-1 font-medium ${simulating ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`}
+                    title={
+                      t(
+                        "Estimate follows this cabinet's recorded downstream links. It does not represent live supply.",
+                      ) +
+                      " " +
+                      t(
+                        "Customer links are summed per cabinet and can repeat across cabinets.",
+                      )
+                    }
+                  >
+                    <AlertTriangle className="size-3.5" />
+                    {simulating
+                      ? t("Simulated impact totals")
+                      : t("Potential impact totals")}
                   </span>
-                  <ImpactMetric label={t("Total rated amperage")} value={formatMetric(impact.amperage, " A")} />
-                  <ImpactMetric label={t("Linked customers")} value={formatMetric(impact.customerCount)} />
-                  <ImpactMetric label={t("Total cabinets")} value={formatMetric(impact.affectedCabinetCount)} />
-                  <ImpactMetric label={t("Total switches")} value={formatMetric(impact.switchCount)} />
+                  <ImpactMetric
+                    label={t("Total rated amperage")}
+                    value={formatMetric(impact.amperage, " A")}
+                  />
+                  <ImpactMetric
+                    label={t("Linked customers")}
+                    value={formatMetric(impact.customerCount)}
+                  />
+                  <ImpactMetric
+                    label={t("Total cabinets")}
+                    value={formatMetric(impact.affectedCabinetCount)}
+                  />
+                  <ImpactMetric
+                    label={t("Total switches")}
+                    value={formatMetric(impact.switchCount)}
+                  />
                 </div>
               ) : (
                 <p className="text-muted-foreground" role="status">
-                  {pendingSimulationId ? t("Loading all cabinets and summaries for the simulation…") : t("The complete network will load before the simulation is calculated.")}
+                  {pendingSimulationId
+                    ? t(
+                        "Loading all cabinets and summaries for the simulation…",
+                      )
+                    : t(
+                        "The complete network will load before the simulation is calculated.",
+                      )}
                 </p>
               )}
             </div>
             {simulating && (
-              <p className="text-xs font-medium text-destructive" role="status" aria-live="polite">
-                {t("{count} cabinets simulated off", { count: effectiveSimulatedCabinetIds.size })}
+              <p
+                className="text-xs font-medium text-destructive"
+                role="status"
+                aria-live="polite"
+              >
+                {t("{count} cabinets simulated off", {
+                  count: effectiveSimulatedCabinetIds.size,
+                })}
               </p>
             )}
           </div>

@@ -30,6 +30,7 @@ import type * as events from "../events.js";
 import type * as expenses from "../expenses.js";
 import type * as financialAggregates from "../financialAggregates.js";
 import type * as http from "../http.js";
+import type * as internet from "../internet.js";
 import type * as jobLogs from "../jobLogs.js";
 import type * as jobLogsInternal from "../jobLogsInternal.js";
 import type * as jobSchedules from "../jobSchedules.js";
@@ -84,6 +85,7 @@ declare const fullApi: ApiFromModules<{
   expenses: typeof expenses;
   financialAggregates: typeof financialAggregates;
   http: typeof http;
+  internet: typeof internet;
   jobLogs: typeof jobLogs;
   jobLogsInternal: typeof jobLogsInternal;
   jobSchedules: typeof jobSchedules;

@@ -22,9 +22,11 @@ export function cabinetPinIcon(
     : simulated
       ? "#ef4444"
       : "rgba(0,0,0,0.18)";
-  const glyph = kind === "tv" ? "▶" : "⚡";
+  const glyph = kind === "internet" ? "NET" : kind === "tv" ? "▶" : "⚡";
   const size = selected ? 38 : 30;
-  const background = simulated ? "#ef4444" : (STATUS_COLORS[status] ?? "#64748b");
+  const background = simulated
+    ? "#ef4444"
+    : (STATUS_COLORS[status] ?? "#64748b");
   const borderStyle = simulated === "no-supply" ? "dashed" : "solid";
   return L.divIcon({
     className: "",

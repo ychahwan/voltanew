@@ -1,3 +1,4 @@
+import { internetPlanForMonth } from "../lib/internet-plan";
 import { v } from "convex/values";
 import {
   paginationOptsValidator,
@@ -112,7 +113,14 @@ function assertBillPaymentLinks(
 type EnrichedBillListRow = Doc<"bills"> & {
   clientInfo: Pick<
     Doc<"clients">,
-    "name" | "family" | "phone" | "code" | "address" | "building" | "street" | "status"
+    | "name"
+    | "family"
+    | "phone"
+    | "code"
+    | "address"
+    | "building"
+    | "street"
+    | "status"
   > | null;
   paymentSummaryAvailable: boolean;
   paidAmount?: number;
@@ -185,7 +193,7 @@ export const list = query({
     };
     const canCollectorSeeClient = async (clientId: Id<"clients">) => {
       if (collectorZones === null) return true;
-      const client = clientsById.get(clientId) ?? await ctx.db.get(clientId);
+      const client = clientsById.get(clientId) ?? (await ctx.db.get(clientId));
       if (!client || client.tenantId !== tenantId) {
         throw new Error("Bill/client relationship is inconsistent");
       }
@@ -214,19 +222,39 @@ export const list = query({
         return { page: [], isDone: true, continueCursor: "" };
       }
       const clientBills = args.status
-        ? ctx.db.query("bills").withIndex("by_client_period_status", (q) =>
-            q.eq("clientId", client._id).eq("year", args.year).eq("month", args.month).eq("status", args.status!),
-          )
-        : ctx.db.query("bills").withIndex("by_client_period", (q) =>
-            q.eq("clientId", client._id).eq("year", args.year).eq("month", args.month),
-          );
+        ? ctx.db
+            .query("bills")
+            .withIndex("by_client_period_status", (q) =>
+              q
+                .eq("clientId", client._id)
+                .eq("year", args.year)
+                .eq("month", args.month)
+                .eq("status", args.status!),
+            )
+        : ctx.db
+            .query("bills")
+            .withIndex("by_client_period", (q) =>
+              q
+                .eq("clientId", client._id)
+                .eq("year", args.year)
+                .eq("month", args.month),
+            );
       const clientPage = await clientBills.paginate(paginationOpts);
-      if (clientPage.page.some((bill) => bill.tenantId !== tenantId || bill.clientId !== client._id)) {
-        throw new Error("Bill search found an inconsistent tenant/client relationship");
+      if (
+        clientPage.page.some(
+          (bill) => bill.tenantId !== tenantId || bill.clientId !== client._id,
+        )
+      ) {
+        throw new Error(
+          "Bill search found an inconsistent tenant/client relationship",
+        );
       }
       page = args.status
         ? clientPage
-        : { ...clientPage, page: clientPage.page.filter((bill) => bill.status !== "void") };
+        : {
+            ...clientPage,
+            page: clientPage.page.filter((bill) => bill.status !== "void"),
+          };
     } else if (user.role === ROLES.CUSTOMER) {
       if (!tenantId) {
         return { page: [], isDone: true, continueCursor: "" };
@@ -308,7 +336,8 @@ export const list = query({
     const enriched: EnrichedBillListRow[] = [];
     for (const bill of page.page) {
       if (bill.tenantId !== tenantId) continue;
-      const client = clientsById.get(bill.clientId) ?? await ctx.db.get(bill.clientId);
+      const client =
+        clientsById.get(bill.clientId) ?? (await ctx.db.get(bill.clientId));
       const clientInfo =
         client?.tenantId === bill.tenantId
           ? {
@@ -547,27 +576,46 @@ export const collectScope = query({
           return { available: true as const, zones: assigned.zones, total: 0 };
         }
         if (assigned.zones.length > 0) {
-          const zone = await firstClientCollectionZone(ctx, tenantId, resolution.client._id);
+          const zone = await firstClientCollectionZone(
+            ctx,
+            tenantId,
+            resolution.client._id,
+          );
           if (!zone || !assigned.zones.includes(zone)) {
-            return { available: true as const, zones: assigned.zones, total: 0 };
+            return {
+              available: true as const,
+              zones: assigned.zones,
+              total: 0,
+            };
           }
         }
-        const rows = await ctx.db.query("bills")
+        const rows = await ctx.db
+          .query("bills")
           .withIndex("by_client_period", (q) =>
-            q.eq("clientId", resolution.client._id).eq("year", args.year).eq("month", args.month),
+            q
+              .eq("clientId", resolution.client._id)
+              .eq("year", args.year)
+              .eq("month", args.month),
           )
           .take(MAX_COLLECTOR_BILLS_PER_STATUS * 2 + 1);
-        if (rows.some((bill) =>
-          bill.tenantId !== tenantId || bill.clientId !== resolution.client._id,
-        )) {
+        if (
+          rows.some(
+            (bill) =>
+              bill.tenantId !== tenantId ||
+              bill.clientId !== resolution.client._id,
+          )
+        ) {
           return { available: false as const, zones: assigned.zones };
         }
         return {
           available: true as const,
           zones: assigned.zones,
-          total: rows.length > MAX_COLLECTOR_BILLS_PER_STATUS * 2
-            ? null
-            : rows.filter((bill) => bill.status === "open" || bill.status === "partial").length,
+          total:
+            rows.length > MAX_COLLECTOR_BILLS_PER_STATUS * 2
+              ? null
+              : rows.filter(
+                  (bill) => bill.status === "open" || bill.status === "partial",
+                ).length,
         };
       }
       zoneScope = { myZones: assigned.zones };
@@ -631,7 +679,11 @@ export const listCollect = query({
           return { ...empty, zones, total: 0 };
         }
         if (zones.length > 0) {
-          searchedClientZone = await firstClientCollectionZone(ctx, tenantId, searchedClient._id);
+          searchedClientZone = await firstClientCollectionZone(
+            ctx,
+            tenantId,
+            searchedClient._id,
+          );
           if (!searchedClientZone || !zones.includes(searchedClientZone)) {
             return { ...empty, zones, total: 0 };
           }
@@ -644,10 +696,14 @@ export const listCollect = query({
       }
       zones = assigned.zones;
     }
-    const requestedPageSize = Math.min(Math.max(1, args.paginationOpts.numItems), 50);
+    const requestedPageSize = Math.min(
+      Math.max(1, args.paginationOpts.numItems),
+      50,
+    );
     // Resolving service topology is bounded per bill; keep the worst-case
     // asset/cabinet reads under the function budget for zone-scoped pages.
-    const numItems = zones.length > 0 ? Math.min(requestedPageSize, 25) : requestedPageSize;
+    const numItems =
+      zones.length > 0 ? Math.min(requestedPageSize, 25) : requestedPageSize;
     let page: CollectCandidate[];
     let isDone: boolean;
     let continueCursor: string;
@@ -679,7 +735,7 @@ export const listCollect = query({
         if (bill.status !== "open" && bill.status !== "partial") continue;
         let client = clientsById.get(bill.clientId);
         if (!client) {
-          client = await ctx.db.get(bill.clientId) ?? undefined;
+          client = (await ctx.db.get(bill.clientId)) ?? undefined;
           if (!client || client.tenantId !== tenantId) {
             return { ...empty, available: false as const, zones };
           }
@@ -703,9 +759,13 @@ export const listCollect = query({
       total = null;
     } else if (searchedClient) {
       clientsById.set(searchedClient._id, searchedClient);
-      const clientPage = await ctx.db.query("bills")
+      const clientPage = await ctx.db
+        .query("bills")
         .withIndex("by_client_period", (q) =>
-          q.eq("clientId", searchedClient._id).eq("year", args.year).eq("month", args.month),
+          q
+            .eq("clientId", searchedClient._id)
+            .eq("year", args.year)
+            .eq("month", args.month),
         )
         .paginate({
           ...args.paginationOpts,
@@ -713,9 +773,12 @@ export const listCollect = query({
           maximumRowsRead: MAX_COLLECTOR_BILLS_PER_STATUS,
           maximumBytesRead: MAX_BILLS_PAGE_BYTES_READ,
         });
-      if (clientPage.page.some((bill) =>
-        bill.tenantId !== tenantId || bill.clientId !== searchedClient?._id,
-      )) {
+      if (
+        clientPage.page.some(
+          (bill) =>
+            bill.tenantId !== tenantId || bill.clientId !== searchedClient?._id,
+        )
+      ) {
         return { ...empty, available: false as const, zones };
       }
       page = clientPage.page
@@ -743,7 +806,8 @@ export const listCollect = query({
         0,
         Number.parseInt(args.paginationOpts.cursor ?? "0", 10) || 0,
       );
-      const pageStart = cursorOffset >= matched.length ? matched.length : cursorOffset;
+      const pageStart =
+        cursorOffset >= matched.length ? matched.length : cursorOffset;
       page = matched.slice(pageStart, pageStart + numItems);
       isDone = pageStart + page.length >= matched.length;
       continueCursor = String(pageStart + page.length);
@@ -759,7 +823,8 @@ export const listCollect = query({
       Awaited<ReturnType<typeof collectClientConnections>>
     >();
     for (const { bill, zone } of page) {
-      const client = clientsById.get(bill.clientId) ?? await ctx.db.get(bill.clientId);
+      const client =
+        clientsById.get(bill.clientId) ?? (await ctx.db.get(bill.clientId));
       if (!client || client.tenantId !== tenantId) {
         return {
           ...empty,
@@ -785,7 +850,11 @@ export const listCollect = query({
       ).get(bill._id) ?? { paidAmount: 0, pendingAmount: 0 };
       let connectionSummary = connectionsByClient.get(client._id);
       if (!connectionSummary) {
-        connectionSummary = await collectClientConnections(ctx, tenantId, client._id);
+        connectionSummary = await collectClientConnections(
+          ctx,
+          tenantId,
+          client._id,
+        );
         connectionsByClient.set(client._id, connectionSummary);
       }
       rows.push({
@@ -824,7 +893,6 @@ export const listCollect = query({
     };
   },
 });
-
 
 /** One row of the collector worklist (see listCollect). */
 type CollectCandidate = {
@@ -880,11 +948,19 @@ async function collectClientConnections(
 ) {
   const limit = MAX_COLLECT_CLIENT_CONNECTIONS + 1;
   const [switches, cables] = await Promise.all([
-    ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", clientId)).take(limit),
-    ctx.db.query("tvCables").withIndex("by_client", (q) => q.eq("clientId", clientId)).take(limit),
+    ctx.db
+      .query("switches")
+      .withIndex("by_client", (q) => q.eq("clientId", clientId))
+      .take(limit),
+    ctx.db
+      .query("tvCables")
+      .withIndex("by_client", (q) => q.eq("clientId", clientId))
+      .take(limit),
   ]);
   if (
-    switches.some((row) => row.tenantId !== tenantId || row.clientId !== clientId) ||
+    switches.some(
+      (row) => row.tenantId !== tenantId || row.clientId !== clientId,
+    ) ||
     cables.some((row) => row.tenantId !== tenantId || row.clientId !== clientId)
   ) {
     throw new Error("Client network relationships are inconsistent");
@@ -893,7 +969,11 @@ async function collectClientConnections(
   const joined = await Promise.all([
     ...switches.map(async (row) => {
       const cabinet = await ctx.db.get(row.cabinetId);
-      if (!cabinet || cabinet.tenantId !== tenantId || cabinet.kind !== "electricity") {
+      if (
+        !cabinet ||
+        cabinet.tenantId !== tenantId ||
+        cabinet.kind !== "electricity"
+      ) {
         throw new Error("Client switch cabinet relationship is inconsistent");
       }
       return {
@@ -923,7 +1003,10 @@ async function collectClientConnections(
   return {
     connections,
     connectionCount: connections.length,
-    hasMoreConnections: joined.length > connections.length || switches.length === limit || cables.length === limit,
+    hasMoreConnections:
+      joined.length > connections.length ||
+      switches.length === limit ||
+      cables.length === limit,
   };
 }
 
@@ -1535,13 +1618,37 @@ async function generateForClientSubset(
       continue;
     }
 
+    const internetCables = await ctx.db
+      .query("internetCables")
+      .withIndex("by_client", (q) => q.eq("clientId", clientId))
+      .take(MAX_ASSETS_PER_CLIENT + 1);
+    if (internetCables.length > MAX_ASSETS_PER_CLIENT)
+      throw new Error("Too many Internet cables for one billing page");
+    const internet = [];
+    for (const cable of internetCables) {
+      if (cable.tenantId !== tenantId)
+        throw new Error("Invalid Internet cable tenant");
+      if (cable.status !== "active" || cable.waived) continue;
+      const periodKey = `${year}-${String(month).padStart(2, "0")}`;
+      const plan = await ctx.db.get(internetPlanForMonth(cable, periodKey));
+      if (!plan || plan.tenantId !== tenantId)
+        throw new Error("Invalid Internet plan");
+      internet.push({
+        ...cable,
+        name: plan.name,
+        allowanceGb: plan.allowanceGb,
+        monthlyPrice: plan.monthlyPrice,
+      });
+    }
     const draftLines = buildBillDraftLines(
       {
         cables: cables.filter((c) => c.status === "active"),
         switches: switches.filter((s) => s.status === "active"),
         readings,
+        internet,
       },
       settings,
+      { year, month },
     );
 
     // Lines are composed by the shared pure builder (lib/bill-draft.ts);
@@ -1573,9 +1680,15 @@ async function generateForClientSubset(
       );
     }
     const nextBalanceDue = previousBalanceDue + computed.total;
-    if (!Number.isSafeInteger(previousBalanceDue) || previousBalanceDue < 0 ||
-      !Number.isSafeInteger(nextBalanceDue) || nextBalanceDue < 0) {
-      throw new Error("Client balance exceeds safe integer cents during bill generation");
+    if (
+      !Number.isSafeInteger(previousBalanceDue) ||
+      previousBalanceDue < 0 ||
+      !Number.isSafeInteger(nextBalanceDue) ||
+      nextBalanceDue < 0
+    ) {
+      throw new Error(
+        "Client balance exceeds safe integer cents during bill generation",
+      );
     }
 
     // Government-shared sequential number — allocated inside this mutation so
@@ -2567,7 +2680,9 @@ export const overrideStatus = aggregateMutation({
     const targetCollected =
       args.status === "paid" ? bill.total : args.collected;
     if (targetCollected === undefined) {
-      throw new Error("Collected amount is required for a partial status override");
+      throw new Error(
+        "Collected amount is required for a partial status override",
+      );
     }
     const realApproved = payments.filter(
       (p) => p.status === "approved" && p.note !== OFFICE_ADJUSTMENT_NOTE,

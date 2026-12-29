@@ -14,7 +14,7 @@
 
 export type TreeCabinet = {
   _id: string;
-  kind: "tv" | "electricity";
+  kind: "tv" | "electricity" | "internet";
   name: string;
   code: string;
   zone?: string;
@@ -23,6 +23,7 @@ export type TreeCabinet = {
   /** Bounded tenant-authorized summaries; null means unavailable/over bound. */
   amperage?: number | null;
   switchCount?: number | null;
+  internetCount?: number | null;
   customerCount?: number | null;
   /** count of suspended (not-functioning) switches attached to this cabinet */
   alertSwitches?: number;
@@ -203,6 +204,7 @@ export function buildForest(
         status: c.status,
         zone: c.zone ?? "",
         amperage: c.amperage == null ? "—" : Math.round(c.amperage).toLocaleString(),
+        internetCount: c.internetCount == null ? "—" : c.internetCount.toLocaleString(),
         switchCount: c.switchCount == null ? "—" : Math.round(c.switchCount).toLocaleString(),
         customerCount: c.customerCount == null ? "—" : Math.round(c.customerCount).toLocaleString(),
         childCount: kids.length,

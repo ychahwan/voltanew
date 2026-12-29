@@ -59,3 +59,5 @@ The Users directory lets tenant admins manage accounts inside their own tenant a
 The expanded desktop navigation uses a 240px rail; long labels truncate within the link, and the account chip may shrink within the top bar. Keep the desktop shell's sidebar and profile actions inside the viewport at reduced effective widths and increased browser zoom.
 
 Use backend authorization as the security boundary. Keep page loading/undefined states distinct from not-found/error states, use generated Convex types, and preserve translations including Arabic/RTL behavior. Avoid generic abstractions without a stable shared domain contract.
+
+Bills uses bounded cursor pages with Previous/Next and 10/25 rows per page. Changing the billing period, client search, or page size resets cursor history. Status, type, and overdue filters apply to the current server page; Next remains available even when that page has no matching rows.

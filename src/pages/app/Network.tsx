@@ -1,3 +1,4 @@
+import { InternetServices } from "./network/internet-services";
 import { useQuery, useMutation } from "convex/react";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
@@ -48,6 +49,7 @@ import { LIMITS } from "@/lib/limits";
 import {
   BadgePercent,
   Cable,
+  Globe,
   History,
   Link2,
   Eye,
@@ -73,8 +75,6 @@ import {
   type SwitchForm,
   type TvCable,
 } from "./network/network-types";
-
-
 
 export default function Network() {
   const { user } = useAuth();
@@ -162,6 +162,7 @@ export default function Network() {
     },
   });
   const directoryCounts = useQuery(api.network.directoryCounts, {});
+  const internetCounts = useQuery(api.internet.counts, {});
   const cableCount = directoryCounts?.tvCables;
   const switchCount = directoryCounts?.switches;
   const cables = cablePage?.page ?? EMPTY_CABLES;
@@ -222,6 +223,7 @@ export default function Network() {
     }
   };
   const [editCable, setEditCable] = useState<TvCable | null>(null);
+  const [internetOpen, setInternetOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [editSwitch, setEditSwitch] = useState<Switch | null>(null);
   const [cableForm, setCableForm] = useState<CableForm>({
@@ -318,6 +320,7 @@ export default function Network() {
   const openCableEdit = (c: TvCable) => {
     setEditCable(c);
     setCableForm({
+      activationDate: c.activationDate ?? "",
       clientId: c.clientId,
       cabinetId: c.cabinetId,
       code: c.code,
@@ -335,6 +338,7 @@ export default function Network() {
   const openSwitchEdit = (s: Switch) => {
     setEditSwitch(s);
     setSwitchForm({
+      activationDate: s.activationDate ?? "",
       clientId: s.clientId,
       cabinetId: s.cabinetId,
       code: s.code,
@@ -727,16 +731,20 @@ export default function Network() {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight lg:text-[30px] lg:leading-9">
-            <Cable className="size-6 text-primary" />{" "}
-            {t("TV Cables & Switches")}
+            <Cable className="size-6 text-primary" /> {t("Services")}
           </h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
             {t(
-              "Assign TV cables and electricity switches to clients. Prices fall back to tenant defaults.",
+              "Manage client electricity switches, TV cables and Internet connections.",
             )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canManageNetwork && (
+            <Button variant="outline" onClick={() => setInternetOpen(true)}>
+              <Plus className="size-4" /> {t("New Internet cable")}
+            </Button>
+          )}
           <Button onClick={() => setCableOpen(true)}>
             <Plus className="size-4" /> {t("New TV cable")}
           </Button>
@@ -752,10 +760,15 @@ export default function Network() {
           {
             label: t("Connected devices"),
             count:
-              cableCount == null || switchCount == null
+              cableCount == null || switchCount == null || internetCounts?.total == null
                 ? null
-                : cableCount + switchCount,
+                : cableCount + switchCount + (internetCounts?.total ?? 0),
             icon: PlugZap,
+          },
+          {
+            label: t("Internet cables"),
+            count: internetCounts?.total ?? null,
+            icon: Globe,
           },
           { label: t("TV cables"), count: cableCount, icon: Cable },
           { label: t("Switches"), count: switchCount, icon: Zap },
@@ -770,6 +783,9 @@ export default function Network() {
             </TabsTrigger>
             <TabsTrigger value="cables" className="gap-1.5">
               <Cable className="size-4" /> {t("TV cables")}
+            </TabsTrigger>
+            <TabsTrigger value="internet" className="gap-1.5">
+              <Globe className="size-4" /> {t("Internet cables")}
             </TabsTrigger>
           </TabsList>
 
@@ -875,6 +891,25 @@ export default function Network() {
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>{t("Activation date")}</Label>
+                    <Input
+                      aria-label={t("Activation date")}
+                      type="date"
+                      value={cableForm.activationDate ?? ""}
+                      onChange={(event) =>
+                        setCableForm({
+                          ...cableForm,
+                          activationDate: event.target.value,
+                        })
+                      }
+                    />
+                    <p className="text-sm text-muted-foreground">
+                      {t(
+                        "Fixed monthly fees include the activation day. Leave blank for a full month.",
+                      )}
+                    </p>
+                  </div>
                   <div className="space-y-1.5">
                     <Label>{t("Pricing")}</Label>
                     <Select
@@ -971,6 +1006,7 @@ export default function Network() {
                         await updateCable({
                           id: editCable._id,
                           price,
+                          activationDate: cableForm.activationDate,
                           priceMode: cableForm.priceMode,
                           percentOf,
                           status: cableForm.status,
@@ -999,6 +1035,7 @@ export default function Network() {
                           cabinetId,
                           code: cableForm.code,
                           price,
+                          activationDate: cableForm.activationDate,
                           priceMode: cableForm.priceMode,
                           percentOf,
                         });
@@ -1186,6 +1223,25 @@ export default function Network() {
                   </div>
                 )}
                 <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label>{t("Activation date")}</Label>
+                    <Input
+                      aria-label={t("Activation date")}
+                      type="date"
+                      value={switchForm.activationDate ?? ""}
+                      onChange={(event) =>
+                        setSwitchForm({
+                          ...switchForm,
+                          activationDate: event.target.value,
+                        })
+                      }
+                    />
+                    <p className="text-sm text-muted-foreground">
+                      {t(
+                        "Fixed monthly fees include the activation day. Leave blank for a full month.",
+                      )}
+                    </p>
+                  </div>
                   <div className="min-w-0 space-y-1.5">
                     <Label>{t("Pricing")}</Label>
                     <Select
@@ -1287,6 +1343,7 @@ export default function Network() {
                           type: switchForm.type,
                           billingMode: switchForm.billingMode,
                           price,
+                          activationDate: switchForm.activationDate,
                           priceMode: switchForm.priceMode,
                           percentOf,
                           status: switchForm.status,
@@ -1318,6 +1375,7 @@ export default function Network() {
                           type: switchForm.type,
                           billingMode: switchForm.billingMode,
                           price,
+                          activationDate: switchForm.activationDate,
                           priceMode: switchForm.priceMode,
                           percentOf,
                         });
@@ -1338,6 +1396,18 @@ export default function Network() {
           </Dialog>
         </div>
 
+        <TabsContent
+          forceMount
+          value="internet"
+          className="mt-4 data-[state=inactive]:hidden"
+        >
+          <InternetServices
+            canManage={canManageNetwork}
+            open={internetOpen}
+            onOpenChange={setInternetOpen}
+            totalRecordCount={internetCounts?.total ?? undefined}
+          />
+        </TabsContent>
         <TabsContent value="cables" className="mt-4">
           <div className="rounded-2xl border bg-card p-4 shadow-sm">
             <DataTable

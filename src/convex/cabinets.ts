@@ -22,7 +22,11 @@ import { audit } from "./events";
 import { consumeUploadIntent, getVerifiedStorageUrl } from "./storageUploads";
 import { parseSwitchTypeLabel } from "../lib/switch-types";
 
-const cabinetKind = v.union(v.literal("tv"), v.literal("electricity"));
+const cabinetKind = v.union(
+  v.literal("tv"),
+  v.literal("electricity"),
+  v.literal("internet"),
+);
 const cabinetStatus = v.union(
   v.literal("operational"),
   v.literal("maintenance"),
@@ -273,7 +277,11 @@ export const directoryPage = query({
     const needle = search?.trim();
     const codePrefix = needle?.toUpperCase();
     let result;
-    if (codePrefix && /^[A-Z0-9-]+$/.test(codePrefix) && /\d/.test(codePrefix)) {
+    if (
+      codePrefix &&
+      /^[A-Z0-9-]+$/.test(codePrefix) &&
+      /\d/.test(codePrefix)
+    ) {
       if (!codePrefix.includes("-")) {
         const byCode = ctx.db
           .query("cabinets")
@@ -402,19 +410,26 @@ export const directoryPage = query({
       ? await Promise.all(
           result.page.map(async (cabinet) => {
             const assets =
-              cabinet.kind === "tv"
+              cabinet.kind === "internet"
                 ? await ctx.db
-                    .query("tvCables")
+                    .query("internetCables")
                     .withIndex("by_cabinet", (q) =>
                       q.eq("cabinetId", cabinet._id),
                     )
                     .take(CABINET_DEVICE_COUNT_LIMIT + 1)
-                : await ctx.db
-                    .query("switches")
-                    .withIndex("by_cabinet", (q) =>
-                      q.eq("cabinetId", cabinet._id),
-                    )
-                    .take(CABINET_DEVICE_COUNT_LIMIT + 1);
+                : cabinet.kind === "tv"
+                  ? await ctx.db
+                      .query("tvCables")
+                      .withIndex("by_cabinet", (q) =>
+                        q.eq("cabinetId", cabinet._id),
+                      )
+                      .take(CABINET_DEVICE_COUNT_LIMIT + 1)
+                  : await ctx.db
+                      .query("switches")
+                      .withIndex("by_cabinet", (q) =>
+                        q.eq("cabinetId", cabinet._id),
+                      )
+                      .take(CABINET_DEVICE_COUNT_LIMIT + 1);
             const available = assets.every(
               (asset) => asset.tenantId === tenantId,
             );
@@ -492,6 +507,7 @@ export const topologyStatsPage = query({
       amperage: v.union(v.number(), v.null()),
       switchCount: v.union(v.number(), v.null()),
       customerCount: v.union(v.number(), v.null()),
+      internetCount: v.union(v.number(), v.null()),
     }),
   ),
   handler: async (ctx, { paginationOpts }) => {
@@ -514,7 +530,11 @@ export const topologyStatsPage = query({
 
     const page = await Promise.all(
       cabinets.page.map(async (cabinet) => {
-        const [switches, cables] = await Promise.all([
+        const [internet, switches, cables] = await Promise.all([
+          ctx.db
+            .query("internetCables")
+            .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id))
+            .take(TOPOLOGY_ASSET_LIMIT + 1),
           ctx.db
             .query("switches")
             .withIndex("by_cabinet", (q) => q.eq("cabinetId", cabinet._id))
@@ -526,6 +546,8 @@ export const topologyStatsPage = query({
         ]);
 
         if (
+          internet.length > TOPOLOGY_ASSET_LIMIT ||
+          internet.some((asset) => asset.tenantId !== tenantId) ||
           switches.length > TOPOLOGY_ASSET_LIMIT ||
           cables.length > TOPOLOGY_ASSET_LIMIT ||
           switches.some((asset) => asset.tenantId !== tenantId) ||
@@ -536,11 +558,13 @@ export const topologyStatsPage = query({
             amperage: null,
             switchCount: null,
             customerCount: null,
+            internetCount: null,
           };
         }
 
         const clientIds = [
           ...new Set([
+            ...internet.map((asset) => asset.clientId),
             ...switches.map((asset) => asset.clientId),
             ...cables.map((asset) => asset.clientId),
           ]),
@@ -567,6 +591,7 @@ export const topologyStatsPage = query({
                 0,
               ),
           switchCount: switches.length,
+          internetCount: internet.length,
           customerCount: clientsAreTenantScoped ? clientIds.length : null,
         };
       }),
@@ -595,7 +620,12 @@ export const deviceCounts = query({
       .query("switches")
       .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
       .take(MAX_LEGACY_DEVICE_ROWS + 1);
+    const internet = await ctx.db
+      .query("internetCables")
+      .withIndex("by_tenant_code", (q) => q.eq("tenantId", tenantId))
+      .take(MAX_LEGACY_DEVICE_ROWS + 1);
     if (
+      internet.length > MAX_LEGACY_DEVICE_ROWS ||
       cables.length > MAX_LEGACY_DEVICE_ROWS ||
       switches.length > MAX_LEGACY_DEVICE_ROWS
     ) {
@@ -603,6 +633,8 @@ export const deviceCounts = query({
         "Legacy device counts exceed the 2,000-row safety limit; use the paginated Cabinets directory",
       );
     }
+    for (const cable of internet)
+      counts[cable.cabinetId] = (counts[cable.cabinetId] ?? 0) + 1;
     for (const c of cables) {
       counts[c.cabinetId] = (counts[c.cabinetId] ?? 0) + 1;
     }
@@ -1389,6 +1421,11 @@ export const remove = aggregateMutation({
       summary: `Cabinet ${cabinet.code} (${cabinet.name}) removed`,
     });
     // Keep prior history and the removal event as audit records.
+    const internetCable = await ctx.db
+      .query("internetCables")
+      .withIndex("by_cabinet", (q) => q.eq("cabinetId", args.id))
+      .first();
+    if (internetCable) throw new Error("Cabinet still has Internet cables");
     await ctx.db.delete(args.id);
   },
 });

@@ -200,7 +200,11 @@ const schema = defineSchema(
     // ── Distribution network ─────────────────────────────────────────────────
     cabinets: defineTable({
       tenantId: v.id("tenants"),
-      kind: v.union(v.literal("tv"), v.literal("electricity")),
+      kind: v.union(
+        v.literal("tv"),
+        v.literal("electricity"),
+        v.literal("internet"),
+      ),
       name: v.string(),
       code: v.string(),
       location: v.string(),
@@ -308,11 +312,54 @@ const schema = defineSchema(
       updatedBy: v.optional(v.id("users")),
     })
       .index("by_tenant_client_created", ["tenantId", "clientId", "createdAt"])
-      .index("by_tenant_cabinet_created", ["tenantId", "cabinetId", "createdAt"])
+      .index("by_tenant_cabinet_created", [
+        "tenantId",
+        "cabinetId",
+        "createdAt",
+      ])
       .index("by_tenant", ["tenantId"]),
+
+    internetPlans: defineTable({
+      tenantId: v.id("tenants"),
+      name: v.string(),
+      allowanceGb: v.number(),
+      monthlyPrice: v.number(),
+      retired: v.boolean(),
+    }).index("by_tenant", ["tenantId"]),
+    internetCables: defineTable({
+      planAssignments: v.optional(
+        v.array(
+          v.object({
+            effectiveMonth: v.string(),
+            planId: v.id("internetPlans"),
+          }),
+        ),
+      ),
+      tenantId: v.id("tenants"),
+      clientId: v.id("clients"),
+      cabinetId: v.id("cabinets"),
+      planId: v.id("internetPlans"),
+      code: v.string(),
+      activationDate: v.string(),
+      status: v.union(
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("archived"),
+      ),
+      waived: v.optional(v.boolean()),
+    })
+      .index("by_tenant_code", ["tenantId", "code"])
+      .index("by_tenant_status_code", ["tenantId", "status", "code"])
+      .index("by_client", ["clientId"])
+      .index("by_cabinet", ["cabinetId"])
+      .searchIndex("search_code", {
+        searchField: "code",
+        filterFields: ["tenantId", "status"],
+      }),
 
     // TV distribution cables assigned to a client
     tvCables: defineTable({
+      activationDate: v.optional(v.string()),
       tenantId: v.id("tenants"),
       cabinetId: v.id("cabinets"), // tv cabinet
       clientId: v.id("clients"),
@@ -347,6 +394,7 @@ const schema = defineSchema(
 
     // Electricity switches assigned to a client, attached to an electricity cabinet
     switches: defineTable({
+      activationDate: v.optional(v.string()),
       tenantId: v.id("tenants"),
       cabinetId: v.id("cabinets"), // electricity cabinet
       clientId: v.id("clients"),
@@ -781,11 +829,7 @@ const schema = defineSchema(
         "priority",
         "createdAt",
       ])
-      .index("by_tenant_due_createdAt", [
-        "tenantId",
-        "dueDate",
-        "createdAt",
-      ])
+      .index("by_tenant_due_createdAt", ["tenantId", "dueDate", "createdAt"])
       .index("by_tenant_assignee_priority_createdAt", [
         "tenantId",
         "assigneeId",
@@ -889,15 +933,36 @@ const schema = defineSchema(
       tenantId: v.id("tenants"),
       startedBy: v.id("users"),
       templateId: v.id("messageTemplates"),
-      audience: v.union(v.literal("all"), v.literal("filtered"), v.literal("individual")),
+      audience: v.union(
+        v.literal("all"),
+        v.literal("filtered"),
+        v.literal("individual"),
+      ),
       clientId: v.optional(v.id("clients")),
       search: v.optional(v.string()),
-      statusFilter: v.optional(v.union(v.literal("active"), v.literal("suspended"), v.literal("archived"))),
-      filterKind: v.optional(v.union(v.literal("code"), v.literal("phone"), v.literal("text"))),
-      stream: v.union(v.literal("primary"), v.literal("family"), v.literal("complete")),
+      statusFilter: v.optional(
+        v.union(
+          v.literal("active"),
+          v.literal("suspended"),
+          v.literal("archived"),
+        ),
+      ),
+      filterKind: v.optional(
+        v.union(v.literal("code"), v.literal("phone"), v.literal("text")),
+      ),
+      stream: v.union(
+        v.literal("primary"),
+        v.literal("family"),
+        v.literal("complete"),
+      ),
       cursor: v.optional(v.union(v.string(), v.null())),
       familyCursor: v.optional(v.union(v.string(), v.null())),
-      status: v.union(v.literal("queued"), v.literal("processing"), v.literal("completed"), v.literal("failed")),
+      status: v.union(
+        v.literal("queued"),
+        v.literal("processing"),
+        v.literal("completed"),
+        v.literal("failed"),
+      ),
       scanned: v.number(),
       queued: v.number(),
       skipped: v.number(),

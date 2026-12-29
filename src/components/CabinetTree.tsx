@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Tree, {
   type CustomNodeElementProps,
   type TreeLinkDatum,
@@ -100,7 +94,10 @@ const STATUS_EDGE: Record<string, string> = {
  * Smooth cubic-bezier connector: leaves each card horizontally and eases
  * into the next, reading as a natural cable/feed route.
  */
-function smoothPath(linkDatum: TreeLinkDatum, orientation: Orientation): string {
+function smoothPath(
+  linkDatum: TreeLinkDatum,
+  orientation: Orientation,
+): string {
   const s = linkDatum.source;
   const t = linkDatum.target;
   return orientation === "horizontal"
@@ -151,9 +148,7 @@ function layoutPoints(roots: TreeNode[]): {
     return row;
   };
   const rows = roots.map((root) => visit(root, 0));
-  const rootRow = rows.length
-    ? (Math.min(...rows) + Math.max(...rows)) / 2
-    : 0;
+  const rootRow = rows.length ? (Math.min(...rows) + Math.max(...rows)) / 2 : 0;
   const byId = new Map(points.filter((p) => p.id).map((p) => [p.id, p]));
   return {
     points,
@@ -204,6 +199,7 @@ function CabinetNode({
   const customerCount = String(nodeDatum.attributes?.customerCount ?? "—");
   const isGrid = kind === "grid";
   const isTv = kind === "tv";
+  const isInternet = kind === "internet";
   const highlighted = !!highlightId && id === highlightId && id !== "";
   const isMatch = !!matchIds && id !== "" && matchIds.has(id);
   const dimmed = !!dimOthers && !!pathIds && id !== "" && !pathIds.has(id);
@@ -239,10 +235,7 @@ function CabinetNode({
 
   return (
     <g
-      className={cn(
-        "cabinet-tree-node",
-        "transition-opacity duration-150",
-      )}
+      className={cn("cabinet-tree-node", "transition-opacity duration-150")}
       onMouseEnter={() => id && onHover?.(id)}
       onMouseLeave={() => onHover?.(null)}
     >
@@ -256,123 +249,149 @@ function CabinetNode({
         <div className="relative">
           {/* Opaque backing so connector lines never show through a dimmed card. */}
           <div className="rounded-lg bg-background">
-          <div
-            role="button"
-            tabIndex={id ? 0 : -1}
-            aria-label={
-              id
-                ? t("{code}, {status}, zone {zone}", { code: nodeDatum.name, status: t(status), zone: zone || "—" })
-                : undefined
-            }
-            aria-current={highlighted ? "true" : undefined}
-            onClick={() => id && onSelect?.(id)}
-            onKeyDown={(e) => {
-              if (!id) return;
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onSelect?.(id);
+            <div
+              role="button"
+              tabIndex={id ? 0 : -1}
+              aria-label={
+                id
+                  ? t("{code}, {status}, zone {zone}", {
+                      code: nodeDatum.name,
+                      status: t(status),
+                      zone: zone || "—",
+                    })
+                  : undefined
               }
-            }}
-            className={cn(
-              "flex cursor-pointer items-center gap-1.5 rounded-lg border border-s-4 bg-card shadow-sm outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring",
-              compact ? "h-[32px] px-2" : "h-[68px] px-2",
-              dimmed && "opacity-40",
-              STATUS_EDGE[status] ?? "border-s-slate-400",
-              highlighted
-                ? "ring-2 ring-primary/60 shadow-md"
-                : isMatch
-                  ? "ring-1 ring-sky-400 dark:ring-sky-600"
-                  : "border-border",
-            )}
-            title={
-              id
-                ? t("{label} ({code}) — click for cabinet details", {
-                    label,
-                    code: nodeDatum.name,
-                  })
-                : undefined
-            }
-          >
-            {compact ? (
-              <>
-                <span
-                  className={cn("size-2 shrink-0 rounded-full", STATUS_DOT[status])}
-                  aria-hidden
-                />
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-semibold">
-                  {nodeDatum.name}
-                </span>
-                {ownAlert && (
-                  <span title={warningTitle} className="inline-flex shrink-0">
-                    <AlertTriangle className="size-3 text-rose-500" />
-                  </span>
-                )}
-              </>
-            ) : (
-              <>
-                <span
-                  className={cn(
-                    "flex size-6 shrink-0 items-center justify-center rounded-md text-white",
-                    isGrid ? "bg-foreground" : isTv ? "bg-sky-500" : "bg-amber-500",
-                  )}
-                >
-                  {isGrid ? (
-                    <PlugZap className="size-3.5" />
-                  ) : isTv ? (
-                    <Tv className="size-3.5" />
-                  ) : (
-                    <Zap className="size-3.5" />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1">
-                  {/* Line 1 — code + status marker */}
-                  <span className="flex items-center gap-1">
-                    <span className="truncate font-mono text-xs font-bold leading-tight text-foreground">
-                      {nodeDatum.name}
-                    </span>
-                    <span
-                      className={cn("size-2 shrink-0 rounded-full", STATUS_DOT[status])}
-                      aria-hidden
-                    />
-                    {status === "maintenance" && (
-                      <span title={t("under maintenance")} className="inline-flex shrink-0">
-                        <Wrench className="size-3 text-amber-600 dark:text-amber-400" />
-                      </span>
-                    )}
-                    {(ownAlert || branchWarning) && (
-                      <span title={warningTitle} className="inline-flex shrink-0">
-                        <AlertTriangle
-                          className={cn(
-                            "size-3",
-                            ownAlert ? "text-rose-500" : "text-amber-500",
-                          )}
-                        />
-                      </span>
-                    )}
-                  </span>
-                  {/* Line 2 — zone (the only thing allowed to truncate) */}
+              aria-current={highlighted ? "true" : undefined}
+              onClick={() => id && onSelect?.(id)}
+              onKeyDown={(e) => {
+                if (!id) return;
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelect?.(id);
+                }
+              }}
+              className={cn(
+                "flex cursor-pointer items-center gap-1.5 rounded-lg border border-s-4 bg-card shadow-sm outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring",
+                compact ? "h-[32px] px-2" : "h-[68px] px-2",
+                dimmed && "opacity-40",
+                STATUS_EDGE[status] ?? "border-s-slate-400",
+                highlighted
+                  ? "ring-2 ring-primary/60 shadow-md"
+                  : isMatch
+                    ? "ring-1 ring-sky-400 dark:ring-sky-600"
+                    : "border-border",
+              )}
+              title={
+                id
+                  ? t("{label} ({code}) — click for cabinet details", {
+                      label,
+                      code: nodeDatum.name,
+                    })
+                  : undefined
+              }
+            >
+              {compact ? (
+                <>
                   <span
-                    className="block truncate text-[10px] leading-tight text-muted-foreground"
-                    title={zone || label}
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      STATUS_DOT[status],
+                    )}
+                    aria-hidden
+                  />
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-semibold">
+                    {nodeDatum.name}
+                  </span>
+                  {ownAlert && (
+                    <span title={warningTitle} className="inline-flex shrink-0">
+                      <AlertTriangle className="size-3 text-rose-500" />
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span
+                    className={cn(
+                      "flex size-6 shrink-0 items-center justify-center rounded-md text-white",
+                      isGrid
+                        ? "bg-foreground"
+                        : isTv
+                          ? "bg-sky-500"
+                          : isInternet
+                            ? "bg-violet-500"
+                            : "bg-amber-500",
+                    )}
                   >
-                    {zone || (isGrid ? t("Grid feed") : label || t(status))}
+                    {isGrid ? (
+                      <PlugZap className="size-3.5" />
+                    ) : isInternet ? (
+                      <PlugZap className="size-3.5" />
+                    ) : isTv ? (
+                      <Tv className="size-3.5" />
+                    ) : (
+                      <Zap className="size-3.5" />
+                    )}
                   </span>
-                  {/* Line 3 — capacity chips, never truncated */}
-                  <span className="mt-0.5 flex items-center gap-1 whitespace-nowrap">
-                    <span className="rounded bg-muted px-1 text-[10px] font-medium tabular-nums leading-4 text-foreground">
-                      {amperage} A
+                  <span className="min-w-0 flex-1">
+                    {/* Line 1 — code + status marker */}
+                    <span className="flex items-center gap-1">
+                      <span className="truncate font-mono text-xs font-bold leading-tight text-foreground">
+                        {nodeDatum.name}
+                      </span>
+                      <span
+                        className={cn(
+                          "size-2 shrink-0 rounded-full",
+                          STATUS_DOT[status],
+                        )}
+                        aria-hidden
+                      />
+                      {status === "maintenance" && (
+                        <span
+                          title={t("under maintenance")}
+                          className="inline-flex shrink-0"
+                        >
+                          <Wrench className="size-3 text-amber-600 dark:text-amber-400" />
+                        </span>
+                      )}
+                      {(ownAlert || branchWarning) && (
+                        <span
+                          title={warningTitle}
+                          className="inline-flex shrink-0"
+                        >
+                          <AlertTriangle
+                            className={cn(
+                              "size-3",
+                              ownAlert ? "text-rose-500" : "text-amber-500",
+                            )}
+                          />
+                        </span>
+                      )}
                     </span>
-                    <span className="rounded bg-muted px-1 text-[10px] font-medium tabular-nums leading-4 text-foreground">
-                      {switchCount} sw
+                    {/* Line 2 — zone (the only thing allowed to truncate) */}
+                    <span
+                      className="block truncate text-[10px] leading-tight text-muted-foreground"
+                      title={zone || label}
+                    >
+                      {zone || (isGrid ? t("Grid feed") : label || t(status))}
                     </span>
-                    <span className="truncate text-[10px] tabular-nums text-muted-foreground">
-                      {customerCount} {t("clients")}
+                    {/* Line 3 — capacity chips, never truncated */}
+                    <span className="mt-0.5 flex items-center gap-1 whitespace-nowrap">
+                      <span className="rounded bg-muted px-1 text-[10px] font-medium tabular-nums leading-4 text-foreground">
+                        {isInternet ? "Internet" : `${amperage} A`}
+                      </span>
+                      <span className="rounded bg-muted px-1 text-[10px] font-medium tabular-nums leading-4 text-foreground">
+                        {isInternet
+                          ? `${nodeDatum.attributes?.internetCount ?? "—"} cables`
+                          : `${switchCount} sw`}
+                      </span>
+                      <span className="truncate text-[10px] tabular-nums text-muted-foreground">
+                        {customerCount} {t("clients")}
+                      </span>
                     </span>
                   </span>
-                </span>
-              </>
-            )}
-          </div>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Child count badge on the flow edge (right side of the card). */}
@@ -451,7 +470,9 @@ export function CabinetTree({
   const [search, setSearch] = useState("");
   const [searchCursor, setSearchCursor] = useState(0);
   /** Summary number clicked → narrow the graph to that group. */
-  const [groupFocus, setGroupFocus] = useState<"grid" | "maintenance" | "offline" | null>(null);
+  const [groupFocus, setGroupFocus] = useState<
+    "grid" | "maintenance" | "offline" | null
+  >(null);
   const [located, setLocated] = useState<string | null>(focusCabinetId ?? null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [view, setView] = useState<{ zoom: number; translate: Point }>({
@@ -488,7 +509,7 @@ export function CabinetTree({
   const selected = located ? byId.get(located) : undefined;
 
   const kindCounts = useMemo(() => {
-    const counts = { tv: 0, electricity: 0 };
+    const counts = { tv: 0, electricity: 0, internet: 0 };
     for (const c of cabinets) counts[c.kind] += 1;
     return counts;
   }, [cabinets]);
@@ -497,10 +518,16 @@ export function CabinetTree({
   const visible = useMemo(() => {
     let list = cabinets;
     if (kinds.size > 0) list = list.filter((c) => kinds.has(c.kind));
-    if (groupFocus === "maintenance") list = list.filter((c) => c.status === "maintenance");
-    if (groupFocus === "offline") list = list.filter((c) => c.status === "offline");
+    if (groupFocus === "maintenance")
+      list = list.filter((c) => c.status === "maintenance");
+    if (groupFocus === "offline")
+      list = list.filter((c) => c.status === "offline");
     if (groupFocus === "grid")
-      list = list.filter((c) => !c.parentCabinetId || !cabinets.some((p) => p._id === c.parentCabinetId));
+      list = list.filter(
+        (c) =>
+          !c.parentCabinetId ||
+          !cabinets.some((p) => p._id === c.parentCabinetId),
+      );
     return list;
   }, [cabinets, kinds, groupFocus]);
 
@@ -574,7 +601,8 @@ export function CabinetTree({
     const measure = () => {
       const rect = node.getBoundingClientRect();
       setSize((prev) =>
-        Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+        Math.abs(prev.width - rect.width) < 1 &&
+        Math.abs(prev.height - rect.height) < 1
           ? prev
           : { width: rect.width, height: rect.height },
       );
@@ -593,13 +621,18 @@ export function CabinetTree({
       MAX_ZOOM,
       Math.max(
         MIN_ZOOM,
-        Math.min((size.width - 32) / Math.max(contentW, 1), (size.height - 24) / Math.max(contentH, 1)),
+        Math.min(
+          (size.width - 32) / Math.max(contentW, 1),
+          (size.height - 24) / Math.max(contentH, 1),
+        ),
       ),
     );
     const contentCenterY = (layout.maxRow * NODE_SIZE.y) / 2;
     const translate = {
       x: 40,
-      y: size.height / 2 - (layout.rootRow * NODE_SIZE.y - contentCenterY) * zoom,
+      y:
+        size.height / 2 -
+        (layout.rootRow * NODE_SIZE.y - contentCenterY) * zoom,
     };
     setView({ zoom, translate });
     setLive({ zoom, translate });
@@ -698,23 +731,33 @@ export function CabinetTree({
   }
 
   const gridFeeds = cabinets.filter(
-    (c) => !c.parentCabinetId || !cabinets.some((p) => p._id === c.parentCabinetId),
+    (c) =>
+      !c.parentCabinetId || !cabinets.some((p) => p._id === c.parentCabinetId),
   ).length;
-  const maintenanceCount = cabinets.filter((c) => c.status === "maintenance").length;
+  const maintenanceCount = cabinets.filter(
+    (c) => c.status === "maintenance",
+  ).length;
   const offlineCount = cabinets.filter((c) => c.status === "offline").length;
   const gridRootEmpty =
     forest.length === 0 ||
     (forest.length === 1 &&
       forest[0].attributes?.kind === "grid" &&
       !(forest[0].children ?? []).length);
-  const focusMissing = !!focusCabinetId && !scoped.some((c) => c._id === focusCabinetId);
+  const focusMissing =
+    !!focusCabinetId && !scoped.some((c) => c._id === focusCabinetId);
   const compact = live.zoom < SEMANTIC_ZOOM;
 
   const typeLabel =
     kinds.size === 0
       ? t("All types")
       : [...kinds]
-          .map((k) => (k === "tv" ? t("TV") : t("Electricity")))
+          .map((k) =>
+            k === "internet"
+              ? "Internet"
+              : k === "tv"
+                ? t("TV")
+                : t("Electricity"),
+          )
           .join(", ");
 
   const summary = (
@@ -737,14 +780,18 @@ export function CabinetTree({
         value={maintenanceCount}
         label={t("in maintenance")}
         active={groupFocus === "maintenance"}
-        onClick={() => setGroupFocus(groupFocus === "maintenance" ? null : "maintenance")}
+        onClick={() =>
+          setGroupFocus(groupFocus === "maintenance" ? null : "maintenance")
+        }
       />
       <span aria-hidden>·</span>
       <SummaryNumber
         value={offlineCount}
         label={t("offline")}
         active={groupFocus === "offline"}
-        onClick={() => setGroupFocus(groupFocus === "offline" ? null : "offline")}
+        onClick={() =>
+          setGroupFocus(groupFocus === "offline" ? null : "offline")
+        }
       />
     </span>
   );
@@ -836,30 +883,41 @@ export function CabinetTree({
             >
               <MapIcon className="size-3" />
               {t("Legend")}
-              {legendOpen ? <ChevronDown className="ml-auto size-3" /> : <ChevronUp className="ml-auto size-3" />}
+              {legendOpen ? (
+                <ChevronDown className="ml-auto size-3" />
+              ) : (
+                <ChevronUp className="ml-auto size-3" />
+              )}
             </button>
             {legendOpen && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-2 py-1.5">
                 <span className="flex items-center gap-1">
-                  <span className="inline-block size-2 rounded-full bg-emerald-500" /> {t("operational")}
+                  <span className="inline-block size-2 rounded-full bg-emerald-500" />{" "}
+                  {t("operational")}
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="inline-block size-2 rounded-full bg-amber-500" /> {t("maintenance")}
+                  <span className="inline-block size-2 rounded-full bg-amber-500" />{" "}
+                  {t("maintenance")}
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="inline-block size-2 rounded-full bg-rose-500" /> {t("offline")}
+                  <span className="inline-block size-2 rounded-full bg-rose-500" />{" "}
+                  {t("offline")}
                 </span>
                 <span className="flex items-center gap-1">
-                  <AlertTriangle className="size-3 text-rose-500" /> {t("not functioning")}
+                  <AlertTriangle className="size-3 text-rose-500" />{" "}
+                  {t("not functioning")}
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="inline-block size-2 rounded bg-sky-500" /> {t("TV")}
+                  <span className="inline-block size-2 rounded bg-sky-500" />{" "}
+                  {t("TV")}
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="inline-block size-2 rounded bg-amber-500" /> {t("Electricity")}
+                  <span className="inline-block size-2 rounded bg-amber-500" />{" "}
+                  {t("Electricity")}
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="inline-block size-2 rounded bg-foreground" /> {t("Grid feed")}
+                  <span className="inline-block size-2 rounded bg-foreground" />{" "}
+                  {t("Grid feed")}
                 </span>
                 <span className="flex items-center gap-1">
                   <svg width="22" height="8" aria-hidden>
@@ -931,7 +989,10 @@ export function CabinetTree({
             aria-label={t("Zoom out")}
             disabled={view.zoom <= MIN_ZOOM}
             onClick={() => {
-              const zoom = Math.max(MIN_ZOOM, Math.round((view.zoom - 0.2) * 10) / 10);
+              const zoom = Math.max(
+                MIN_ZOOM,
+                Math.round((view.zoom - 0.2) * 10) / 10,
+              );
               setView((v) => ({ ...v, zoom }));
               setLive((v) => ({ ...v, zoom }));
             }}
@@ -949,7 +1010,10 @@ export function CabinetTree({
             aria-label={t("Zoom in")}
             disabled={view.zoom >= MAX_ZOOM}
             onClick={() => {
-              const zoom = Math.min(MAX_ZOOM, Math.round((view.zoom + 0.2) * 10) / 10);
+              const zoom = Math.min(
+                MAX_ZOOM,
+                Math.round((view.zoom + 0.2) * 10) / 10,
+              );
               setView((v) => ({ ...v, zoom }));
               setLive((v) => ({ ...v, zoom }));
             }}
@@ -975,8 +1039,21 @@ export function CabinetTree({
           </PopoverTrigger>
           <PopoverContent align="start" className="w-56 p-1">
             {[
-              { kind: "tv" as const, label: t("TV cabinets"), count: kindCounts.tv },
-              { kind: "electricity" as const, label: t("Electricity cabinets"), count: kindCounts.electricity },
+              {
+                kind: "internet" as const,
+                label: "Internet cabinets",
+                count: kindCounts.internet,
+              },
+              {
+                kind: "tv" as const,
+                label: t("TV cabinets"),
+                count: kindCounts.tv,
+              },
+              {
+                kind: "electricity" as const,
+                label: t("Electricity cabinets"),
+                count: kindCounts.electricity,
+              },
             ].map((option) => {
               const on = kinds.has(option.kind);
               return (
@@ -1026,7 +1103,11 @@ export function CabinetTree({
                 : t("Show every cabinet in the network")
             }
           >
-            {wholeNetwork ? <LocateFixed className="size-3.5" /> : <Network className="size-3.5" />}
+            {wholeNetwork ? (
+              <LocateFixed className="size-3.5" />
+            ) : (
+              <Network className="size-3.5" />
+            )}
             {wholeNetwork ? t("This cabinet") : t("Whole network")}
           </Button>
         )}
@@ -1091,13 +1172,19 @@ export function CabinetTree({
             variant={showAll ? "secondary" : "outline"}
             size="sm"
             className="h-9 gap-1.5"
-            title={showAll ? t("Show first children only") : t("Show every child")}
+            title={
+              showAll ? t("Show first children only") : t("Show every child")
+            }
             onClick={() => {
               setShowAll((v) => !v);
               if (showAll) setCollapsed(new Set());
             }}
           >
-            {showAll ? <ChevronsDownUp className="size-3.5" /> : <ChevronsUpDown className="size-3.5" />}
+            {showAll ? (
+              <ChevronsDownUp className="size-3.5" />
+            ) : (
+              <ChevronsUpDown className="size-3.5" />
+            )}
             <span className="hidden 2xl:inline">
               {showAll ? t("Collapse all") : t("Expand all")}
             </span>
@@ -1119,10 +1206,16 @@ export function CabinetTree({
             variant="outline"
             size="sm"
             className="h-9 gap-1.5"
-            title={maximized ? t("Exit full screen (Esc)") : t("Maximize the graph")}
+            title={
+              maximized ? t("Exit full screen (Esc)") : t("Maximize the graph")
+            }
             onClick={() => setMaximized((v) => !v)}
           >
-            {maximized ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+            {maximized ? (
+              <Minimize2 className="size-3.5" />
+            ) : (
+              <Maximize2 className="size-3.5" />
+            )}
             <span className="hidden 2xl:inline">
               {maximized ? t("Exit full screen") : t("Maximize")}
             </span>
@@ -1145,7 +1238,11 @@ export function CabinetTree({
               </p>
               <div className="flex items-center gap-2">
                 {summary}
-                <Button variant="outline" size="sm" onClick={() => setMaximized(false)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setMaximized(false)}
+                >
                   <Minimize2 className="size-3.5" /> {t("Exit full screen")}
                 </Button>
               </div>
@@ -1168,9 +1265,7 @@ export function CabinetTree({
             onSelect={selectNode}
             canCreateTask={mayCreateTask}
             onCreateTask={() => {
-              setTaskTitle(
-                t("Check cabinet {code}", { code: selected.code }),
-              );
+              setTaskTitle(t("Check cabinet {code}", { code: selected.code }));
               setTaskOpen(true);
             }}
           />
@@ -1182,7 +1277,9 @@ export function CabinetTree({
           <DialogHeader>
             <DialogTitle>{t("Create a task")}</DialogTitle>
             <DialogDescription>
-              {t("The task is created for this tenant and can be assigned from the Tasks page.")}
+              {t(
+                "The task is created for this tenant and can be assigned from the Tasks page.",
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
@@ -1205,17 +1302,24 @@ export function CabinetTree({
                 try {
                   await createTask({
                     title: taskTitle.trim(),
-                    description: t("Created from the network map for cabinet {code} ({zone}).", {
-                      code: selected.code,
-                      zone: selected.zone ?? "—",
-                    }),
+                    description: t(
+                      "Created from the network map for cabinet {code} ({zone}).",
+                      {
+                        code: selected.code,
+                        zone: selected.zone ?? "—",
+                      },
+                    ),
                     priority: "medium",
                   });
-                  toast.success(t("Task created for {label}", { label: selected.code }));
+                  toast.success(
+                    t("Task created for {label}", { label: selected.code }),
+                  );
                   setTaskOpen(false);
                 } catch (error) {
                   toast.error(
-                    error instanceof Error ? error.message : t("Failed to create task"),
+                    error instanceof Error
+                      ? error.message
+                      : t("Failed to create task"),
                   );
                 } finally {
                   setTaskSaving(false);
@@ -1329,7 +1433,10 @@ function Minimap({
       {points
         .filter((point) => point.id)
         .map((point) => {
-          const at = toMini({ x: point.depth * NODE_SIZE.x, y: point.row * NODE_SIZE.y });
+          const at = toMini({
+            x: point.depth * NODE_SIZE.x,
+            y: point.row * NODE_SIZE.y,
+          });
           return (
             <circle
               key={point.id}
@@ -1372,7 +1479,9 @@ function DetailsPanel({
   // Graph summaries are bounded; show a dash rather than inventing a number.
   const metric = (value: number | null | undefined, suffix = "") =>
     value == null ? "—" : `${Math.round(value).toLocaleString()}${suffix}`;
-  const parent = cabinet.parentCabinetId ? byId.get(cabinet.parentCabinetId) : undefined;
+  const parent = cabinet.parentCabinetId
+    ? byId.get(cabinet.parentCabinetId)
+    : undefined;
   const children = parentsOf.filter((c) => c.parentCabinetId === cabinet._id);
 
   return (
@@ -1380,31 +1489,59 @@ function DetailsPanel({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 font-mono text-sm font-semibold">
-            {cabinet.kind === "tv" ? (
+            {cabinet.kind === "internet" ? (
+              <PlugZap className="size-3.5 text-violet-500" />
+            ) : cabinet.kind === "tv" ? (
               <Tv className="size-3.5 text-sky-500" />
             ) : (
               <Zap className="size-3.5 text-amber-500" />
             )}
             <span className="truncate">{cabinet.code}</span>
           </p>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground" title={cabinet.name}>
+          <p
+            className="mt-0.5 truncate text-xs text-muted-foreground"
+            title={cabinet.name}
+          >
             {cabinet.name}
           </p>
         </div>
-        <Button variant="ghost" size="icon" className="size-7" onClick={onClose} aria-label={t("Close panel")}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7"
+          onClick={onClose}
+          aria-label={t("Close panel")}
+        >
           <X className="size-3.5" />
         </Button>
       </div>
 
-      <Badge className={cn("mt-2 w-fit border-0", CABINET_STATUS_STYLE[cabinet.status])}>
+      <Badge
+        className={cn(
+          "mt-2 w-fit border-0",
+          CABINET_STATUS_STYLE[cabinet.status],
+        )}
+      >
         {t(cabinet.status)}
       </Badge>
 
       <dl className="mt-3 space-y-1.5 text-xs">
         <Field label={t("Zone")} value={cabinet.zone || "—"} />
         <Field label={t("Capacity")} value={metric(cabinet.amperage, " A")} />
-        <Field label={t("Switches")} value={metric(cabinet.switchCount)} />
-        <Field label={t("Linked clients")} value={metric(cabinet.customerCount)} />
+        <Field
+          label={
+            cabinet.kind === "internet" ? "Internet cables" : t("Switches")
+          }
+          value={metric(
+            cabinet.kind === "internet"
+              ? cabinet.internetCount
+              : cabinet.switchCount,
+          )}
+        />
+        <Field
+          label={t("Linked clients")}
+          value={metric(cabinet.customerCount)}
+        />
       </dl>
 
       <div className="mt-3 space-y-1 text-xs">
@@ -1441,7 +1578,9 @@ function DetailsPanel({
               </button>
             ))}
             {children.length > 12 && (
-              <span className="text-muted-foreground">+{children.length - 12}</span>
+              <span className="text-muted-foreground">
+                +{children.length - 12}
+              </span>
             )}
           </div>
         )}
@@ -1465,7 +1604,10 @@ function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-2">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="truncate font-medium tabular-nums text-foreground" title={value}>
+      <dd
+        className="truncate font-medium tabular-nums text-foreground"
+        title={value}
+      >
         {value}
       </dd>
     </div>

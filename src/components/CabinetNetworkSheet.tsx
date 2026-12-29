@@ -1,3 +1,4 @@
+import { InternetServices } from "@/pages/app/network/internet-services";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Link } from "react-router";
@@ -72,7 +73,9 @@ export function CabinetNetworkSheet({
         <SheetHeader className="pb-2">
           <SheetTitle className="flex items-center gap-2">
             {cab ? (
-              cab.kind === "tv" ? (
+              cab.kind === "internet" ? (
+                <span className="text-violet-500">NET</span>
+              ) : cab.kind === "tv" ? (
                 <Tv className="size-4 text-sky-500" />
               ) : (
                 <Zap className="size-4 text-amber-500" />
@@ -103,6 +106,9 @@ export function CabinetNetworkSheet({
           </p>
         ) : (
           <div className="flex-1 space-y-4 px-4 pb-6">
+            {cab?.kind === "internet" && (
+              <InternetServices canManage={false} cabinetId={cab._id} />
+            )}
             {/* ── Switches (electricity cabinets) ── */}
             {cab?.kind === "electricity" && (
               <section className="space-y-2">
@@ -282,6 +288,7 @@ export function CabinetNetworkSheet({
 
             {/* Both kinds empty → say so explicitly instead of two "0" sections */}
             {cab &&
+              cab.kind !== "internet" &&
               (cab.kind === "tv" ? cables : switches).length === 0 &&
               (cab.kind === "tv" ? switches : cables).length === 0 && (
                 <p className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">

@@ -1,4 +1,4 @@
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
+import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -68,7 +68,13 @@ import {
 import { ROLES } from "@/convex/schema";
 import { useLanguage } from "@/lib/i18n";
 import { shouldShowBillPeriodNotice } from "@/lib/bill-period-empty-state";
-import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
+import {
+  exactTotalForUnfilteredQuery,
+  getCursorPageState,
+  getNextCursorPageState,
+  getPreviousCursorPageState,
+  type CursorPageState,
+} from "@/lib/data-table-pagination";
 import {
   ReceiptText,
   Sparkles,
@@ -107,20 +113,31 @@ export default function Bills() {
     return () => window.clearTimeout(timer);
   }, [billSearchInput]);
 
-  const billPage = usePaginatedQuery(
+  const [billPageSize, setBillPageSize] = useState(25);
+  const [billCursorState, setBillCursorState] = useState<CursorPageState>({
+    queryKey: "",
+    cursors: [null],
+    pageIndex: 0,
+  });
+  const billQueryKey = JSON.stringify([year, month, billSearch, billPageSize]);
+  const activeBillCursor = getCursorPageState(billCursorState, billQueryKey);
+  const billPage = useQuery(
     api.bills.list,
     validPeriod
       ? {
           year,
           month,
+          paginationOpts: {
+            cursor: activeBillCursor.cursors[activeBillCursor.pageIndex],
+            numItems: billPageSize,
+          },
           ...(role !== ROLES.CUSTOMER && billSearch.length >= 2
             ? { search: billSearch }
             : {}),
         }
       : "skip",
-    { initialNumItems: 25 },
   );
-  const bills = billPage.results;
+  const bills = useMemo(() => billPage?.page ?? [], [billPage]);
   const clientById = useMemo(
     () =>
       new Map<Id<"clients">, NonNullable<Bill["clientInfo"]>>(
@@ -1005,7 +1022,7 @@ export default function Bills() {
           {t("Enter a billing year from 1900 to 9999.")}
         </p>
       ) : bills.length === 0 &&
-        billPage.status === "Exhausted" &&
+        activeBillCursor.pageIndex === 0 && billPage?.isDone &&
         shouldShowBillPeriodNotice({
           searchInput: billSearchInput,
           search: billSearch,
@@ -1040,7 +1057,7 @@ export default function Bills() {
           </div>
         </div>
       ) : bills.length === 0 &&
-        billPage.status === "Exhausted" &&
+        activeBillCursor.pageIndex === 0 && billPage?.isDone &&
         billPeriods?.available === false ? (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
           {t(
@@ -1056,10 +1073,20 @@ export default function Bills() {
             pageSize={25}
             maxPageSize={25}
             totalRecordCount={exactBillCount}
-            hasMoreRows={billPage.status === "CanLoadMore"}
-            isLoadingMore={billPage.status === "LoadingMore"}
-            isLoading={billPage.status === "LoadingFirstPage"}
-            onLoadMore={(pageSize) => billPage.loadMore(pageSize)}
+            isLoading={billPage === undefined}
+            cursorNavigation={{
+              pageNumber: activeBillCursor.pageIndex + 1,
+              canPrevious: activeBillCursor.pageIndex > 0,
+              canNext: Boolean(billPage && !billPage.isDone),
+              onPrevious: () => setBillCursorState((state) =>
+                getPreviousCursorPageState(state, billQueryKey)),
+              onNext: () => {
+                if (!billPage || billPage.isDone) return;
+                setBillCursorState((state) =>
+                  getNextCursorPageState(state, billQueryKey, billPage.continueCursor));
+              },
+              onPageSizeChange: setBillPageSize,
+            }}
             serverSearch={role !== ROLES.CUSTOMER && billSearch.length >= 2}
             onSearchChange={setBillSearchInput}
             onFilteredChange={setBillTableFilters}
@@ -1136,7 +1163,7 @@ export default function Bills() {
               )}
             </p>
           )}
-          {billPage.status !== "Exhausted" && (
+          {(activeBillCursor.pageIndex > 0 || !billPage?.isDone) && (
             <div className="mt-3 flex flex-col items-center gap-2">
               <p className="text-xs text-muted-foreground">
                 {t(

@@ -75,6 +75,14 @@ const TYPE_META: Record<
   "client.cable_unmapped": { icon: Link2, classes: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400", label: "Cable unmapped" },
   "client.switch_mapped": { icon: Link2, classes: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300", label: "Switch mapped" },
   "client.switch_unmapped": { icon: Link2, classes: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400", label: "Switch unmapped" },
+  "internet.cable_created": { icon: Plus, classes: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300", label: "Added" },
+  "internet.cable_updated": { icon: Pencil, classes: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300", label: "Updated" },
+  "internet.cable_removed": { icon: Trash2, classes: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", label: "Removed" },
+  "internet.plan_changed": { icon: ArrowRightLeft, classes: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300", label: "Plan changed" },
+  "cabinet.internet_cable_attached": { icon: Cable, classes: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300", label: "Internet cable attached" },
+  "cabinet.internet_cable_detached": { icon: Cable, classes: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400", label: "Internet cable detached" },
+  "client.internet_cable_mapped": { icon: Link2, classes: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300", label: "Internet cable mapped" },
+  "client.internet_cable_unmapped": { icon: Link2, classes: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400", label: "Internet cable unmapped" },
 };
 
 function metaFor(type: string) {

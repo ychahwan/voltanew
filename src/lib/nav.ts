@@ -90,7 +90,7 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     to: "/app/network",
-    label: "TV Cables & Switches",
+    label: "Services",
     icon: "Cable",
     section: "infrastructure",
     roles: [

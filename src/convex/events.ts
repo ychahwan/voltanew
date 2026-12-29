@@ -210,6 +210,7 @@ export const forEntity = query({
       v.literal("clients"),
       v.literal("switches"),
       v.literal("tvCables"),
+      v.literal("internetCables"),
     ),
     entityId: v.string(),
     limit: v.optional(v.number()),
@@ -242,6 +243,11 @@ export const forEntity = query({
     }
     if (args.entity === "tvCables") {
       const cableId = ctx.db.normalizeId("tvCables", args.entityId);
+      const cable = cableId ? await ctx.db.get(cableId) : null;
+      if (!cable || cable.tenantId !== tenantId) return [];
+    }
+    if (args.entity === "internetCables") {
+      const cableId = ctx.db.normalizeId("internetCables", args.entityId);
       const cable = cableId ? await ctx.db.get(cableId) : null;
       if (!cable || cable.tenantId !== tenantId) return [];
     }
