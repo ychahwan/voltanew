@@ -21,7 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { fmtMoney, formatDueDate, periodLabel } from "@/lib/format";
+import { fmtBillMoney, fmtMoney, formatDueDate, periodLabel } from "@/lib/format";
 import { billServiceTypeFromLines } from "@/lib/bill-math";
 import { isBillOverdueLike } from "@/lib/bill-status";
 import { useLanguage } from "@/lib/i18n";
@@ -31,6 +31,7 @@ export type Bill = FunctionReturnType<typeof api.bills.list>["page"][number];
 
 type Props = {
   detail: Bill | null;
+  displayCurrency: "USD" | "LBP";
   canOverride: boolean;
   deletingId: Id<"bills"> | null;
   clientName: (id: Id<"clients">) => string;
@@ -40,6 +41,7 @@ type Props = {
 
 export function BillDetailDialog({
   detail,
+  displayCurrency,
   canOverride,
   deletingId,
   clientName,
@@ -84,13 +86,13 @@ export function BillDetailDialog({
                       <p className="text-xs text-muted-foreground">
                         {paid > 0 && (
                           <span className="text-emerald-600 dark:text-emerald-300">
-                            {fmtMoney(paid, detail.currency)} {t("paid")}
+                            {fmtBillMoney(paid, detail.currency, detail.usdToLbpRate, displayCurrency)} {t("paid")}
                           </span>
                         )}
                         {paid > 0 && due > 0 && " · "}
                         {due > 0 && (
                           <span className="text-rose-600 dark:text-rose-300">
-                            {fmtMoney(due, detail.currency)} {t("due")}
+                            {fmtBillMoney(due, detail.currency, detail.usdToLbpRate, displayCurrency)} {t("due")}
                           </span>
                         )}
                         {paid === 0 && due === 0 && t("No payments yet")}
@@ -109,7 +111,7 @@ export function BillDetailDialog({
                     >
                       <span>{l.label}</span>
                       <span className="font-medium">
-                        {fmtMoney(l.amount, detail.currency)}
+                        {fmtBillMoney(l.amount, detail.currency, detail.usdToLbpRate, displayCurrency, l.amountUsd)}
                       </span>
                     </div>
                   ))}
@@ -125,7 +127,7 @@ export function BillDetailDialog({
                           {t("Subtotal")}
                         </span>
                         <span className="font-medium">
-                          {fmtMoney(net, detail.currency)}
+                          {fmtBillMoney(net, detail.currency, detail.usdToLbpRate, displayCurrency)}
                         </span>
                       </div>
                       {vatLine && (
@@ -134,13 +136,13 @@ export function BillDetailDialog({
                             {vatLine.label}
                           </span>
                           <span className="font-medium">
-                            {fmtMoney(vatLine.amount, detail.currency)}
+                            {fmtBillMoney(vatLine.amount, detail.currency, detail.usdToLbpRate, displayCurrency, vatLine.amountUsd)}
                           </span>
                         </div>
                       )}
                       <div className="flex items-center justify-between bg-muted/50 px-4 py-2.5 text-sm font-semibold">
                         <span>{t("Total")}</span>
-                        <span>{fmtMoney(detail.total, detail.currency)}</span>
+                        <span>{fmtBillMoney(detail.total, detail.currency, detail.usdToLbpRate, displayCurrency, detail.totalUsd)}</span>
                       </div>
                     </>
                   );
@@ -149,6 +151,13 @@ export function BillDetailDialog({
               {detail.kwh !== undefined && (
                 <p className="text-xs text-muted-foreground">
                   {t("Based on {kwh} kWh consumption.", { kwh: detail.kwh })}
+                </p>
+              )}
+              {detail.usdToLbpRate !== undefined && (
+                <p className="text-xs text-muted-foreground">
+                  {t("Rate used: 1 USD = {rate} LBP", {
+                    rate: detail.usdToLbpRate.toLocaleString("en-US"),
+                  })}
                 </p>
               )}
               {detail.status !== "paid" && detail.status !== "void" && (

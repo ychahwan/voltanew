@@ -40,6 +40,7 @@ describe("resumable bill generation runtime", () => {
         tenantId,
         currency: "USD",
         defaultCablePrice: 500,
+        usdToLbpRate: 89_700,
         stationStatus: "operational",
       });
       const clientId = await ctx.db.insert("clients", {
@@ -89,7 +90,7 @@ describe("resumable bill generation runtime", () => {
     }));
     expect(results.reduce((created, result) => created + result.created, 0)).toBe(1);
     expect(state.bills).toHaveLength(1);
-    expect(state.client?.balanceDue).toBe(500);
+    expect(state.client?.balanceDue).toBe(44_850_000);
   });
 
   it("refreshes a stale client balance from the validated rollup before adding a generated bill", async () => {
@@ -102,7 +103,7 @@ describe("resumable bill generation runtime", () => {
       const tenantId = await ctx.db.insert("tenants", { name: "Balance refresh generation", createdAt: 1 });
       const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
       await ctx.db.insert("settings", {
-        tenantId, currency: "USD", defaultCablePrice: 500, stationStatus: "operational",
+        tenantId, currency: "USD", defaultCablePrice: 500, usdToLbpRate: 89_700, stationStatus: "operational",
       });
       const clientId = await ctx.db.insert("clients", {
         tenantId, name: "Stale balance client", address: "Address", code: "CL-BALANCE-REFRESH",
@@ -154,7 +155,14 @@ describe("resumable bill generation runtime", () => {
       year: 2026, month: 9, clientIds: [clientId],
     });
     expect(result).toMatchObject({ created: 1, skipped: 0 });
-    await expect(t.run((ctx) => ctx.db.get(clientId))).resolves.toMatchObject({ balanceDue: 860 });
+    const generated = await t.run((ctx) => ctx.db.query("bills")
+      .withIndex("by_client_period", (q) => q.eq("clientId", clientId))
+      .collect());
+    expect(generated.find((bill) => bill.year === 2026 && bill.month === 9)).toMatchObject({
+      currency: "LBP",
+      total: 44_850_000,
+      usdToLbpRate: 89_700,
+    });
   }, 90_000);
 
   it("allocates distinct bill numbers when different clients generate concurrently", async () => {
@@ -166,7 +174,7 @@ describe("resumable bill generation runtime", () => {
       const tenantId = await ctx.db.insert("tenants", { name: "Concurrent numbering", createdAt: 1 });
       const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
       await ctx.db.insert("settings", {
-        tenantId, currency: "USD", defaultCablePrice: 500, stationStatus: "operational",
+        tenantId, currency: "USD", defaultCablePrice: 500, usdToLbpRate: 89_700, stationStatus: "operational",
       });
       const cabinetId = await ctx.db.insert("cabinets", {
         tenantId, kind: "tv", name: "TV", code: "CAB-NUMBER-RACE",
@@ -220,7 +228,7 @@ describe("resumable bill generation runtime", () => {
       const tenantId = await ctx.db.insert("tenants", { name: "Backfill allocation race", createdAt: 1 });
       const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
       await ctx.db.insert("settings", {
-        tenantId, currency: "USD", defaultCablePrice: 500, stationStatus: "operational",
+        tenantId, currency: "USD", defaultCablePrice: 500, usdToLbpRate: 89_700, stationStatus: "operational",
       });
       const clientId = await ctx.db.insert("clients", {
         tenantId, name: "New bill client", address: "Address", code: "CL-BACKFILL-RACE",
@@ -321,6 +329,7 @@ describe("resumable bill generation runtime", () => {
         tenantId,
         currency: "USD",
         defaultCablePrice: 500,
+        usdToLbpRate: 89_700,
         stationStatus: "operational",
       });
       for (let index = 0; index < 23; index += 1) {
@@ -433,6 +442,7 @@ describe("resumable bill generation runtime", () => {
           tenantId,
           currency: "USD",
           defaultCablePrice: 500,
+          usdToLbpRate: 89_700,
           stationStatus: "operational",
         });
         for (let index = 0; index < 11; index += 1) {

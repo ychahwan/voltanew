@@ -59,6 +59,21 @@ export function formatMoney(cents: number, currency: string): string {
   return `${sign}${symbol}${whole.toLocaleString("en-US")}${frac === "00" ? "" : `.${frac}`}`;
 }
 
+export function formatBillMoney(
+  cents: number,
+  currency: string,
+  usdToLbpRate?: number,
+  displayCurrency: "USD" | "LBP" = "LBP",
+  savedUsdCents?: number,
+): string {
+  if (currency !== "LBP" || !usdToLbpRate || !Number.isFinite(usdToLbpRate)) {
+    return formatMoney(cents, currency);
+  }
+  const lbp = formatMoney(cents, "LBP");
+  const usd = formatMoney(savedUsdCents ?? Math.round(cents / usdToLbpRate), "USD");
+  return displayCurrency === "USD" ? `${usd} · ${lbp}` : `${lbp} · ${usd}`;
+}
+
 /**
  * Parse a human-entered amount into integer cents.
  * Accepts "12", "12.5", "12.50", "1,250.75". Returns null when invalid.

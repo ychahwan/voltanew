@@ -45,9 +45,9 @@ There are two separate environments. They have different data.
 | | Dev | Prod |
 | --- | --- | --- |
 | Purpose | Testing | Real customers |
-| Convex project | `sincere-kiwi-140` | `robust-stingray-664` |
-| Convex URL | `https://sincere-kiwi-140.convex.cloud` | `https://robust-stingray-664.convex.cloud` |
-| Convex site URL | `https://sincere-kiwi-140.convex.site` | `https://robust-stingray-664.convex.site` |
+| Convex project | `outstanding-jellyfish-28` | `wandering-retriever-509` |
+| Convex URL | `https://outstanding-jellyfish-28.convex.cloud` | `https://wandering-retriever-509.convex.cloud` |
+| Convex site URL | `https://outstanding-jellyfish-28.convex.site` | `https://wandering-retriever-509.convex.site` |
 | Website | `https://volta-dev.onrender.com` | `https://voltapp.onrender.com` |
 | Settings file | `.env.local` | `.env.render` |
 | Mobile settings | `mobile/.env.dev` | `mobile/.env.prod` |
@@ -80,9 +80,9 @@ The two files below are **not in git**. Ask the current owner for them, or creat
 `.env.local` (dev):
 
 ```bash
-VITE_CONVEX_URL=https://sincere-kiwi-140.convex.cloud
-VITE_CONVEX_SITE_URL=https://sincere-kiwi-140.convex.site
-CONVEX_DEPLOYMENT=dev:sincere-kiwi-140
+VITE_CONVEX_URL=https://outstanding-jellyfish-28.convex.cloud
+VITE_CONVEX_SITE_URL=https://outstanding-jellyfish-28.convex.site
+CONVEX_DEPLOYMENT=dev:outstanding-jellyfish-28
 CONVEX_DEPLOY_KEY=<dev deploy key from the Convex dashboard>
 RENDER_API_KEY=<from the Render dashboard>
 RENDER_DEV_SERVICE_ID=<Render dev site id>
@@ -91,9 +91,9 @@ RENDER_DEV_SERVICE_ID=<Render dev site id>
 `.env.render` (prod):
 
 ```bash
-VITE_CONVEX_URL=https://robust-stingray-664.convex.cloud
-VITE_CONVEX_SITE_URL=https://robust-stingray-664.convex.site
-CONVEX_DEPLOYMENT=prod:robust-stingray-664
+VITE_CONVEX_URL=https://wandering-retriever-509.convex.cloud
+VITE_CONVEX_SITE_URL=https://wandering-retriever-509.convex.site
+CONVEX_DEPLOYMENT=prod:wandering-retriever-509
 CONVEX_DEPLOY_KEY=<prod deploy key from the Convex dashboard>
 RENDER_API_KEY=<from the Render dashboard>
 RENDER_PROD_SERVICE_ID=<Render prod site id>
@@ -110,8 +110,8 @@ Where to find the values:
 These files are in git and hold only public URLs:
 
 ```
-mobile/.env.dev   EXPO_PUBLIC_CONVEX_URL=https://sincere-kiwi-140.convex.cloud
-mobile/.env.prod  EXPO_PUBLIC_CONVEX_URL=https://robust-stingray-664.convex.cloud
+mobile/.env.dev   EXPO_PUBLIC_CONVEX_URL=https://outstanding-jellyfish-28.convex.cloud
+mobile/.env.prod  EXPO_PUBLIC_CONVEX_URL=https://wandering-retriever-509.convex.cloud
 ```
 
 ## 4. Run the app on your computer
@@ -223,8 +223,8 @@ npx convex deploy --env-file .env.render         # prod
 
 The APK is too large for git, so it is stored in **Convex file storage**. People download it from a stable link:
 
-- Dev: `https://sincere-kiwi-140.convex.site/apk`
-- Prod: `https://robust-stingray-664.convex.site/apk`
+- Dev: `https://outstanding-jellyfish-28.convex.site/apk`
+- Prod: `https://wandering-retriever-509.convex.site/apk`
 
 That link always serves the **newest** uploaded APK. The website's download buttons point to the same link.
 
@@ -260,8 +260,8 @@ Success prints a line like `{"storageId":"..."}`. If prod prints a network error
 ### 7.4 Check the link works
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" https://sincere-kiwi-140.convex.site/apk
-curl -s -o /dev/null -w "%{http_code}\n" https://robust-stingray-664.convex.site/apk
+curl -s -o /dev/null -w "%{http_code}\n" https://outstanding-jellyfish-28.convex.site/apk
+curl -s -o /dev/null -w "%{http_code}\n" https://wandering-retriever-509.convex.site/apk
 ```
 
 Both should print `302`. A `302` means the link redirects to the file.

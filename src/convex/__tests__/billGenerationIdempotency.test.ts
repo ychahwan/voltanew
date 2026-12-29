@@ -15,6 +15,7 @@ function fixture(role = "tenant_admin") {
       tenantId: "tenant-a",
       defaultCablePrice: 500,
       currency: "USD",
+      usdToLbpRate: 89_700,
       switchFixedCost: 0,
       switchTypes: [],
       vatEnabled: false,
@@ -119,10 +120,11 @@ describe("bill generation idempotency", () => {
       clientId: "client-a",
       year: 2026,
       month: 9,
-      total: 500,
+      currency: "LBP",
+      total: 44_850_000,
       status: "open",
     });
-    expect(tables.clients[0]?.balanceDue).toBe(500);
+    expect(tables.clients[0]?.balanceDue).toBe(44_850_000);
     expect(tables.events.filter((event) => event.type === "bill.created")).toHaveLength(1);
     expect(tables.events.find((event) => event.type === "bill.created")?.actorId).toBe("admin");
   });

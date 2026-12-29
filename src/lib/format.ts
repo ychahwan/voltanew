@@ -1,4 +1,5 @@
 import type { BillStatus, PaymentStatus } from "@/convex/schema";
+import { convertMoney } from "./billing";
 
 /** cents -> "12.50 USD" display string */
 export function fmtMoney(cents: number, currency = "USD"): string {
@@ -7,6 +8,23 @@ export function fmtMoney(cents: number, currency = "USD"): string {
     minimumFractionDigits: currency === "LBP" ? 0 : 2,
     maximumFractionDigits: currency === "LBP" ? 0 : 2,
   })} ${currency}`;
+}
+
+/** Display a new LBP bill and its generation-time USD equivalent together. */
+export function fmtBillMoney(
+  cents: number,
+  currency: string,
+  usdToLbpRate?: number,
+  displayCurrency: "USD" | "LBP" = "LBP",
+  savedUsdCents?: number,
+): string {
+  if (currency !== "LBP" || !usdToLbpRate || !Number.isFinite(usdToLbpRate)) {
+    return fmtMoney(cents, currency);
+  }
+  const usdCents = savedUsdCents ?? convertMoney(cents, "LBP", "USD", usdToLbpRate);
+  const lbp = fmtMoney(cents, "LBP");
+  const usd = fmtMoney(usdCents, "USD");
+  return displayCurrency === "USD" ? `${usd} · ${lbp}` : `${lbp} · ${usd}`;
 }
 
 /** Aggregate integer minor units only within the same currency. */

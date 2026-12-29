@@ -29,6 +29,7 @@ import { usePeriod } from "@/hooks/use-period";
 import { useAuth } from "@/hooks/use-auth";
 import {
   fmtMoney,
+  fmtBillMoney,
   parseMoneyToCents,
   periodLabel,
   formatDueDate,
@@ -94,6 +95,8 @@ import { BillOverrideDialog } from "./bills/bill-override-dialog";
 export default function Bills() {
   const { t, lang } = useLanguage();
   const { user } = useAuth();
+  const settings = useQuery(api.settings.get, {});
+  const displayCurrency = settings?.currency ?? "LBP";
   const role = user?.role;
   const canGenerate =
     role === ROLES.TENANT_ADMIN || role === ROLES.PLATFORM_ADMIN;
@@ -589,7 +592,7 @@ export default function Bills() {
       header: t("Total"),
       value: (b) => b.total,
       render: (b) => (
-        <span className="font-semibold">{fmtMoney(b.total, b.currency)}</span>
+        <span className="font-semibold">{fmtBillMoney(b.total, b.currency, b.usdToLbpRate, displayCurrency, b.totalUsd)}</span>
       ),
     },
     {
@@ -619,13 +622,13 @@ export default function Bills() {
             <p className="truncate text-xs leading-tight text-muted-foreground">
               {paid > 0 && (
                 <span className="text-emerald-600 dark:text-emerald-300">
-                  {fmtMoney(paid, b.currency)} {t("paid")}
+                  {fmtBillMoney(paid, b.currency, b.usdToLbpRate, displayCurrency)} {t("paid")}
                 </span>
               )}
               {paid > 0 && pending > 0 && " · "}
               {pending > 0 && (
                 <span className="text-amber-600 dark:text-amber-300">
-                  {fmtMoney(pending, b.currency)} {t("pending")}
+                  {fmtBillMoney(pending, b.currency, b.usdToLbpRate, displayCurrency)} {t("pending")}
                 </span>
               )}
               {paid === 0 && pending === 0 && t("No payments yet")}
@@ -1184,6 +1187,7 @@ export default function Bills() {
       />
       <BillDetailDialog
         detail={detail}
+        displayCurrency={displayCurrency}
         canOverride={canOverride}
         deletingId={deletingId}
         clientName={clientName}

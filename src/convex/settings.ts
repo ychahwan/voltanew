@@ -150,7 +150,7 @@ export const update = mutation({
     kwhRate: v.optional(v.number()),
     /** Fixed monthly cost applied per active electricity switch. */
     switchFixedCost: v.optional(v.number()),
-    /** Exchange rate: how many LBP one USD buys (display only). null clears. */
+    /** Exchange rate: how many LBP one USD buys; null is rejected. */
     usdToLbpRate: v.optional(v.union(v.number(), v.null())),
     stationStatus: v.optional(
       v.union(v.literal("operational"), v.literal("maintenance"), v.literal("offline")),
@@ -230,17 +230,14 @@ export const update = mutation({
       patch.switchFixedCost = fee;
     }
     if (args.usdToLbpRate !== undefined) {
-      // Explicit null clears the saved rate (the UI sends null when the
-      // field is left empty); a number must be a sane positive rate.
       if (args.usdToLbpRate === null) {
-        patch.usdToLbpRate = undefined;
-      } else {
-        const rate = args.usdToLbpRate;
-        if (!Number.isFinite(rate) || rate <= 0 || rate > 10_000_000) {
-          throw new Error("USD → LBP rate must be a positive number");
-        }
-        patch.usdToLbpRate = rate;
+        throw new Error("USD → LBP rate is required for bill generation");
       }
+      const rate = args.usdToLbpRate;
+      if (!Number.isFinite(rate) || rate <= 0 || rate > 10_000_000) {
+        throw new Error("USD → LBP rate must be a positive number");
+      }
+      patch.usdToLbpRate = rate;
     }
     if (args.stationStatus !== undefined) patch.stationStatus = args.stationStatus;
     if (args.billDueDays !== undefined) patch.billDueDays = args.billDueDays;

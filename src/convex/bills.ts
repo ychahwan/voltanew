@@ -1197,6 +1197,8 @@ export const listForClientWithState = query({
       currency: string;
       lines: Doc<"bills">["lines"];
       total: number;
+      totalUsd?: number;
+      usdToLbpRate?: number;
       kwh?: number;
       status: Doc<"bills">["status"];
       dueDate?: number;
@@ -1225,6 +1227,8 @@ export const listForClientWithState = query({
         currency: bill.currency,
         lines: bill.lines,
         total: bill.total,
+        totalUsd: bill.totalUsd,
+        usdToLbpRate: bill.usdToLbpRate,
         kwh: bill.kwh,
         status: bill.status,
         dueDate: bill.dueDate,
@@ -1530,6 +1534,10 @@ async function generateForClientSubset(
   actorId?: Id<"users">,
 ): Promise<{ created: number; skipped: number }> {
   if (clientIds.length === 0) return { created: 0, skipped: 0 };
+  const usdToLbpRate = settings.usdToLbpRate;
+  if (typeof usdToLbpRate !== "number" || !Number.isFinite(usdToLbpRate) || usdToLbpRate <= 0) {
+    throw new Error("Set a positive USD → LBP exchange rate before generating bills");
+  }
 
   let created = 0;
   let skipped = 0;
@@ -1638,6 +1646,7 @@ async function generateForClientSubset(
         name: plan.name,
         allowanceGb: plan.allowanceGb,
         monthlyPrice: plan.monthlyPrice,
+        currency: plan.currency ?? "USD",
       });
     }
     const draftLines = buildBillDraftLines(
@@ -1659,6 +1668,7 @@ async function generateForClientSubset(
       kwhRate: null,
       fixedKwhFee: null,
       vatRatePercent: settings.vatEnabled ? (settings.vatRatePercent ?? 0) : 0,
+      usdToLbpRate,
     });
 
     // A client with no billable items (no active cables, no fixed switches,
@@ -1706,9 +1716,12 @@ async function generateForClientSubset(
       year,
       month,
       number,
-      currency: settings.currency,
+      // Bills settle in LBP; USD is a snapshot equivalent from the generation rate.
+      currency: "LBP",
       lines: computed.lines,
       total: computed.total,
+      totalUsd: computed.totalUsd,
+      usdToLbpRate,
       kwh: computed.kwh ?? undefined,
       status: "open",
       dueDate,
@@ -1725,7 +1738,7 @@ async function generateForClientSubset(
       "bills",
       billId,
       clientId,
-      `Bill for ${month}/${year}: ${(computed.total / 100).toFixed(2)} ${settings.currency}`,
+      `Bill for ${month}/${year}: ${(computed.total / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })} LBP (${(computed.totalUsd / 100).toFixed(2)} USD)`,
       actorId,
     );
     created++;
@@ -2186,6 +2199,8 @@ export const listForPrint = query({
         currency: bill.currency,
         lines: bill.lines,
         total: bill.total,
+        totalUsd: bill.totalUsd,
+        usdToLbpRate: bill.usdToLbpRate,
         kwh: bill.kwh,
         status: bill.status,
         dueDate: bill.dueDate,
@@ -2207,6 +2222,7 @@ export const listForPrint = query({
           : null,
         tenantName: tenant?.name ?? "Volta",
         stationStatus: settings?.stationStatus ?? null,
+        displayCurrency: settings?.currency ?? "LBP",
       });
     }
     return out.sort((a, b) => a.year - b.year || a.month - b.month);

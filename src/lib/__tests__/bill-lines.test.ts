@@ -1,9 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { aggregatePaymentsByBill, computeBillLines } from "../bill-math";
+import { aggregatePaymentsByBill, computeBillLines as computeBillLinesCore } from "../bill-math";
 import { addMoney, moneyToCents, formatMoney } from "../billing";
 import { periodLabel, parseMoneyToCents, fmtMoney } from "../format";
 
+type BillInput = Omit<Parameters<typeof computeBillLinesCore>[0], "usdToLbpRate"> & {
+  usdToLbpRate?: number;
+};
+const computeBillLines = (input: BillInput) =>
+  computeBillLinesCore({ ...input, usdToLbpRate: input.usdToLbpRate ?? 1 });
+
 describe("bill line aggregation edge cases", () => {
+  it("keeps source prices and snapshots both bill currencies at the saved rate", () => {
+    const result = computeBillLines({
+      lines: [
+        { key: "tv:1", label: "Cable", unitPrice: 500, quantity: 1, currency: "USD" },
+        { key: "sw:1:fixed", label: "Electricity", unitPrice: 315_400_000, quantity: 1, currency: "LBP" },
+      ],
+      kwh: null,
+      kwhRate: null,
+      fixedKwhFee: null,
+      usdToLbpRate: 89_700,
+    });
+    expect(result.lines[0]).toMatchObject({
+      sourceCurrency: "USD",
+      amount: 44_850_000,
+      amountUsd: 500,
+    });
+    expect(result.total).toBe(360_250_000);
+    expect(result.totalUsd).toBe(4016);
+  });
+
   it("rejects invalid or overflowing payment totals used to derive bill balances", () => {
     expect(() => aggregatePaymentsByBill([
       { billId: "b1", amount: 1.5, status: "approved" },

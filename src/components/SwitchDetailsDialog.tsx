@@ -67,7 +67,6 @@ export function SwitchDetailsDialog({
   onOpenChange,
   canManage = false,
   typeOptions = [],
-  currency = "USD",
   pageEditTrigger = false,
 }: SwitchDetailsDialogProps) {
   const { t } = useLanguage();
@@ -318,7 +317,7 @@ export function SwitchDetailsDialog({
               </div>
               {form.priceMode === "fixed" && (
                 <div className="space-y-1.5">
-                  <Label>{t("Fixed price (blank = type default)")}</Label>
+                  <Label>{t("Fixed price (LBP; blank = type default)")}</Label>
                   <Input
                     maxLength={LIMITS.numeric}
                     value={form.price}
@@ -395,7 +394,7 @@ export function SwitchDetailsDialog({
                 </p>
                 <p>
                   {sw.priceMode === "fixed" && sw.price !== undefined
-                    ? fmtMoney(sw.price, currency)
+                    ? fmtMoney(sw.price, "LBP")
                     : t(sw.priceMode ?? "official")}
                 </p>
               </div>

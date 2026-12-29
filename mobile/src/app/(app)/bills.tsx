@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/api";
 import { typeScale } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
-import { formatBillBalance, formatMoney, monthLabel, timeAgo } from "@/lib/money";
+import { formatBillBalance, formatBillMoney, monthLabel, timeAgo } from "@/lib/money";
 import { customerBillStatus, customerOutstanding } from "@/lib/billStatus";
 
 /**
@@ -22,6 +22,8 @@ export default function MyBills() {
   const [view, setView] = useState<"current" | "history">("current");
 
   const profile = useQuery(api.clients.myProfile, {});
+  const settings = useQuery(api.settings.get, {});
+  const displayCurrency = settings?.currency ?? "LBP";
   const clientId = profile?.client._id;
   const bills = useQuery(
     api.bills.listForClientWithState,
@@ -196,12 +198,12 @@ export default function MyBills() {
             />
           </View>
           <View style={{ marginTop: 6 }}>
-            <Row label="Total" value={formatMoney(b.total, b.currency)} />
+            <Row label="Total" value={formatBillMoney(b.total, b.currency, b.usdToLbpRate, displayCurrency, b.totalUsd)} />
             {b.paidAmount > 0 ? (
-              <Row label="Paid" value={formatMoney(b.paidAmount, b.currency)} tone="success" />
+              <Row label="Paid" value={formatBillMoney(b.paidAmount, b.currency, b.usdToLbpRate, displayCurrency)} tone="success" />
             ) : null}
             {displayedStatus === "paid" ? null : (b.dueAmount ?? 0) > 0 ? (
-              <Row label="Due" value={formatMoney(b.dueAmount, b.currency)} tone="warning" />
+              <Row label="Due" value={formatBillMoney(b.dueAmount, b.currency, b.usdToLbpRate, displayCurrency)} tone="warning" />
             ) : null}
           </View>
           {(photosByPeriod.get(`${b.year}-${b.month}`) ?? []).map((p) => (

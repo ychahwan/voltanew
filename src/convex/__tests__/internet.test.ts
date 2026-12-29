@@ -49,7 +49,9 @@ it("restricts Internet assignments to one tenant and keeps retired plans on exis
     name: "100 GB",
     allowanceGb: 100,
     monthlyPrice: 3000,
+    currency: "USD",
   });
+  expect((await admin.query(api.internet.plans, {})).find((plan) => plan._id === planId)?.currency).toBe("USD");
   const args = {
     clientId: fixture.clientId,
     cabinetId: fixture.cabinetId,
@@ -71,6 +73,7 @@ it("restricts Internet assignments to one tenant and keeps retired plans on exis
     name: "200 GB",
     allowanceGb: 200,
     monthlyPrice: 5000,
+    currency: "LBP",
   });
   await expect(
     foreign.mutation(api.internet.reassignPlan, {
@@ -134,6 +137,7 @@ it("restricts Internet assignments to one tenant and keeps retired plans on exis
   });
   expect(page.page).toHaveLength(1);
   expect(page.page[0].monthlyPrice).toBe(3000);
+  expect(page.page[0].priceCurrency).toBe("USD");
   const foreignPage = await foreign.query(api.internet.cables, {
     paginationOpts: { numItems: 25, cursor: null },
   });
@@ -204,11 +208,13 @@ it("supports search, status filtering, detail lookup, edit, remap, history, and 
     name: "Base 50 GB",
     allowanceGb: 50,
     monthlyPrice: 2000,
+    currency: "USD",
   });
   const plan2 = await admin.mutation(api.internet.createPlan, {
     name: "Pro 150 GB",
     allowanceGb: 150,
     monthlyPrice: 4500,
+    currency: "LBP",
   });
 
   const cable1 = await admin.mutation(api.internet.createCable, {

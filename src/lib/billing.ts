@@ -30,6 +30,34 @@ export function addMoney(a: Money, b: Money): Money {
   return requireSafeInteger(a + b, "Money sum in cents");
 }
 
+/** Convert integer cents using a tenant rate quoted as LBP per USD. */
+export function convertMoney(
+  amount: Money,
+  from: "USD" | "LBP",
+  to: "USD" | "LBP",
+  usdToLbpRate: number,
+): Money {
+  requireSafeInteger(amount, "Money amount in cents");
+  if (amount < 0) throw new Error("Money amount in cents must be non-negative");
+  if (from === to) return amount;
+  if (!Number.isFinite(usdToLbpRate) || usdToLbpRate <= 0) {
+    throw new Error("USD → LBP exchange rate must be positive");
+  }
+
+  const match = String(usdToLbpRate).match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i);
+  if (!match) throw new Error("USD → LBP exchange rate must be a valid decimal number");
+  const fraction = match[2] ?? "";
+  const exponent = Number(match[3] ?? 0);
+  const scale = fraction.length - exponent;
+  const digits = BigInt(`${match[1]}${fraction}`);
+  const rateNumerator = scale >= 0 ? digits : digits * 10n ** BigInt(-scale);
+  const rateDenominator = scale >= 0 ? 10n ** BigInt(scale) : 1n;
+  const numerator = BigInt(amount) * (from === "USD" ? rateNumerator : rateDenominator);
+  const denominator = from === "USD" ? rateDenominator : rateNumerator;
+  const rounded = (numerator + denominator / 2n) / denominator;
+  return requireSafeInteger(Number(rounded), "Converted money in cents");
+}
+
 export function mulMoney(m: Money, quantity: number): Money {
   // round half up to the cent
   requireSafeInteger(m, "Money value");

@@ -73,12 +73,12 @@ const EMPTY_INTERNET_CABLES: InternetCableRow[] = [];
 export function InternetPlans() {
   const { t } = useLanguage();
   const plans = useQuery(api.internet.plans, {});
-  const settings = useQuery(api.settings.get, {});
   const create = useMutation(api.internet.createPlan);
   const retire = useMutation(api.internet.retirePlan);
   const [name, setName] = useState("");
   const [gb, setGb] = useState("");
   const [price, setPrice] = useState("");
+  const [currency, setCurrency] = useState<"USD" | "LBP">("USD");
   const [saving, setSaving] = useState(false);
   return (
     <Card className="card-layered rounded-2xl">
@@ -101,6 +101,7 @@ export function InternetPlans() {
                 name,
                 allowanceGb: Number(gb),
                 monthlyPrice: parseMoneyToCents(price),
+                currency,
               });
               setName("");
               setGb("");
@@ -135,13 +136,22 @@ export function InternetPlans() {
           <Input
             className="w-full sm:w-48"
             aria-label={t("Monthly price")}
-            placeholder={t("Monthly price ({currency})", {
-              currency: settings?.currency ?? "USD",
-            })}
+            placeholder={t("Monthly price ({currency})", { currency })}
             required
             value={price}
             onChange={(event) => setPrice(event.target.value)}
           />
+          <Select value={currency} onValueChange={(value) => {
+            if (value === "USD" || value === "LBP") setCurrency(value);
+          }}>
+            <SelectTrigger className="w-full sm:w-28" aria-label={t("Plan currency")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="USD">USD</SelectItem>
+              <SelectItem value="LBP">LBP</SelectItem>
+            </SelectContent>
+          </Select>
           <Button type="submit" disabled={saving}>
             {t("Add plan")}
           </Button>
@@ -165,7 +175,7 @@ export function InternetPlans() {
                   {t("{price}/month", {
                     price: fmtMoney(
                       plan.monthlyPrice,
-                      settings?.currency ?? "USD",
+                      plan.currency ?? "USD",
                     ),
                   })}
                 </span>
@@ -279,8 +289,6 @@ export function InternetServices({
   const [taskCtx, setTaskCtx] = useState<StatusTaskContext | null>(null);
 
   const plans = useQuery(api.internet.plans, {});
-  const settings = useQuery(api.settings.get, {});
-  const currency = settings?.currency ?? "USD";
 
   const [clientSearch, setClientSearch] = useState("");
   const [cabinetSearch, setCabinetSearch] = useState("");
@@ -435,7 +443,7 @@ export function InternetServices({
       value: (cable) => cable.monthlyPrice,
       render: (cable) => (
         <div className="min-w-0">
-          <span>{fmtMoney(cable.monthlyPrice, currency)}</span>
+          <span>{fmtMoney(cable.monthlyPrice, cable.priceCurrency)}</span>
           <span className="block text-xs text-muted-foreground">
             {cable.activationDate}
           </span>
@@ -706,7 +714,7 @@ export function InternetServices({
                         .map((plan) => (
                           <SelectItem key={plan._id} value={plan._id}>
                             {plan.name} · {plan.allowanceGb} GB ·{" "}
-                            {fmtMoney(plan.monthlyPrice, currency)}
+                            {fmtMoney(plan.monthlyPrice, plan.currency ?? "USD")}
                           </SelectItem>
                         ))}
                     </SelectContent>
@@ -911,7 +919,7 @@ export function InternetServices({
                       .map((plan) => (
                         <SelectItem key={plan._id} value={plan._id}>
                           {plan.name} · {plan.allowanceGb} GB ·{" "}
-                          {fmtMoney(plan.monthlyPrice, currency)}
+                          {fmtMoney(plan.monthlyPrice, plan.currency ?? "USD")}
                         </SelectItem>
                       ))}
                   </SelectContent>

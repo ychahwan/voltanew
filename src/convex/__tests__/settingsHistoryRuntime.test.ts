@@ -26,23 +26,23 @@ async function fixture() {
 }
 
 describe("settings history through registered mutations", () => {
-  it("records rate removal in the owning tenant's paginated history", async () => {
+  it("records exchange-rate changes in the owning tenant's paginated history", async () => {
     const { t, ids, admin } = await fixture();
-    await admin.mutation(api.settings.update, { usdToLbpRate: null });
+    await admin.mutation(api.settings.update, { usdToLbpRate: 89_700 });
     const history = await admin.query(api.events.settingsChangesPage, {
       paginationOpts: { cursor: null, numItems: 50 },
     });
     expect(history.page).toHaveLength(1);
-    expect(history.page[0].summary).toBe("USD → LBP rate: 89000 → — LBP per USD");
+    expect(history.page[0].summary).toBe("USD → LBP rate: 89000 → 89700 LBP per USD");
     await t.run(async (ctx) => {
-      expect((await ctx.db.get(ids.settingsIds[0]))?.usdToLbpRate).toBeUndefined();
+      expect((await ctx.db.get(ids.settingsIds[0]))?.usdToLbpRate).toBe(89_700);
       expect((await ctx.db.get(ids.settingsIds[1]))?.usdToLbpRate).toBe(89000);
       expect(await ctx.db.query("events").collect()).toMatchObject([
         { tenantId: ids.tenantA, actorId: ids.admin, type: "settings.price_changed" },
       ]);
     });
-    // Re-saving a cleared field, or omitting it, must not invent a change.
-    await admin.mutation(api.settings.update, { usdToLbpRate: null });
+    // Re-saving an unchanged value, or omitting it, must not invent a change.
+    await admin.mutation(api.settings.update, { usdToLbpRate: 89_700 });
     await admin.mutation(api.settings.update, {});
     expect(await t.run((ctx) => ctx.db.query("events").collect())).toHaveLength(1);
   });
@@ -64,11 +64,11 @@ describe("settings history through registered mutations", () => {
   it("attributes platform overrides to the target workspace and acting administrator", async () => {
     const { t, ids } = await fixture();
     await t.withIdentity({ subject: ids.platform }).mutation(api.settings.update, {
-      tenantId: ids.tenantB, usdToLbpRate: null,
+      tenantId: ids.tenantB, usdToLbpRate: 90_000,
     });
     await t.run(async (ctx) => {
       expect((await ctx.db.get(ids.settingsIds[0]))?.usdToLbpRate).toBe(89000);
-      expect((await ctx.db.get(ids.settingsIds[1]))?.usdToLbpRate).toBeUndefined();
+      expect((await ctx.db.get(ids.settingsIds[1]))?.usdToLbpRate).toBe(90_000);
       expect(await ctx.db.query("events").collect()).toMatchObject([
         { tenantId: ids.tenantB, actorId: ids.platform, type: "settings.price_changed" },
       ]);

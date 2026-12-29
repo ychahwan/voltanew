@@ -19,8 +19,11 @@ export interface ReceiptBill {
   /** government-shared sequential bill number, when assigned */
   number?: number;
   currency: string;
-  lines: { key: string; label: string; unitPrice: number; quantity: number; amount: number }[];
+  lines: { key: string; label: string; unitPrice: number; quantity: number; amount: number; unitPriceUsd?: number; amountUsd?: number }[];
   total: number;
+  totalUsd?: number;
+  usdToLbpRate?: number;
+  displayCurrency?: "USD" | "LBP";
   kwh?: number;
   status: string;
   /** payment deadline (ms epoch), when known */
@@ -58,6 +61,15 @@ function money(cents: number, currency: string): string {
   })} ${currency}`;
 }
 
+function billMoney(b: ReceiptBill, cents: number, usdCents?: number): string {
+  if (b.currency !== "LBP" || !b.usdToLbpRate || !Number.isFinite(b.usdToLbpRate)) {
+    return money(cents, b.currency);
+  }
+  const lbp = money(cents, "LBP");
+  const usd = money(usdCents ?? Math.round(cents / b.usdToLbpRate), "USD");
+  return b.displayCurrency === "USD" ? `${usd} · ${lbp}` : `${lbp} · ${usd}`;
+}
+
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
@@ -92,9 +104,9 @@ export function receiptHtml(b: ReceiptBill): string {
       (l) => `
       <tr>
         <td>${esc(l.label)}</td>
-        <td class="r">${money(l.unitPrice, b.currency)}</td>
+        <td class="r">${billMoney(b, l.unitPrice, l.unitPriceUsd)}</td>
         <td class="r">${l.quantity}</td>
-        <td class="r">${money(l.amount, b.currency)}</td>
+        <td class="r">${billMoney(b, l.amount, l.amountUsd)}</td>
       </tr>`,
     )
     .join("");
@@ -105,6 +117,7 @@ export function receiptHtml(b: ReceiptBill): string {
       <h1>${esc(tenant)}</h1>
       <p class="muted">Utility receipt · Station status: ${esc(station)}</p>
       <h2>Payment Receipt — ${esc(periodLabel(b.year, b.month))}</h2>
+      ${b.usdToLbpRate ? `<p class="muted">Rate used: 1 USD = ${b.usdToLbpRate.toLocaleString("en-US")} LBP</p>` : ""}
     </header>
     <section class="meta">
       <div>
@@ -135,12 +148,12 @@ export function receiptHtml(b: ReceiptBill): string {
       </thead>
       <tbody>${rows}</tbody>
       <tfoot>
-        <tr class="total"><td colspan="3">Total</td><td class="r">${money(b.total, b.currency)}</td></tr>
-        <tr><td colspan="3">Paid</td><td class="r">${money(b.paidAmount, b.currency)}</td></tr>
+        <tr class="total"><td colspan="3">Total</td><td class="r">${billMoney(b, b.total, b.totalUsd)}</td></tr>
+        <tr><td colspan="3">Paid</td><td class="r">${billMoney(b, b.paidAmount)}</td></tr>
         ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="4">VAT / TVA included in total where shown as a line above</td></tr>` : ""}
         ${
           b.dueAmount > 0
-            ? `<tr><td colspan="3">Remaining due</td><td class="r">${money(b.dueAmount, b.currency)}</td></tr>`
+            ? `<tr><td colspan="3">Remaining due</td><td class="r">${billMoney(b, b.dueAmount)}</td></tr>`
             : `<tr class="paid"><td colspan="4">✓ PAID IN FULL</td></tr>`
         }
       </tfoot>

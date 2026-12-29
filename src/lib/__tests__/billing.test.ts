@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { addMoney, applyPercentMoney, centsToMoney, moneyToCents, mulMoney, roundMoney } from "../billing";
-import { billServiceTypeFromLines, computeBillLines } from "../bill-math";
+import { addMoney, applyPercentMoney, centsToMoney, convertMoney, moneyToCents, mulMoney, roundMoney } from "../billing";
+import { billServiceTypeFromLines, computeBillLines as computeBillLinesCore } from "../bill-math";
 import { MONTHS } from "../months";
 
 const C = centsToMoney;
+type BillInput = Omit<Parameters<typeof computeBillLinesCore>[0], "usdToLbpRate"> & {
+  usdToLbpRate?: number;
+};
+const computeBillLines = (input: BillInput) =>
+  computeBillLinesCore({ ...input, usdToLbpRate: input.usdToLbpRate ?? 1 });
 
 describe("money helpers", () => {
   it("adds two money values", () => {
@@ -44,6 +49,12 @@ describe("money helpers", () => {
     const amount = Number.MAX_SAFE_INTEGER - 100;
     const exact = Number((BigInt(amount) * 10n + 50n) / 100n);
     expect(applyPercentMoney(amount, 10)).toBe(exact);
+  });
+
+  it("converts bill amounts both ways at the saved USD to LBP rate", () => {
+    expect(convertMoney(315_400_000, "LBP", "USD", 89_700)).toBe(3516);
+    expect(convertMoney(3516, "USD", "LBP", 89_700)).toBe(315_385_200);
+    expect(convertMoney(125, "LBP", "USD", 89_700)).toBe(0);
   });
 
   it.each([-1, 100.01, Number.NaN, Number.POSITIVE_INFINITY])(

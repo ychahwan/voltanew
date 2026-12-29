@@ -30,7 +30,7 @@ describe("buildBillDraftLines", () => {
       baseSettings,
     );
     expect(lines).toEqual([
-      { key: "tv:TVC-1", label: "TV cable TVC-1", unitPrice: 500, quantity: 1 },
+      { key: "tv:TVC-1", label: "TV cable TVC-1", unitPrice: 500, quantity: 1, currency: "USD" },
     ]);
   });
 
@@ -46,6 +46,23 @@ describe("buildBillDraftLines", () => {
     );
     expect(lines.map((l) => l.unitPrice)).toEqual([700, 600]);
     expect(lines[1].label).toBe("TV cable TVC-P (120% fee)");
+  });
+
+  it("uses the Internet plan's own currency for billing", () => {
+    const lines = buildBillDraftLines(
+      services({
+        internet: [
+          { code: "NET-USD", activationDate: "2026-01-01", name: "USD plan", allowanceGb: 50, monthlyPrice: 2500, currency: "USD" },
+          { code: "NET-LBP", activationDate: "2026-01-01", name: "LBP plan", allowanceGb: 100, monthlyPrice: 3500, currency: "LBP" },
+        ],
+      }),
+      baseSettings,
+      { year: 2026, month: 1 },
+    );
+    expect(lines.map((line) => [line.key, line.unitPrice, line.currency])).toEqual([
+      ["internet:NET-USD", 2500, "USD"],
+      ["internet:NET-LBP", 3500, "LBP"],
+    ]);
   });
 
   it("skips waived services but keeps billable siblings", () => {
@@ -78,7 +95,7 @@ describe("buildBillDraftLines", () => {
       baseSettings,
     );
     expect(lines).toEqual([
-      { key: "sw:SW-1:fixed", label: "Electricity SW-1 (10A)", unitPrice: 1500, quantity: 1 },
+      { key: "sw:SW-1:fixed", label: "Electricity SW-1 (10A)", unitPrice: 1500, quantity: 1, currency: "LBP" },
     ]);
   });
 
@@ -122,6 +139,7 @@ describe("buildBillDraftLines", () => {
         label: "Electricity SW-C (120 kWh)",
         unitPrice: 100,
         quantity: 120,
+        currency: "LBP",
       },
     ]);
   });
@@ -197,6 +215,7 @@ describe("buildBillDraftLines", () => {
       kwhRate: null,
       fixedKwhFee: null,
       vatRatePercent: 10,
+      usdToLbpRate: 1,
     });
     // 500 cable + 4000 switch = 4500 net; VAT 10% → 450; total 4950.
     expect(computed.subTotal).toBe(4500);

@@ -423,7 +423,7 @@ export default function Network() {
           );
         }
         return c.price !== undefined ? (
-          fmtMoney(c.price, settings?.currency ?? "USD")
+          fmtMoney(c.price, "USD")
         ) : (
           <span className="text-muted-foreground">{t("official")}</span>
         );
@@ -871,12 +871,9 @@ export default function Network() {
                   </div>
                   <div className="space-y-1.5">
                     <Label>
-                      {t("Price (blank = default {default})", {
+                    {t("Price (USD; blank = default {default})", {
                         default: settings
-                          ? fmtMoney(
-                              settings.defaultCablePrice,
-                              settings.currency,
-                            )
+                          ? fmtMoney(settings.defaultCablePrice, "USD")
                           : "…",
                       })}
                     </Label>

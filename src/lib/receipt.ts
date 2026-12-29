@@ -1,4 +1,4 @@
-import { fmtMoney, periodLabel } from "@/lib/format";
+import { fmtBillMoney, fmtMoney, periodLabel } from "@/lib/format";
 
 /**
  * Shared receipt rendering for the bill popup and the standalone print page.
@@ -12,8 +12,11 @@ export interface ReceiptBill {
   /** government-shared sequential bill number, when assigned */
   number?: number;
   currency: string;
-  lines: { key: string; label: string; unitPrice: number; quantity: number; amount: number }[];
+  lines: { key: string; label: string; unitPrice: number; quantity: number; amount: number; unitPriceUsd?: number; amountUsd?: number }[];
   total: number;
+  totalUsd?: number;
+  usdToLbpRate?: number;
+  displayCurrency?: "USD" | "LBP";
   kwh?: number;
   status: string;
   /** payment deadline (ms epoch), when known */
@@ -53,14 +56,16 @@ function money(cents: number, currency: string): string {
 }
 
 export function receiptHtml(b: ReceiptBill, tenant: string, station: string): string {
+  const billMoney = (amount: number, usdAmount?: number) =>
+    fmtBillMoney(amount, b.currency, b.usdToLbpRate, b.displayCurrency ?? "LBP", usdAmount);
   const rows = b.lines
     .map(
       (l) => `
       <tr>
         <td>${esc(l.label)}</td>
-        <td class="r">${money(l.unitPrice, b.currency)}</td>
+        <td class="r">${billMoney(l.unitPrice, l.unitPriceUsd)}</td>
         <td class="r">${l.quantity}</td>
-        <td class="r">${money(l.amount, b.currency)}</td>
+        <td class="r">${billMoney(l.amount, l.amountUsd)}</td>
       </tr>`,
     )
     .join("");
@@ -87,14 +92,23 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
     : "";
 
   return `
-  <div class="receipt">
-    <header>
+  <article class="receipt">
+    <header class="receipt-header">
       <h1>${esc(tenant)}</h1>
-      <p class="muted">Bill statement · Station status: ${esc(station)}</p>
-      <h2>Bill statement — ${esc(periodLabel(b.year, b.month))}</h2>
+      <div class="receipt-heading">
+        <div>
+          <p class="muted">Bill statement · Station status: ${esc(station)}</p>
+          <h2>Bill statement — ${esc(periodLabel(b.year, b.month))}</h2>
+        </div>
+        <div class="receipt-number"><span class="muted">Bill</span><strong class="mono">${
+          b.number !== undefined ? esc(`#${b.number}`) : esc(b._id.slice(-8).toUpperCase())
+        }</strong></div>
+      </div>
+      ${b.usdToLbpRate ? `<p class="muted receipt-rate">Rate used: 1 USD = ${b.usdToLbpRate.toLocaleString("en-US")} LBP</p>` : ""}
     </header>
     <section class="meta">
-      <div>
+      <div class="bill-to">
+        <p class="eyebrow">Bill to</p>
         <p><strong>${esc(b.client?.name ?? "")} ${esc(b.client?.family ?? "")}</strong></p>
         <p class="muted">Client code: ${esc(b.client?.code ?? "—")}</p>
         <p class="muted">${esc(
@@ -103,12 +117,8 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
             .join(" · "),
         )}</p>
       </div>
-      <div class="r">
-        <p class="muted">Bill</p>
-        <p class="mono">${
-          b.number !== undefined ? esc(`#${b.number}`) : esc(b._id.slice(-8).toUpperCase())
-        }</p>
-        <p class="muted">${new Date().toLocaleDateString()}</p>
+      <div class="r bill-dates">
+        <p class="muted">Issued ${new Date().toLocaleDateString()}</p>
         ${
           b.status !== "void" && b.dueAmount > 0 && b.dueDate
             ? `<p class="muted">Due date: ${new Date(b.dueDate).toLocaleDateString()}</p>`
@@ -116,19 +126,19 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
         }
       </div>
     </section>
-    <table>
+    <table class="receipt-lines">
       <thead>
         <tr><th>Description</th><th class="r">Unit</th><th class="r">Qty</th><th class="r">Amount</th></tr>
       </thead>
       <tbody>${rows}</tbody>
       <tfoot>
-        <tr class="total"><td colspan="3">Total</td><td class="r">${money(b.total, b.currency)}</td></tr>
-        <tr><td colspan="3">Paid</td><td class="r">${money(b.paidAmount, b.currency)}</td></tr>
+        <tr class="total"><td colspan="3">Total</td><td class="r">${billMoney(b.total, b.totalUsd)}</td></tr>
+        <tr><td colspan="3">Paid</td><td class="r">${billMoney(b.paidAmount)}</td></tr>
         ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="4">VAT / TVA included in total where shown as a line above</td></tr>` : ""}
         ${b.status === "void"
           ? `<tr><td colspan="4">CANCELLED — no payment due on this bill</td></tr>`
           : b.dueAmount > 0
-            ? `<tr><td colspan="3">Remaining due</td><td class="r">${money(b.dueAmount, b.currency)}</td></tr>`
+            ? `<tr><td colspan="3">Remaining due</td><td class="r">${billMoney(b.dueAmount)}</td></tr>`
             : b.paidAmount >= b.total && b.total > 0
               ? `<tr class="paid"><td colspan="4">✓ PAID IN FULL</td></tr>`
               : `<tr><td colspan="4">No balance due</td></tr>`}
@@ -136,7 +146,7 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
     </table>
     ${paymentHistory}
     <p class="foot muted">Statement of this bill and its approved payments. This is not a receipt for an individual collection.</p>
-  </div>`;
+  </article>`;
 }
 
 /**
@@ -196,28 +206,42 @@ export function paymentReceiptHtml(opts: {
 
 export const PRINT_CSS = `
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #111; background: #f5f5f5; padding: 16px 8px; }
-  .receipt { background: #fff; max-width: 640px; margin: 0 auto 24px; padding: 28px 32px; border: 1px solid #e4e4e7; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
-  h1 { font-size: 20px; letter-spacing: -.02em; }
-  h2 { font-size: 15px; margin-top: 10px; font-weight: 600; }
-  .muted { color: #71717a; font-size: 12px; }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #17212b; background: #eef2f5; padding: 16px 8px; }
+  .receipt { background: #fff; width: 100%; max-width: 148mm; margin: 0 auto 24px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); }
+  h1 { font-size: 20px; letter-spacing: -.02em; color: #102a43; }
+  h2 { font-size: 15px; margin-top: 3px; font-weight: 650; color: #102a43; }
+  .muted { color: #52616f; font-size: 11px; }
   .r { text-align: right; }
-  .mono { font-family: ui-monospace, monospace; font-size: 13px; }
-  header { border-bottom: 2px solid #111; padding-bottom: 12px; margin-bottom: 16px; }
-  .payment-history { margin-top: 18px; }
-  .payment-history h3 { margin-bottom: 6px; font-size: 12px; }
-  .meta { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; margin-bottom: 16px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { text-align: left; border-bottom: 1px solid #d4d4d8; padding: 6px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #52525b; }
-  td { padding: 7px 4px; border-bottom: 1px solid #f4f4f5; }
+  .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+  .receipt-header { border-bottom: 2px solid #1c5d79; padding-bottom: 8px; margin-bottom: 10px; }
+  .receipt-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 5px; }
+  .receipt-number { display: grid; gap: 2px; text-align: right; }
+  .receipt-rate { margin-top: 5px; }
+  .payment-history { margin-top: 12px; }
+  .payment-history h3 { margin-bottom: 5px; font-size: 11px; color: #102a43; }
+  .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; font-size: 11px; margin-bottom: 10px; }
+  .bill-to { min-width: 0; flex: 1 1 55%; overflow-wrap: anywhere; }
+  .bill-dates { flex: 1 1 30%; }
+  .eyebrow { margin-bottom: 2px; color: #52616f; font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10px; }
+  th { text-align: left; border-bottom: 1px solid #cbd5df; padding: 5px 3px; font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: #405261; }
+  td { padding: 5px 3px; border-bottom: 1px solid #e8edf1; overflow-wrap: anywhere; }
   tfoot td { font-weight: 500; }
-  .total td { font-weight: 700; font-size: 14px; border-top: 2px solid #111; }
-  .paid td { color: #047857; font-weight: 700; letter-spacing: .05em; text-align: center; background: #ecfdf5; }
+  .total td { font-weight: 700; font-size: 12px; border-top: 2px solid #1c5d79; color: #102a43; }
+  .paid td { color: #075e45; font-weight: 700; letter-spacing: .05em; text-align: center; background: #edf8f3; }
   .vat-note td { color: #52525b; font-size: 11px; font-style: italic; border-bottom: none; }
-  .foot { margin-top: 16px; text-align: center; }
+  .foot { margin-top: 10px; text-align: center; }
+  .receipt-header, .meta, .receipt-lines tr, .payment-history { break-inside: avoid; }
+  .receipt-lines th:nth-child(1) { width: 38%; }
+  .receipt-lines th:nth-child(2) { width: 25%; }
+  .receipt-lines th:nth-child(3) { width: 9%; }
+  .receipt-lines th:nth-child(4) { width: 28%; }
+  .payment-history table { font-size: 9px; }
+  .payment-history th { font-size: 8px; }
   @media print {
+    @page { margin: 7mm; }
     body { background: #fff; padding: 0; }
-    .receipt { border: none; box-shadow: none; margin: 0 auto; }
+    .receipt { width: 100%; max-width: 148mm; border: none; box-shadow: none; margin: 0 auto; padding: 0; }
   }
 `;
 
@@ -226,22 +250,36 @@ export const PRINT_CSS = `
  * so it can't leak into the host app (no body rules).
  */
 export const PREVIEW_CSS = `
-  .receipt-preview { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #111; }
-  .receipt-preview .receipt { background: #fff; max-width: 560px; margin: 0 auto 16px; padding: 20px 24px; border: 1px solid #e4e4e7; box-shadow: 0 1px 4px rgba(0,0,0,.06); font-size: 13px; }
-  .receipt-preview h1 { font-size: 18px; letter-spacing: -.02em; }
-  .receipt-preview h2 { font-size: 14px; margin-top: 8px; font-weight: 600; }
-  .receipt-preview .muted { color: #71717a; font-size: 11px; }
+  .receipt-preview { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #17212b; }
+  .receipt-preview .receipt { background: #fff; width: 100%; max-width: 148mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
+  .receipt-preview h1 { font-size: 20px; letter-spacing: -.02em; color: #102a43; }
+  .receipt-preview h2 { font-size: 15px; margin-top: 3px; font-weight: 650; color: #102a43; }
+  .receipt-preview .muted { color: #52616f; font-size: 11px; }
   .receipt-preview .r { text-align: right; }
   .receipt-preview .mono { font-family: ui-monospace, monospace; font-size: 12px; }
-  .receipt-preview header { border-bottom: 2px solid #111; padding-bottom: 10px; margin-bottom: 12px; }
-  .receipt-preview .meta { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-  .receipt-preview table { width: 100%; border-collapse: collapse; }
-  .receipt-preview th { text-align: left; border-bottom: 1px solid #d4d4d8; padding: 5px 4px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #52525b; }
-  .receipt-preview td { padding: 6px 4px; border-bottom: 1px solid #f4f4f5; }
+  .receipt-preview .receipt-header { border-bottom: 2px solid #1c5d79; padding-bottom: 8px; margin-bottom: 10px; }
+  .receipt-preview .receipt-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 5px; }
+  .receipt-preview .receipt-number { display: grid; gap: 2px; text-align: right; }
+  .receipt-preview .receipt-rate { margin-top: 5px; }
+  .receipt-preview .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; margin-bottom: 10px; }
+  .receipt-preview .bill-to { min-width: 0; flex: 1 1 55%; overflow-wrap: anywhere; }
+  .receipt-preview .bill-dates { flex: 1 1 30%; }
+  .receipt-preview .eyebrow { margin-bottom: 2px; color: #52616f; font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .receipt-preview table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10px; }
+  .receipt-preview th { text-align: left; border-bottom: 1px solid #cbd5df; padding: 5px 3px; font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: #405261; }
+  .receipt-preview td { padding: 5px 3px; border-bottom: 1px solid #e8edf1; overflow-wrap: anywhere; }
+  .receipt-preview .receipt-lines th:nth-child(1) { width: 38%; }
+  .receipt-preview .receipt-lines th:nth-child(2) { width: 25%; }
+  .receipt-preview .receipt-lines th:nth-child(3) { width: 9%; }
+  .receipt-preview .receipt-lines th:nth-child(4) { width: 28%; }
   .receipt-preview tfoot td { font-weight: 500; }
-  .receipt-preview .total td { font-weight: 700; font-size: 13px; border-top: 2px solid #111; }
-  .receipt-preview .paid td { color: #047857; font-weight: 700; letter-spacing: .05em; text-align: center; background: #ecfdf5; }
-  .receipt-preview .foot { margin-top: 12px; text-align: center; }
+  .receipt-preview .total td { font-weight: 700; font-size: 12px; border-top: 2px solid #1c5d79; color: #102a43; }
+  .receipt-preview .paid td { color: #075e45; font-weight: 700; letter-spacing: .05em; text-align: center; background: #edf8f3; }
+  .receipt-preview .payment-history { margin-top: 12px; }
+  .receipt-preview .payment-history h3 { margin-bottom: 5px; font-size: 11px; color: #102a43; }
+  .receipt-preview .payment-history table { font-size: 9px; }
+  .receipt-preview .payment-history th { font-size: 8px; }
+  .receipt-preview .foot { margin-top: 10px; text-align: center; }
   .receipt-preview tfoot td:first-child { color: #52525b; }
 `;
 

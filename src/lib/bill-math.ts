@@ -1,7 +1,13 @@
 /**
  * Pure bill computation. (TDD: covered by billing.test.ts → computeBillLines)
  */
-import { addMoney, applyPercentMoney, mulMoney, type Money } from "./billing";
+import {
+  addMoney,
+  applyPercentMoney,
+  convertMoney,
+  mulMoney,
+  type Money,
+} from "./billing";
 
 export interface DraftLine {
   key: string;
@@ -9,11 +15,21 @@ export interface DraftLine {
   /** integer cents */
   unitPrice: Money;
   quantity: number;
+  /** Currency of the configured price; generated bill amounts are canonical LBP. */
+  currency?: "USD" | "LBP";
 }
 
-export interface BillLine extends DraftLine {
-  /** integer cents */
+export interface BillLine {
+  key: string;
+  label: string;
+  /** Canonical LBP cents used by payment and balance flows. */
+  unitPrice: Money;
+  quantity: number;
+  /** Canonical LBP cents used by payment and balance flows. */
   amount: Money;
+  sourceCurrency: "USD" | "LBP";
+  unitPriceUsd: Money;
+  amountUsd: Money;
 }
 
 export interface ComputeBillInput {
@@ -29,6 +45,8 @@ export interface ComputeBillInput {
    * the tenant has VAT disabled and no VAT line is added at all.
    */
   vatRatePercent?: number | null;
+  /** LBP paid for one USD; required to snapshot both bill currencies. */
+  usdToLbpRate: number;
 }
 
 export interface ComputedBill {
@@ -42,6 +60,8 @@ export interface ComputedBill {
   vatRatePercent: number;
   /** grand total payable = subTotal + vatAmount */
   total: Money;
+  /** USD equivalent of the canonical LBP payable total. */
+  totalUsd: Money;
 }
 
 export type BillServiceType = "tv" | "electricity" | "internet" | "mixed";
@@ -76,6 +96,9 @@ export function billServiceTypeFromLines(
 }
 
 export function computeBillLines(input: ComputeBillInput): ComputedBill {
+  if (!Number.isFinite(input.usdToLbpRate) || input.usdToLbpRate <= 0) {
+    throw new Error("USD → LBP exchange rate must be positive");
+  }
   if (
     input.kwh !== null &&
     (!Number.isSafeInteger(input.kwh) || input.kwh < 0)
@@ -98,10 +121,21 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
       );
     }
   }
-  const lines: BillLine[] = input.lines.map((l) => ({
-    ...l,
-    amount: mulMoney(l.unitPrice, l.quantity),
-  }));
+  const toBillLine = (line: DraftLine): BillLine => {
+    const sourceCurrency = line.currency ?? "LBP";
+    const sourceAmount = mulMoney(line.unitPrice, line.quantity);
+    return {
+      key: line.key,
+      label: line.label,
+      quantity: line.quantity,
+      sourceCurrency,
+      unitPrice: convertMoney(line.unitPrice, sourceCurrency, "LBP", input.usdToLbpRate),
+      amount: convertMoney(sourceAmount, sourceCurrency, "LBP", input.usdToLbpRate),
+      unitPriceUsd: convertMoney(line.unitPrice, sourceCurrency, "USD", input.usdToLbpRate),
+      amountUsd: convertMoney(sourceAmount, sourceCurrency, "USD", input.usdToLbpRate),
+    };
+  };
+  const lines: BillLine[] = input.lines.map(toBillLine);
 
   let subTotal = lines.reduce((acc, l) => addMoney(acc, l.amount), 0);
 
@@ -118,24 +152,25 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
     consumptionLines.length > 0 ? switchConsumption : null;
   if (input.kwh !== null && input.kwhRate !== null) {
     kwh = input.kwh;
-    const amount = mulMoney(input.kwhRate, input.kwh);
-    lines.push({
+    const line = toBillLine({
       key: "elec:consumption",
       label: `Electricity consumption (${input.kwh} kWh)`,
       unitPrice: input.kwhRate,
       quantity: input.kwh,
-      amount,
+      currency: "LBP",
     });
-    subTotal = addMoney(subTotal, amount);
+    lines.push(line);
+    subTotal = addMoney(subTotal, line.amount);
   } else if (input.fixedKwhFee !== null) {
-    lines.push({
+    const line = toBillLine({
       key: "elec:fixed",
       label: "Electricity (fixed fee)",
       unitPrice: input.fixedKwhFee,
       quantity: 1,
-      amount: input.fixedKwhFee,
+      currency: "LBP",
     });
-    subTotal = addMoney(subTotal, input.fixedKwhFee);
+    lines.push(line);
+    subTotal = addMoney(subTotal, line.amount);
   }
 
   // ── TVA / VAT (optional) ─────────────────────────────────────────────────
@@ -148,13 +183,14 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
   let vatAmount: Money = 0;
   if (rate > 0 && subTotal > 0) {
     vatAmount = applyPercentMoney(subTotal, rate);
-    lines.push({
+    const line = toBillLine({
       key: "vat",
       label: `VAT / TVA (${rate}%)`,
       unitPrice: vatAmount,
       quantity: 1,
-      amount: vatAmount,
+      currency: "LBP",
     });
+    lines.push(line);
   }
 
   return {
@@ -164,6 +200,12 @@ export function computeBillLines(input: ComputeBillInput): ComputedBill {
     vatAmount,
     vatRatePercent: rate,
     total: addMoney(subTotal, vatAmount),
+    totalUsd: convertMoney(
+      addMoney(subTotal, vatAmount),
+      "LBP",
+      "USD",
+      input.usdToLbpRate,
+    ),
   };
 }
 

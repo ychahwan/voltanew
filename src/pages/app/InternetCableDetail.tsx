@@ -20,10 +20,8 @@ export default function InternetCableDetail() {
   const { user } = useAuth();
   const { t } = useLanguage();
   const cable = useQuery(api.internet.getCable, id ? { id } : "skip");
-  const settings = useQuery(api.settings.get, {});
   const canViewClient =
     user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.OFFICE_OPERATOR;
-  const currency = settings?.currency ?? "USD";
 
   if (!id || cable === null) {
     return (
@@ -127,7 +125,7 @@ export default function InternetCableDetail() {
                 label={t("Price")}
                 value={
                   cable.monthlyPrice !== null
-                    ? fmtMoney(cable.monthlyPrice, currency)
+                    ? fmtMoney(cable.monthlyPrice, cable.priceCurrency ?? "USD")
                     : "—"
                 }
               />

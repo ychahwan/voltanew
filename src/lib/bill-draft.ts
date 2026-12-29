@@ -62,6 +62,7 @@ export interface ClientServices {
     name: string;
     allowanceGb: number;
     monthlyPrice: number;
+    currency?: "USD" | "LBP";
     waived?: boolean;
   }>;
 }
@@ -127,6 +128,7 @@ export function buildBillDraftLines(
         label: `TV cable ${cable.code}${pctNote}`,
         unitPrice,
         quantity: 1,
+        currency: "USD",
       },
       cable.activationDate,
     );
@@ -149,6 +151,7 @@ export function buildBillDraftLines(
           label: `Switch ${sw.code} fixed cost`,
           unitPrice: switchFixedCost,
           quantity: 1,
+          currency: "LBP",
         },
         sw.activationDate,
       );
@@ -182,6 +185,7 @@ export function buildBillDraftLines(
           label: `Electricity ${sw.code} (${reading.kwh} kWh)${pctNote}`,
           unitPrice: rate,
           quantity: reading.kwh,
+          currency: "LBP",
         });
       }
     } else {
@@ -200,6 +204,7 @@ export function buildBillDraftLines(
           label: `Electricity ${sw.code} (${sw.type})${pctNote}`,
           unitPrice: fixedPrice,
           quantity: 1,
+          currency: "LBP",
         },
         sw.activationDate,
       );
@@ -213,6 +218,7 @@ export function buildBillDraftLines(
         label: `Internet ${cable.code} — ${cable.name} (${cable.allowanceGb} GB)`,
         unitPrice: cable.monthlyPrice,
         quantity: 1,
+        currency: cable.currency ?? "USD",
       },
       cable.activationDate,
     );

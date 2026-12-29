@@ -16,6 +16,23 @@ describe("financial print wording", () => {
     expect(html).not.toContain("Payment Receipt");
   });
 
+  it("shows both saved bill currencies using the generation-time rate", () => {
+    const html = receiptHtml({
+      ...bill,
+      currency: "LBP",
+      lines: [{ key: "tv:1", label: "TV cable", unitPrice: 315_400_000, quantity: 1, amount: 315_400_000, unitPriceUsd: 3516, amountUsd: 3516 }],
+      total: 315_400_000,
+      totalUsd: 3516,
+      usdToLbpRate: 89_700,
+      paidAmount: 0,
+      dueAmount: 315_400_000,
+    }, "Tenant", "operational");
+
+    expect(html).toContain("3,154,000 LBP · 35.16 USD");
+    expect(html).toContain("Rate used: 1 USD = 89,700 LBP");
+    expect(html).toContain("Remaining due");
+  });
+
   it("marks a voided bill cancelled even if its remaining due is zero", () => {
     const html = receiptHtml({ ...bill, status: "void", paidAmount: 0, dueAmount: 0 }, "Tenant", "operational");
     expect(html).toContain("CANCELLED");

@@ -393,7 +393,6 @@ export default function CabinetDetail() {
   const [assetActionPending, setAssetActionPending] = useState(false);
 
   const settings = useQuery(api.settings.get, {});
-  const currency = settings?.currency ?? "USD";
   const selectedClientIds = [ncClientId, nsClientId].filter(
     (clientId): clientId is ClientId => clientId !== "",
   );
@@ -1610,17 +1609,14 @@ export default function CabinetDetail() {
               {ncMode === "fixed" && (
                 <div className="space-y-1.5">
                   <Label>
-                    {t("Monthly price override ({currency})", { currency })}
+                    {t("Monthly price override (USD)")}
                   </Label>
                   <Input
                     maxLength={LIMITS.numeric}
                     value={ncPrice}
                     onChange={(e) => setNcPrice(e.target.value)}
                     placeholder={t("Default: {money}", {
-                      money: fmtMoney(
-                        settings?.defaultCablePrice ?? 0,
-                        currency,
-                      ),
+                      money: fmtMoney(settings?.defaultCablePrice ?? 0, "USD"),
                     })}
                     inputMode="decimal"
                   />
@@ -1766,9 +1762,8 @@ export default function CabinetDetail() {
                 <Label>
                   {t(
                     nsMode === "consumption"
-                      ? "Fixed price per kWh ({currency})"
-                      : "Fixed price override ({currency})",
-                    { currency },
+                      ? "Fixed price per kWh (LBP)"
+                      : "Fixed price override (LBP)",
                   )}
                 </Label>
                 <Input

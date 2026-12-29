@@ -8,7 +8,7 @@ import {
   canManageNetwork,
   canViewNetwork,
 } from "./roles";
-import { ROLES } from "./schema";
+import { ROLES, currencyValidator } from "./schema";
 import { validateActivationDate } from "../lib/service-proration";
 import { audit } from "./events";
 
@@ -35,7 +35,12 @@ export const plans = query({
 });
 
 export const createPlan = mutation({
-  args: { name: v.string(), allowanceGb: v.number(), monthlyPrice: v.number() },
+  args: {
+    name: v.string(),
+    allowanceGb: v.number(),
+    monthlyPrice: v.number(),
+    currency: currencyValidator,
+  },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
     canManageSettings(user);
@@ -213,6 +218,7 @@ export const cables = query({
           planName: plan.name,
           allowanceGb: plan.allowanceGb,
           monthlyPrice: plan.monthlyPrice,
+          priceCurrency: plan.currency ?? "USD",
         };
       }),
     );
@@ -257,6 +263,7 @@ export const getCable = query({
       planName: plan?.tenantId === tenantId ? plan.name : null,
       allowanceGb: plan?.tenantId === tenantId ? plan.allowanceGb : null,
       monthlyPrice: plan?.tenantId === tenantId ? plan.monthlyPrice : null,
+      priceCurrency: plan?.tenantId === tenantId ? plan.currency ?? "USD" : null,
       planHistory: (cable.planAssignments ?? []).map((entry) => ({
         effectiveMonth: entry.effectiveMonth,
         planId: entry.planId,

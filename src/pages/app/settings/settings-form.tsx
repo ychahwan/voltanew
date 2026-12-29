@@ -246,9 +246,9 @@ export function SettingsForm({
         })(),
         usdToLbpRate: (() => {
           const v = usdLbpRate.trim();
-          // Empty field = clear the saved rate (null); omitting the arg
-          // entirely would leave the old value untouched.
-          if (v === "") return null;
+          if (v === "") {
+            throw new Error(t("USD → LBP rate is required for bill generation"));
+          }
           const r = Number(v);
           if (!Number.isFinite(r) || r <= 0) {
             throw new Error(t("USD → LBP rate must be a positive number"));
@@ -483,7 +483,7 @@ export function SettingsForm({
               />
               <p className="text-xs text-muted-foreground">
                 {t(
-                  "How many LBP one US dollar buys — used for currency reference. Leave empty if not used.",
+                  "How many LBP one US dollar buys. Required for new bills; each bill keeps the rate used to generate it.",
                 )}
               </p>
             </div>
@@ -502,7 +502,7 @@ export function SettingsForm({
         </CardHeader>
         <CardContent>
           <div className="space-y-1.5 sm:max-w-xs">
-            <Label>{t("Default TV cable fee")}</Label>
+            <Label>{t("Default TV cable fee (USD)")}</Label>
             <Input
               maxLength={LIMITS.numeric}
               value={cablePrice}
@@ -529,7 +529,7 @@ export function SettingsForm({
         <CardContent className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label>{t("Price per kWh")}</Label>
+              <Label>{t("Price per kWh (LBP)")}</Label>
               <Input
                 maxLength={LIMITS.numeric}
                 value={kwhRate}
@@ -541,7 +541,7 @@ export function SettingsForm({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="switch-fixed-cost">
-                {t("Fixed cost per switch")}
+                {t("Fixed cost per switch (LBP)")}
               </Label>
               <Input
                 id="switch-fixed-cost"
@@ -653,10 +653,10 @@ export function SettingsForm({
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs text-muted-foreground">
-                      {i === 0 ? t("Fixed cost") : ""}
+                      {i === 0 ? t("Fixed cost (LBP)") : ""}
                     </Label>
                     <Input
-                      aria-label={t("Fixed cost")}
+                      aria-label={t("Fixed cost (LBP)")}
                       maxLength={LIMITS.numeric}
                       value={row.fixedCost}
                       onChange={(e) =>

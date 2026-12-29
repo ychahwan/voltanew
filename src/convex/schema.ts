@@ -38,7 +38,7 @@ export const switchKindValidator = v.union(
 export const switchTypeDefValidator = v.object({
   capacity: v.number(), // amperes, positive integer
   kind: switchKindValidator,
-  fixedCost: v.optional(v.number()), // cents/month for fixed-mode billing
+  fixedCost: v.optional(v.number()), // LBP cents/month for fixed-mode billing
 });
 
 export const SWITCH_BILLING_MODES = {
@@ -132,13 +132,13 @@ const schema = defineSchema(
     // ── Settings (one row per tenant) ────────────────────────────────────────
     settings: defineTable({
       tenantId: v.id("tenants"),
-      currency: currencyValidator, // billing currency: USD | LBP
-      defaultCablePrice: v.number(), // cents in tenant currency
-      kwhRate: v.optional(v.number()), // cents per kWh
+      currency: currencyValidator, // UI display preference: USD | LBP
+      defaultCablePrice: v.number(), // USD cents per month
+      kwhRate: v.optional(v.number()), // LBP cents per kWh
       // Fixed monthly cost charged once per active electricity switch on the
       // bill (infrastructure fee), on top of the switch's own price/kWh.
-      switchFixedCost: v.optional(v.number()), // cents/month per switch
-      // Exchange rate used to display LBP equivalents of USD amounts.
+      switchFixedCost: v.optional(v.number()), // LBP cents/month per switch
+      // Generation-time conversion rate: LBP per 1 USD.
       usdToLbpRate: v.optional(v.number()), // LBP per 1 USD
       stationStatus: v.union(
         v.literal("operational"),
@@ -324,6 +324,7 @@ const schema = defineSchema(
       name: v.string(),
       allowanceGb: v.number(),
       monthlyPrice: v.number(),
+      currency: v.optional(currencyValidator), // Legacy plans without a source currency use USD.
       retired: v.boolean(),
     }).index("by_tenant", ["tenantId"]),
     internetCables: defineTable({
@@ -496,12 +497,19 @@ const schema = defineSchema(
         v.object({
           key: v.string(),
           label: v.string(),
+          // `unitPrice`/`amount` are canonical LBP cents for new bills. Optional
+          // dual fields preserve compatibility with historical bill snapshots.
           unitPrice: v.number(),
           quantity: v.number(),
           amount: v.number(),
+          sourceCurrency: v.optional(currencyValidator),
+          unitPriceUsd: v.optional(v.number()),
+          amountUsd: v.optional(v.number()),
         }),
       ),
       total: v.number(),
+      totalUsd: v.optional(v.number()),
+      usdToLbpRate: v.optional(v.number()),
       kwh: v.optional(v.number()),
       status: billStatusValidator, // draft -> open -> paid (void)
       /**

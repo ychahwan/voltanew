@@ -200,7 +200,7 @@ const TENANT_SPECS: TenantSpec[] = [
     elecCabinets: 45,
     collectors: 3,
     fieldOps: 3,
-    clients: 1000,
+    clients: 50,
     staffPhones: ["3111101", "3111102", "3111103", "3111104", "3111105"],
   },
   // {
@@ -209,7 +209,7 @@ const TENANT_SPECS: TenantSpec[] = [
   //   elecCabinets: 42,
   //   collectors: 2,
   //   fieldOps: 2,
-  //   clients: 1000,
+  //   clients: 50,
   //   staffPhones: ["3222201", "3222202", "3222203", "3222204", "3222205"],
   // },
 ];
@@ -281,7 +281,7 @@ export const resyncDemoPasswords = internalAction({
  *   operator, 3 collectors + 3 field operators assigned to zones, 45
  *   electricity cabinets + 6 TV cabinets — each with Dora-area GPS
  *   coordinates and same-kind upstream feed-tree links (Network Map
- *   topology) — 1000+ clients with +961
+ *   topology) — 50 clients with +961
  *   phones, TV cables and switches, current-period readings for consumption
  *   switches, generated bills, a few pending + approved collections, and
  *   seeded expenses/tasks.
