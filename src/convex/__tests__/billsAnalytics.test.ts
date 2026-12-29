@@ -91,15 +91,16 @@ describe("bounded bill analytics", () => {
     const { year, month } = currentPeriods()[5]!;
     const bill = {
       _id: "bill-a", tenantId: "tenant-a", clientId: "client-a", year, month,
-      currency: "USD", total: 1_000, status: "partial",
+      currency: "LBP", total: 1_000, status: "partial",
     };
     const payment = {
       _id: "payment-a", tenantId: "tenant-a", clientId: "client-a", billId: "bill-a",
-      currency: "USD", amount: 400, method: "cash", status: "approved",
+      currency: "LBP", amount: 400, method: "cash", status: "approved",
     };
 
     await expect(invoke(fixture([bill], [payment]).ctx)).resolves.toMatchObject({
       available: true,
+      currency: "LBP",
       methodTotals: { cash: 400, transfer: 0 },
       outcome: { paid: 0, partial: 1, open: 0, total: 1 },
       trend: expect.arrayContaining([

@@ -70,6 +70,10 @@ export default function Overview() {
   );
   const ageing = useQuery(api.bills.overdueAgeingSummary, {});
   const currency = settings?.currency ?? "USD";
+  const analyticsCurrency =
+    analytics?.available && analytics.currency
+      ? analytics.currency
+      : currency;
   const summaryAvailable = overviewSummary?.available === true;
   const billedPeriod = totals?.available
     ? totals.totals
@@ -401,7 +405,7 @@ export default function Overview() {
                       />
                       <Tooltip
                         cursor={{ stroke: "var(--border)" }}
-                        content={<MoneyTooltip currency={currency} />}
+                        content={<MoneyTooltip currency={analyticsCurrency} />}
                       />
                       <Area
                         dataKey="billed"
@@ -431,19 +435,19 @@ export default function Overview() {
                       color="var(--chart-1)"
                       label={`${tr("Billed")} ${fmtMoney(
                         analytics.trend.reduce((s, t) => s + t.billed, 0),
-                        currency,
+                        analyticsCurrency,
                       )}`}
                     />
                     <ChartDot
                       color="var(--chart-5)"
                       label={`${tr("Collected")} · ${tr("right axis")} ${fmtMoney(
                         analytics.trend.reduce((s, t) => s + t.collected, 0),
-                        currency,
+                        analyticsCurrency,
                       )}`}
                     />
                     <ChartDot
                       color="var(--chart-3)"
-                      label={`${tr("Outstanding")} ${fmtMoney(Math.max(0, analytics.trend.reduce((s, t) => s + t.billed, 0) - analytics.trend.reduce((s, t) => s + t.collected, 0)), currency)}`}
+                      label={`${tr("Outstanding")} ${fmtMoney(Math.max(0, analytics.trend.reduce((s, t) => s + t.billed, 0) - analytics.trend.reduce((s, t) => s + t.collected, 0)), analyticsCurrency)}`}
                     />
                   </div>
                 )}
@@ -472,7 +476,7 @@ export default function Overview() {
                 ) : (
                   <PaymentMethodBreakdown
                     totals={analytics.methodTotals}
-                    currency={currency}
+                    currency={analyticsCurrency}
                     labels={{ cash: tr("Cash"), transfer: tr("Transfer") }}
                   />
                 )}

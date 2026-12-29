@@ -3161,6 +3161,7 @@ export const analytics = query({
       }
       return {
         available: true as const,
+        currency: periodCurrencies.values().next().value,
         trend: validTrend,
         methodTotals,
         outcome: {
@@ -3310,7 +3311,13 @@ export const analytics = query({
       total: active.length,
     };
 
-    return { available: true as const, trend, methodTotals, outcome };
+    return {
+      available: true as const,
+      currency: currencies.values().next().value,
+      trend,
+      methodTotals,
+      outcome,
+    };
   },
 });
 

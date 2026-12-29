@@ -44,6 +44,8 @@ Tenant and platform admins can generate the current month's bill for one client 
 
 Printed bill statements use A5 landscape paper. When bills carry USD and LBP values, each amount keeps its currencies together in a stacked pair to prevent labels splitting across lines.
 
+Overview billed-versus-collected analytics return the source bill currency, and the chart, tooltip, totals, and payment-method summary display that currency instead of inferring it from the tenant display preference. Mixed-currency source data remains unavailable for this chart.
+
 Each active switch's type fixed charge is included in its monthly bill. Consumption switches receive the type charge even when their monthly reading is missing; when present, kWh usage is billed separately. Fixed-mode switches use the type charge as their electricity charge. New services are prorated from their activation date.
 
 The model output remains untrusted; validate every field. Period ordering, rollover/replacement, manual correction, and invoice reconciliation policies are not established by this change and must not be inferred. Relevant regression tests: `src/convex/__tests__/aiReading.test.ts`, `aiReadingReview.test.ts`, and `src/lib/__tests__/ai-meter.test.ts`.

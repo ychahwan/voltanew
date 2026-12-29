@@ -102,6 +102,7 @@ describe("high-volume bill-period analytics", () => {
     const beforeLiveWrite = await asAdmin.query(api.bills.analytics, {});
     expect(beforeLiveWrite).toMatchObject({
       available: true,
+      currency: "USD",
       methodTotals: { cash: 0, transfer: 0 },
       outcome: { open: 251, partial: 0, paid: 0, total: 251 },
       trend: expect.arrayContaining([
