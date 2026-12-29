@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { parse } from "csv-parse/sync";
+import { parseCsv } from "./csv-parser.mjs";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 
@@ -9,7 +9,7 @@ const { values } = parseArgs({ options: {
   apply: { type: "boolean", default: false },
 }});
 if (!values.tenant) throw new Error("--tenant is required");
-const rows = parse(readFileSync(values.file), { columns: true, bom: true, skip_empty_lines: true });
+const rows = parseCsv(readFileSync(values.file));
 const codes = new Set();
 for (const row of rows) {
   if (Object.keys(row).sort().join(",") !== "code,kind,location,name") throw new Error("Expected name,code,kind,location columns");

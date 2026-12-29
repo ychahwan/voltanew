@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { parse } from "csv-parse/sync";
+import { parseCsv } from "./csv-parser.mjs";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 
@@ -16,7 +16,7 @@ const month = Number(values.month);
 if (!Number.isInteger(year) || year < 1900 || year > 9999 || !Number.isInteger(month) || month < 1 || month > 12) {
   throw new Error("Invalid reading period");
 }
-const csvRows = parse(readFileSync(values.file), { columns: true, bom: true, skip_empty_lines: true });
+const csvRows = parseCsv(readFileSync(values.file));
 const snakeCaseCsv = csvRows[0]?.cabinet_code !== undefined;
 const expectedHeaders = snakeCaseCsv
   ? "amperage,cabinet_code,cable_code,client_phone,current_counter,last_counter"
