@@ -1181,7 +1181,7 @@ export default function Bills() {
       <BillVoidDialog
         target={voidTarget}
         pending={!!voidingId}
-        clientName={clientName}
+        clientName={voidTarget ? clientName(voidTarget.clientId) : ""}
         onClose={() => setVoidTarget(null)}
         onConfirm={doVoidBill}
       />

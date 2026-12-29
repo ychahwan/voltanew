@@ -12,6 +12,8 @@ import { fmtMoney, periodLabel } from "@/lib/format";
 import { useLanguage } from "@/lib/i18n";
 import type { Bill } from "./bill-detail-dialog";
 
+type VoidTarget = Pick<Bill, "_id" | "year" | "month" | "total" | "currency">;
+
 export function BillVoidDialog({
   target,
   pending,
@@ -19,9 +21,9 @@ export function BillVoidDialog({
   onClose,
   onConfirm,
 }: {
-  target: Bill | null;
+  target: VoidTarget | null;
   pending: boolean;
-  clientName: (id: Bill["clientId"]) => string;
+  clientName: string;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
@@ -42,7 +44,7 @@ export function BillVoidDialog({
               t(
                 "Void the bill for {client} ({period}, {amount})? Bills with any recorded collection cannot be voided.",
                 {
-                  client: clientName(target.clientId),
+                  client: clientName,
                   period: periodLabel(target.year, target.month),
                   amount: fmtMoney(target.total, target.currency),
                 },

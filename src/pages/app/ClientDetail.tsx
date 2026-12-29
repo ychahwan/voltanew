@@ -9,6 +9,7 @@ import { friendlyError } from "@/lib/auth-error";
 import {
   ArrowLeft,
   BadgePercent,
+  Ban,
   Banknote,
   Cable,
   Coins,
@@ -54,6 +55,7 @@ import { DataTable, type Column } from "@/components/DataTable";
 import { MapItemDialog } from "@/components/MapItemDialog";
 import { HistoryTimeline } from "@/components/HistoryTimeline";
 import { BillPopup } from "@/components/BillPopup";
+import { BillVoidDialog } from "./bills/bill-void-dialog";
 import {
   formatAmountsByCurrency,
   fmtMoney,
@@ -124,6 +126,7 @@ export default function ClientDetail() {
     { initialNumItems: 25 },
   );
   const settlePrevious = useMutation(api.bills.settlePrevious);
+  const voidBillMutation = useMutation(api.bills.voidBill);
   const generateSingleClientBill = useMutation(api.bills.generateForPeriod);
   const overrideStatusMutation = useMutation(api.bills.overrideStatus);
   const updateClient = useMutation(api.clients.update);
@@ -219,6 +222,8 @@ export default function ClientDetail() {
   const [settling, setSettling] = useState(false);
   const [generatingClientBill, setGeneratingClientBill] = useState(false);
   const [popupIds, setPopupIds] = useState<string[] | null>(null);
+  const [voidTarget, setVoidTarget] = useState<BillWithState | null>(null);
+  const [voidingBill, setVoidingBill] = useState(false);
 
   const saveClientNote = async (body: string) => {
     if (!data || notesSaving) return false;
@@ -348,6 +353,20 @@ export default function ClientDetail() {
     }
   };
 
+  const handleVoidClientBill = async () => {
+    if (!voidTarget || voidingBill || clientArchived) return;
+    setVoidingBill(true);
+    try {
+      await voidBillMutation({ id: voidTarget._id });
+      toast.success(tr("Bill voided"));
+      setVoidTarget(null);
+    } catch (e) {
+      toast.error(friendlyError(e, tr("Failed to void bill")));
+    } finally {
+      setVoidingBill(false);
+    }
+  };
+
   const billCols: Column<BillWithState>[] = [
     {
       key: "number",
@@ -452,6 +471,26 @@ export default function ClientDetail() {
       sortable: false,
       render: (b) => (
         <div className="flex items-center gap-2">
+          {isAdmin &&
+            !clientArchived &&
+            b.paymentSummaryAvailable &&
+            b.status !== "void" &&
+            b.status !== "paid" && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 text-destructive hover:text-destructive"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setVoidTarget(b);
+                }}
+                disabled={voidingBill}
+                title={tr("Void bill")}
+                aria-label={tr("Void bill")}
+              >
+                <Ban className="size-4" />
+              </Button>
+            )}
           {isAdmin &&
             !clientArchived &&
             b.status !== "void" &&
@@ -1246,6 +1285,14 @@ export default function ClientDetail() {
         onOpenChange={(open) => {
           if (!open) setTaskCtx(null);
         }}
+      />
+
+      <BillVoidDialog
+        target={voidTarget}
+        pending={voidingBill}
+        clientName={[c.name, c.family].filter(Boolean).join(" ")}
+        onClose={() => setVoidTarget(null)}
+        onConfirm={handleVoidClientBill}
       />
 
       {/* Switch details popup — opened by clicking a switch's code above */}
