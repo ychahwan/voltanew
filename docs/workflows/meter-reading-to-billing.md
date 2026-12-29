@@ -40,7 +40,7 @@ Client Detail shows the source photo thumbnail for approved AI readings only whe
 
 Large period bill generation uses a durable tenant/period job. Each worker mutation commits one bounded ten-client page, bills, cursor/progress, and—when more clients remain—the next scheduled continuation in the same transaction. This prevents a worker action exiting after cursor commit from stranding the job between pages. `billGenerationJobsRuntime.test.ts` verifies the internal page mutation independently schedules its continuation. Deployed scheduler throughput, retries after platform-level action loss, OCC, and production-size client/asset densities remain unverified.
 
-Tenant admins can generate the current month's bill for one client from Client Details. This uses the existing tenant-scoped single-client mutation, so an existing bill is skipped and normal client, service, and tariff validations still apply. Archived and waived clients cannot use the action.
+Tenant and platform admins can generate the current month's bill for one client from Client Details. This uses the existing tenant-scoped single-client mutation, so an existing bill is skipped and normal client, service, and tariff validations still apply. Archived and waived clients cannot use the action.
 
 Each active switch's type fixed charge is included in its monthly bill. Consumption switches receive the type charge even when their monthly reading is missing; when present, kWh usage is billed separately. Fixed-mode switches use the type charge as their electricity charge. New services are prorated from their activation date.
 

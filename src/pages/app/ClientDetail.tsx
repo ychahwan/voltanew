@@ -89,7 +89,6 @@ export default function ClientDetail() {
   const { t: tr } = useLanguage();
   const isAdmin =
     user?.role === ROLES.TENANT_ADMIN || user?.role === ROLES.PLATFORM_ADMIN;
-  const isTenantAdmin = user?.role === ROLES.TENANT_ADMIN;
   const canManageNetwork =
     user?.role === ROLES.OFFICE_OPERATOR ||
     user?.role === ROLES.TENANT_ADMIN ||
@@ -330,7 +329,7 @@ export default function ClientDetail() {
   };
 
   const handleGenerateClientBill = async () => {
-    if (!isTenantAdmin || clientArchived || c.waived || generatingClientBill) return;
+    if (!isAdmin || clientArchived || c.waived || generatingClientBill) return;
     const now = new Date();
     setGeneratingClientBill(true);
     try {
@@ -1051,7 +1050,7 @@ export default function ClientDetail() {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              {isTenantAdmin && (
+              {isAdmin && (
                 <Button
                   onClick={handleGenerateClientBill}
                   disabled={generatingClientBill || clientArchived || c.waived}
