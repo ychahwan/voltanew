@@ -18,6 +18,7 @@ import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
+  Loader2,
   Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -84,6 +85,11 @@ interface DataTableProps<T> {
   onSearchChange?: (query: string) => void;
   /** Rows are already searched by the backend; do not filter just the loaded cursor rows again. */
   serverSearch?: boolean;
+  /** Select filters are already applied by the backend across the full result set. */
+  serverFilters?: boolean;
+  /** Sort is applied by the backend across the full result set. */
+  serverSort?: boolean;
+  onServerSortChange?: (key: string | null, direction: "asc" | "desc") => void;
   /** Minimum character count before reporting a remote search term. Defaults to 2. */
   serverSearchMinLength?: number;
   /**
@@ -137,6 +143,9 @@ export function DataTable<T>({
   onFilteredChange,
   onSearchChange,
   serverSearch = false,
+  serverFilters = false,
+  serverSort = false,
+  onServerSortChange,
   serverSearchMinLength = 2,
   onVisibleRowsChange,
   onPageRowsChange,
@@ -153,7 +162,9 @@ export function DataTable<T>({
   const [query, setQuery] = React.useState("");
   const searchHintId = React.useId();
   const showSearchHint = Boolean(
-    onSearchChange && query.trim() && !normalizeServerSearchTerm(query, serverSearchMinLength),
+    onSearchChange &&
+    query.trim() &&
+    !normalizeServerSearchTerm(query, serverSearchMinLength),
   );
   const [sortKey, setSortKey] = React.useState<string | null>(null);
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc");
@@ -215,9 +226,11 @@ export function DataTable<T>({
         }),
       );
     }
-    for (const f of filters) {
-      const fv = filterValues[f.key];
-      if (fv) out = out.filter((row) => f.match(row, fv));
+    if (!serverFilters) {
+      for (const f of filters) {
+        const fv = filterValues[f.key];
+        if (fv) out = out.filter((row) => f.match(row, fv));
+      }
     }
     return out;
   }, [
@@ -225,6 +238,7 @@ export function DataTable<T>({
     columns,
     query,
     filters,
+    serverFilters,
     filterValues,
     serverSearch,
     hasRemoteSearch,
@@ -232,6 +246,7 @@ export function DataTable<T>({
   ]);
 
   const sorted = React.useMemo(() => {
+    if (serverSort) return filtered;
     if (!sortKey) return filtered;
     const col = columns.find((c) => c.key === sortKey);
     if (!col) return filtered;
@@ -249,7 +264,7 @@ export function DataTable<T>({
       return String(va).localeCompare(String(vb), undefined, { numeric: true });
     });
     return sortDir === "asc" ? out : out.reverse();
-  }, [filtered, sortKey, sortDir, columns]);
+  }, [filtered, sortKey, sortDir, columns, serverSort]);
 
   // Report active filters upward (e.g. so a dialog can mirror "the clients
   // the user filtered to" without re-deriving them).
@@ -366,12 +381,22 @@ export function DataTable<T>({
   };
 
   const toggleSort = (key: string) => {
+    let direction: "asc" | "desc";
     if (sortKey === key) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+      direction = sortDir === "asc" ? "desc" : "asc";
+      setSortDir(direction);
     } else {
+      direction = "asc";
       setSortKey(key);
-      setSortDir("asc");
+      setSortDir(direction);
     }
+    if (serverSort) onServerSortChange?.(key, direction);
+  };
+
+  const selectSort = (key: string | null) => {
+    setSortKey(key);
+    setSortDir("asc");
+    if (serverSort) onServerSortChange?.(key, "asc");
   };
 
   const span = columns.length + (selectable ? 1 : 0);
@@ -398,7 +423,10 @@ export function DataTable<T>({
                     setQuery(nextQuery);
                     setPage(0);
                     onSearchChange?.(
-                      normalizeServerSearchTerm(nextQuery, serverSearchMinLength),
+                      normalizeServerSearchTerm(
+                        nextQuery,
+                        serverSearchMinLength,
+                      ),
                     );
                   }}
                   placeholder={searchPlaceholder}
@@ -406,7 +434,10 @@ export function DataTable<T>({
                 />
               </div>
               {showSearchHint && (
-                <p id={searchHintId} className="mt-1 text-xs text-muted-foreground">
+                <p
+                  id={searchHintId}
+                  className="mt-1 text-xs text-muted-foreground"
+                >
                   {t(
                     "Type at least {count} characters to search the full directory.",
                     { count: serverSearchMinLength },
@@ -441,9 +472,13 @@ export function DataTable<T>({
       )}
 
       {loadingRowCount > 0 && (
-        <span className="sr-only" role="status">
+        <div
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+          role="status"
+        >
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
           {t("Loading…")}
-        </span>
+        </div>
       )}
       {isMobile ? (
         <div className="min-w-0 space-y-2">
@@ -467,14 +502,17 @@ export function DataTable<T>({
               ) : (
                 <span />
               )}
-              <div className={cn("flex items-center gap-1", !selectable && "w-full", selectable && "min-w-0 flex-1 justify-end")}>
+              <div
+                className={cn(
+                  "flex items-center gap-1",
+                  !selectable && "w-full",
+                  selectable && "min-w-0 flex-1 justify-end",
+                )}
+              >
                 <select
                   aria-label={t("Sort by")}
                   value={sortKey ?? ""}
-                  onChange={(e) => {
-                    setSortKey(e.target.value || null);
-                    setSortDir("asc");
-                  }}
+                  onChange={(e) => selectSort(e.target.value || null)}
                   className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
                   <option value="">{t("Sort by")}</option>
@@ -497,10 +535,10 @@ export function DataTable<T>({
                     variant="outline"
                     size="icon"
                     className="size-8"
-                    aria-label={t(sortDir === "asc" ? "Ascending" : "Descending")}
-                    onClick={() =>
-                      setSortDir((d) => (d === "asc" ? "desc" : "asc"))
-                    }
+                    aria-label={t(
+                      sortDir === "asc" ? "Ascending" : "Descending",
+                    )}
+                    onClick={() => toggleSort(sortKey!)}
                   >
                     {sortDir === "asc" ? (
                       <ArrowUp className="size-4" />

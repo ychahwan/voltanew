@@ -4,7 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { canManageSettings, requireTenantId } from "./roles";
 import { audit } from "./events";
-import { queryClientBalanceRollup } from "./financialAggregates";
+import { queryClientBalanceRollup, queryClientBalanceRollups } from "./financialAggregates";
 import { clientBalanceRollupReady } from "./overviewRollups";
 
 type BalanceBill = {
@@ -208,16 +208,46 @@ export async function getAuthoritativeClientBalanceBreakdown(
   tenantId: Id<"tenants">,
   clientId: Id<"clients">,
   budget?: BalanceHistoryReadBudget,
+  rollupReady?: boolean,
 ): Promise<{ currency: string; amount: number }[]> {
   const client = await ctx.db.get(clientId);
   if (!client || client.tenantId !== tenantId) {
     throw new Error("Client not found in this tenant");
   }
-  if (await clientBalanceRollupReady(ctx)) {
+  if (rollupReady ?? (await clientBalanceRollupReady(ctx))) {
     return await queryClientBalanceRollup(ctx, tenantId, clientId);
   }
   const { bills, payments } = await loadAuthorizedBalanceHistory(ctx, tenantId, clientId, budget);
   return calculateClientBalanceBreakdown(tenantId, bills, payments);
+}
+
+/** Read canonical balances for a bounded, tenant-owned client batch. */
+export async function getAuthoritativeClientBalanceBreakdowns(
+  ctx: QueryCtx,
+  tenantId: Id<"tenants">,
+  clientIds: readonly Id<"clients">[],
+  budget: BalanceHistoryReadBudget,
+): Promise<Map<Id<"clients">, { currency: string; amount: number }[]>> {
+  if (clientIds.length > 1_000) {
+    throw new Error("Client balance sort exceeds the safe 1,000-client limit");
+  }
+  if (new Set(clientIds).size !== clientIds.length) {
+    throw new Error("Duplicate client IDs are not allowed");
+  }
+  if (clientIds.length === 0) return new Map();
+  const clients = await Promise.all(clientIds.map((clientId) => ctx.db.get(clientId)));
+  if (clients.some((client) => !client || client.tenantId !== tenantId)) {
+    throw new Error("Client not found in this tenant");
+  }
+  if (await clientBalanceRollupReady(ctx)) {
+    const rows = await queryClientBalanceRollups(ctx, tenantId, clientIds);
+    return new Map(rows.map((row) => [row.clientId, row.byCurrency]));
+  }
+  const rows = new Map<Id<"clients">, { currency: string; amount: number }[]>();
+  for (const clientId of clientIds) {
+    rows.set(clientId, await getAuthoritativeClientBalanceBreakdown(ctx, tenantId, clientId, budget, false));
+  }
+  return rows;
 }
 
 /** Scalar compatibility value and safe per-currency display breakdown. */

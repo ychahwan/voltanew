@@ -238,6 +238,15 @@ const schema = defineSchema(
         "status",
         "code",
       ])
+      .index("by_tenant_name", ["tenantId", "name"])
+      .index("by_tenant_kind_name", ["tenantId", "kind", "name"])
+      .index("by_tenant_status_name", ["tenantId", "status", "name"])
+      .index("by_tenant_kind_status_name", [
+        "tenantId",
+        "kind",
+        "status",
+        "name",
+      ])
       .searchIndex("search_name", {
         searchField: "name",
         filterFields: ["tenantId", "kind", "status"],
@@ -289,6 +298,13 @@ const schema = defineSchema(
       .index("by_tenant_status", ["tenantId", "status"])
       .index("by_tenant_code", ["tenantId", "code"])
       .index("by_tenant_status_code", ["tenantId", "status", "code"])
+      .index("by_tenant_name_family", ["tenantId", "name", "family"])
+      .index("by_tenant_status_name_family", [
+        "tenantId",
+        "status",
+        "name",
+        "family",
+      ])
       .index("by_tenant_phone", ["tenantId", "phone"])
       .index("by_tenant_status_phone", ["tenantId", "status", "phone"])
       .index("by_tenant_user", ["tenantId", "userId"])

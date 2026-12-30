@@ -1,6 +1,7 @@
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { formatAmountsByCurrency } from "@/lib/format";
+import { fmtMoney } from "@/lib/format";
+import { sumAmountsInCurrency } from "@/lib/billing";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer } from "@/components/ui/chart";
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
@@ -51,13 +52,17 @@ export default function CustomerOverview() {
           icon={ReceiptText}
           label={tr("Balance due")}
           value={
-            canonicalBalance === undefined
+            canonicalBalance === undefined || settings === undefined
               ? tr("Loading…")
               : canonicalBalance === null
                 ? "—"
                 : canonicalBalance.status === "available"
-                  ? formatAmountsByCurrency(
-                      canonicalBalance.byCurrency,
+                  ? fmtMoney(
+                      sumAmountsInCurrency(
+                        canonicalBalance.byCurrency,
+                        currency,
+                        settings?.usdToLbpRate ?? 89_000,
+                      ),
                       currency,
                     )
                   : tr("Balance unavailable")

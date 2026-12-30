@@ -91,6 +91,8 @@ export default function Network() {
   const [switchFilters, setSwitchFilters] = useState<Record<string, string>>(
     {},
   );
+  const [cableSort, setCableSort] = useState<{ key: "code" | "status"; direction: "asc" | "desc" }>({ key: "code", direction: "asc" });
+  const [switchSort, setSwitchSort] = useState<{ key: "code" | "status"; direction: "asc" | "desc" }>({ key: "code", direction: "asc" });
   const [cablePageSize, setCablePageSize] = useState(50);
   const [switchPageSize, setSwitchPageSize] = useState(50);
   const [cableCursorState, setCableCursorState] = useState<CursorPageState>({
@@ -129,6 +131,8 @@ export default function Network() {
   const cableQueryKey = JSON.stringify([
     cableSearch,
     cableStatus ?? "",
+    cableSort.key,
+    cableSort.direction,
     cablePageSize,
   ]);
   const switchQueryKey = JSON.stringify([
@@ -136,6 +140,8 @@ export default function Network() {
     switchFilters.type ?? "",
     switchBillingMode ?? "",
     switchStatus ?? "",
+    switchSort.key,
+    switchSort.direction,
     switchPageSize,
   ]);
   const activeCableCursor = getCursorPageState(cableCursorState, cableQueryKey);
@@ -146,6 +152,8 @@ export default function Network() {
   const cablePage = useQuery(api.network.tvCablePage, {
     ...(cableSearch.length >= 2 ? { search: cableSearch } : {}),
     ...(cableStatus ? { status: cableStatus } : {}),
+    sortBy: cableSort.key,
+    sortDirection: cableSort.direction,
     paginationOpts: {
       cursor: activeCableCursor.cursors[activeCableCursor.pageIndex] ?? null,
       numItems: cablePageSize,
@@ -156,6 +164,8 @@ export default function Network() {
     ...(switchFilters.type ? { type: switchFilters.type } : {}),
     ...(switchBillingMode ? { billingMode: switchBillingMode } : {}),
     ...(switchStatus ? { status: switchStatus } : {}),
+    sortBy: switchSort.key,
+    sortDirection: switchSort.direction,
     paginationOpts: {
       cursor: activeSwitchCursor.cursors[activeSwitchCursor.pageIndex] ?? null,
       numItems: switchPageSize,
@@ -365,6 +375,7 @@ export default function Network() {
     {
       key: "code",
       header: t("Code"),
+      sortable: cableSearch.length < 2,
       value: (c) => c.code,
       render: (c) => (
         <Link
@@ -379,6 +390,7 @@ export default function Network() {
     {
       key: "client",
       header: t("Client"),
+      sortable: false,
       value: (c) => c.clientName,
       render: (c) => (
         <Link
@@ -392,6 +404,7 @@ export default function Network() {
     {
       key: "cabinet",
       header: t("Cabinet"),
+      sortable: false,
       value: (c) => c.cabinetCode,
       render: (c) => (
         <Link
@@ -406,6 +419,7 @@ export default function Network() {
     {
       key: "price",
       header: t("Price"),
+      sortable: false,
       value: (c) => c.price ?? -1,
       render: (c) => {
         if (c.priceMode === "percent") {
@@ -432,6 +446,7 @@ export default function Network() {
     {
       key: "status",
       header: t("Status"),
+      sortable: cableSearch.length < 2,
       value: (c) => c.status,
       render: (c) => (
         <span className="inline-flex items-center gap-1.5">
@@ -561,6 +576,7 @@ export default function Network() {
     {
       key: "type",
       header: t("Type"),
+      sortable: false,
       value: (s) => s.type,
       render: (s) => (
         <Badge
@@ -574,6 +590,7 @@ export default function Network() {
     {
       key: "billingMode",
       header: t("Billing"),
+      sortable: false,
       value: (s) => s.billingMode,
       render: (s) =>
         s.billingMode === "fixed" ? t("Fixed") : t("Consumption"),
@@ -581,6 +598,7 @@ export default function Network() {
     {
       key: "client",
       header: t("Client"),
+      sortable: false,
       value: (s) => s.clientName,
       render: (s) => (
         <Link
@@ -594,6 +612,7 @@ export default function Network() {
     {
       key: "cabinet",
       header: t("Cabinet"),
+      sortable: false,
       value: (s) => s.cabinetCode,
       render: (s) => (
         <Link
@@ -608,6 +627,7 @@ export default function Network() {
     {
       key: "status",
       header: t("Status"),
+      sortable: switchSearch.length < 2,
       value: (s) => s.status,
       render: (s) => (
         <span className="inline-flex items-center gap-1.5">
@@ -1440,6 +1460,13 @@ export default function Network() {
                 onPageSizeChange: setCablePageSize,
               }}
               serverSearch={cableSearch.length >= 2}
+              serverFilters
+              serverSort
+              onServerSortChange={(key, direction) => {
+                if (key === "code" || key === "status") {
+                  setCableSort({ key, direction });
+                }
+              }}
               onSearchChange={setCableSearchInput}
               onFilteredChange={setCableFilters}
               searchPlaceholder={t("Search cable code…")}
@@ -1511,6 +1538,13 @@ export default function Network() {
                 onPageSizeChange: setSwitchPageSize,
               }}
               serverSearch={switchSearch.length >= 2}
+              serverFilters
+              serverSort
+              onServerSortChange={(key, direction) => {
+                if (key === "code" || key === "status") {
+                  setSwitchSort({ key, direction });
+                }
+              }}
               onSearchChange={setSwitchSearchInput}
               onFilteredChange={setSwitchFilters}
               searchPlaceholder={t("Search switch code…")}

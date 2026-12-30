@@ -819,30 +819,42 @@ export async function queryTenantBillPeriodDirectory(
   return { available: true as const, periods: result };
 }
 
+/** Exact outstanding source totals for a bounded client batch, grouped by bill currency. */
+export async function queryClientBalanceRollups(
+  ctx: Parameters<typeof periodAnalytics.sumBatch>[0],
+  tenantId: Id<"tenants">,
+  clientIds: readonly Id<"clients">[],
+) {
+  const currencies = ["USD", "LBP"] as const;
+  const queries = clientIds.flatMap((clientId) => currencies.flatMap((currency) => [
+    { namespace: tenantId, bounds: { eq: ["clientBill", clientId, currency] as PeriodAnalyticsKey } },
+    { namespace: tenantId, bounds: { eq: ["clientPayment", clientId, currency] as PeriodAnalyticsKey } },
+  ]));
+  const sums = await periodAnalytics.sumBatch(ctx, queries);
+  return clientIds.map((clientId, clientIndex) => {
+    const rows = currencies.map((currency, currencyIndex) => {
+      const index = clientIndex * currencies.length * 2 + currencyIndex * 2;
+      const billed = sums[index] ?? 0;
+      const paid = sums[index + 1] ?? 0;
+      const outstanding = billed - paid;
+      if (!Number.isSafeInteger(billed) || billed < 0 ||
+        !Number.isSafeInteger(paid) || paid < 0 ||
+        !Number.isSafeInteger(outstanding) || outstanding < 0) {
+        throw new Error("Client balance aggregate is inconsistent; review is required");
+      }
+      return { currency, amount: outstanding };
+    });
+    return { clientId, byCurrency: rows.filter((row) => row.amount > 0) };
+  });
+}
+
 /** Exact outstanding source totals for one client, grouped by historical bill currency. */
 export async function queryClientBalanceRollup(
   ctx: Parameters<typeof periodAnalytics.sumBatch>[0],
   tenantId: Id<"tenants">,
   clientId: Id<"clients">,
 ) {
-  const currencies = ["USD", "LBP"] as const;
-  const queries = currencies.flatMap((currency) => [
-    { namespace: tenantId, bounds: { eq: ["clientBill", clientId, currency] as PeriodAnalyticsKey } },
-    { namespace: tenantId, bounds: { eq: ["clientPayment", clientId, currency] as PeriodAnalyticsKey } },
-  ]);
-  const sums = await periodAnalytics.sumBatch(ctx, queries);
-  const rows = currencies.map((currency, index) => {
-    const billed = sums[index * 2] ?? 0;
-    const paid = sums[index * 2 + 1] ?? 0;
-    const outstanding = billed - paid;
-    if (!Number.isSafeInteger(billed) || billed < 0 ||
-      !Number.isSafeInteger(paid) || paid < 0 ||
-      !Number.isSafeInteger(outstanding) || outstanding < 0) {
-      throw new Error("Client balance aggregate is inconsistent; review is required");
-    }
-    return { currency, amount: outstanding };
-  });
-  return rows.filter((row) => row.amount > 0);
+  return (await queryClientBalanceRollups(ctx, tenantId, [clientId]))[0].byCurrency;
 }
 
 const OVERDUE_DAY_MS = 86_400_000;

@@ -36,6 +36,7 @@ const MAX_LEGACY_CABINET_ROWS = 1_000;
 const MAX_LEGACY_DEVICE_ROWS = 2_000;
 const CABINET_DIRECTORY_PAGE_SIZE = 25;
 const CABINET_DEVICE_COUNT_LIMIT = 200;
+const CABINET_DEVICE_SORT_LIMIT = 3_500;
 const TOPOLOGY_STATS_PAGE_SIZE = 8;
 const TOPOLOGY_ASSET_LIMIT = 100;
 const cabinetTopologyRowValidator = v.object({
@@ -258,12 +259,24 @@ export const directoryPage = query({
     search: v.optional(v.string()),
     kind: v.optional(cabinetKind),
     status: v.optional(cabinetStatus),
+    sortBy: v.optional(
+      v.union(v.literal("code"), v.literal("name"), v.literal("devices")),
+    ),
+    sortDirection: v.optional(v.union(v.literal("asc"), v.literal("desc"))),
     includeDeviceCounts: v.optional(v.boolean()),
   },
   returns: paginationResultValidator(cabinetDirectoryRowValidator),
   handler: async (
     ctx,
-    { paginationOpts, search, kind, status, includeDeviceCounts = true },
+    {
+      paginationOpts,
+      search,
+      kind,
+      status,
+      sortBy = "code",
+      sortDirection = "asc",
+      includeDeviceCounts = true,
+    },
   ) => {
     const { tenantId, user } = await requireTenantId(ctx);
     if (!tenantId || user.role === ROLES.CUSTOMER) {
@@ -275,104 +288,222 @@ export const directoryPage = query({
       CABINET_DIRECTORY_PAGE_SIZE,
     );
     const needle = search?.trim();
-    const codePrefix = needle?.toUpperCase();
-    let result;
-    if (
-      codePrefix &&
-      /^[A-Z0-9-]+$/.test(codePrefix) &&
-      /\d/.test(codePrefix)
-    ) {
-      if (!codePrefix.includes("-")) {
-        const byCode = ctx.db
-          .query("cabinets")
-          .withSearchIndex("search_code", (q) => {
-            let searchQuery = q
-              .search("code", codePrefix)
-              .eq("tenantId", tenantId);
-            if (kind) searchQuery = searchQuery.eq("kind", kind);
-            if (status) searchQuery = searchQuery.eq("status", status);
-            return searchQuery;
-          });
-        result = await byCode.paginate({
-          ...paginationOpts,
-          numItems: pageSize,
-        });
-        // A plain word (e.g. "Beirut") also matches the code charset; when no
-        // code matches on the first page, search cabinet names instead.
-        if (
-          result.page.length === 0 &&
-          !paginationOpts.cursor &&
-          needle &&
-          needle.length >= 2
-        ) {
-          result = await ctx.db
-            .query("cabinets")
-            .withSearchIndex("search_name", (q) => {
-              let searchQuery = q
-                .search("name", needle)
-                .eq("tenantId", tenantId);
-              if (kind) searchQuery = searchQuery.eq("kind", kind);
-              if (status) searchQuery = searchQuery.eq("status", status);
-              return searchQuery;
-            })
-            .paginate({ ...paginationOpts, numItems: pageSize });
+    let result:
+      | {
+          page: Doc<"cabinets">[];
+          isDone: boolean;
+          continueCursor: string;
         }
-      } else {
-        const byCode =
-          kind && status
-            ? ctx.db
-                .query("cabinets")
-                .withIndex("by_tenant_kind_status_code", (q) =>
-                  q
-                    .eq("tenantId", tenantId)
-                    .eq("kind", kind)
-                    .eq("status", status)
-                    .gte("code", codePrefix)
-                    .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
-                )
-            : kind
-              ? ctx.db.query("cabinets").withIndex("by_tenant_kind_code", (q) =>
-                  q
-                    .eq("tenantId", tenantId)
-                    .eq("kind", kind)
-                    .gte("code", codePrefix)
-                    .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
-                )
-              : status
-                ? ctx.db
-                    .query("cabinets")
-                    .withIndex("by_tenant_status_code", (q) =>
-                      q
-                        .eq("tenantId", tenantId)
-                        .eq("status", status)
-                        .gte("code", codePrefix)
-                        .lt(
-                          "code",
-                          `${codePrefix}${String.fromCharCode(0xffff)}`,
-                        ),
-                    )
-                : ctx.db.query("cabinets").withIndex("by_tenant_code", (q) =>
+      | undefined;
+    let deviceSortRows: Doc<"cabinets">[] | undefined;
+    let deviceCounts: Map<Id<"cabinets">, number> | undefined;
+    if (needle && needle.length >= 2) {
+      const codeNeedle = needle.toUpperCase();
+      const numericFragmentMatches = /^\d+$/.test(needle)
+        ? await ctx.db
+            .query("cabinets")
+            .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+            .take(MAX_LEGACY_CABINET_ROWS + 1)
+        : [];
+      if (numericFragmentMatches.length > MAX_LEGACY_CABINET_ROWS) {
+        throw new Error(
+          "Numeric cabinet search exceeds the safe 1,000-row limit; refine the search",
+        );
+      }
+      const codePrefixQuery =
+        /^[A-Z0-9-]+$/.test(codeNeedle) && codeNeedle.includes("-")
+          ? (kind && status
+              ? ctx.db
+                  .query("cabinets")
+                  .withIndex("by_tenant_kind_status_code", (q) =>
                     q
                       .eq("tenantId", tenantId)
-                      .gte("code", codePrefix)
+                      .eq("kind", kind)
+                      .eq("status", status)
+                      .gte("code", codeNeedle)
                       .lt(
                         "code",
-                        `${codePrefix}${String.fromCharCode(0xffff)}`,
+                        `${codeNeedle}${String.fromCharCode(0xffff)}`,
                       ),
-                  );
-        result = await byCode
-          .order("asc")
-          .paginate({ ...paginationOpts, numItems: pageSize });
+                  )
+              : kind
+                ? ctx.db
+                    .query("cabinets")
+                    .withIndex("by_tenant_kind_code", (q) =>
+                      q
+                        .eq("tenantId", tenantId)
+                        .eq("kind", kind)
+                        .gte("code", codeNeedle)
+                        .lt(
+                          "code",
+                          `${codeNeedle}${String.fromCharCode(0xffff)}`,
+                        ),
+                    )
+                : status
+                  ? ctx.db
+                      .query("cabinets")
+                      .withIndex("by_tenant_status_code", (q) =>
+                        q
+                          .eq("tenantId", tenantId)
+                          .eq("status", status)
+                          .gte("code", codeNeedle)
+                          .lt(
+                            "code",
+                            `${codeNeedle}${String.fromCharCode(0xffff)}`,
+                          ),
+                      )
+                  : ctx.db.query("cabinets").withIndex("by_tenant_code", (q) =>
+                      q
+                        .eq("tenantId", tenantId)
+                        .gte("code", codeNeedle)
+                        .lt(
+                          "code",
+                          `${codeNeedle}${String.fromCharCode(0xffff)}`,
+                        ),
+                    )
+            ).take(MAX_LEGACY_CABINET_ROWS + 1)
+          : Promise.resolve([]);
+      const [codeMatches, nameMatches, prefixedCodeMatches] = await Promise.all(
+        [
+          ctx.db
+            .query("cabinets")
+            .withSearchIndex("search_code", (q) => {
+              let query = q.search("code", needle).eq("tenantId", tenantId);
+              if (kind) query = query.eq("kind", kind);
+              if (status) query = query.eq("status", status);
+              return query;
+            })
+            .take(MAX_LEGACY_CABINET_ROWS + 1),
+          ctx.db
+            .query("cabinets")
+            .withSearchIndex("search_name", (q) => {
+              let query = q.search("name", needle).eq("tenantId", tenantId);
+              if (kind) query = query.eq("kind", kind);
+              if (status) query = query.eq("status", status);
+              return query;
+            })
+            .take(MAX_LEGACY_CABINET_ROWS + 1),
+          codePrefixQuery,
+        ],
+      );
+      const matches = new Map(
+        [
+          ...codeMatches,
+          ...nameMatches,
+          ...prefixedCodeMatches,
+          ...numericFragmentMatches.filter((cabinet) =>
+            `${cabinet.code} ${cabinet.name}`
+              .toLocaleLowerCase()
+              .includes(needle.toLocaleLowerCase()),
+          ),
+        ]
+          .filter(
+            (cabinet) =>
+              cabinet.tenantId === tenantId &&
+              (!kind || cabinet.kind === kind) &&
+              (!status || cabinet.status === status),
+          )
+          .map((cabinet) => [cabinet._id, cabinet] as const),
+      );
+      if (matches.size > MAX_LEGACY_CABINET_ROWS) {
+        throw new Error(
+          "Cabinet search exceeds the safe 1,000-row limit; refine the search",
+        );
       }
-    } else if (needle && needle.length >= 2) {
-      result = await ctx.db
-        .query("cabinets")
-        .withSearchIndex("search_name", (q) => {
-          let searchQuery = q.search("name", needle).eq("tenantId", tenantId);
-          if (kind) searchQuery = searchQuery.eq("kind", kind);
-          if (status) searchQuery = searchQuery.eq("status", status);
-          return searchQuery;
-        })
+      const rows = [...matches.values()];
+      if (sortBy === "devices") {
+        deviceSortRows = rows;
+      } else {
+        rows.sort((left, right) => {
+          const compared = left[sortBy].localeCompare(
+            right[sortBy],
+            undefined,
+            {
+              numeric: true,
+              sensitivity: "base",
+            },
+          );
+          const stableCompared =
+            compared || String(left._id).localeCompare(String(right._id));
+          return sortDirection === "asc" ? stableCompared : -stableCompared;
+        });
+        const rawOffset = paginationOpts.cursor?.startsWith("cabinet-search:")
+          ? Number(paginationOpts.cursor.slice("cabinet-search:".length))
+          : 0;
+        const offset =
+          Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+        const nextOffset = Math.min(offset + pageSize, rows.length);
+        result = {
+          page: rows.slice(offset, nextOffset),
+          isDone: nextOffset >= rows.length,
+          continueCursor:
+            nextOffset >= rows.length ? "" : `cabinet-search:${nextOffset}`,
+        };
+      }
+    } else if (sortBy === "devices") {
+      const byScope =
+        kind && status
+          ? ctx.db
+              .query("cabinets")
+              .withIndex("by_tenant_kind_status_code", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .eq("kind", kind)
+                  .eq("status", status),
+              )
+          : kind
+            ? ctx.db
+                .query("cabinets")
+                .withIndex("by_tenant_kind_code", (q) =>
+                  q.eq("tenantId", tenantId).eq("kind", kind),
+                )
+            : status
+              ? ctx.db
+                  .query("cabinets")
+                  .withIndex("by_tenant_status_code", (q) =>
+                    q.eq("tenantId", tenantId).eq("status", status),
+                  )
+              : ctx.db
+                  .query("cabinets")
+                  .withIndex("by_tenant_code", (q) =>
+                    q.eq("tenantId", tenantId),
+                  );
+      deviceSortRows = await byScope.take(MAX_LEGACY_CABINET_ROWS + 1);
+      if (deviceSortRows.length > MAX_LEGACY_CABINET_ROWS) {
+        throw new Error(
+          "Device sorting exceeds the safe 1,000-cabinet limit; narrow the filters",
+        );
+      }
+    } else if (sortBy === "name") {
+      const byScope =
+        kind && status
+          ? ctx.db
+              .query("cabinets")
+              .withIndex("by_tenant_kind_status_name", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .eq("kind", kind)
+                  .eq("status", status),
+              )
+          : kind
+            ? ctx.db
+                .query("cabinets")
+                .withIndex("by_tenant_kind_name", (q) =>
+                  q.eq("tenantId", tenantId).eq("kind", kind),
+                )
+            : status
+              ? ctx.db
+                  .query("cabinets")
+                  .withIndex("by_tenant_status_name", (q) =>
+                    q.eq("tenantId", tenantId).eq("status", status),
+                  )
+              : ctx.db
+                  .query("cabinets")
+                  .withIndex("by_tenant_name", (q) =>
+                    q.eq("tenantId", tenantId),
+                  );
+      result = await byScope
+        .order(sortDirection)
         .paginate({ ...paginationOpts, numItems: pageSize });
     } else {
       const byScope =
@@ -403,53 +534,119 @@ export const directoryPage = query({
                     q.eq("tenantId", tenantId),
                   );
       result = await byScope
-        .order("asc")
+        .order(sortDirection)
         .paginate({ ...paginationOpts, numItems: pageSize });
     }
-    const page = includeDeviceCounts
-      ? await Promise.all(
-          result.page.map(async (cabinet) => {
-            const assets =
-              cabinet.kind === "internet"
-                ? await ctx.db
-                    .query("internetCables")
-                    .withIndex("by_cabinet", (q) =>
-                      q.eq("cabinetId", cabinet._id),
-                    )
-                    .take(CABINET_DEVICE_COUNT_LIMIT + 1)
-                : cabinet.kind === "tv"
+    if (deviceSortRows) {
+      const [internetCables, tvCables, switches] = await Promise.all([
+        ctx.db
+          .query("internetCables")
+          .withIndex("by_tenant_code", (q) => q.eq("tenantId", tenantId))
+          .take(CABINET_DEVICE_SORT_LIMIT + 1),
+        ctx.db
+          .query("tvCables")
+          .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+          .take(CABINET_DEVICE_SORT_LIMIT + 1),
+        ctx.db
+          .query("switches")
+          .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+          .take(CABINET_DEVICE_SORT_LIMIT + 1),
+      ]);
+      if (
+        internetCables.length > CABINET_DEVICE_SORT_LIMIT ||
+        tvCables.length > CABINET_DEVICE_SORT_LIMIT ||
+        switches.length > CABINET_DEVICE_SORT_LIMIT
+      ) {
+        throw new Error(
+          "This tenant has too many assets for safe device sorting; use code or name sorting",
+        );
+      }
+      const counts = new Map<Id<"cabinets">, number>();
+      for (const cabinet of deviceSortRows) counts.set(cabinet._id, 0);
+      for (const asset of [...internetCables, ...tvCables, ...switches]) {
+        const cabinetId = asset.cabinetId;
+        if (counts.has(cabinetId)) {
+          counts.set(cabinetId, (counts.get(cabinetId) ?? 0) + 1);
+        }
+      }
+      deviceCounts = counts;
+      deviceSortRows.sort((left, right) => {
+        const compared =
+          (counts.get(left._id) ?? 0) - (counts.get(right._id) ?? 0);
+        const stableCompared =
+          compared ||
+          left.code.localeCompare(right.code, undefined, { numeric: true }) ||
+          String(left._id).localeCompare(String(right._id));
+        return sortDirection === "asc" ? stableCompared : -stableCompared;
+      });
+      const cursorPrefix = "cabinet-device-sort:";
+      const rawOffset = paginationOpts.cursor?.startsWith(cursorPrefix)
+        ? Number(paginationOpts.cursor.slice(cursorPrefix.length))
+        : 0;
+      const offset =
+        Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+      const nextOffset = Math.min(offset + pageSize, deviceSortRows.length);
+      result = {
+        page: deviceSortRows.slice(offset, nextOffset),
+        isDone: nextOffset >= deviceSortRows.length,
+        continueCursor:
+          nextOffset >= deviceSortRows.length
+            ? ""
+            : `${cursorPrefix}${nextOffset}`,
+      };
+    }
+    if (!result) throw new Error("Cabinet directory did not produce a page");
+    const page = deviceCounts
+      ? result.page.map((cabinet) => ({
+          ...cabinet,
+          deviceCount: deviceCounts.get(cabinet._id) ?? 0,
+          deviceCountExact: true,
+          deviceCountAvailable: true,
+        }))
+      : includeDeviceCounts
+        ? await Promise.all(
+            result.page.map(async (cabinet) => {
+              const assets =
+                cabinet.kind === "internet"
                   ? await ctx.db
-                      .query("tvCables")
+                      .query("internetCables")
                       .withIndex("by_cabinet", (q) =>
                         q.eq("cabinetId", cabinet._id),
                       )
                       .take(CABINET_DEVICE_COUNT_LIMIT + 1)
-                  : await ctx.db
-                      .query("switches")
-                      .withIndex("by_cabinet", (q) =>
-                        q.eq("cabinetId", cabinet._id),
-                      )
-                      .take(CABINET_DEVICE_COUNT_LIMIT + 1);
-            const available = assets.every(
-              (asset) => asset.tenantId === tenantId,
-            );
-            const exact = assets.length <= CABINET_DEVICE_COUNT_LIMIT;
-            return {
-              ...cabinet,
-              deviceCount: available
-                ? Math.min(assets.length, CABINET_DEVICE_COUNT_LIMIT)
-                : null,
-              deviceCountExact: available && exact,
-              deviceCountAvailable: available,
-            };
-          }),
-        )
-      : result.page.map((cabinet) => ({
-          ...cabinet,
-          deviceCount: null,
-          deviceCountExact: false,
-          deviceCountAvailable: false,
-        }));
+                  : cabinet.kind === "tv"
+                    ? await ctx.db
+                        .query("tvCables")
+                        .withIndex("by_cabinet", (q) =>
+                          q.eq("cabinetId", cabinet._id),
+                        )
+                        .take(CABINET_DEVICE_COUNT_LIMIT + 1)
+                    : await ctx.db
+                        .query("switches")
+                        .withIndex("by_cabinet", (q) =>
+                          q.eq("cabinetId", cabinet._id),
+                        )
+                        .take(CABINET_DEVICE_COUNT_LIMIT + 1);
+              const available = assets.every(
+                (asset) => asset.tenantId === tenantId,
+              );
+              const exact = assets.length <= CABINET_DEVICE_COUNT_LIMIT;
+              return {
+                ...cabinet,
+                deviceCount: available
+                  ? Math.min(assets.length, CABINET_DEVICE_COUNT_LIMIT)
+                  : null,
+                deviceCountExact: available && exact,
+                deviceCountAvailable: available,
+              };
+            }),
+          )
+        : result.page.map((cabinet) => ({
+            ...cabinet,
+            deviceCount: null,
+            deviceCountExact: false,
+            deviceCountAvailable: false,
+          }));
     return { ...result, page };
   },
 });

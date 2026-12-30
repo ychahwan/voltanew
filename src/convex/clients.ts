@@ -5,7 +5,7 @@ import {
   internalMutation as aggregateInternalMutation,
 } from "./overviewAggregates";
 import { mutation, internalMutation } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   requireTenantId,
   requireStaff,
@@ -24,6 +24,7 @@ import { normalizePhone } from "./auth/phonePassword";
 import { audit } from "./events";
 import {
   getAuthoritativeClientBalanceBreakdown,
+  getAuthoritativeClientBalanceBreakdowns,
   getAuthoritativeClientBalanceSummary,
   MAX_BALANCE_HISTORY_DOCUMENTS,
   type BalanceHistoryReadBudget,
@@ -36,6 +37,7 @@ import { linkedClientForCustomer } from "./clientAccess";
 import { getVerifiedStorageUrl } from "./storageUploads";
 import { LIMITS } from "../lib/limits";
 import { resolveTenantClientSearch } from "./clientDirectorySearch";
+import { sumAmountsInCurrency } from "../lib/billing";
 
 const clientStatus = v.union(
   v.literal("active"),
@@ -45,6 +47,7 @@ const clientStatus = v.union(
 
 const MAX_CLIENT_BALANCE_BATCH_SIZE = 100;
 const CLIENT_DIRECTORY_PAGE_SIZE = 25;
+// shortcut: cap derived sorts at 1,000 clients; replace with maintained tenant-scoped sort keys if tenants outgrow it.
 const MAX_LEGACY_CLIENT_DIRECTORY_ROWS = 1_000;
 const MAX_LEGACY_NETWORK_METADATA_ROWS = 2_000;
 const CLIENT_NETWORK_ASSET_LIMIT = 50;
@@ -313,6 +316,20 @@ export const directoryPage = query({
     paginationOpts: paginationOptsValidator,
     search: v.optional(v.string()),
     searchField: v.optional(v.union(v.literal("name"), v.literal("family"))),
+    zone: v.optional(v.string()),
+    cabinetId: v.optional(v.id("cabinets")),
+    sortBy: v.optional(
+      v.union(
+        v.literal("code"),
+        v.literal("name"),
+        v.literal("phone"),
+        v.literal("cabinet"),
+        v.literal("zone"),
+        v.literal("status"),
+        v.literal("balanceDue"),
+      ),
+    ),
+    sortDirection: v.optional(v.union(v.literal("asc"), v.literal("desc"))),
     status: v.optional(
       v.union(
         v.literal("active"),
@@ -324,7 +341,16 @@ export const directoryPage = query({
   returns: paginationResultValidator(clientDirectoryRowValidator),
   handler: async (
     ctx,
-    { paginationOpts, search, searchField = "name", status },
+    {
+      paginationOpts,
+      search,
+      searchField,
+      zone,
+      cabinetId,
+      sortBy = "code",
+      sortDirection = "asc",
+      status,
+    },
   ) => {
     const { tenantId, user } = await requireTenantId(ctx);
     canManageClients(user);
@@ -339,7 +365,336 @@ export const directoryPage = query({
     const needle = search?.trim();
     const codePrefix = needle?.toUpperCase();
     const phoneChars = needle?.replace(/[ ().-]/g, "");
-    let result;
+    let result: {
+      page: Doc<"clients">[];
+      isDone: boolean;
+      continueCursor: string;
+    };
+    const customSort =
+      sortBy === "cabinet" || sortBy === "zone" || sortBy === "balanceDue";
+    let networkByClient:
+      | Map<
+          Id<"clients">,
+          {
+            cabinetIds: Id<"cabinets">[];
+            cabinetCodes: string[];
+            zone?: string;
+            available: boolean;
+          }
+        >
+      | undefined;
+    const collectCandidates =
+      Boolean(needle && needle.length >= 2) ||
+      Boolean(zone || cabinetId || customSort);
+    if (collectCandidates) {
+      let candidates: Doc<"clients">[];
+      if (needle && needle.length >= 2) {
+        const matches: Doc<"clients">[] = [];
+        if (!searchField && codePrefix && /^CL-[A-Z0-9-]*$/.test(codePrefix)) {
+          const byCode = status
+            ? ctx.db.query("clients").withIndex("by_tenant_status_code", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .eq("status", status)
+                  .gte("code", codePrefix)
+                  .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+              )
+            : ctx.db.query("clients").withIndex("by_tenant_code", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .gte("code", codePrefix)
+                  .lt("code", `${codePrefix}${String.fromCharCode(0xffff)}`),
+              );
+          matches.push(
+            ...(await byCode.take(MAX_LEGACY_CLIENT_DIRECTORY_ROWS + 1)),
+          );
+        }
+        if (!searchField && /^\d{3,6}$/.test(needle)) {
+          const byCodeToken = await ctx.db
+            .query("clients")
+            .withSearchIndex("search_code", (q) => {
+              const query = q.search("code", needle).eq("tenantId", tenantId);
+              return status ? query.eq("status", status) : query;
+            })
+            .take(MAX_LEGACY_CLIENT_DIRECTORY_ROWS + 1);
+          matches.push(...byCodeToken);
+        }
+        if (!searchField && phoneChars && /^[+]?\d{2,15}$/.test(phoneChars)) {
+          const phonePrefix = phoneChars.startsWith("+")
+            ? phoneChars
+            : phoneChars.startsWith("961")
+              ? `+${phoneChars}`
+              : `+961${phoneChars.replace(/^0+/, "")}`;
+          const byPhone = status
+            ? ctx.db.query("clients").withIndex("by_tenant_status_phone", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .eq("status", status)
+                  .gte("phone", phonePrefix)
+                  .lt("phone", `${phonePrefix}${String.fromCharCode(0xffff)}`),
+              )
+            : ctx.db.query("clients").withIndex("by_tenant_phone", (q) =>
+                q
+                  .eq("tenantId", tenantId)
+                  .gte("phone", phonePrefix)
+                  .lt("phone", `${phonePrefix}${String.fromCharCode(0xffff)}`),
+              );
+          matches.push(
+            ...(await byPhone.take(MAX_LEGACY_CLIENT_DIRECTORY_ROWS + 1)),
+          );
+        }
+        if (!searchField || searchField === "name") {
+          const byName = await ctx.db
+            .query("clients")
+            .withSearchIndex("search_name", (q) => {
+              const query = q.search("name", needle).eq("tenantId", tenantId);
+              return status ? query.eq("status", status) : query;
+            })
+            .take(MAX_LEGACY_CLIENT_DIRECTORY_ROWS + 1);
+          matches.push(...byName);
+        }
+        if (!searchField || searchField === "family") {
+          const byFamily = await ctx.db
+            .query("clients")
+            .withSearchIndex("search_family", (q) => {
+              const query = q.search("family", needle).eq("tenantId", tenantId);
+              return status ? query.eq("status", status) : query;
+            })
+            .take(MAX_LEGACY_CLIENT_DIRECTORY_ROWS + 1);
+          matches.push(...byFamily);
+        }
+        candidates = [
+          ...new Map(matches.map((client) => [client._id, client])).values(),
+        ];
+      } else {
+        candidates = await (
+          status
+            ? ctx.db
+                .query("clients")
+                .withIndex("by_tenant_status", (q) =>
+                  q.eq("tenantId", tenantId).eq("status", status),
+                )
+            : ctx.db
+                .query("clients")
+                .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+        ).take(MAX_LEGACY_CLIENT_DIRECTORY_ROWS + 1);
+      }
+      if (candidates.length > MAX_LEGACY_CLIENT_DIRECTORY_ROWS) {
+        throw new Error(
+          "This client directory operation exceeds its safe 1,000-row limit; refine the search or filters",
+        );
+      }
+      if (zone || cabinetId || sortBy === "cabinet" || sortBy === "zone") {
+        const [cables, switches, cabinets] = await Promise.all([
+          ctx.db
+            .query("tvCables")
+            .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+            .take(MAX_LEGACY_NETWORK_METADATA_ROWS + 1),
+          ctx.db
+            .query("switches")
+            .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+            .take(MAX_LEGACY_NETWORK_METADATA_ROWS + 1),
+          ctx.db
+            .query("cabinets")
+            .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+            .take(MAX_LEGACY_NETWORK_METADATA_ROWS + 1),
+        ]);
+        if (
+          cables.length > MAX_LEGACY_NETWORK_METADATA_ROWS ||
+          switches.length > MAX_LEGACY_NETWORK_METADATA_ROWS ||
+          cabinets.length > MAX_LEGACY_NETWORK_METADATA_ROWS
+        ) {
+          throw new Error(
+            "This client directory operation exceeds the safe network metadata limit",
+          );
+        }
+        const cabinetById = new Map(
+          cabinets.map((cabinet) => [cabinet._id, cabinet]),
+        );
+        const assetsByClient = new Map<
+          Id<"clients">,
+          Array<{ cabinetId: Id<"cabinets"> }>
+        >();
+        for (const asset of [...cables, ...switches]) {
+          const rows = assetsByClient.get(asset.clientId) ?? [];
+          rows.push({ cabinetId: asset.cabinetId });
+          assetsByClient.set(asset.clientId, rows);
+        }
+        networkByClient = new Map(
+          candidates.map((client) => {
+            const assets = assetsByClient.get(client._id) ?? [];
+            const overflow =
+              cables.filter((asset) => asset.clientId === client._id).length >
+                CLIENT_NETWORK_ASSET_LIMIT ||
+              switches.filter((asset) => asset.clientId === client._id).length >
+                CLIENT_NETWORK_ASSET_LIMIT;
+            const linked = [
+              ...new Map(
+                assets.map((asset) => [
+                  asset.cabinetId,
+                  cabinetById.get(asset.cabinetId),
+                ]),
+              ).values(),
+            ]
+              .filter((cabinet): cabinet is Doc<"cabinets"> =>
+                Boolean(cabinet && cabinet.tenantId === tenantId),
+              )
+              .sort((left, right) =>
+                left.code.localeCompare(right.code, undefined, {
+                  numeric: true,
+                }),
+              );
+            return [
+              client._id,
+              {
+                cabinetIds: linked.map((cabinet) => cabinet._id),
+                cabinetCodes: [
+                  ...new Set(linked.map((cabinet) => cabinet.code)),
+                ],
+                zone: linked.find((cabinet) => cabinet.zone)?.zone,
+                available: !overflow,
+              },
+            ];
+          }),
+        );
+        if (
+          (zone || cabinetId) &&
+          [...networkByClient.values()].some((metadata) => !metadata.available)
+        ) {
+          throw new Error(
+            "Network metadata is incomplete; refine the client directory query",
+          );
+        }
+        candidates = candidates.filter((client) => {
+          const metadata = networkByClient?.get(client._id);
+          return (
+            (!zone || metadata?.zone === zone) &&
+            (!cabinetId || metadata?.cabinetIds.includes(cabinetId))
+          );
+        });
+      }
+      const balanceValues = new Map<Id<"clients">, number>();
+      if (sortBy === "balanceDue") {
+        const settings = await ctx.db
+          .query("settings")
+          .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+          .first();
+        const currency = settings?.currency ?? "USD";
+        const rate = settings?.usdToLbpRate ?? 89_000;
+        const balances = await getAuthoritativeClientBalanceBreakdowns(
+          ctx,
+          tenantId,
+          candidates.map((client) => client._id),
+          { remaining: MAX_BALANCE_HISTORY_DOCUMENTS },
+        );
+        for (const [clientId, breakdown] of balances) {
+          balanceValues.set(
+            clientId,
+            sumAmountsInCurrency(breakdown, currency, rate),
+          );
+        }
+      }
+      const compareText = (left: string, right: string) =>
+        left.localeCompare(right, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        });
+      candidates.sort((left, right) => {
+        const metadataLeft = networkByClient?.get(left._id);
+        const metadataRight = networkByClient?.get(right._id);
+        let compared =
+          sortBy === "name"
+            ? compareText(
+                `${left.name} ${left.family ?? ""}`,
+                `${right.name} ${right.family ?? ""}`,
+              )
+            : sortBy === "phone"
+              ? compareText(left.phone ?? "", right.phone ?? "")
+              : sortBy === "status"
+                ? compareText(left.status, right.status)
+                : sortBy === "cabinet"
+                  ? compareText(
+                      metadataLeft?.cabinetCodes.join(", ") ?? "",
+                      metadataRight?.cabinetCodes.join(", ") ?? "",
+                    )
+                  : sortBy === "zone"
+                    ? compareText(
+                        metadataLeft?.zone ?? "",
+                        metadataRight?.zone ?? "",
+                      )
+                    : sortBy === "balanceDue"
+                      ? (balanceValues.get(left._id) ?? 0) -
+                        (balanceValues.get(right._id) ?? 0)
+                      : compareText(left.code, right.code);
+        if (!compared)
+          compared =
+            compareText(left.code, right.code) ||
+            String(left._id).localeCompare(String(right._id));
+        return sortDirection === "asc" ? compared : -compared;
+      });
+      const cursorPrefix = "client-directory:";
+      const rawOffset = paginationOpts.cursor?.startsWith(cursorPrefix)
+        ? Number(paginationOpts.cursor.slice(cursorPrefix.length))
+        : 0;
+      const offset =
+        Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+      const nextOffset = Math.min(offset + pageSize, candidates.length);
+      const candidatePage = candidates.slice(offset, nextOffset);
+      const page = await Promise.all(
+        candidatePage.map(async (client) => {
+          const metadata = networkByClient?.get(client._id);
+          if (metadata)
+            return {
+              ...withoutCachedBalance(client),
+              cabinetIds: metadata.cabinetIds,
+              cabinetCodes: metadata.cabinetCodes,
+              zone: metadata.zone,
+              networkMetadataAvailable: metadata.available,
+            };
+          const [clientCables, clientSwitches] = await Promise.all([
+            ctx.db
+              .query("tvCables")
+              .withIndex("by_client", (q) => q.eq("clientId", client._id))
+              .take(CLIENT_NETWORK_ASSET_LIMIT + 1),
+            ctx.db
+              .query("switches")
+              .withIndex("by_client", (q) => q.eq("clientId", client._id))
+              .take(CLIENT_NETWORK_ASSET_LIMIT + 1),
+          ]);
+          const overflow =
+            clientCables.length > CLIENT_NETWORK_ASSET_LIMIT ||
+            clientSwitches.length > CLIENT_NETWORK_ASSET_LIMIT;
+          const ids = [
+            ...new Set(
+              [...clientCables, ...clientSwitches]
+                .filter((asset) => asset.tenantId === tenantId)
+                .map((asset) => asset.cabinetId),
+            ),
+          ];
+          const linked = overflow
+            ? []
+            : (await Promise.all(ids.map((id) => ctx.db.get(id)))).filter(
+                (cabinet): cabinet is Doc<"cabinets"> =>
+                  Boolean(cabinet && cabinet.tenantId === tenantId),
+              );
+          return {
+            ...withoutCachedBalance(client),
+            cabinetIds: linked.map((cabinet) => cabinet._id),
+            cabinetCodes: [
+              ...new Set(linked.map((cabinet) => cabinet.code)),
+            ].sort(),
+            zone: linked.find((cabinet) => cabinet.zone)?.zone,
+            networkMetadataAvailable: !overflow,
+          };
+        }),
+      );
+      return {
+        page,
+        isDone: nextOffset >= candidates.length,
+        continueCursor:
+          nextOffset >= candidates.length ? "" : `${cursorPrefix}${nextOffset}`,
+      };
+    }
     if (codePrefix && /^CL-[A-Z0-9-]*$/.test(codePrefix)) {
       const clientsByCode = status
         ? ctx.db.query("clients").withIndex("by_tenant_status_code", (q) =>
@@ -367,8 +722,10 @@ export const directoryPage = query({
           const searchQuery = q.search("code", needle).eq("tenantId", tenantId);
           return status ? searchQuery.eq("status", status) : searchQuery;
         });
-      result = await clientsByCodeToken
-        .paginate({ ...paginationOpts, numItems: pageSize });
+      result = await clientsByCodeToken.paginate({
+        ...paginationOpts,
+        numItems: pageSize,
+      });
     } else if (phoneChars && /^[+]?\d{2,15}$/.test(phoneChars)) {
       const phonePrefix = phoneChars.startsWith("+")
         ? phoneChars
@@ -392,30 +749,60 @@ export const directoryPage = query({
       result = await clientsByPhone
         .order("asc")
         .paginate({ ...paginationOpts, numItems: pageSize });
-    } else if (needle && needle.length >= 2) {
-      result = await ctx.db
-        .query("clients")
-        .withSearchIndex(
-          searchField === "family" ? "search_family" : "search_name",
-          (q) => {
-            const searchQuery = q
-              .search(searchField, needle)
-              .eq("tenantId", tenantId);
-            return status ? searchQuery.eq("status", status) : searchQuery;
-          },
-        )
-        .paginate({ ...paginationOpts, numItems: pageSize });
     } else {
-      const clientsByScope = status
-        ? ctx.db
-            .query("clients")
-            .withIndex("by_tenant_status", (q) =>
-              q.eq("tenantId", tenantId).eq("status", status),
-            )
-        : ctx.db
-            .query("clients")
-            .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId));
-      result = await clientsByScope.paginate({
+      const index =
+        sortBy === "name"
+          ? status
+            ? "by_tenant_status_name_family"
+            : "by_tenant_name_family"
+          : sortBy === "phone"
+            ? status
+              ? "by_tenant_status_phone"
+              : "by_tenant_phone"
+            : sortBy === "status"
+              ? "by_tenant_status"
+              : status
+                ? "by_tenant_status_code"
+                : "by_tenant_code";
+      const clientsByScope =
+        index === "by_tenant_status_name_family"
+          ? ctx.db
+              .query("clients")
+              .withIndex(index, (q) =>
+                q.eq("tenantId", tenantId).eq("status", status!),
+              )
+          : index === "by_tenant_name_family"
+            ? ctx.db
+                .query("clients")
+                .withIndex(index, (q) => q.eq("tenantId", tenantId))
+            : index === "by_tenant_status_phone"
+              ? ctx.db
+                  .query("clients")
+                  .withIndex(index, (q) =>
+                    q.eq("tenantId", tenantId).eq("status", status!),
+                  )
+              : index === "by_tenant_phone"
+                ? ctx.db
+                    .query("clients")
+                    .withIndex(index, (q) => q.eq("tenantId", tenantId))
+                : index === "by_tenant_status"
+                  ? ctx.db
+                      .query("clients")
+                      .withIndex(index, (q) =>
+                        q.eq("tenantId", tenantId).eq("status", status!),
+                      )
+                  : index === "by_tenant_status_code"
+                    ? ctx.db
+                        .query("clients")
+                        .withIndex(index, (q) =>
+                          q.eq("tenantId", tenantId).eq("status", status!),
+                        )
+                    : ctx.db
+                        .query("clients")
+                        .withIndex("by_tenant_code", (q) =>
+                          q.eq("tenantId", tenantId),
+                        );
+      result = await clientsByScope.order(sortDirection).paginate({
         ...paginationOpts,
         numItems: pageSize,
       });
@@ -494,10 +881,12 @@ export const findDirectoryMatch = query({
     if (args.status && client.status !== args.status) return null;
 
     const [cables, switches] = await Promise.all([
-      ctx.db.query("tvCables")
+      ctx.db
+        .query("tvCables")
         .withIndex("by_client", (q) => q.eq("clientId", client._id))
         .take(CLIENT_NETWORK_ASSET_LIMIT + 1),
-      ctx.db.query("switches")
+      ctx.db
+        .query("switches")
         .withIndex("by_client", (q) => q.eq("clientId", client._id))
         .take(CLIENT_NETWORK_ASSET_LIMIT + 1),
     ]);
@@ -505,11 +894,19 @@ export const findDirectoryMatch = query({
       cables.length > CLIENT_NETWORK_ASSET_LIMIT ||
       switches.length > CLIENT_NETWORK_ASSET_LIMIT ||
       [...cables, ...switches].some((asset) => asset.tenantId !== tenantId)
-    ) return null;
+    )
+      return null;
 
-    const cabinetIds = [...new Set([...cables, ...switches].map((asset) => asset.cabinetId))];
-    const cabinetRows = await Promise.all(cabinetIds.map((id) => ctx.db.get(id)));
-    if (cabinetRows.some((cabinet) => !cabinet || cabinet.tenantId !== tenantId)) return null;
+    const cabinetIds = [
+      ...new Set([...cables, ...switches].map((asset) => asset.cabinetId)),
+    ];
+    const cabinetRows = await Promise.all(
+      cabinetIds.map((id) => ctx.db.get(id)),
+    );
+    if (
+      cabinetRows.some((cabinet) => !cabinet || cabinet.tenantId !== tenantId)
+    )
+      return null;
     const cabinets = cabinetRows.filter(
       (cabinet): cabinet is NonNullable<typeof cabinet> => cabinet !== null,
     );
@@ -520,7 +917,9 @@ export const findDirectoryMatch = query({
     return {
       ...withoutCachedBalance(client),
       cabinetIds,
-      cabinetCodes: [...new Set(cabinets.map((cabinet) => cabinet.code))].sort(),
+      cabinetCodes: [
+        ...new Set(cabinets.map((cabinet) => cabinet.code)),
+      ].sort(),
       zone,
       networkMetadataAvailable: true,
     };
@@ -576,6 +975,7 @@ async function withNetworkMeta<
 
 /** Read canonical balances for the current directory page with one bounded
  * history-read budget shared across all requested clients. */
+
 export const balancesForPage = query({
   args: { clientIds: v.array(v.id("clients")) },
   returns: v.array(

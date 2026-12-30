@@ -1,9 +1,4 @@
-import {
-  useQuery,
-  useMutation,
-  useAction,
-  usePaginatedQuery,
-} from "convex/react";
+import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ROLES } from "@/convex/schema";
@@ -30,10 +25,17 @@ import { SearchCombobox } from "@/components/SearchCombobox";
 import { NotifyClientsDialog } from "@/components/NotifyClientsDialog";
 import { BalanceReconciliationCard } from "@/components/BalanceReconciliationCard";
 import { DirectoryMetrics } from "@/components/DirectoryMetrics";
-import { formatAmountsByCurrency, fmtMoney } from "@/lib/format";
+import { fmtMoney } from "@/lib/format";
 import { selectVisibleRows } from "@/lib/client-table";
-import { exactTotalForUnfilteredQuery } from "@/lib/data-table-pagination";
+import {
+  exactTotalForUnfilteredQuery,
+  getCursorPageState,
+  getNextCursorPageState,
+  getPreviousCursorPageState,
+  type CursorPageState,
+} from "@/lib/data-table-pagination";
 import { isExactClientIdentifierSearch } from "@/lib/directory-search";
+import { sumAmountsInCurrency } from "@/lib/billing";
 import { LIMITS } from "@/lib/limits";
 import { useLanguage } from "@/lib/i18n";
 import {
@@ -69,6 +71,20 @@ export default function Clients() {
   const [zoneFilter, setZoneFilter] = useState("");
   const [cabinetFilter, setCabinetFilter] = useState<Id<"cabinets"> | "">("");
   const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
+  const [directoryPageSize, setDirectoryPageSize] = useState(25);
+  const [directorySort, setDirectorySort] = useState<{
+    key:
+      | "code"
+      | "name"
+      | "phone"
+      | "cabinet"
+      | "zone"
+      | "status"
+      | "balanceDue";
+    direction: "asc" | "desc";
+  }>({ key: "code", direction: "asc" });
+  const [directoryCursorState, setDirectoryCursorState] =
+    useState<CursorPageState>({ queryKey: "", cursors: [null], pageIndex: 0 });
   useEffect(() => {
     const timer = window.setTimeout(
       () => setDebouncedDirectorySearch(directorySearch.trim()),
@@ -84,48 +100,35 @@ export default function Clients() {
   const clientStatusFilter = CLIENT_STATUSES.find(
     (status) => status === tableFilters.status,
   );
-  const exactNetworkSearchEnabled =
-    Boolean(zoneFilter || cabinetFilter) &&
-    isExactClientIdentifierSearch(debouncedDirectorySearch);
-  const familySearchEnabled =
-    !exactNetworkSearchEnabled &&
-    debouncedDirectorySearch.length >= 2 &&
-    !/^\d{3,6}$/.test(debouncedDirectorySearch) &&
-    !isExactClientIdentifierSearch(debouncedDirectorySearch);
-  const clientPages = usePaginatedQuery(
-    api.clients.directoryPage,
-    exactNetworkSearchEnabled
-      ? "skip"
-      : {
-          ...(debouncedDirectorySearch
-            ? { search: debouncedDirectorySearch }
-            : {}),
-          ...(clientStatusFilter ? { status: clientStatusFilter } : {}),
-        },
-    { initialNumItems: 25 },
+  const settings = useQuery(api.settings.get, {});
+  const directoryQueryKey = JSON.stringify([
+    debouncedDirectorySearch,
+    clientStatusFilter ?? "",
+    zoneFilter,
+    cabinetFilter,
+    directorySort.key,
+    directorySort.direction,
+    directoryPageSize,
+    directorySort.key === "balanceDue" ? (settings?.currency ?? "USD") : "",
+    directorySort.key === "balanceDue" ? (settings?.usdToLbpRate ?? 89_000) : 0,
+  ]);
+  const activeDirectoryCursor = getCursorPageState(
+    directoryCursorState,
+    directoryQueryKey,
   );
-  const familyClientPages = usePaginatedQuery(
-    api.clients.directoryPage,
-    familySearchEnabled
-      ? {
-          search: debouncedDirectorySearch,
-          searchField: "family" as const,
-          ...(clientStatusFilter ? { status: clientStatusFilter } : {}),
-        }
-      : "skip",
-    { initialNumItems: 25 },
-  );
-  const exactNetworkMatch = useQuery(
-    api.clients.findDirectoryMatch,
-    exactNetworkSearchEnabled
-      ? {
-          search: debouncedDirectorySearch,
-          ...(clientStatusFilter ? { status: clientStatusFilter } : {}),
-          ...(zoneFilter ? { zone: zoneFilter } : {}),
-          ...(cabinetFilter ? { cabinetId: cabinetFilter } : {}),
-        }
-      : "skip",
-  );
+  const clientPage = useQuery(api.clients.directoryPage, {
+    paginationOpts: {
+      cursor:
+        activeDirectoryCursor.cursors[activeDirectoryCursor.pageIndex] ?? null,
+      numItems: directoryPageSize,
+    },
+    ...(debouncedDirectorySearch ? { search: debouncedDirectorySearch } : {}),
+    ...(clientStatusFilter ? { status: clientStatusFilter } : {}),
+    ...(zoneFilter ? { zone: zoneFilter } : {}),
+    ...(cabinetFilter ? { cabinetId: cabinetFilter } : {}),
+    sortBy: directorySort.key,
+    sortDirection: directorySort.direction,
+  });
   const overviewCounts = useQuery(api.overview.summary, {});
   const totalClients = overviewCounts?.available
     ? overviewCounts.clientCount
@@ -133,44 +136,8 @@ export default function Clients() {
   const activeClients = overviewCounts?.available
     ? overviewCounts.activeClients
     : null;
-  const clients = useMemo(() => {
-    if (exactNetworkSearchEnabled) {
-      return exactNetworkMatch ? [exactNetworkMatch] : [];
-    }
-    if (!familySearchEnabled) return clientPages.results;
-    const uniqueClients = new Map(
-      [...clientPages.results, ...familyClientPages.results].map((client) => [
-        client._id,
-        client,
-      ]),
-    );
-    return [...uniqueClients.values()];
-  }, [
-    clientPages.results,
-    familyClientPages.results,
-    familySearchEnabled,
-    exactNetworkSearchEnabled,
-    exactNetworkMatch,
-  ]);
-  const directoryIsLoading =
-    (exactNetworkSearchEnabled
-      ? exactNetworkMatch === undefined
-      : clientPages.status === "LoadingFirstPage") ||
-    (familySearchEnabled && familyClientPages.status === "LoadingFirstPage");
-  const directoryIsLoadingMore =
-    (!exactNetworkSearchEnabled && clientPages.status === "LoadingMore") ||
-    (familySearchEnabled && familyClientPages.status === "LoadingMore");
-  const directoryHasMore =
-    (!exactNetworkSearchEnabled && clientPages.status === "CanLoadMore") ||
-    (familySearchEnabled && familyClientPages.status === "CanLoadMore");
-  const loadMoreClients = (pageSize: number) => {
-    if (exactNetworkSearchEnabled) return;
-    if (clientPages.status === "CanLoadMore") clientPages.loadMore(pageSize);
-    if (familySearchEnabled && familyClientPages.status === "CanLoadMore") {
-      familyClientPages.loadMore(pageSize);
-    }
-  };
-  const settings = useQuery(api.settings.get, {});
+  const clients = clientPage?.page ?? [];
+  const directoryIsLoading = clientPage === undefined;
   const createClient = useMutation(api.clients.create);
   const updateClient = useMutation(api.clients.update);
   const linkUser = useMutation(api.clients.linkUser);
@@ -358,6 +325,8 @@ export default function Clients() {
       ),
     [pageBalances],
   );
+  const displayCurrency = settings?.currency ?? "USD";
+  const displayRate = settings?.usdToLbpRate ?? 89_000;
   const zoneOptions = (settings?.zones ?? []).map((z) => ({
     value: z,
     label: z,
@@ -367,15 +336,7 @@ export default function Clients() {
     label: `${cb.code} — ${cb.name}`,
   }));
 
-  const visibleClients = useMemo(() => {
-    let rows = clients;
-    if (zoneFilter) rows = rows.filter((c) => c.zone === zoneFilter);
-    if (cabinetFilter)
-      rows = rows.filter((c) =>
-        c.cabinetIds.some((cabinetId) => cabinetId === cabinetFilter),
-      );
-    return rows;
-  }, [clients, zoneFilter, cabinetFilter]);
+  const visibleClients = clients;
   const filteredVisibleClients = useMemo(
     () => selectVisibleRows(visibleClients, visibleTableClientIds),
     [visibleClients, visibleTableClientIds],
@@ -496,10 +457,17 @@ export default function Clients() {
     {
       key: "balanceDue",
       header: t("Balance due"),
+      sortable: totalClients !== null && totalClients <= 1_000,
       align: "right",
-      sortable: false,
+      value: (c) => {
+        const breakdown = balanceByClientId.get(c._id);
+        return breakdown == null || settings === undefined
+          ? null
+          : sumAmountsInCurrency(breakdown, displayCurrency, displayRate);
+      },
       render: (c) => {
         if (
+          settings === undefined ||
           !pageBalanceClientIds.includes(c._id) ||
           pageBalances === undefined
         ) {
@@ -513,12 +481,20 @@ export default function Clients() {
             </span>
           );
         }
-        if (balances.length === 0)
-          return <span className="text-muted-foreground">{fmtMoney(0)}</span>;
-        const totalLabel = formatAmountsByCurrency(balances);
+        const total = sumAmountsInCurrency(
+          balances,
+          displayCurrency,
+          displayRate,
+        );
+        if (total === 0)
+          return (
+            <span className="text-muted-foreground">
+              {fmtMoney(0, displayCurrency)}
+            </span>
+          );
         return (
           <span className="font-semibold text-rose-600 dark:text-rose-300">
-            {totalLabel}
+            {fmtMoney(total, displayCurrency)}
           </span>
         );
       },
@@ -916,6 +892,11 @@ export default function Clients() {
       )}
 
       <div className="rounded-2xl border bg-card p-4 shadow-sm">
+        {totalClients !== null && totalClients > 1_000 && (
+          <p className="mb-3 text-sm text-muted-foreground">
+            {t("Balance sorting is unavailable for directories over 1,000 clients.")}
+          </p>
+        )}
         <DataTable
           columns={columns}
           rows={visibleClients}
@@ -936,11 +917,45 @@ export default function Clients() {
               cabinetFilter,
             ),
           )}
-          hasMoreRows={directoryHasMore}
-          isLoadingMore={directoryIsLoadingMore}
           isLoading={directoryIsLoading}
-          onLoadMore={loadMoreClients}
-          serverSearch={debouncedDirectorySearch.length >= 2}
+          cursorNavigation={{
+            pageNumber: activeDirectoryCursor.pageIndex + 1,
+            canPrevious: activeDirectoryCursor.pageIndex > 0,
+            canNext: Boolean(clientPage && !clientPage.isDone),
+            onPrevious: () =>
+              setDirectoryCursorState((state) =>
+                getPreviousCursorPageState(state, directoryQueryKey),
+              ),
+            onNext: () => {
+              if (!clientPage || clientPage.isDone) return;
+              setDirectoryCursorState((state) =>
+                getNextCursorPageState(
+                  state,
+                  directoryQueryKey,
+                  clientPage.continueCursor,
+                ),
+              );
+            },
+            onPageSizeChange: setDirectoryPageSize,
+          }}
+          serverSearch={Boolean(directorySearch.trim())}
+          serverFilters
+          serverSort
+          onServerSortChange={(key, direction) => {
+            if (
+              key === "code" ||
+              key === "name" ||
+              key === "phone" ||
+              key === "cabinet" ||
+              key === "zone" ||
+              key === "status" ||
+              (key === "balanceDue" && totalClients !== null && totalClients <= 1_000)
+            ) {
+              setDirectorySort({ key, direction });
+            } else {
+              setDirectorySort({ key: "code", direction: "asc" });
+            }
+          }}
           onSearchChange={setDirectorySearch}
           onFilteredChange={handleTableFilters}
           searchPlaceholder={t("Search client name, code or phone…")}

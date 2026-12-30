@@ -130,6 +130,8 @@ export const tvCablePage = query({
   args: {
     paginationOpts: paginationOptsValidator,
     search: v.optional(v.string()),
+    sortBy: v.optional(v.union(v.literal("code"), v.literal("status"))),
+    sortDirection: v.optional(v.union(v.literal("asc"), v.literal("desc"))),
     status: v.optional(
       v.union(
         v.literal("active"),
@@ -153,6 +155,8 @@ export const tvCablePage = query({
       numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
     };
     const status = args.status;
+    const sortBy = args.sortBy ?? "code";
+    const useStatusSort = sortBy === "status" && !search;
     const codeToken =
       search && !search.includes("-") && /^[A-Z0-9]{2,}$/.test(search)
         ? search
@@ -168,7 +172,15 @@ export const tvCablePage = query({
           })
           .paginate(pageOptions)
       : await (
-          status
+          useStatusSort
+            ? ctx.db
+                .query("tvCables")
+                .withIndex("by_tenant_status_code", (q) =>
+                  status
+                    ? q.eq("tenantId", tenantId).eq("status", status)
+                    : q.eq("tenantId", tenantId),
+                )
+            : status
             ? ctx.db
                 .query("tvCables")
                 .withIndex("by_tenant_status_code", (q) => {
@@ -179,7 +191,6 @@ export const tvCablePage = query({
                         .lt("code", `${search}${String.fromCharCode(0xffff)}`)
                     : range;
                 })
-                .order("asc")
             : ctx.db
                 .query("tvCables")
                 .withIndex("by_tenant_code", (q) => {
@@ -190,8 +201,7 @@ export const tvCablePage = query({
                         .lt("code", `${search}${String.fromCharCode(0xffff)}`)
                     : range;
                 })
-                .order("asc")
-        ).paginate(pageOptions);
+        ).order(args.sortDirection ?? "asc").paginate(pageOptions);
     const page = await Promise.all(
       result.page.map(async (cable) => {
         const [client, cabinet] = await Promise.all([
@@ -221,6 +231,8 @@ export const switchPage = query({
   args: {
     paginationOpts: paginationOptsValidator,
     search: v.optional(v.string()),
+    sortBy: v.optional(v.union(v.literal("code"), v.literal("status"))),
+    sortDirection: v.optional(v.union(v.literal("asc"), v.literal("desc"))),
     type: v.optional(v.string()),
     billingMode: v.optional(switchBillingModeValidator),
     status: v.optional(
@@ -247,6 +259,8 @@ export const switchPage = query({
     };
     const switches = ctx.db.query("switches");
     const { type, billingMode, status } = args;
+    const sortBy = args.sortBy ?? "code";
+    const useStatusSort = sortBy === "status" && !search;
     let indexedQuery = switches.withIndex("by_tenant_code", (q) => {
       const range = q.eq("tenantId", tenantId);
       return search
@@ -342,6 +356,26 @@ export const switchPage = query({
       search && !search.includes("-") && /^[A-Z0-9]{2,}$/.test(search)
         ? search
         : undefined;
+    const statusSortedQuery = type && billingMode
+      ? switches.withIndex("by_tenant_billing_type_status_code", (q) => {
+          const scoped = q.eq("tenantId", tenantId).eq("billingMode", billingMode).eq("type", type);
+          return status ? scoped.eq("status", status) : scoped;
+        })
+      : type
+        ? switches.withIndex("by_tenant_type_status_code", (q) => {
+            const scoped = q.eq("tenantId", tenantId).eq("type", type);
+            return status ? scoped.eq("status", status) : scoped;
+          })
+        : billingMode
+          ? switches.withIndex("by_tenant_billing_status_code", (q) => {
+              const scoped = q.eq("tenantId", tenantId).eq("billingMode", billingMode);
+              return status ? scoped.eq("status", status) : scoped;
+            })
+          : switches.withIndex("by_tenant_status_code", (q) =>
+              status
+                ? q.eq("tenantId", tenantId).eq("status", status)
+                : q.eq("tenantId", tenantId),
+            );
     const result = codeToken
       ? await ctx.db
           .query("switches")
@@ -356,7 +390,9 @@ export const switchPage = query({
             return searchQuery;
           })
           .paginate(pageOptions)
-      : await indexedQuery.order("asc").paginate(pageOptions);
+      : await (useStatusSort ? statusSortedQuery : indexedQuery)
+          .order(args.sortDirection ?? "asc")
+          .paginate(pageOptions);
     const page = await Promise.all(
       result.page.map(async (networkSwitch) => {
         const [client, cabinet] = await Promise.all([

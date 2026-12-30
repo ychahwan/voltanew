@@ -57,12 +57,12 @@ import { HistoryTimeline } from "@/components/HistoryTimeline";
 import { BillPopup } from "@/components/BillPopup";
 import { BillVoidDialog } from "./bills/bill-void-dialog";
 import {
-  formatAmountsByCurrency,
   fmtMoney,
   parseMoneyToCents,
   MONTH_NAMES,
   formatDueDate,
 } from "@/lib/format";
+import { sumAmountsInCurrency } from "@/lib/billing";
 import { LIMITS } from "@/lib/limits";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
@@ -308,13 +308,19 @@ export default function ClientDetail() {
     ? tr("Load all bill pages to calculate open charges.")
     : !billSummariesComplete
       ? tr("Bill payment summary unavailable; totals withheld.")
-      : formatAmountsByCurrency(
-          unpaid.map((bill) => ({
-            amount: bill.dueAmount ?? 0,
-            currency: bill.currency,
-          })),
-          currency,
-        );
+      : settings === undefined
+        ? tr("Loading…")
+        : fmtMoney(
+            sumAmountsInCurrency(
+              unpaid.map((bill) => ({
+                amount: bill.dueAmount ?? 0,
+                currency: bill.currency,
+              })),
+              currency,
+              settings?.usdToLbpRate ?? 89_000,
+            ),
+            currency,
+          );
   const lastUnpaid = unpaid.length ? unpaid[unpaid.length - 1] : null;
   const canSettlePrevious = billSummariesComplete && rawBillCount <= 1_000;
 
@@ -1102,20 +1108,23 @@ export default function ClientDetail() {
                     : tr("Generate current bill")}
                 </Button>
               )}
-              {isAdmin && lastUnpaid && canSettlePrevious && !clientArchived && (
-                <Button
-                  onClick={handleSettlePrevious}
-                  disabled={settling}
-                  size="sm"
-                >
-                  <Stamp className="mr-1.5 size-4" />
-                  {settling
-                    ? tr("Saving…")
-                    : tr("Settle previous & print{count}", {
-                        count: unpaid.length > 1 ? ` (${unpaid.length})` : "",
-                      })}
-                </Button>
-              )}
+              {isAdmin &&
+                lastUnpaid &&
+                canSettlePrevious &&
+                !clientArchived && (
+                  <Button
+                    onClick={handleSettlePrevious}
+                    disabled={settling}
+                    size="sm"
+                  >
+                    <Stamp className="mr-1.5 size-4" />
+                    {settling
+                      ? tr("Saving…")
+                      : tr("Settle previous & print{count}", {
+                          count: unpaid.length > 1 ? ` (${unpaid.length})` : "",
+                        })}
+                  </Button>
+                )}
             </div>
           </div>
           {billHistoryComplete && !billSummariesComplete && (

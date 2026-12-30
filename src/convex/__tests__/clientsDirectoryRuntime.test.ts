@@ -717,4 +717,61 @@ describe("client directory pagination runtime", () => {
       }),
     ).rejects.toThrow(/Forbidden/);
   });
+  it("applies family search, network filters, server sorting, and cursor pages", async () => {
+    const t = convexTest(schema, modules);
+    const { adminId, clientIds, cabinetId } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", { name: "Filtered directory", createdAt: 1 });
+      const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
+      const clientIds: Id<"clients">[] = [];
+      for (const [index, row] of [
+        { name: "Maya", family: "Alpha", status: "active" as const, code: "CL-000003" },
+        { name: "Alpha", family: "Brown", status: "active" as const, code: "CL-000001" },
+        { name: "Maya", family: "Other", status: "suspended" as const, code: "CL-000002" },
+      ].entries()) {
+        clientIds.push(await ctx.db.insert("clients", {
+          tenantId, ...row, address: "Address", balanceDue: 0, createdAt: index,
+        }));
+      }
+      const cabinetId = await ctx.db.insert("cabinets", {
+        tenantId, kind: "tv", name: "North cabinet", code: "CAB-01", location: "Site", zone: "North", status: "operational",
+      });
+      await ctx.db.insert("tvCables", {
+        tenantId, cabinetId, clientId: clientIds[0], code: "TV-1", status: "active",
+      });
+      return { adminId, clientIds, cabinetId };
+    });
+    const asAdmin = t.withIdentity({ subject: adminId });
+    const first = await asAdmin.query(api.clients.directoryPage, {
+      paginationOpts: { numItems: 1, cursor: null }, search: "Alpha", status: "active", sortBy: "code", sortDirection: "asc",
+    });
+    expect(first.page.map((client) => client._id)).toEqual([clientIds[1]]);
+    const next = await asAdmin.query(api.clients.directoryPage, {
+      paginationOpts: { numItems: 1, cursor: first.continueCursor }, search: "Alpha", status: "active", sortBy: "code", sortDirection: "asc",
+    });
+    expect(next.page.map((client) => client._id)).toEqual([clientIds[0]]);
+    const north = await asAdmin.query(api.clients.directoryPage, {
+      paginationOpts: { numItems: 25, cursor: null }, zone: "North", cabinetId,
+    });
+    expect(north.page.map((client) => client._id)).toEqual([clientIds[0]]);
+  });
+
+  it("sorts balances from bill history in the configured billing currency", async () => {
+    const t = convexTest(schema, modules);
+    const { adminId, clientIds } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", { name: "Balance sort", createdAt: 1 });
+      const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
+      const clientIds = await Promise.all([
+        ctx.db.insert("clients", { tenantId, name: "A", address: "Address", code: "CL-A", status: "active", balanceDue: 9_999_999, createdAt: 1 }),
+        ctx.db.insert("clients", { tenantId, name: "B", address: "Address", code: "CL-B", status: "active", balanceDue: 0, createdAt: 2 }),
+      ]);
+      await ctx.db.insert("settings", { tenantId, currency: "LBP", defaultCablePrice: 0, stationStatus: "operational", usdToLbpRate: 89_000 });
+      await ctx.db.insert("bills", { tenantId, clientId: clientIds[0], year: 2026, month: 11, currency: "USD", lines: [], total: 100, status: "open", createdAt: 1, updatedAt: 1 });
+      await ctx.db.insert("bills", { tenantId, clientId: clientIds[1], year: 2026, month: 11, currency: "LBP", lines: [], total: 10_000_000, status: "open", createdAt: 2, updatedAt: 2 });
+      return { adminId, clientIds };
+    });
+    const page = await t.withIdentity({ subject: adminId }).query(api.clients.directoryPage, {
+      paginationOpts: { numItems: 25, cursor: null }, sortBy: "balanceDue", sortDirection: "asc",
+    });
+    expect(page.page.map((client) => client._id)).toEqual(clientIds);
+  });
 });

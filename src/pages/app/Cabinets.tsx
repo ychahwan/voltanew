@@ -99,6 +99,10 @@ export default function Cabinets() {
   const [debouncedDirectorySearch, setDebouncedDirectorySearch] = useState("");
   const [tableFilters, setTableFilters] = useState<Record<string, string>>({});
   const [directoryPageSize, setDirectoryPageSize] = useState(25);
+  const [directorySort, setDirectorySort] = useState<{
+    key: "code" | "name" | "devices";
+    direction: "asc" | "desc";
+  }>({ key: "code", direction: "asc" });
   const [directoryCursorState, setDirectoryCursorState] =
     useState<CursorPageState>({
       queryKey: "",
@@ -127,6 +131,8 @@ export default function Cabinets() {
     debouncedDirectorySearch,
     selectedKind ?? "",
     selectedStatus ?? "",
+    directorySort.key,
+    directorySort.direction,
     directoryPageSize,
   ]);
   const activeDirectoryCursor = getCursorPageState(
@@ -137,6 +143,8 @@ export default function Cabinets() {
     ...(debouncedDirectorySearch ? { search: debouncedDirectorySearch } : {}),
     ...(selectedKind ? { kind: selectedKind } : {}),
     ...(selectedStatus ? { status: selectedStatus } : {}),
+    sortBy: directorySort.key,
+    sortDirection: directorySort.direction,
     paginationOpts: {
       cursor:
         activeDirectoryCursor.cursors[activeDirectoryCursor.pageIndex] ?? null,
@@ -383,6 +391,7 @@ export default function Cabinets() {
     },
     {
       key: "kind",
+      sortable: false,
       header: t("Kind"),
       value: (c) => c.kind,
       render: (c) => (
@@ -413,6 +422,7 @@ export default function Cabinets() {
     },
     {
       key: "location",
+      sortable: false,
       header: t("Location"),
       value: (c) => c.location,
       render: (c) =>
@@ -465,6 +475,7 @@ export default function Cabinets() {
     },
     {
       key: "status",
+      sortable: false,
       header: t("Status"),
       value: (c) => c.status,
       render: (c) =>
@@ -869,7 +880,21 @@ export default function Cabinets() {
                 },
                 onPageSizeChange: setDirectoryPageSize,
               }}
-              serverSearch={debouncedDirectorySearch.length >= 2}
+              serverSearch={Boolean(directorySearch.trim())}
+              serverFilters
+              serverSort
+              onServerSortChange={(key, direction) => {
+                if (!key) {
+                  setDirectorySort({ key: "code", direction: "asc" });
+                } else if (
+                  key === "code" ||
+                  key === "name" ||
+                  key === "deviceCount"
+                ) {
+                  const sortKey = key === "deviceCount" ? "devices" : key;
+                  setDirectorySort({ key: sortKey, direction });
+                }
+              }}
               onSearchChange={setDirectorySearch}
               onFilteredChange={handleTableFilters}
               searchPlaceholder={t("Search cabinet code or name…")}

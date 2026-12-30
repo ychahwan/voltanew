@@ -58,6 +58,25 @@ export function convertMoney(
   return requireSafeInteger(Number(rounded), "Converted money in cents");
 }
 
+/** Sum independent currency balances after converting each into one display currency. */
+export function sumAmountsInCurrency(
+  rows: readonly { amount: number; currency: string }[],
+  currency: "USD" | "LBP",
+  usdToLbpRate: number,
+): Money {
+  let total = 0;
+  for (const row of rows) {
+    if (row.currency !== "USD" && row.currency !== "LBP") {
+      throw new Error("Unsupported balance currency");
+    }
+    total = addMoney(
+      total,
+      convertMoney(row.amount, row.currency, currency, usdToLbpRate),
+    );
+  }
+  return total;
+}
+
 export function mulMoney(m: Money, quantity: number): Money {
   // round half up to the cent
   requireSafeInteger(m, "Money value");

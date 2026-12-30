@@ -6,6 +6,154 @@ import schema from "../schema";
 import { modules } from "../test.setup";
 
 describe("cabinet directory scale bounds", () => {
+  it("searches cabinet names and codes case-insensitively and sorts the full filtered result before paging", async () => {
+    const t = convexTest(schema, modules);
+    const { adminId, expectedIds } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", {
+        name: "Cabinet search variants",
+        createdAt: 1,
+      });
+      const adminId = await ctx.db.insert("users", {
+        role: "tenant_admin",
+        tenantId,
+      });
+      const rows = [
+        { name: "Zebra Station", code: "CAB-01", kind: "electricity" as const },
+        {
+          name: "Alpha Station",
+          code: "CAB-0003",
+          kind: "electricity" as const,
+        },
+        { name: "BE4 Annex", code: "be4", kind: "tv" as const },
+        {
+          name: "Beta Station",
+          code: "CAB-0010",
+          kind: "electricity" as const,
+        },
+      ];
+      const expectedIds = [];
+      for (const [index, row] of rows.entries()) {
+        const id = await ctx.db.insert("cabinets", {
+          tenantId,
+          ...row,
+          location: "Site",
+          status: index === 3 ? "offline" : "operational",
+        });
+        expectedIds.push(id);
+      }
+      const clientId = await ctx.db.insert("clients", {
+        tenantId,
+        name: "Device sort client",
+        address: "Site",
+        code: "CL-DEVICE-SORT",
+        status: "active",
+        balanceDue: 0,
+        createdAt: 1,
+      });
+      for (const [cabinetIndex, count] of [
+        [0, 1],
+        [1, 3],
+        [3, 2],
+      ] as const) {
+        for (let index = 0; index < count; index += 1) {
+          await ctx.db.insert("switches", {
+            tenantId,
+            cabinetId: expectedIds[cabinetIndex],
+            clientId,
+            code: `SW-${cabinetIndex}-${index}`,
+            cableCode: `CB-${cabinetIndex}-${index}`,
+            type: "10A",
+            billingMode: "consumption",
+            status: "active",
+          });
+        }
+      }
+      return { adminId, expectedIds };
+    });
+    const admin = t.withIdentity({ subject: adminId });
+    const searchFor = async (search: string) =>
+      admin.query(api.cabinets.directoryPage, {
+        search,
+        paginationOpts: { numItems: 25, cursor: null },
+      });
+
+    for (const term of ["01", "cab-01", "0003", "BE4", "be4"]) {
+      const result = await searchFor(term);
+      expect(result.page.length, term).toBeGreaterThan(0);
+    }
+    expect((await searchFor("cab-01")).page.map((row) => row.code)).toContain(
+      "CAB-01",
+    );
+    expect((await searchFor("0003")).page.map((row) => row.code)).toContain(
+      "CAB-0003",
+    );
+    expect((await searchFor("be4")).page.map((row) => row._id)).toContain(
+      expectedIds[2],
+    );
+    const nameSearch = await admin.query(api.cabinets.directoryPage, {
+      search: "Station",
+      sortBy: "name",
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    expect(nameSearch.page.map((row) => row.name)).toEqual([
+      "Alpha Station",
+      "Beta Station",
+      "Zebra Station",
+    ]);
+
+    const first = await admin.query(api.cabinets.directoryPage, {
+      kind: "electricity",
+      sortBy: "name",
+      sortDirection: "asc",
+      paginationOpts: { numItems: 1, cursor: null },
+    });
+    const second = await admin.query(api.cabinets.directoryPage, {
+      kind: "electricity",
+      sortBy: "name",
+      sortDirection: "asc",
+      paginationOpts: { numItems: 1, cursor: first.continueCursor },
+    });
+    expect(first.page[0]?.name).toBe("Alpha Station");
+    expect(second.page[0]?.name).toBe("Beta Station");
+    const descending = await admin.query(api.cabinets.directoryPage, {
+      kind: "electricity",
+      sortBy: "name",
+      sortDirection: "desc",
+      paginationOpts: { numItems: 1, cursor: null },
+    });
+    expect(descending.page[0]?.name).toBe("Zebra Station");
+
+    const mostDevices = await admin.query(api.cabinets.directoryPage, {
+      kind: "electricity",
+      sortBy: "devices",
+      sortDirection: "desc",
+      paginationOpts: { numItems: 1, cursor: null },
+    });
+    const nextMostDevices = await admin.query(api.cabinets.directoryPage, {
+      kind: "electricity",
+      sortBy: "devices",
+      sortDirection: "desc",
+      paginationOpts: { numItems: 1, cursor: mostDevices.continueCursor },
+    });
+    expect(mostDevices.page[0]).toMatchObject({
+      _id: expectedIds[1],
+      deviceCount: 3,
+      deviceCountExact: true,
+    });
+    expect(nextMostDevices.page[0]).toMatchObject({
+      _id: expectedIds[3],
+      deviceCount: 2,
+    });
+
+    const offline = await admin.query(api.cabinets.directoryPage, {
+      kind: "electricity",
+      status: "offline",
+      sortBy: "name",
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    expect(offline.page.map((row) => row._id)).toEqual([expectedIds[3]]);
+  });
+
   it("finds picker cabinets by a name or a code fragment without a prefix", async () => {
     const t = convexTest(schema, modules);
     const { adminId, cabinetId } = await t.run(async (ctx) => {

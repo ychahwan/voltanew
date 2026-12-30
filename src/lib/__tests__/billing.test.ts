@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMoney, applyPercentMoney, centsToMoney, convertMoney, moneyToCents, mulMoney, roundMoney } from "../billing";
+import { addMoney, applyPercentMoney, centsToMoney, convertMoney, moneyToCents, mulMoney, roundMoney, sumAmountsInCurrency } from "../billing";
 import { billServiceTypeFromLines, computeBillLines as computeBillLinesCore } from "../bill-math";
 import { MONTHS } from "../months";
 
@@ -55,6 +55,15 @@ describe("money helpers", () => {
     expect(convertMoney(315_400_000, "LBP", "USD", 89_700)).toBe(3516);
     expect(convertMoney(3516, "USD", "LBP", 89_700)).toBe(315_385_200);
     expect(convertMoney(125, "LBP", "USD", 89_700)).toBe(0);
+  });
+
+  it("sums client balances in the selected billing display currency", () => {
+    const balances = [
+      { currency: "USD", amount: 5_000 },
+      { currency: "LBP", amount: 445_000 },
+    ];
+    expect(sumAmountsInCurrency(balances, "LBP", 89_000)).toBe(445_445_000);
+    expect(sumAmountsInCurrency(balances, "USD", 89_000)).toBe(5_005);
   });
 
   it.each([-1, 100.01, Number.NaN, Number.POSITIVE_INFINITY])(
