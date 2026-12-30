@@ -201,6 +201,7 @@ const schema = defineSchema(
       whatsappPhoneNumberId: v.optional(v.string()),
       whatsappAccessToken: v.optional(v.string()),
       whatsappFromNumber: v.optional(v.string()),
+      businessPhoneNumbers: v.optional(v.array(v.string())),
       // ── Appearance ─────────────────────────────────────────────────
       // Which app theme this tenant uses. Validated in settings.update
       // against the THEME_IDS whitelist (src/lib/themes.ts); applied

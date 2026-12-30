@@ -594,6 +594,18 @@ export const AR: Record<string, string> = {
   "Fixed cost per switch (LBP)": "التكلفة الثابتة لكل مفتاح (ليرة لبنانية)",
   "Fixed cost (LBP)": "التكلفة الثابتة (ليرة لبنانية)",
   "USD → LBP exchange rate": "سعر صرف الدولار مقابل الليرة",
+  "Bill receipt": "إيصال الفاتورة",
+  "Set the landscape paper size used by web and mobile bill statements. The default is 210 × 98 mm.":
+    "حدد مقاس الورق الأفقي لإيصالات الفواتير على الويب والهاتف. المقاس الافتراضي 210 × 98 مم.",
+  "Company phone numbers": "أرقام هواتف الشركة",
+  "Company phone {number}": "هاتف الشركة {number}",
+  "Remove company phone {number}": "حذف هاتف الشركة {number}",
+  "Add company phone": "إضافة هاتف للشركة",
+  "e.g. +961 1 234 567": "مثال: +961 1 234 567",
+  "Width (mm)": "العرض (مم)",
+  "Height (mm)": "الارتفاع (مم)",
+  "Paper must be landscape. Changes apply when any bill is printed, including older bills.":
+    "يجب أن يكون مقاس الورق أفقيًا. تُطبق التغييرات عند طباعة أي فاتورة، بما فيها الفواتير القديمة.",
   "USD → LBP rate is required for bill generation": "سعر صرف الدولار مقابل الليرة مطلوب لإنشاء الفواتير",
   "How many LBP one US dollar buys. Required for new bills; each bill keeps the rate used to generate it.": "عدد الليرات اللبنانية التي يساويها الدولار الأمريكي. مطلوب للفواتير الجديدة، وتحتفظ كل فاتورة بسعر الصرف المستخدم عند إنشائها.",
   "Searching…": "جارٍ البحث…",

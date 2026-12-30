@@ -82,6 +82,7 @@ export const get = query({
         usdToLbpRate: s.usdToLbpRate,
         stationStatus: s.stationStatus,
         billDueDays: s.billDueDays,
+        businessPhoneNumbers: s.businessPhoneNumbers ?? [],
         receiptPaperWidthMm: receiptPaperSize.widthMm,
         receiptPaperHeightMm: receiptPaperSize.heightMm,
         vatEnabled: s.vatEnabled,
@@ -98,6 +99,7 @@ export const get = query({
       ...safe,
       receiptPaperWidthMm: receiptPaperSize.widthMm,
       receiptPaperHeightMm: receiptPaperSize.heightMm,
+      businessPhoneNumbers: s.businessPhoneNumbers ?? [],
       // Older settings rows predate the optional provider field. The UI uses
       // this value to distinguish the full admin settings shape from the
       // intentionally redacted customer projection, so normalize legacy rows
@@ -142,6 +144,7 @@ export const ensure = internalMutation({
       usdToLbpRate: 89000,
       stationStatus: "operational",
       billDueDays: 20,
+      businessPhoneNumbers: [],
       receiptPaperWidthMm: 210,
       receiptPaperHeightMm: 98,
       switchTypes: seedSwitchTypeCatalog(),
@@ -166,6 +169,7 @@ export const update = mutation({
     billDueDays: v.optional(v.number()),
     receiptPaperWidthMm: v.optional(v.number()),
     receiptPaperHeightMm: v.optional(v.number()),
+    businessPhoneNumbers: v.optional(v.array(v.string())),
     // ── TVA / VAT (optional) ────────────────────────────────────────────────
     vatEnabled: v.optional(v.boolean()),
     vatRatePercent: v.optional(v.number()), // 0..100
@@ -222,6 +226,7 @@ export const update = mutation({
         usdToLbpRate: 89000,
         stationStatus: "operational",
         billDueDays: 20,
+        businessPhoneNumbers: [],
         receiptPaperWidthMm: 210,
         receiptPaperHeightMm: 98,
         switchTypes: seedSwitchTypeCatalog(),
@@ -238,6 +243,13 @@ export const update = mutation({
       );
       patch.receiptPaperWidthMm = paperSize.widthMm;
       patch.receiptPaperHeightMm = paperSize.heightMm;
+    }
+    if (args.businessPhoneNumbers !== undefined) {
+      const businessPhoneNumbers = args.businessPhoneNumbers.map((phone) => phone.trim()).filter(Boolean);
+      if (businessPhoneNumbers.length > 5 || businessPhoneNumbers.some((phone) => phone.length > 32 || !/^\+?[\d ()-]{6,31}$/.test(phone))) {
+        throw new Error("Enter up to five valid business phone numbers");
+      }
+      patch.businessPhoneNumbers = businessPhoneNumbers;
     }
     if (args.currency !== undefined) patch.currency = args.currency;
     if (args.defaultCablePrice !== undefined) patch.defaultCablePrice = args.defaultCablePrice;

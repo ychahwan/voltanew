@@ -108,6 +108,9 @@ export function SettingsForm({
   const [receiptPaperHeightMm, setReceiptPaperHeightMm] = useState(
     String(settings?.receiptPaperHeightMm ?? DEFAULT_RECEIPT_PAPER_SIZE.heightMm),
   );
+  const [businessPhoneNumbers, setBusinessPhoneNumbers] = useState<string[]>(
+    settings?.businessPhoneNumbers ?? [],
+  );
   const [stationStatus, setStationStatus] = useState<
     "operational" | "maintenance" | "offline"
   >(settings?.stationStatus ?? "operational");
@@ -245,7 +248,11 @@ export function SettingsForm({
         currency,
         ...(() => {
           const size = normalizeReceiptPaperSize(Number(receiptPaperWidthMm), Number(receiptPaperHeightMm));
-          return { receiptPaperWidthMm: size.widthMm, receiptPaperHeightMm: size.heightMm };
+          return {
+            receiptPaperWidthMm: size.widthMm,
+            receiptPaperHeightMm: size.heightMm,
+            businessPhoneNumbers,
+          };
         })(),
         defaultCablePrice: parseMoneyToCents(cablePrice),
         kwhRate: parseMoneyToCents(kwhRate),
@@ -508,12 +515,46 @@ export function SettingsForm({
 
       <Card className="card-layered rounded-2xl">
         <CardHeader>
-          <CardTitle className="text-base">{t("Bill receipt paper")}</CardTitle>
+          <CardTitle className="text-base">{t("Bill receipt")}</CardTitle>
           <CardDescription>
             {t("Set the landscape paper size used by web and mobile bill statements. The default is 210 × 98 mm.")}
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2 sm:col-span-2">
+            <Label>{t("Company phone numbers")}</Label>
+            {businessPhoneNumbers.map((phone, index) => (
+              <div key={index} className="flex gap-2">
+                <Input
+                  type="tel"
+                  autoComplete="off"
+                  value={phone}
+                  onChange={(event) => setBusinessPhoneNumbers((current) => current.map((value, i) => i === index ? event.target.value : value))}
+                  aria-label={t("Company phone {number}", { number: index + 1 })}
+                  placeholder={t("e.g. +961 1 234 567")}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("Remove company phone {number}", { number: index + 1 })}
+                  onClick={() => setBusinessPhoneNumbers((current) => current.filter((_, i) => i !== index))}
+                >
+                  <X className="size-4" />
+                </Button>
+              </div>
+            ))}
+            {businessPhoneNumbers.length < 5 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setBusinessPhoneNumbers((current) => [...current, ""])}
+              >
+                <Plus className="size-4" /> {t("Add company phone")}
+              </Button>
+            )}
+          </div>
           <div className="space-y-1.5">
             <Label htmlFor="receipt-paper-width">{t("Width (mm)")}</Label>
             <Input id="receipt-paper-width" type="number" min={120} max={300} step={1} value={receiptPaperWidthMm} onChange={(event) => setReceiptPaperWidthMm(event.target.value)} />

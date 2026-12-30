@@ -299,6 +299,30 @@ describe("bill financial and tenant integrity", () => {
     ]);
   });
 
+  it("prints tenant phone, service zone, meter details, and the client's current balance", async () => {
+    const { ctx, tables } = fixture();
+    tables.clients[0]!.balanceDue = 420_000;
+    tables.bills[0]!.lines = [
+      { key: "sw:SW-1:kwh", label: "Electricity", unitPrice: 100, quantity: 1, amount: 100 },
+      { key: "internet:IN-1", label: "Internet", unitPrice: 50, quantity: 1, amount: 50 },
+      { key: "tv:TV-1", label: "Dish", unitPrice: 25, quantity: 1, amount: 25 },
+    ];
+    tables.switches.push({ _id: "switch-a", tenantId: "tenant-a", clientId: "client-a", cabinetId: "cabinet-a", code: "SW-1", type: "10A" });
+    tables.internetCables = [{ _id: "internet-a", tenantId: "tenant-a", clientId: "client-a", cabinetId: "cabinet-a", code: "IN-1" }];
+    tables.tvCables.push({ _id: "tv-a", tenantId: "tenant-a", clientId: "client-a", cabinetId: "cabinet-a", code: "TV-1" });
+    tables.cabinets.push({ _id: "cabinet-a", tenantId: "tenant-a", name: "Box A", code: "B-1", zone: "North" });
+    tables.readings = [{ _id: "reading-a", tenantId: "tenant-a", clientId: "client-a", switchId: "switch-a", year: 2026, month: 9, prevValue: 620, currValue: 669, kwh: 49 }];
+    tables.settings.push({ _id: "settings-a", tenantId: "tenant-a", businessPhoneNumbers: ["+961 1 234 567"], usdToLbpRate: 89_000 });
+
+    const [statement] = await invoke(listForPrint, ctx, { ids: ["bill-a"] }) as Row[];
+
+    expect(statement.client).toMatchObject({ balanceDue: 420_000 });
+    expect(statement.businessPhoneNumbers).toEqual(["+961 1 234 567"]);
+    expect(statement.usdToLbpRate).toBe(89_000);
+    expect(statement.zone).toBe("North");
+    expect(statement.meters).toEqual([expect.objectContaining({ number: "SW-1", box: "Box A · B-1", amperage: "10A", previousValue: 620, currentValue: 669 })]);
+  });
+
   it("denies cross-tenant and unauthenticated bill access", async () => {
     const platform = fixture("platform_admin", "tenant-a");
     await expect(

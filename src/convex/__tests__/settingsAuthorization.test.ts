@@ -153,6 +153,20 @@ describe("settings and zone staffing authorization", () => {
     expect(tables.settings[0]).toEqual(before);
   });
 
+  it("saves up to five validated business phone numbers per tenant", async () => {
+    const { ctx, tables } = fixture();
+    const handler = updateSettings as unknown as {
+      _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<void>;
+    };
+
+    await handler._handler(ctx, { businessPhoneNumbers: [" +961 1 234 567 ", "+961 3 456 789"] });
+    expect(tables.settings[0]).toMatchObject({ businessPhoneNumbers: ["+961 1 234 567", "+961 3 456 789"] });
+
+    const before = { ...tables.settings[0] };
+    await expect(handler._handler(ctx, { businessPhoneNumbers: ["+961 1 234 567", "123456", "", "123456", "123456", "123456", "123456"] })).rejects.toThrow(/up to five valid/);
+    expect(tables.settings[0]).toEqual(before);
+  });
+
   it.each(["office_operator", "field_operator", "collector", "customer"])(
     "denies %s from changing settings before any write",
     async (role) => {

@@ -2165,6 +2165,61 @@ export const listForPrint = query({
         settings?.receiptPaperHeightMm,
       );
       const tenant = await ctx.db.get(bill.tenantId);
+      const electricityLines = bill.lines.filter((line) => line.key.startsWith("sw:") || line.key.startsWith("elec:"));
+      const internetLines = bill.lines.filter((line) => line.key.startsWith("internet:"));
+      const dishLines = bill.lines.filter((line) => line.key.startsWith("tv:"));
+      const electricitySwitches = electricityLines.length
+        ? await ctx.db.query("switches").withIndex("by_client", (q) => q.eq("clientId", client._id)).take(101)
+        : [];
+      const internetCables = internetLines.length
+        ? await ctx.db.query("internetCables").withIndex("by_client", (q) => q.eq("clientId", client._id)).take(101)
+        : [];
+      const dishCables = dishLines.length
+        ? await ctx.db.query("tvCables").withIndex("by_client", (q) => q.eq("clientId", client._id)).take(101)
+        : [];
+      if ([electricitySwitches, internetCables, dishCables].some((rows) => rows.length > 100)) {
+        throw new Error("Client has too many service assets for one safe statement");
+      }
+      const switchCodes = new Set(electricityLines.flatMap((line) => line.key.startsWith("sw:") ? [line.key.split(":")[1]] : []));
+      const relevantSwitches = electricitySwitches.filter((row) => !switchCodes.size || switchCodes.has(row.code));
+      const cableMatches = <T extends { code: string }>(rows: T[], lines: typeof internetLines) => {
+        const codes = new Set(lines.map((line) => line.key.slice(line.key.indexOf(":") + 1)));
+        return rows.filter((row) => codes.has(row.code));
+      };
+      const relevantInternet = cableMatches(internetCables, internetLines);
+      const relevantDish = cableMatches(dishCables, dishLines);
+      if ([...relevantSwitches, ...relevantInternet, ...relevantDish].some((row) => row.tenantId !== bill.tenantId)) {
+        throw new Error("Bill/service relationship is inconsistent");
+      }
+      const readings = electricityLines.length
+        ? await ctx.db.query("readings").withIndex("by_client_period", (q) => q.eq("clientId", client._id).eq("year", bill.year).eq("month", bill.month)).take(501)
+        : [];
+      if (readings.length > 500 || readings.some((row) => row.tenantId !== bill.tenantId)) {
+        throw new Error("Client readings exceed the safe statement limit or tenant scope");
+      }
+      const meters = await Promise.all(relevantSwitches.map(async (networkSwitch) => {
+        const cabinet = await ctx.db.get(networkSwitch.cabinetId);
+        if (!cabinet || cabinet.tenantId !== bill.tenantId) throw new Error("Bill/switch cabinet relationship is inconsistent");
+        const reading = readings.find((row) => row.switchId === networkSwitch._id);
+        if (reading && (reading.clientId !== client._id || reading.switchId !== networkSwitch._id)) {
+          throw new Error("Bill/reading relationship is inconsistent");
+        }
+        return {
+          number: networkSwitch.code,
+          box: [cabinet.name, cabinet.code].filter(Boolean).join(" · "),
+          amperage: networkSwitch.type,
+          previousValue: reading?.prevValue,
+          currentValue: reading?.currValue,
+          cabinet,
+        };
+      }));
+      const cableCabinets = await Promise.all([...relevantInternet, ...relevantDish].map(async (asset) => {
+          const cabinet = await ctx.db.get(asset.cabinetId);
+          if (!cabinet || cabinet.tenantId !== bill.tenantId) throw new Error("Bill/cable cabinet relationship is inconsistent");
+          return { cabinet };
+        }));
+      const serviceAssets = [...meters, ...cableCabinets];
+      const zone = [...new Set(serviceAssets.map((asset) => asset.cabinet.zone).filter(Boolean))].join("، ");
       const payments = await ctx.db
         .query("payments")
         .withIndex("by_bill", (q) => q.eq("billId", bill._id))
@@ -2206,7 +2261,7 @@ export const listForPrint = query({
         lines: bill.lines,
         total: bill.total,
         totalUsd: bill.totalUsd,
-        usdToLbpRate: bill.usdToLbpRate,
+        usdToLbpRate: bill.usdToLbpRate ?? settings?.usdToLbpRate,
         kwh: bill.kwh,
         status: bill.status,
         dueDate: bill.dueDate,
@@ -2224,11 +2279,16 @@ export const listForPrint = query({
               address: client.address,
               building: client.building,
               street: client.street,
+              balanceDue: client.balanceDue,
             }
           : null,
         tenantName: tenant?.name ?? "Volta",
+        businessPhoneNumbers: settings?.businessPhoneNumbers ?? [],
         stationStatus: settings?.stationStatus ?? null,
         displayCurrency: settings?.currency ?? "LBP",
+        zone,
+        meters: meters.map(({ number, box, amperage, previousValue, currentValue }) => ({ number, box, amperage, previousValue, currentValue })),
+        createdAt: bill.createdAt,
         receiptPaperWidthMm: receiptPaperSize.widthMm,
         receiptPaperHeightMm: receiptPaperSize.heightMm,
       });

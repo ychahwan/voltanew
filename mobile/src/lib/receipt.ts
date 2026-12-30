@@ -1,6 +1,6 @@
 /**
  * Bill statements use the web renderer directly so both platforms print the
- * same tenant-configured three-copy layout. Partial collection acknowledgments
+ * same tenant-configured customer receipt and office stub. Partial collection acknowledgments
  * keep their separate document template.
  */
 import * as Print from "expo-print";
