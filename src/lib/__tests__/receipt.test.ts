@@ -42,9 +42,29 @@ describe("financial print wording", () => {
 
   it("prints statements on 210 × 98 mm paper and keeps paired currencies on their own lines", () => {
     expect(PRINT_CSS).toContain("size: 210mm 98mm");
+    expect(PRINT_CSS).toContain("height: 90mm");
+    expect(PRINT_CSS).toContain("grid-template-columns: 18% 27% minmax(0, 55%)");
     expect(PRINT_CSS).toContain("break-before: page");
     expect(PRINT_CSS).toContain("white-space: nowrap");
     expect(PREVIEW_CSS).toContain("money-pair");
+  });
+
+  it("prints two office stubs and a customer copy with the bill details", () => {
+    const html = receiptHtml({
+      ...bill,
+      number: 1752,
+      kwh: 685,
+      client: { name: "George", family: "Mother", code: "060069", address: "Doctor 3", building: "7", street: "George Mother" },
+    }, "Hagop Generators", "operational");
+
+    expect(html.match(/class="bill-office-copy/g)).toHaveLength(2);
+    expect(html).toContain("نسخة المكتب");
+    expect(html).toContain("نسخة الحساب");
+    expect(html).toContain("نسخة المشترك");
+    expect(html).toContain("060069");
+    expect(html).toContain("1752");
+    expect(html).toContain("685");
+    expect(html).toContain("Hagop Generators");
   });
 
   it("marks a voided bill cancelled even if its remaining due is zero", () => {

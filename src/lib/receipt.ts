@@ -68,17 +68,6 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
       ? `<span class="money-pair"><span>${esc(formatted[0])}</span><span class="money-secondary">${esc(formatted[1])}</span></span>`
       : esc(formatted[0]);
   };
-  const rows = b.lines
-    .map(
-      (l) => `
-      <tr>
-        <td>${esc(l.label)}</td>
-        <td class="r">${billMoney(l.unitPrice, l.unitPriceUsd)}</td>
-        <td class="r">${l.quantity}</td>
-        <td class="r">${billMoney(l.amount, l.amountUsd)}</td>
-      </tr>`,
-    )
-    .join("");
   const paymentRows = (b.paymentHistory ?? [])
     .map(
       (payment) => `
@@ -101,61 +90,92 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
       </section>`
     : "";
 
+  const arabicMonths = [
+    "كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران",
+    "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول",
+  ];
+  const period = `${arabicMonths[b.month - 1] ?? periodLabel(b.year, b.month)} ${b.year}`;
+  const accountCode = b.client?.code ?? "—";
+  const clientName = [b.client?.name, b.client?.family].filter(Boolean).join(" ") || "—";
+  const billNumber = b.number !== undefined ? `#${b.number}` : b._id.slice(-8).toUpperCase();
+  const barcode = `<div class="bill-barcode" aria-hidden="true"></div>`;
+  const officeLines = b.lines
+    .map((line) => `<div class="office-line"><span>${esc(line.label)}</span><strong>${billMoney(line.amount, line.amountUsd)}</strong></div>`)
+    .join("");
+  const mainLines = b.lines
+    .map((line) => `<tr><td>${esc(line.label)}</td><td class="r">${billMoney(line.amount, line.amountUsd)}</td></tr>`)
+    .join("");
+  const amountStatus = b.status === "void"
+    ? "CANCELLED — no payment due on this bill"
+    : b.dueAmount > 0
+      ? "Remaining due"
+      : b.paidAmount >= b.total && b.total > 0
+        ? "✓ PAID IN FULL"
+        : "No balance due";
+
   return `
-  <article class="receipt">
-    <header class="receipt-header">
-      <h1>${esc(tenant)}</h1>
-      <div class="receipt-heading">
-        <div>
-          <p class="muted">Bill statement · Station status: ${esc(station)}</p>
-          <h2>Bill statement — ${esc(periodLabel(b.year, b.month))}</h2>
-        </div>
-        <div class="receipt-number"><span class="muted">Bill</span><strong class="mono">${
-          b.number !== undefined ? esc(`#${b.number}`) : esc(b._id.slice(-8).toUpperCase())
-        }</strong></div>
+  <article class="receipt utility-bill" lang="ar">
+    <section class="bill-office-copy bill-office-summary" dir="rtl">
+      <p class="copy-label">نسخة المكتب</p>
+      ${barcode}
+      <strong class="account-code">${esc(accountCode)}</strong>
+      <p class="muted">فاتورة شهر ${esc(period)}</p>
+      <div class="stub-name">${esc(clientName)}</div>
+      <div class="stub-readings"><span>الاستهلاك (ك.و.س)</span><strong>${b.kwh === undefined ? "—" : b.kwh.toLocaleString("en-US")}</strong></div>
+      <div class="stub-totals">
+        <p><span>المجموع</span><strong>${billMoney(b.total, b.totalUsd)}</strong></p>
+        <p><span>المدفوع</span><strong>${billMoney(b.paidAmount)}</strong></p>
+        <p><span>الرصيد الحالي</span><strong>${billMoney(b.dueAmount)}</strong></p>
       </div>
-      ${b.usdToLbpRate ? `<p class="muted receipt-rate">Rate used: 1 USD = ${b.usdToLbpRate.toLocaleString("en-US")} LBP</p>` : ""}
-    </header>
-    <section class="meta">
-      <div class="bill-to">
-        <p class="eyebrow">Bill to</p>
-        <p><strong>${esc(b.client?.name ?? "")} ${esc(b.client?.family ?? "")}</strong></p>
-        <p class="muted">Client code: ${esc(b.client?.code ?? "—")}</p>
-        <p class="muted">${esc(
-          [b.client?.address, b.client?.building && `Bldg ${b.client.building}`, b.client?.street]
-            .filter(Boolean)
-            .join(" · "),
-        )}</p>
-      </div>
-      <div class="r bill-dates">
-        <p class="muted">Issued ${new Date().toLocaleDateString()}</p>
-        ${
-          b.status !== "void" && b.dueAmount > 0 && b.dueDate
-            ? `<p class="muted">Due date: ${new Date(b.dueDate).toLocaleDateString()}</p>`
-            : ""
-        }
-      </div>
+      <p class="muted stub-number">رقم الفاتورة: ${esc(billNumber)}</p>
     </section>
-    <table class="receipt-lines">
-      <thead>
-        <tr><th>Description</th><th class="r">Unit</th><th class="r">Qty</th><th class="r">Amount</th></tr>
-      </thead>
-      <tbody>${rows}</tbody>
-      <tfoot>
-        <tr class="total"><td colspan="3">Total</td><td class="r">${billMoney(b.total, b.totalUsd)}</td></tr>
-        <tr><td colspan="3">Paid</td><td class="r">${billMoney(b.paidAmount)}</td></tr>
-        ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="4">VAT / TVA included in total where shown as a line above</td></tr>` : ""}
-        ${b.status === "void"
-          ? `<tr><td colspan="4">CANCELLED — no payment due on this bill</td></tr>`
-          : b.dueAmount > 0
-            ? `<tr><td colspan="3">Remaining due</td><td class="r">${billMoney(b.dueAmount)}</td></tr>`
-            : b.paidAmount >= b.total && b.total > 0
-              ? `<tr class="paid"><td colspan="4">✓ PAID IN FULL</td></tr>`
-              : `<tr><td colspan="4">No balance due</td></tr>`}
-      </tfoot>
-    </table>
-    ${paymentHistory}
-    <p class="foot muted">Statement of this bill and its approved payments. This is not a receipt for an individual collection.</p>
+
+    <section class="bill-office-copy bill-office-detail" dir="rtl">
+      <p class="copy-label">نسخة الحساب</p>
+      <div class="stub-field"><span>رقم الفاتورة</span><strong>${esc(billNumber)}</strong></div>
+      <div class="stub-field"><span>رقم المشترك</span><strong>${esc(accountCode)}</strong></div>
+      <div class="stub-field"><span>عن شهر</span><strong>${esc(period)}</strong></div>
+      <div class="stub-readings"><span>الاستهلاك (ك.و.س)</span><strong>${b.kwh === undefined ? "—" : b.kwh.toLocaleString("en-US")}</strong></div>
+      <div class="office-lines">${officeLines || `<p class="muted">لا توجد تفاصيل إضافية</p>`}</div>
+      <div class="stub-total"><span>مجموع الإيصال</span><strong>${billMoney(b.total, b.totalUsd)}</strong></div>
+      <div class="stub-total"><span>الرصيد الحالي</span><strong>${billMoney(b.dueAmount)}</strong></div>
+    </section>
+
+    <section class="bill-customer-copy" dir="rtl">
+      <header class="customer-header">
+        <div><h1>${esc(tenant)}</h1><p class="muted">${esc(station)} · Bill statement</p></div>
+        <div class="copy-label">نسخة المشترك</div>
+      </header>
+      <div class="customer-title">
+        <div><strong>إيصال اشتراك مولد كهربائي</strong><span class="muted">عن شهر: ${esc(period)}</span></div>
+        <div class="bill-number-box"><span>رقم الفاتورة</span><strong class="mono">${esc(billNumber)}</strong></div>
+      </div>
+      <div class="customer-code-row"><span>رقم المشترك: <strong>${esc(accountCode)}</strong></span>${barcode}</div>
+      <div class="customer-meta">
+        <p><span>المشترك:</span> <strong>${esc(clientName)}</strong></p>
+        <p><span>المنطقة:</span> ${esc(b.client?.address ?? "—")}</p>
+        <p><span>العنوان:</span> ${esc([b.client?.building, b.client?.street].filter(Boolean).join(" · ") || "—")}</p>
+      </div>
+      <table class="receipt-lines">
+        <thead><tr><th>البيان</th><th class="r">القيمة</th></tr></thead>
+        <tbody>${mainLines}</tbody>
+        <tfoot>
+          <tr class="total"><td>مجموع الإيصال / Total</td><td class="r">${billMoney(b.total, b.totalUsd)}</td></tr>
+          <tr><td>المدفوع / Paid</td><td class="r">${billMoney(b.paidAmount)}</td></tr>
+          <tr><td>${esc(amountStatus)} / Remaining due</td><td class="r">${billMoney(b.dueAmount)}</td></tr>
+          ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="2">VAT / TVA included in total</td></tr>` : ""}
+        </tfoot>
+      </table>
+      ${paymentHistory}
+      <footer class="customer-footer">
+        <div class="stamp-box" aria-hidden="true"></div>
+        <div class="footer-meta">
+          ${b.usdToLbpRate ? `<p>سعر الصرف: <strong>${b.usdToLbpRate.toLocaleString("en-US")}</strong> LBP · Rate used: 1 USD = ${b.usdToLbpRate.toLocaleString("en-US")} LBP</p>` : ""}
+          <p>تاريخ الإصدار: ${new Date().toLocaleDateString("en-GB")} · ${new Date().toLocaleDateString()}</p>
+        </div>
+      </footer>
+      <p class="foot muted">كشف فاتورة ودفعاتها المعتمدة · This is not a receipt for an individual collection.</p>
+    </section>
   </article>`;
 }
 
@@ -243,6 +263,54 @@ export const PRINT_CSS = `
   .paid td { color: #075e45; font-weight: 700; letter-spacing: .05em; text-align: center; background: #edf8f3; }
   .vat-note td { color: #52525b; font-size: 9px; font-style: italic; border-bottom: none; }
   .foot { margin-top: 4px; text-align: center; }
+  .utility-bill { display: grid; grid-template-columns: 18% 27% minmax(0, 55%); gap: 0; direction: ltr; height: 90mm; overflow: hidden; color: #17212b; }
+  .utility-bill > section { min-width: 0; height: 100%; padding: 2mm; overflow: hidden; }
+  .bill-office-copy { border-right: 1px dashed #6b7280; font-size: 7px; line-height: 1.25; }
+  .bill-office-summary { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .bill-office-detail { display: flex; flex-direction: column; }
+  .copy-label { font-size: 8px; font-weight: 700; text-align: center; }
+  .bill-barcode { height: 8mm; width: 100%; margin: 1mm 0; background: repeating-linear-gradient(90deg, #17212b 0 1px, #fff 1px 2px, #17212b 2px 4px, #fff 4px 5px, #17212b 5px 6px, #fff 6px 8px); }
+  .account-code { padding: 1px 4px; border: 1px solid #aeb8c2; font-size: 11px; line-height: 1.2; }
+  .stub-name { width: 100%; margin: 2mm 0; padding: 2mm 1mm; border: 1px solid #aeb8c2; font-size: 8px; font-weight: 700; overflow-wrap: anywhere; }
+  .stub-readings, .stub-field, .stub-total, .office-line { display: flex; align-items: center; justify-content: space-between; gap: 1mm; padding: 1.2mm 0; border-bottom: 1px solid #cbd5df; }
+  .stub-readings strong, .stub-field strong, .stub-total strong, .office-line strong { text-align: right; }
+  .stub-totals { width: 100%; margin-top: auto; }
+  .stub-totals p { display: flex; justify-content: space-between; gap: 1mm; padding: 1mm 0; border-bottom: 1px solid #cbd5df; }
+  .stub-number { margin-top: 1mm; }
+  .stub-field { min-height: 8mm; border: 1px solid #cbd5df; padding: 1mm; }
+  .office-lines { margin: 1mm 0; }
+  .office-line { padding: 1mm 0; }
+  .bill-office-detail .stub-total { margin-top: 1mm; }
+  .bill-customer-copy { display: flex; flex-direction: column; gap: 1mm; padding: 2mm 3mm !important; font-size: 7px; line-height: 1.2; }
+  .customer-header, .customer-title, .customer-code-row, .customer-footer { display: flex; align-items: center; justify-content: space-between; gap: 2mm; }
+  .customer-header { padding-bottom: 1mm; border-bottom: 1px solid #17212b; }
+  .customer-header h1 { font-size: 11px; }
+  .customer-header .muted { font-size: 6px; }
+  .customer-title { padding: 1mm 0; border-bottom: 1px solid #cbd5df; }
+  .customer-title > div:first-child { display: grid; gap: 1mm; }
+  .bill-number-box { display: grid; gap: 1mm; min-width: 20mm; padding: 1mm; border: 1px solid #aeb8c2; text-align: center; }
+  .bill-number-box strong { font-size: 10px; }
+  .customer-code-row { justify-content: flex-start; gap: 3mm; }
+  .customer-code-row .bill-barcode { width: 34mm; height: 5mm; margin: 0; }
+  .customer-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm 2mm; }
+  .customer-meta p { overflow-wrap: anywhere; }
+  .receipt-lines { font-size: 7px; line-height: 1.1; }
+  .receipt-lines th { padding: 1mm; font-size: 6px; }
+  .receipt-lines td { padding: 1mm; }
+  .utility-bill .receipt-lines th:first-child { width: 68%; }
+  .utility-bill .receipt-lines th:last-child { width: 32%; }
+  .utility-bill .receipt-lines .total td { font-size: 8px; }
+  .utility-bill .money-pair { gap: 0; }
+  .utility-bill .money-secondary { font-size: 6px; }
+  .utility-bill .payment-history { margin-top: 0; }
+  .utility-bill .payment-history h3 { font-size: 7px; }
+  .utility-bill .payment-history table { font-size: 6px; }
+  .utility-bill .payment-history th { font-size: 5px; padding: .5mm; }
+  .utility-bill .payment-history td { padding: .5mm; }
+  .customer-footer { margin-top: auto; min-height: 12mm; align-items: flex-end; }
+  .stamp-box { width: 26mm; height: 12mm; border: 1px solid #17212b; }
+  .footer-meta { flex: 1; text-align: right; font-size: 6px; }
+  .utility-bill .foot { margin-top: 0; font-size: 5px; }
   .receipt-header, .meta, .receipt-lines tr, .payment-history { break-inside: avoid; }
   .receipt-lines th:nth-child(1) { width: 36%; }
   .receipt-lines th:nth-child(2) { width: 27%; }
@@ -254,6 +322,7 @@ export const PRINT_CSS = `
     @page { size: 210mm 98mm; margin: 4mm; }
     body { background: #fff; padding: 0; }
     .receipt { width: 100%; max-width: none; border: none; box-shadow: none; margin: 0; padding: 0; }
+    article.receipt.utility-bill { display: grid; width: 202mm; height: 90mm; max-width: 202mm; border: 1px solid #8b9298; padding: 0; }
     .receipt + .receipt { break-before: page; page-break-before: always; }
   }
 `;
@@ -265,6 +334,16 @@ export const PRINT_CSS = `
 export const PREVIEW_CSS = `
   .receipt-preview { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #17212b; }
   .receipt-preview .receipt { background: #fff; width: 100%; max-width: 198mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
+  .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: 18% 27% minmax(0, 55%); width: 100%; max-width: 198mm; height: auto; min-height: 84mm; aspect-ratio: 210 / 98; padding: 0; overflow: hidden; }
+  .receipt-preview .utility-bill > section { height: 100%; }
+  .receipt-preview .bill-customer-copy { font-size: 8px; }
+  .receipt-preview .customer-header h1 { font-size: 14px; }
+  .receipt-preview .copy-label { font-size: 9px; }
+  .receipt-preview .receipt-lines { font-size: 8px; }
+  .receipt-preview .receipt-lines th { font-size: 7px; }
+  .receipt-preview .receipt-lines td { padding: 1.2mm; }
+  .receipt-preview .utility-bill .payment-history table { font-size: 7px; }
+  .receipt-preview .utility-bill .payment-history th { font-size: 6px; }
   .receipt-preview h1 { font-size: 20px; letter-spacing: -.02em; color: #102a43; }
   .receipt-preview h2 { font-size: 15px; margin-top: 3px; font-weight: 650; color: #102a43; }
   .receipt-preview .muted { color: #52616f; font-size: 11px; }
