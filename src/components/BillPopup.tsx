@@ -64,7 +64,7 @@ function BillPopupContent({ idList, open, onOpenChange }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-2xl">
+      <DialogContent className="flex max-h-[92vh] flex-col sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Printer className="size-5 text-primary" />
@@ -85,7 +85,7 @@ function BillPopupContent({ idList, open, onOpenChange }: {
           </div>
         )}
         <style>{PREVIEW_CSS}</style>
-        <div className="receipt-preview min-h-40 flex-1 overflow-y-auto rounded-lg border bg-muted/30 p-3">
+        <div className="receipt-preview min-h-40 flex-1 overflow-auto rounded-lg border bg-muted/30 p-3">
           {!bills ? (
             <p className="py-16 text-center text-sm text-muted-foreground">{t("Preparing statement…")}</p>
           ) : bills.length === 0 ? (

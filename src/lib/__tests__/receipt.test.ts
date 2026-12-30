@@ -76,10 +76,15 @@ describe("bill statement layout", () => {
     const css = receiptPrintCss(html);
 
     expect(html).toContain('data-paper-width-mm="250"');
+    expect(html).toContain("--receipt-page-width:250mm;--receipt-page-height:100mm");
     expect(css).toContain("size: 250mm 100mm");
     expect(css).toContain("width: 242mm; height: 92mm; max-width: 242mm");
     expect(PRINT_CSS).toContain("grid-template-columns: minmax(0, 3fr) minmax(0, 1fr)");
     expect(PREVIEW_CSS).toContain(".receipt-preview .statement-office");
+    expect(PREVIEW_CSS).toContain("width: var(--receipt-page-width, 210mm)");
+    expect(PREVIEW_CSS).toContain("height: var(--receipt-page-height, 98mm)");
+    expect(PREVIEW_CSS).toContain("max-width: none");
+    expect(PREVIEW_CSS).toContain("padding: 4mm; overflow: hidden");
     expect(PREVIEW_CSS).toContain("overflow-wrap: anywhere");
   });
 

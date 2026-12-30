@@ -234,7 +234,7 @@ export function receiptHtml(
     officeRow("رصيد حالي", balanceDisplay),
   ].join("");
 
-  return `<article class="receipt utility-bill" lang="ar" dir="rtl" data-station="${esc(station)}" data-paper-width-mm="${paperSize.widthMm}" data-paper-height-mm="${paperSize.heightMm}" style="--receipt-content-width:${paperSize.widthMm - 8}mm;--receipt-content-height:${paperSize.heightMm - 8}mm;--receipt-ratio-width:${paperSize.widthMm - 8};--receipt-ratio-height:${paperSize.heightMm - 8}">
+  return `<article class="receipt utility-bill" lang="ar" dir="rtl" data-station="${esc(station)}" data-paper-width-mm="${paperSize.widthMm}" data-paper-height-mm="${paperSize.heightMm}" style="--receipt-page-width:${paperSize.widthMm}mm;--receipt-page-height:${paperSize.heightMm}mm">
     <section class="statement-main">
       <header class="statement-header">
         <div class="statement-company"><h1>${esc(tenant)}</h1>${phoneLine ? `<div class="statement-phones">${phoneLine}</div>` : ""}</div>
@@ -424,7 +424,7 @@ export function receiptPrintCss(html: string): string {
 export const PREVIEW_CSS = `
   .receipt-preview { font-family: Arial, "IBM Plex Sans Arabic", sans-serif; color: #000; }
   .receipt-preview .receipt { background: #fff; width: 100%; max-width: 210mm; margin: 0 auto 16px; padding: 4mm; border: 1px solid #d9e0e6; font-size: 8pt; }
-  .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); width: 100%; max-width: var(--receipt-content-width, 202mm); height: auto; min-height: 0; aspect-ratio: var(--receipt-ratio-width, 202) / var(--receipt-ratio-height, 90); padding: 0; overflow: hidden; }
+  .receipt-preview article.receipt.utility-bill { box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); width: var(--receipt-page-width, 210mm); max-width: none; height: var(--receipt-page-height, 98mm); min-height: 0; padding: 4mm; overflow: hidden; }
   .receipt-preview .statement-main { min-width: 0; min-height: 0; padding: 2mm 2.5mm; display: flex; flex-direction: column; gap: .35mm; }
   .receipt-preview .statement-office { min-width: 0; min-height: 0; padding: 2mm 2mm 1.5mm; border-right: 2px dashed #000; display: flex; flex-direction: column; gap: 1mm; }
   .receipt-preview .statement-header { display: grid; grid-template-columns: 1fr 1.2fr 1fr; align-items: center; gap: 1mm; padding-bottom: .6mm; border-bottom: 2px solid #000; }
