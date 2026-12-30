@@ -92,7 +92,7 @@ export default function Network() {
     {},
   );
   const [cableSort, setCableSort] = useState<{ key: "code" | "status"; direction: "asc" | "desc" }>({ key: "code", direction: "asc" });
-  const [switchSort, setSwitchSort] = useState<{ key: "code" | "status"; direction: "asc" | "desc" }>({ key: "code", direction: "asc" });
+  const [switchSort, setSwitchSort] = useState<{ key: "code"; direction: "asc" | "desc" }>({ key: "code", direction: "asc" });
   const [cablePageSize, setCablePageSize] = useState(50);
   const [switchPageSize, setSwitchPageSize] = useState(50);
   const [cableCursorState, setCableCursorState] = useState<CursorPageState>({
@@ -627,7 +627,7 @@ export default function Network() {
     {
       key: "status",
       header: t("Status"),
-      sortable: switchSearch.length < 2,
+      sortable: false,
       value: (s) => s.status,
       render: (s) => (
         <span className="inline-flex items-center gap-1.5">
@@ -1541,7 +1541,7 @@ export default function Network() {
               serverFilters
               serverSort
               onServerSortChange={(key, direction) => {
-                if (key === "code" || key === "status") {
+                if (key === "code") {
                   setSwitchSort({ key, direction });
                 }
               }}
