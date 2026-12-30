@@ -125,6 +125,25 @@ describe("financial print wording", () => {
     expect(html).toContain("Showing the latest 1 of 101 approved payments.");
   });
 
+  it("fits the latest three payments on the fixed-size statement and labels the truncation", () => {
+    const html = receiptHtml({
+      ...bill,
+      paymentHistory: [1, 2, 3, 4].map((number) => ({
+        createdAt: 1_760_000_000_000 + number,
+        amount: 100,
+        currency: "USD",
+        method: `Method ${number}`,
+        source: "collection" as const,
+      })),
+      approvedPaymentCount: 4,
+    }, "Tenant", "operational");
+
+    expect(html).not.toContain("Method 1");
+    expect(html).toContain("Method 2");
+    expect(html).toContain("Method 4");
+    expect(html).toContain("Showing the latest 3 of 4 approved payments.");
+  });
+
   it("identifies the actual pending collection on its acknowledgement", () => {
     const html = paymentReceiptHtml({
       paymentId: "payment-a", billId: bill._id, year: bill.year, month: bill.month,

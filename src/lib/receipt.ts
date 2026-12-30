@@ -68,7 +68,8 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
       ? `<span class="money-pair"><span>${esc(formatted[0])}</span><span class="money-secondary">${esc(formatted[1])}</span></span>`
       : esc(formatted[0]);
   };
-  const paymentRows = (b.paymentHistory ?? [])
+  const statementPayments = (b.paymentHistory ?? []).slice(-3);
+  const paymentRows = statementPayments
     .map(
       (payment) => `
       <tr>
@@ -86,7 +87,7 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
           <thead><tr><th>Date</th><th>Type</th><th>Method</th><th class="r">Amount</th></tr></thead>
           <tbody>${paymentRows}</tbody>
         </table>
-        ${b.paymentHistoryTruncated ? `<p class="muted">Showing the latest ${b.paymentHistory?.length ?? 0} of ${b.approvedPaymentCount ?? b.paymentHistory?.length ?? 0} approved payments.</p>` : ""}
+        ${b.paymentHistoryTruncated || statementPayments.length < (b.paymentHistory?.length ?? 0) ? `<p class="muted">Showing the latest ${statementPayments.length} of ${b.approvedPaymentCount ?? b.paymentHistory?.length ?? 0} approved payments.</p>` : ""}
       </section>`
     : "";
 
@@ -100,19 +101,20 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
   const billNumber = b.number !== undefined ? `#${b.number}` : b._id.slice(-8).toUpperCase();
   // shortcut: barcode bars are visual only; use a barcode encoder when scanning is required.
   const barcode = `<div class="bill-barcode" aria-hidden="true"></div>`;
+  const unitMoney = (amount: number) => esc(money(amount, b.currency));
   const officeLines = b.lines
-    .map((line) => `<div class="office-line"><span class="office-line-label">${esc(line.label)}</span><span class="office-line-values"><small>${billMoney(line.unitPrice, line.unitPriceUsd)} × ${line.quantity}</small><strong>${billMoney(line.amount, line.amountUsd)}</strong></span></div>`)
+    .map((line) => `<div class="office-line"><span class="office-line-label">${esc(line.label)}</span><span class="office-line-values"><small>${unitMoney(line.unitPrice)} × ${line.quantity}</small><strong>${billMoney(line.amount, line.amountUsd)}</strong></span></div>`)
     .join("");
   const mainLines = b.lines
-    .map((line) => `<tr><td>${esc(line.label)}</td><td class="r">${billMoney(line.unitPrice, line.unitPriceUsd)}</td><td class="r">${line.quantity}</td><td class="r">${billMoney(line.amount, line.amountUsd)}</td></tr>`)
+    .map((line) => `<tr><td>${esc(line.label)}</td><td class="r">${unitMoney(line.unitPrice)}</td><td class="r">${line.quantity}</td><td class="r">${billMoney(line.amount, line.amountUsd)}</td></tr>`)
     .join("");
   const amountStatus = b.status === "void"
-    ? "CANCELLED — no payment due on this bill"
+    ? "ملغاة / CANCELLED"
     : b.dueAmount > 0
-      ? "Remaining due"
+      ? "الرصيد المتبقي / Remaining due"
       : b.paidAmount >= b.total && b.total > 0
-        ? "✓ PAID IN FULL"
-        : "No balance due";
+        ? "مدفوع بالكامل / PAID IN FULL"
+        : "لا يوجد رصيد / No balance due";
 
   return `
   <article class="receipt utility-bill" lang="ar">
@@ -162,11 +164,13 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
         <tbody>${mainLines}</tbody>
         <tfoot>
           <tr class="total"><td colspan="3">مجموع الإيصال / Total</td><td class="r">${billMoney(b.total, b.totalUsd)}</td></tr>
-          <tr><td colspan="3">المدفوع / Paid</td><td class="r">${billMoney(b.paidAmount)}</td></tr>
-          <tr><td colspan="3">${esc(amountStatus)} / Remaining due</td><td class="r">${billMoney(b.dueAmount)}</td></tr>
           ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="4">VAT / TVA included in total</td></tr>` : ""}
         </tfoot>
       </table>
+      <div class="customer-balance">
+        <p><span>المدفوع / Paid</span><strong>${billMoney(b.paidAmount)}</strong></p>
+        <p><span>${esc(amountStatus)}</span><strong>${billMoney(b.dueAmount)}</strong></p>
+      </div>
       ${paymentHistory}
       <footer class="customer-footer">
         <div class="stamp-box" aria-hidden="true"></div>
@@ -285,7 +289,7 @@ export const PRINT_CSS = `
   .office-line-values { display: flex; justify-content: space-between; gap: 1mm; align-items: baseline; }
   .office-line-values small { font-size: 5px; }
   .bill-office-detail .stub-total { margin-top: 1mm; }
-  .bill-customer-copy { display: flex; flex-direction: column; gap: 1mm; padding: 2mm 3mm !important; font-size: 7px; line-height: 1.2; }
+  .bill-customer-copy { display: flex; flex-direction: column; gap: .8mm; padding: 1.5mm 3mm !important; font-size: 8px; line-height: 1.1; }
   .customer-header, .customer-title, .customer-code-row, .customer-footer { display: flex; align-items: center; justify-content: space-between; gap: 2mm; }
   .customer-header { padding-bottom: 1mm; border-bottom: 1px solid #17212b; }
   .customer-header h1 { font-size: 11px; }
@@ -306,6 +310,9 @@ export const PRINT_CSS = `
   .utility-bill .receipt-lines th:nth-child(3) { width: 8%; }
   .utility-bill .receipt-lines th:nth-child(4) { width: 28%; }
   .utility-bill .receipt-lines .total td { font-size: 8px; }
+  .customer-balance { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm; }
+  .customer-balance p { display: grid; gap: .5mm; }
+  .customer-balance strong { text-align: right; }
   .utility-bill .money-pair { gap: 0; }
   .utility-bill .money-secondary { font-size: 6px; }
   .utility-bill .payment-history { margin-top: 0; }
@@ -313,8 +320,8 @@ export const PRINT_CSS = `
   .utility-bill .payment-history table { font-size: 6px; }
   .utility-bill .payment-history th { font-size: 5px; padding: .5mm; }
   .utility-bill .payment-history td { padding: .5mm; }
-  .customer-footer { margin-top: auto; min-height: 12mm; align-items: flex-end; }
-  .stamp-box { width: 26mm; height: 12mm; border: 1px solid #17212b; }
+  .customer-footer { margin-top: 1mm; min-height: 10mm; align-items: flex-end; }
+  .stamp-box { width: 24mm; height: 10mm; border: 1px solid #17212b; }
   .footer-meta { flex: 1; text-align: right; font-size: 6px; }
   .utility-bill .foot { margin-top: 0; font-size: 5px; }
   .receipt-header, .meta, .receipt-lines tr, .payment-history { break-inside: avoid; }
@@ -342,14 +349,17 @@ export const PREVIEW_CSS = `
   .receipt-preview .receipt { background: #fff; width: 100%; max-width: 198mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
   .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: 18% 27% minmax(0, 55%); width: 100%; max-width: 198mm; height: auto; min-height: 84mm; aspect-ratio: 210 / 98; padding: 0; overflow: hidden; }
   .receipt-preview .utility-bill > section { height: 100%; }
-  .receipt-preview .bill-customer-copy { font-size: 8px; }
+  .receipt-preview .bill-customer-copy { font-size: 9px; }
+  .receipt-preview .bill-customer-copy .muted { font-size: 7px; }
   .receipt-preview .customer-header h1 { font-size: 14px; }
   .receipt-preview .copy-label { font-size: 9px; }
-  .receipt-preview .receipt-lines { font-size: 8px; }
+  .receipt-preview .receipt-lines { font-size: 9px; }
   .receipt-preview .receipt-lines th { font-size: 7px; }
   .receipt-preview .receipt-lines td { padding: 1.2mm; }
   .receipt-preview .utility-bill .payment-history table { font-size: 7px; }
   .receipt-preview .utility-bill .payment-history th { font-size: 6px; }
+  .receipt-preview .utility-bill .payment-history { margin-top: 1mm; }
+  .receipt-preview .utility-bill .money-secondary { font-size: 7px; }
   .receipt-preview h1 { font-size: 20px; letter-spacing: -.02em; color: #102a43; }
   .receipt-preview h2 { font-size: 15px; margin-top: 3px; font-weight: 650; color: #102a43; }
   .receipt-preview .muted { color: #52616f; font-size: 11px; }
