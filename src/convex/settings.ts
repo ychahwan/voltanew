@@ -18,6 +18,7 @@ import {
 } from "../lib/switch-types";
 import { normalizeApprovedOpenAiBaseUrl } from "../lib/security";
 import { validateSettingsFinancialInput } from "../lib/settings-validation";
+import { normalizeReceiptPaperSize } from "../lib/receipt-layout";
 
 const MAX_ZONE_STAFF_PER_ROLE = 500;
 const MAX_ZONE_STAFF_ASSIGNMENTS = 1_000;
@@ -65,6 +66,7 @@ export const get = query({
       whatsappFromNumber,
       ...safe
     } = s;
+    const receiptPaperSize = normalizeReceiptPaperSize(s.receiptPaperWidthMm, s.receiptPaperHeightMm);
     if (user.role === ROLES.CUSTOMER) {
       // Customer-facing pages need currency, service status, and appearance;
       // tenant AI instructions/provider configuration and operating catalogs
@@ -80,6 +82,8 @@ export const get = query({
         usdToLbpRate: s.usdToLbpRate,
         stationStatus: s.stationStatus,
         billDueDays: s.billDueDays,
+        receiptPaperWidthMm: receiptPaperSize.widthMm,
+        receiptPaperHeightMm: receiptPaperSize.heightMm,
         vatEnabled: s.vatEnabled,
         vatRatePercent: s.vatRatePercent,
         theme: s.theme,
@@ -92,6 +96,8 @@ export const get = query({
     }
     return {
       ...safe,
+      receiptPaperWidthMm: receiptPaperSize.widthMm,
+      receiptPaperHeightMm: receiptPaperSize.heightMm,
       // Older settings rows predate the optional provider field. The UI uses
       // this value to distinguish the full admin settings shape from the
       // intentionally redacted customer projection, so normalize legacy rows
@@ -136,6 +142,8 @@ export const ensure = internalMutation({
       usdToLbpRate: 89000,
       stationStatus: "operational",
       billDueDays: 20,
+      receiptPaperWidthMm: 210,
+      receiptPaperHeightMm: 98,
       switchTypes: seedSwitchTypeCatalog(),
     });
   },
@@ -156,6 +164,8 @@ export const update = mutation({
       v.union(v.literal("operational"), v.literal("maintenance"), v.literal("offline")),
     ),
     billDueDays: v.optional(v.number()),
+    receiptPaperWidthMm: v.optional(v.number()),
+    receiptPaperHeightMm: v.optional(v.number()),
     // ── TVA / VAT (optional) ────────────────────────────────────────────────
     vatEnabled: v.optional(v.boolean()),
     vatRatePercent: v.optional(v.number()), // 0..100
@@ -212,6 +222,8 @@ export const update = mutation({
         usdToLbpRate: 89000,
         stationStatus: "operational",
         billDueDays: 20,
+        receiptPaperWidthMm: 210,
+        receiptPaperHeightMm: 98,
         switchTypes: seedSwitchTypeCatalog(),
       });
       existing = await ctx.db.get(settingsId);
@@ -219,6 +231,14 @@ export const update = mutation({
     }
 
     const patch: Partial<typeof existing> = {};
+    if (args.receiptPaperWidthMm !== undefined || args.receiptPaperHeightMm !== undefined) {
+      const paperSize = normalizeReceiptPaperSize(
+        args.receiptPaperWidthMm ?? existing.receiptPaperWidthMm,
+        args.receiptPaperHeightMm ?? existing.receiptPaperHeightMm,
+      );
+      patch.receiptPaperWidthMm = paperSize.widthMm;
+      patch.receiptPaperHeightMm = paperSize.heightMm;
+    }
     if (args.currency !== undefined) patch.currency = args.currency;
     if (args.defaultCablePrice !== undefined) patch.defaultCablePrice = args.defaultCablePrice;
     if (args.kwhRate !== undefined) patch.kwhRate = args.kwhRate;

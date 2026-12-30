@@ -3,6 +3,7 @@ import {
   paymentReceiptHtml,
   PREVIEW_CSS,
   PRINT_CSS,
+  receiptPrintCss,
   receiptHtml,
   type ReceiptBill,
 } from "../receipt";
@@ -49,11 +50,21 @@ describe("financial print wording", () => {
     expect(PREVIEW_CSS).toContain("money-pair");
     expect(PRINT_CSS).toContain("direction: rtl; text-align: right");
     expect(PRINT_CSS).toContain("overflow-wrap: anywhere");
-    expect(PREVIEW_CSS).toContain("aspect-ratio: 202 / 90");
-    expect(PREVIEW_CSS).toContain("max-width: 202mm");
+    expect(PREVIEW_CSS).toContain("aspect-ratio: var(--receipt-ratio-width, 202) / var(--receipt-ratio-height, 90)");
+    expect(PREVIEW_CSS).toContain("max-width: var(--receipt-content-width, 202mm)");
     expect(PREVIEW_CSS).toContain(".receipt-preview .customer-header, .receipt-preview .customer-title");
     expect(PREVIEW_CSS).toContain(".receipt-preview .customer-footer");
     expect(PREVIEW_CSS).toContain(".receipt-preview .bill-office-copy");
+  });
+
+  it("uses tenant paper dimensions for the preview and print page", () => {
+    const html = receiptHtml({ ...bill, receiptPaperWidthMm: 250, receiptPaperHeightMm: 100 });
+    const css = receiptPrintCss(html);
+
+    expect(html).toContain('data-paper-width-mm="250"');
+    expect(html).toContain("--receipt-content-width:242mm");
+    expect(css).toContain("size: 250mm 100mm");
+    expect(css).toContain("width: 242mm; height: 92mm; max-width: 242mm");
   });
 
   it("prints two office stubs and a customer copy with the bill details", () => {

@@ -154,6 +154,9 @@ const schema = defineSchema(
         v.literal("offline"),
       ),
       billDueDays: v.optional(v.number()), // days after period start when a bill becomes overdue
+      // Shared web/mobile bill statement paper size, in landscape millimeters.
+      receiptPaperWidthMm: v.optional(v.number()),
+      receiptPaperHeightMm: v.optional(v.number()),
       // ── TVA / VAT (optional) ─────────────────────────────────────────────
       // Off by default: tenants that don't charge VAT never see it on bills.
       vatEnabled: v.optional(v.boolean()),

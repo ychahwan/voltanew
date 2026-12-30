@@ -1,4 +1,4 @@
-import type { BillStatus, PaymentStatus } from "@/convex/schema";
+import type { BillStatus, PaymentStatus } from "../convex/schema";
 import { convertMoney } from "./billing";
 
 /** cents -> "12.50 USD" display string */

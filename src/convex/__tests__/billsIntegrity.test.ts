@@ -227,6 +227,16 @@ describe("bill financial and tenant integrity", () => {
     expect((result as Row[]).map((row) => row._id)).toEqual(["bill-a"]);
   });
 
+  it("returns tenant paper settings for bill print and defaults legacy tenants", async () => {
+    const { ctx, tables } = fixture();
+    const legacy = (await invoke(listForPrint, ctx, { ids: ["bill-a"] })) as Row[];
+    expect(legacy[0]).toMatchObject({ receiptPaperWidthMm: 210, receiptPaperHeightMm: 98 });
+
+    tables.settings.push({ _id: "settings-a", tenantId: "tenant-a", receiptPaperWidthMm: 250, receiptPaperHeightMm: 100 });
+    const configured = (await invoke(listForPrint, ctx, { ids: ["bill-a"] })) as Row[];
+    expect(configured[0]).toMatchObject({ receiptPaperWidthMm: 250, receiptPaperHeightMm: 100 });
+  });
+
   it("fails closed instead of collecting unbounded payment history for print", async () => {
     const { ctx, tables } = fixture();
     const payment = tables.payments[0]!;

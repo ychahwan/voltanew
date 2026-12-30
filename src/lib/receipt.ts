@@ -1,4 +1,5 @@
-import { fmtBillMoney, fmtMoney, periodLabel } from "@/lib/format";
+import { fmtBillMoney, fmtMoney, periodLabel } from "./format";
+import { normalizeReceiptPaperSize } from "./receipt-layout";
 
 /**
  * Shared receipt rendering for the bill popup and the standalone print page.
@@ -42,6 +43,8 @@ export interface ReceiptBill {
   } | null;
   tenantName: string;
   stationStatus: string | null;
+  receiptPaperWidthMm?: number;
+  receiptPaperHeightMm?: number;
 }
 
 /** Escape user text for safe HTML interpolation. */
@@ -55,7 +58,12 @@ function money(cents: number, currency: string): string {
   return fmtMoney(cents, currency);
 }
 
-export function receiptHtml(b: ReceiptBill, tenant: string, station: string): string {
+export function receiptHtml(
+  b: ReceiptBill,
+  tenant = b.tenantName,
+  station = b.stationStatus ?? "operational",
+): string {
+  const paperSize = normalizeReceiptPaperSize(b.receiptPaperWidthMm, b.receiptPaperHeightMm);
   const billMoney = (amount: number, usdAmount?: number) => {
     const formatted = fmtBillMoney(
       amount,
@@ -117,7 +125,7 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
         : "لا يوجد رصيد / No balance due";
 
   return `
-  <article class="receipt utility-bill" lang="ar" data-station="${esc(station)}">
+  <article class="receipt utility-bill" lang="ar" data-station="${esc(station)}" data-paper-width-mm="${paperSize.widthMm}" data-paper-height-mm="${paperSize.heightMm}" style="--receipt-content-width:${paperSize.widthMm - 8}mm;--receipt-content-height:${paperSize.heightMm - 8}mm;--receipt-ratio-width:${paperSize.widthMm - 8};--receipt-ratio-height:${paperSize.heightMm - 8}">
     <section class="bill-office-copy bill-office-summary" dir="rtl">
       <p class="copy-label">نسخة المكتب</p>
       ${barcode}
@@ -341,6 +349,21 @@ export const PRINT_CSS = `
   }
 `;
 
+export function receiptPaperSizeFromHtml(html: string) {
+  const width = Number(html.match(/data-paper-width-mm="(\d+)"/)?.[1]);
+  const height = Number(html.match(/data-paper-height-mm="(\d+)"/)?.[1]);
+  return normalizeReceiptPaperSize(width || undefined, height || undefined);
+}
+
+/** Apply the tenant's paper size to the shared statement print stylesheet. */
+export function receiptPrintCss(html: string): string {
+  const paperSize = receiptPaperSizeFromHtml(html);
+  return PRINT_CSS
+    .replace("size: 210mm 98mm", `size: ${paperSize.widthMm}mm ${paperSize.heightMm}mm`)
+    .replace(/202mm/g, `${paperSize.widthMm - 8}mm`)
+    .replace(/90mm/g, `${paperSize.heightMm - 8}mm`);
+}
+
 /**
  * Popup-preview variant of the print CSS, scoped under `.receipt-preview`
  * so it can't leak into the host app (no body rules).
@@ -348,7 +371,7 @@ export const PRINT_CSS = `
 export const PREVIEW_CSS = `
   .receipt-preview { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #17212b; }
   .receipt-preview .receipt { background: #fff; width: 100%; max-width: 202mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
-  .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: 18% 27% minmax(0, 55%); width: 100%; max-width: 202mm; height: auto; min-height: 0; aspect-ratio: 202 / 90; padding: 0; overflow: hidden; }
+  .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: 18% 27% minmax(0, 55%); width: 100%; max-width: var(--receipt-content-width, 202mm); height: auto; min-height: 0; aspect-ratio: var(--receipt-ratio-width, 202) / var(--receipt-ratio-height, 90); padding: 0; overflow: hidden; }
   .receipt-preview .utility-bill > section { min-width: 0; min-height: 0; height: 100%; padding: 2mm; overflow: hidden; }
   .receipt-preview .bill-office-copy { border-right: 1px dashed #6b7280; font-size: 7px; line-height: 1.25; }
   .receipt-preview .bill-office-summary { display: flex; flex-direction: column; align-items: center; text-align: center; }
@@ -459,7 +482,7 @@ export function printReceiptsHtml(html: string, title = "Receipts"): void {
   }
   doc.open();
   doc.write(
-    `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${PRINT_CSS}</style></head><body>${html}</body></html>`,
+    `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${receiptPrintCss(html)}</style></head><body>${html}</body></html>`,
   );
   doc.close();
   const doPrint = () => {

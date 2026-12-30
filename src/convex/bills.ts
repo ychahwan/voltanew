@@ -67,6 +67,7 @@ import {
   type BalanceHistoryReadBudget,
 } from "./clientBalance";
 import { LIMITS } from "../lib/limits";
+import { normalizeReceiptPaperSize } from "../lib/receipt-layout";
 import {
   collectorCanAccessClient,
   collectorAssignedZones,
@@ -2159,6 +2160,10 @@ export const listForPrint = query({
         .query("settings")
         .withIndex("by_tenant", (q) => q.eq("tenantId", bill.tenantId))
         .unique();
+      const receiptPaperSize = normalizeReceiptPaperSize(
+        settings?.receiptPaperWidthMm,
+        settings?.receiptPaperHeightMm,
+      );
       const tenant = await ctx.db.get(bill.tenantId);
       const payments = await ctx.db
         .query("payments")
@@ -2224,6 +2229,8 @@ export const listForPrint = query({
         tenantName: tenant?.name ?? "Volta",
         stationStatus: settings?.stationStatus ?? null,
         displayCurrency: settings?.currency ?? "LBP",
+        receiptPaperWidthMm: receiptPaperSize.widthMm,
+        receiptPaperHeightMm: receiptPaperSize.heightMm,
       });
     }
     return out.sort((a, b) => a.year - b.year || a.month - b.month);

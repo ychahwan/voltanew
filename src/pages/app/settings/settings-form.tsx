@@ -31,6 +31,7 @@ import {
 } from "@/lib/switch-types";
 import { THEMES, normalizeTheme } from "@/lib/themes";
 import { LIMITS } from "@/lib/limits";
+import { DEFAULT_RECEIPT_PAPER_SIZE, normalizeReceiptPaperSize } from "@/lib/receipt-layout";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { Switch } from "@/components/ui/switch";
@@ -100,6 +101,12 @@ export function SettingsForm({
   );
   const [billDueDays, setBillDueDays] = useState(
     String(settings?.billDueDays ?? 20),
+  );
+  const [receiptPaperWidthMm, setReceiptPaperWidthMm] = useState(
+    String(settings?.receiptPaperWidthMm ?? DEFAULT_RECEIPT_PAPER_SIZE.widthMm),
+  );
+  const [receiptPaperHeightMm, setReceiptPaperHeightMm] = useState(
+    String(settings?.receiptPaperHeightMm ?? DEFAULT_RECEIPT_PAPER_SIZE.heightMm),
   );
   const [stationStatus, setStationStatus] = useState<
     "operational" | "maintenance" | "offline"
@@ -236,6 +243,10 @@ export function SettingsForm({
       }
       await update({
         currency,
+        ...(() => {
+          const size = normalizeReceiptPaperSize(Number(receiptPaperWidthMm), Number(receiptPaperHeightMm));
+          return { receiptPaperWidthMm: size.widthMm, receiptPaperHeightMm: size.heightMm };
+        })(),
         defaultCablePrice: parseMoneyToCents(cablePrice),
         kwhRate: parseMoneyToCents(kwhRate),
         switchFixedCost: (() => {
@@ -492,6 +503,28 @@ export function SettingsForm({
               </p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="card-layered rounded-2xl">
+        <CardHeader>
+          <CardTitle className="text-base">{t("Bill receipt paper")}</CardTitle>
+          <CardDescription>
+            {t("Set the landscape paper size used by web and mobile bill statements. The default is 210 × 98 mm.")}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="receipt-paper-width">{t("Width (mm)")}</Label>
+            <Input id="receipt-paper-width" type="number" min={120} max={300} step={1} value={receiptPaperWidthMm} onChange={(event) => setReceiptPaperWidthMm(event.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="receipt-paper-height">{t("Height (mm)")}</Label>
+            <Input id="receipt-paper-height" type="number" min={70} max={210} step={1} value={receiptPaperHeightMm} onChange={(event) => setReceiptPaperHeightMm(event.target.value)} />
+          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2">
+            {t("Paper must be landscape. Changes apply when any bill is printed, including older bills.")}
+          </p>
         </CardContent>
       </Card>
 

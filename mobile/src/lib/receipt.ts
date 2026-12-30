@@ -1,51 +1,26 @@
 /**
- * Mobile port of the web app's receipt renderer (web: src/lib/receipt.ts).
- *
- * The HTML structure, labels and print CSS are identical to the web app's
- * `receiptHtml` — the same paper output comes out of the Android print
- * framework (Save as PDF or a physical printer) so office and field
- * receipts look exactly the same.
- *
- * All interpolated values go through esc() — the HTML is handed to the
- * native print WebView.
+ * Bill statements use the web renderer directly so both platforms print the
+ * same tenant-configured three-copy layout. Partial collection acknowledgments
+ * keep their separate document template.
  */
 import * as Print from "expo-print";
-
-/** Bill row as returned by the `bills.listForPrint` query (server-computed). */
-export interface ReceiptBill {
-  _id: string;
-  year: number;
-  month: number;
-  /** government-shared sequential bill number, when assigned */
-  number?: number;
-  currency: string;
-  lines: { key: string; label: string; unitPrice: number; quantity: number; amount: number; unitPriceUsd?: number; amountUsd?: number }[];
-  total: number;
-  totalUsd?: number;
-  usdToLbpRate?: number;
-  displayCurrency?: "USD" | "LBP";
-  kwh?: number;
-  status: string;
-  /** payment deadline (ms epoch), when known */
-  dueDate?: number;
-  paidAmount: number;
-  dueAmount: number;
-  client: {
-    name: string;
-    family?: string;
-    code: string;
-    address: string;
-    building?: string;
-    street?: string;
-  } | null;
-  tenantName: string;
-  stationStatus: string | null;
-}
+import {
+  PRINT_CSS as BILL_PRINT_CSS,
+  receiptHtml as sharedReceiptHtml,
+  receiptPaperSizeFromHtml,
+  receiptPrintCss,
+  type ReceiptBill,
+} from "../../../src/lib/receipt";
+export type { ReceiptBill };
 
 /** Escape user text for safe HTML interpolation. */
 export function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
+  return s.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ]!,
   );
 }
 
@@ -61,18 +36,19 @@ function money(cents: number, currency: string): string {
   })} ${currency}`;
 }
 
-function billMoney(b: ReceiptBill, cents: number, usdCents?: number): string {
-  if (b.currency !== "LBP" || !b.usdToLbpRate || !Number.isFinite(b.usdToLbpRate)) {
-    return money(cents, b.currency);
-  }
-  const lbp = money(cents, "LBP");
-  const usd = money(usdCents ?? Math.round(cents / b.usdToLbpRate), "USD");
-  return b.displayCurrency === "USD" ? `${usd} · ${lbp}` : `${lbp} · ${usd}`;
-}
-
 const MONTH_NAMES = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 
 /** Full period label, same as web: "September 2026". */
@@ -80,86 +56,9 @@ export function periodLabel(year: number, month: number): string {
   return `${MONTH_NAMES[Math.min(Math.max(month, 1), 12) - 1]} ${year}`;
 }
 
-/** Deterministic en-US date (device locale would vary on the street). */
-function formatDate(ts?: number): string {
-  if (!ts) return "—";
-  return new Date(ts).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-/**
- * The bill receipt — same layout as the web app's "Print bill" output:
- * header (tenant + station status + period), client/bill meta, the lines
- * table (Description / Unit / Qty / Amount) with Total, Paid, VAT note and
- * either Remaining due or a PAID IN FULL banner.
- */
+/** The same three-copy bill statement HTML used by the web print flow. */
 export function receiptHtml(b: ReceiptBill): string {
-  const tenant = b.tenantName || "Utility";
-  const station = b.stationStatus ?? "operational";
-  const rows = b.lines
-    .map(
-      (l) => `
-      <tr>
-        <td>${esc(l.label)}</td>
-        <td class="r">${billMoney(b, l.unitPrice, l.unitPriceUsd)}</td>
-        <td class="r">${l.quantity}</td>
-        <td class="r">${billMoney(b, l.amount, l.amountUsd)}</td>
-      </tr>`,
-    )
-    .join("");
-
-  return `
-  <div class="receipt">
-    <header>
-      <h1>${esc(tenant)}</h1>
-      <p class="muted">Utility receipt · Station status: ${esc(station)}</p>
-      <h2>Payment Receipt — ${esc(periodLabel(b.year, b.month))}</h2>
-      ${b.usdToLbpRate ? `<p class="muted">Rate used: 1 USD = ${b.usdToLbpRate.toLocaleString("en-US")} LBP</p>` : ""}
-    </header>
-    <section class="meta">
-      <div>
-        <p><strong>${esc(b.client?.name ?? "")} ${esc(b.client?.family ?? "")}</strong></p>
-        <p class="muted">Client code: ${esc(b.client?.code ?? "—")}</p>
-        <p class="muted">${esc(
-          [b.client?.address, b.client?.building && `Bldg ${b.client.building}`, b.client?.street]
-            .filter(Boolean)
-            .join(" · "),
-        )}</p>
-      </div>
-      <div class="r">
-        <p class="muted">Receipt for bill</p>
-        <p class="mono">${
-          b.number !== undefined ? esc(`#${b.number}`) : esc(b._id.slice(-8).toUpperCase())
-        }</p>
-        <p class="muted">${formatDate(Date.now())}</p>
-        ${
-          b.dueAmount > 0 && b.dueDate
-            ? `<p class="muted">Due date: ${formatDate(b.dueDate)}</p>`
-            : ""
-        }
-      </div>
-    </section>
-    <table>
-      <thead>
-        <tr><th>Description</th><th class="r">Unit</th><th class="r">Qty</th><th class="r">Amount</th></tr>
-      </thead>
-      <tbody>${rows}</tbody>
-      <tfoot>
-        <tr class="total"><td colspan="3">Total</td><td class="r">${billMoney(b, b.total, b.totalUsd)}</td></tr>
-        <tr><td colspan="3">Paid</td><td class="r">${billMoney(b, b.paidAmount)}</td></tr>
-        ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="4">VAT / TVA included in total where shown as a line above</td></tr>` : ""}
-        ${
-          b.dueAmount > 0
-            ? `<tr><td colspan="3">Remaining due</td><td class="r">${billMoney(b, b.dueAmount)}</td></tr>`
-            : `<tr class="paid"><td colspan="4">✓ PAID IN FULL</td></tr>`
-        }
-      </tfoot>
-    </table>
-    <p class="foot muted">Thank you for your payment. Keep this receipt for your records.</p>
-  </div>`;
+  return sharedReceiptHtml(b);
 }
 
 /**
@@ -180,7 +79,11 @@ export function paymentReceiptHtml(o: {
   const paidBefore = b.paidAmount;
   const remainingDue = Math.max(0, b.total - paidBefore - o.amountReceived);
   const clientAddress =
-    [b.client?.address, b.client?.building && `Bldg ${b.client.building}`, b.client?.street]
+    [
+      b.client?.address,
+      b.client?.building && `Bldg ${b.client.building}`,
+      b.client?.street,
+    ]
       .filter(Boolean)
       .join(" · ") || "—";
 
@@ -217,7 +120,9 @@ export function paymentReceiptHtml(o: {
 }
 
 /** Print CSS copied verbatim from the web app so paper output matches. */
-export const PRINT_CSS = `
+export const PRINT_CSS = BILL_PRINT_CSS;
+
+const PAYMENT_PRINT_CSS = `
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #111; background: #f5f5f5; padding: 16px 8px; }
   .receipt { background: #fff; max-width: 640px; margin: 0 auto 24px; padding: 28px 32px; border: 1px solid #e4e4e7; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
@@ -240,7 +145,10 @@ export const PRINT_CSS = `
 
 /** Wrap rendered receipt HTML in a full document for the print WebView. */
 function wrapDocument(html: string, title: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${PRINT_CSS}</style></head><body>${html}</body></html>`;
+  const css = html.includes("data-paper-width-mm=")
+    ? receiptPrintCss(html)
+    : PAYMENT_PRINT_CSS;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${css}</style></head><body>${html}</body></html>`;
 }
 
 /**
@@ -248,6 +156,17 @@ function wrapDocument(html: string, title: string): string {
  * system print dialog (physical printer or Save as PDF). Equivalent to the
  * web app's hidden-iframe window.print() flow.
  */
-export async function printReceiptsHtml(html: string, title = "Receipts"): Promise<void> {
-  await Print.printAsync({ html: wrapDocument(html, title) });
+export async function printReceiptsHtml(
+  html: string,
+  title = "Receipts",
+): Promise<void> {
+  const paper = html.includes("data-paper-width-mm=")
+    ? receiptPaperSizeFromHtml(html)
+    : undefined;
+  await Print.printAsync({
+    html: wrapDocument(html, title),
+    ...(paper
+      ? { width: (paper.widthMm * 72) / 25.4, height: (paper.heightMm * 72) / 25.4 }
+      : {}),
+  });
 }

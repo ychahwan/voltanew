@@ -139,6 +139,20 @@ describe("settings and zone staffing authorization", () => {
     expect(result.aiProvider).toBe("gemini");
   });
 
+  it("saves validated tenant paper dimensions and rejects portrait sizes before writing", async () => {
+    const { ctx, tables } = fixture();
+    const handler = updateSettings as unknown as {
+      _handler: (ctx: unknown, args: Record<string, unknown>) => Promise<void>;
+    };
+
+    await handler._handler(ctx, { receiptPaperWidthMm: 250, receiptPaperHeightMm: 100 });
+    expect(tables.settings[0]).toMatchObject({ receiptPaperWidthMm: 250, receiptPaperHeightMm: 100 });
+
+    const before = { ...tables.settings[0] };
+    await expect(handler._handler(ctx, { receiptPaperWidthMm: 120, receiptPaperHeightMm: 130 })).rejects.toThrow(/greater than its height/);
+    expect(tables.settings[0]).toEqual(before);
+  });
+
   it.each(["office_operator", "field_operator", "collector", "customer"])(
     "denies %s from changing settings before any write",
     async (role) => {
