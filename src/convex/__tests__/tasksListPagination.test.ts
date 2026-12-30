@@ -131,30 +131,30 @@ describe("bounded task feed", () => {
   });
 
   it("pages newest tenant tasks first and clamps admin page size", async () => {
-    const taskRows = Array.from({ length: 61 }, (_, index) => ({
+    const taskRows = Array.from({ length: 121 }, (_, index) => ({
       _id: `task-${index}`, tenantId: "tenant-a", creatorId: "user-a",
       title: `Task ${index}`, status: "todo", priority: "low", createdAt: index,
     }));
     const { ctx, calls } = fixture("tenant_admin", taskRows);
 
     const first = await invoke(ctx, { kind: "tenant", paginationOpts: { numItems: 200, cursor: null } });
-    expect(first.page).toHaveLength(50);
-    expect(first.page[0]?.createdAt).toBe(60);
-    expect(first.page[first.page.length - 1]?.createdAt).toBe(11);
+    expect(first.page).toHaveLength(100);
+    expect(first.page[0]?.createdAt).toBe(120);
+    expect(first.page[first.page.length - 1]?.createdAt).toBe(21);
     expect(first.isDone).toBe(false);
     expect(calls[0]).toMatchObject({
       index: "by_tenant_createdAt",
       order: "desc",
       filters: [["tenantId", "tenant-a"]],
-      numItems: 50,
+      numItems: 100,
     });
 
     const second = await invoke(ctx, {
       kind: "tenant",
-      paginationOpts: { numItems: 50, cursor: first.continueCursor },
+      paginationOpts: { numItems: 100, cursor: first.continueCursor },
     });
     expect(second.page.map((task) => task._id)).toEqual(
-      Array.from({ length: 11 }, (_, index) => `task-${10 - index}`),
+      Array.from({ length: 21 }, (_, index) => `task-${20 - index}`),
     );
     expect(second.isDone).toBe(true);
   });

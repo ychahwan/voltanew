@@ -89,23 +89,23 @@ function expense(index: number, tenantId = "tenant-a"): Row {
 describe("tenant-scoped expense pagination", () => {
   it("pages only indexed tenant expenses and enriches attachments for the visible page", async () => {
     const { ctx, query, getUrl } = fixture([
-      ...Array.from({ length: 60 }, (_, index) => expense(index)),
+      ...Array.from({ length: 130 }, (_, index) => expense(index)),
       expense(61, "tenant-b"),
     ]);
     const first = await invoke(listPage, ctx, {
       paginationOpts: { numItems: 100, cursor: null },
     }) as { page: Row[]; isDone: boolean; continueCursor: string };
-    expect(first.page).toHaveLength(50);
+    expect(first.page).toHaveLength(100);
     expect(first.page.every((row) => row.tenantId === "tenant-a")).toBe(true);
-    expect(String(first.page[0]?.date).localeCompare(String(first.page[49]?.date))).toBeGreaterThanOrEqual(0);
+    expect(String(first.page[0]?.date).localeCompare(String(first.page[99]?.date))).toBeGreaterThanOrEqual(0);
     expect(first.isDone).toBe(false);
     expect(query).toHaveBeenCalledTimes(2);
     expect(getUrl).toHaveBeenCalledTimes(1);
 
     const second = await invoke(listPage, ctx, {
-      paginationOpts: { numItems: 50, cursor: first.continueCursor },
+      paginationOpts: { numItems: 100, cursor: first.continueCursor },
     }) as { page: Row[]; isDone: boolean };
-    expect(second.page).toHaveLength(10);
+    expect(second.page).toHaveLength(30);
     expect(second.page.every((row) => row.tenantId === "tenant-a")).toBe(true);
     expect(second.isDone).toBe(true);
     expect(getUrl).toHaveBeenCalledTimes(1);

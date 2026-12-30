@@ -242,7 +242,7 @@ export const listWithBillPage = query({
     }
     const paginationOpts = {
       ...args.paginationOpts,
-      numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 50),
+      numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 100),
     };
     let page;
     if (user.role === ROLES.CUSTOMER) {

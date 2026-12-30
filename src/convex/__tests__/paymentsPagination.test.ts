@@ -141,7 +141,7 @@ describe("paginated collection review query", () => {
   it("caps caller-requested page sizes", async () => {
     const { ctx, pageSizes } = fixture();
     await invoke(ctx, { paginationOpts: { numItems: 50_000, cursor: null } });
-    expect(pageSizes).toEqual([50]);
+    expect(pageSizes).toEqual([100]);
   });
 
   it("limits collectors to their own tenant-scoped collection history", async () => {

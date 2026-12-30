@@ -204,7 +204,7 @@ export const list = query({
     };
     const paginationOpts = {
       ...args.paginationOpts,
-      numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 25),
+      numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 100),
       maximumRowsRead: MAX_BILLS_PAGE_ROWS_READ,
       maximumBytesRead: MAX_BILLS_PAGE_BYTES_READ,
     };

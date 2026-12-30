@@ -1075,7 +1075,8 @@ export default function Bills() {
             rows={bills}
             rowKey={(b) => b._id}
             pageSize={25}
-            maxPageSize={25}
+            pageSizeChoices={[25, 50, 100]}
+            maxPageSize={100}
             totalRecordCount={exactBillCount}
             isLoading={billPage === undefined}
             cursorNavigation={{

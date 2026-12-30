@@ -93,7 +93,7 @@ export default function Collections() {
         ? { collectorId: tableFilters.collector as Id<"users"> }
         : {}),
     },
-    { initialNumItems: 50 },
+    { initialNumItems: 25 },
   );
   const payments = paymentPage.results;
   const approve = useMutation(api.payments.approve);
@@ -891,8 +891,9 @@ export default function Collections() {
             columns={columns}
             rows={payments}
             rowKey={(p) => p._id}
-            pageSize={50}
-            maxPageSize={50}
+            pageSize={25}
+            pageSizeChoices={[25, 50, 100]}
+            maxPageSize={100}
             totalRecordCount={exactTotalForUnfilteredQuery(
               allTotals?.available ? allTotals.totalRecordCount : undefined,
               allTotals?.available,

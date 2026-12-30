@@ -632,7 +632,7 @@ export const listPage = query({
     }
     const paginationOpts = {
       ...args.paginationOpts,
-      numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 50),
+      numItems: Math.min(Math.max(1, args.paginationOpts.numItems), 100),
       ...(args.search?.trim() || args.status || args.priority || args.dueDate || args.assigneeId || args.unassigned
         ? { maximumRowsRead: Math.min(args.paginationOpts.maximumRowsRead ?? 2_000, 2_000) }
         : {}),

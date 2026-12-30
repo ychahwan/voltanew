@@ -133,7 +133,7 @@ export default function Expenses() {
   const expensePages = usePaginatedQuery(
     api.expenses.listPage,
     expensePageArgs,
-    { initialNumItems: 50 },
+    { initialNumItems: 25 },
   );
   const expenses = expensePages.results;
   const categories = useQuery(api.expenses.listCategories, {});
@@ -891,8 +891,9 @@ export default function Expenses() {
               columns={columns}
               rows={filtered}
               rowKey={(x) => x._id}
-              pageSize={50}
-              maxPageSize={50}
+              pageSize={25}
+              pageSizeChoices={[25, 50, 100]}
+              maxPageSize={100}
               totalRecordCount={
                 expenseDirectoryCount?.available && !expenseSearch &&
                   statusFilter === "all" && !(year === "all" && month !== "all")

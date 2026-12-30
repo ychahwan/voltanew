@@ -148,7 +148,7 @@ export default function Tasks() {
           ...taskFeedFilters,
         }
       : "skip",
-    { initialNumItems: 50 },
+    { initialNumItems: 25 },
   );
   const assignedTaskPage = usePaginatedQuery(
     api.tasks.listPage,
@@ -210,14 +210,14 @@ export default function Tasks() {
     ? tenantTaskPage.status === "CanLoadMore"
     : assignedTaskPage.status === "CanLoadMore" ||
       createdTaskPage.status === "CanLoadMore";
-  const loadMoreTasks = () => {
+  const loadMoreTasks = (pageSize = 25) => {
     if (isAdmin) {
-      if (tenantTaskPage.status === "CanLoadMore") tenantTaskPage.loadMore(50);
+      if (tenantTaskPage.status === "CanLoadMore") tenantTaskPage.loadMore(pageSize);
       return;
     }
     if (assignedTaskPage.status === "CanLoadMore")
-      assignedTaskPage.loadMore(25);
-    if (createdTaskPage.status === "CanLoadMore") createdTaskPage.loadMore(25);
+      assignedTaskPage.loadMore(pageSize);
+    if (createdTaskPage.status === "CanLoadMore") createdTaskPage.loadMore(pageSize);
   };
   const templates = useQuery(api.tasks.templateDirectory, {});
 
@@ -1125,8 +1125,9 @@ export default function Tasks() {
               columns={columns}
               rows={filtered}
               rowKey={(t) => t._id}
-              pageSize={50}
-              maxPageSize={50}
+              pageSize={25}
+              pageSizeChoices={[25, 50, 100]}
+              maxPageSize={100}
               totalRecordCount={taskExactCount}
               hasMoreRows={tasksCanLoadMore}
               isLoadingMore={tasksLoadingMore}
@@ -1171,7 +1172,7 @@ export default function Tasks() {
               label={tr("Tasks")}
             />
             <CursorNextButton
-              onClick={loadMoreTasks}
+              onClick={() => loadMoreTasks(50)}
               loading={tasksLoadingMore}
             />
           </div>

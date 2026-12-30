@@ -42,7 +42,7 @@ Route inventory and current audit notes: `../inventory/pages.md`. Shared compone
 
 Searchable, cursor-paginated grids keep `DataTable` mounted while first-page query arguments refresh. Show loading status inside the table body and render inert placeholder rows for the active page size; this preserves search/filter state and table height while Convex resolves the new cursor query.
 
-The Clients, Cabinets, Readings, and Network (TV cable, switch, and Internet service) grids default to 25 rows per page and offer 50- and 100-row choices. Their Convex page-size caps match the largest option.
+The Clients, Cabinets, Readings, Network (TV cable, switch, and Internet service), Bills, Collections, Expenses, and Tasks grids default to 25 rows per page and offer 50- and 100-row choices. Their Convex page-size caps match the largest option.
 
 When a search term is shorter than the server minimum, `DataTable` places the hint under the input in the toolbar layout and associates it with the input for assistive technology.
 
@@ -62,4 +62,4 @@ The expanded desktop navigation uses a 240px rail; long labels truncate within t
 
 Use backend authorization as the security boundary. Keep page loading/undefined states distinct from not-found/error states, use generated Convex types, and preserve translations including Arabic/RTL behavior. Avoid generic abstractions without a stable shared domain contract.
 
-Bills uses bounded cursor pages with Previous/Next and 10/25 rows per page. Changing the billing period, client search, or page size resets cursor history. Status, type, and overdue filters apply to the current server page; Next remains available even when that page has no matching rows.
+Bills uses bounded cursor pages with Previous/Next and 25/50/100 rows per page. Changing the billing period, client search, or page size resets cursor history. Status, type, and overdue filters apply to the current server page; Next remains available even when that page has no matching rows.

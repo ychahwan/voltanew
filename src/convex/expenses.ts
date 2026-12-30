@@ -323,7 +323,7 @@ function enrich(
 }
 
 /** List tenant expenses joined with category + recorder names + attachment URL. */
-const MAX_EXPENSE_PAGE_SIZE = 50;
+const MAX_EXPENSE_PAGE_SIZE = 100;
 const LEGACY_EXPENSE_LIST_LIMIT = 1_000;
 const MAX_EXPENSE_SUMMARY_FALLBACK_ROWS = 1_500;
 

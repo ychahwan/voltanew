@@ -122,7 +122,7 @@ describe("bills.list pagination and financial enrichment", () => {
   });
 
   it("caps requested bill pages and advances by cursor", async () => {
-    const bills = Array.from({ length: 30 }, (_, index) => ({
+    const bills = Array.from({ length: 130 }, (_, index) => ({
       _id: `bill-${index}`,
       tenantId: "tenant-a",
       clientId: "client-a",
@@ -136,22 +136,22 @@ describe("bills.list pagination and financial enrichment", () => {
       lines: [],
     }));
     const { ctx, paginateSizes } = fixture({ bills, payments: [] });
-    const first = await invoke(ctx, { paginationOpts: { numItems: 50, cursor: null } }) as {
+    const first = await invoke(ctx, { paginationOpts: { numItems: 100, cursor: null } }) as {
       page: Array<{ _id: string }>;
       isDone: boolean;
       continueCursor: string;
     };
-    expect(first.page).toHaveLength(25);
+    expect(first.page).toHaveLength(100);
     expect(first.isDone).toBe(false);
-    expect(paginateSizes).toEqual([25]);
+    expect(paginateSizes).toEqual([100]);
 
-    const second = await invoke(ctx, { paginationOpts: { numItems: 50, cursor: first.continueCursor } }) as {
+    const second = await invoke(ctx, { paginationOpts: { numItems: 100, cursor: first.continueCursor } }) as {
       page: Array<{ _id: string }>;
       isDone: boolean;
     };
-    expect(second.page).toHaveLength(5);
+    expect(second.page).toHaveLength(30);
     expect(second.isDone).toBe(true);
-    expect(paginateSizes).toEqual([25, 25]);
+    expect(paginateSizes).toEqual([100, 100]);
   });
 
   it("uses tenant-period-status index bounds for explicit status filters", async () => {
