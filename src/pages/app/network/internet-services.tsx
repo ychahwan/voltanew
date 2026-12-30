@@ -227,7 +227,7 @@ export function InternetServices({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Record<string, string>>({});
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(25);
   const [cursorState, setCursorState] = useState<CursorPageState>({
     queryKey: "",
     cursors: [null],
@@ -1043,8 +1043,9 @@ export function InternetServices({
         columns={columns}
         rows={cables}
         rowKey={(cable) => cable._id}
-        pageSize={50}
-        maxPageSize={50}
+        pageSize={pageSize}
+        pageSizeChoices={[25, 50, 100]}
+        maxPageSize={100}
         totalRecordCount={
           isScoped
             ? undefined

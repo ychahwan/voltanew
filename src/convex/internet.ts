@@ -109,7 +109,7 @@ export const cables = query({
     if (
       !Number.isInteger(args.paginationOpts.numItems) ||
       args.paginationOpts.numItems < 1 ||
-      args.paginationOpts.numItems > 50
+      args.paginationOpts.numItems > 100
     )
       throw new Error("Invalid page size");
     for (const id of [args.clientId, args.cabinetId]) {

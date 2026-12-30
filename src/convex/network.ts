@@ -152,7 +152,7 @@ export const tvCablePage = query({
     }
     const pageOptions = {
       ...args.paginationOpts,
-      numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
+      numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 100)),
     };
     const status = args.status;
     const sortBy = args.sortBy ?? "code";
@@ -255,7 +255,7 @@ export const switchPage = query({
     }
     const pageOptions = {
       ...args.paginationOpts,
-      numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
+      numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 100)),
     };
     const switches = ctx.db.query("switches");
     const { type, billingMode, status } = args;

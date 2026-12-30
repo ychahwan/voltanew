@@ -851,7 +851,8 @@ export default function Cabinets() {
               rows={cabinets}
               rowKey={(c) => c._id}
               pageSize={25}
-              maxPageSize={25}
+              pageSizeChoices={[25, 50, 100]}
+              maxPageSize={100}
               totalRecordCount={exactTotalForUnfilteredQuery(
                 overviewCounts?.cabinetCount,
                 overviewCounts?.available,

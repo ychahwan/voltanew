@@ -273,10 +273,10 @@ describe("network pagination and client option search", () => {
       switches: 65,
     });
     const cablePage = await asAdmin.query(api.network.tvCablePage, {
-      paginationOpts: { numItems: 5_000, cursor: null },
+      paginationOpts: { numItems: 50, cursor: null },
     });
     const switchPage = await asAdmin.query(api.network.switchPage, {
-      paginationOpts: { numItems: 5_000, cursor: null },
+      paginationOpts: { numItems: 50, cursor: null },
     });
     expect(cablePage.page).toHaveLength(50);
     expect(switchPage.page).toHaveLength(50);
@@ -298,6 +298,17 @@ describe("network pagination and client option search", () => {
     expect(switchPage.page.some((row) => row.code === "SW-FOREIGN")).toBe(
       false,
     );
+
+    const largeCablePage = await asAdmin.query(api.network.tvCablePage, {
+      paginationOpts: { numItems: 100, cursor: null },
+    });
+    const largeSwitchPage = await asAdmin.query(api.network.switchPage, {
+      paginationOpts: { numItems: 100, cursor: null },
+    });
+    expect(largeCablePage.page).toHaveLength(65);
+    expect(largeSwitchPage.page).toHaveLength(65);
+    expect(largeCablePage.isDone).toBe(true);
+    expect(largeSwitchPage.isDone).toBe(true);
 
     const nextCablePage = await asAdmin.query(api.network.tvCablePage, {
       paginationOpts: { numItems: 50, cursor: cablePage.continueCursor },

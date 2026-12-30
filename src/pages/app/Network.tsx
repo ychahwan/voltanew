@@ -93,8 +93,8 @@ export default function Network() {
   );
   const [cableSort, setCableSort] = useState<{ key: "code" | "status"; direction: "asc" | "desc" }>({ key: "code", direction: "asc" });
   const [switchSort, setSwitchSort] = useState<{ key: "code"; direction: "asc" | "desc" }>({ key: "code", direction: "asc" });
-  const [cablePageSize, setCablePageSize] = useState(50);
-  const [switchPageSize, setSwitchPageSize] = useState(50);
+  const [cablePageSize, setCablePageSize] = useState(25);
+  const [switchPageSize, setSwitchPageSize] = useState(25);
   const [cableCursorState, setCableCursorState] = useState<CursorPageState>({
     queryKey: "",
     cursors: [null],
@@ -1431,8 +1431,9 @@ export default function Network() {
               columns={cableColumns}
               rows={cables}
               rowKey={(c) => c._id}
-              pageSize={50}
-              maxPageSize={50}
+              pageSize={cablePageSize}
+              pageSizeChoices={[25, 50, 100]}
+              maxPageSize={100}
               totalRecordCount={exactTotalForUnfilteredQuery(
                 directoryCounts?.tvCables ?? undefined,
                 directoryCounts?.tvCables != null,
@@ -1504,8 +1505,9 @@ export default function Network() {
               columns={switchColumns}
               rows={switches}
               rowKey={(s) => s._id}
-              pageSize={50}
-              maxPageSize={50}
+              pageSize={switchPageSize}
+              pageSizeChoices={[25, 50, 100]}
+              maxPageSize={100}
               totalRecordCount={exactTotalForUnfilteredQuery(
                 directoryCounts?.switches ?? undefined,
                 directoryCounts?.switches != null,

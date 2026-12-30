@@ -102,6 +102,10 @@ it("restricts Internet assignments to one tenant and keeps retired plans on exis
     }),
   ).rejects.toThrow();
   expect((await admin.query(api.internet.counts, {})).total).toBe(1);
+  const largePage = await admin.query(api.internet.cables, {
+    paginationOpts: { numItems: 100, cursor: null },
+  });
+  expect(largePage.page).toHaveLength(1);
   const scoped = await admin.query(api.internet.cables, {
     clientId: fixture.clientId,
     paginationOpts: { numItems: 25, cursor: null },

@@ -372,7 +372,7 @@ describe("cabinet directory scale bounds", () => {
 
     const asAdmin = t.withIdentity({ subject: adminId });
     const first = await asAdmin.query(api.cabinets.directoryPage, {
-      paginationOpts: { numItems: 5_000, cursor: null },
+      paginationOpts: { numItems: 25, cursor: null },
     });
     expect(first.page).toHaveLength(25);
     expect(first.isDone).toBe(false);
@@ -417,6 +417,11 @@ describe("cabinet directory scale bounds", () => {
     expect(rows).toHaveLength(63);
     expect(new Set(rows.map((cabinet) => cabinet._id)).size).toBe(63);
     expect(rows.every((cabinet) => cabinet.tenantId === tenantId)).toBe(true);
+    const largePage = await asAdmin.query(api.cabinets.directoryPage, {
+      paginationOpts: { numItems: 100, cursor: null },
+    });
+    expect(largePage.page).toHaveLength(63);
+    expect(largePage.isDone).toBe(true);
 
     const codeSearch = await asAdmin.query(api.cabinets.directoryPage, {
       search: "CAB-002-TV",

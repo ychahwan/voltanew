@@ -42,7 +42,7 @@ Route inventory and current audit notes: `../inventory/pages.md`. Shared compone
 
 Searchable, cursor-paginated grids keep `DataTable` mounted while first-page query arguments refresh. Show loading status inside the table body and render inert placeholder rows for the active page size; this preserves search/filter state and table height while Convex resolves the new cursor query.
 
-The Clients and Readings directories default to 25 rows per page and offer 50- and 100-row choices. Their Convex page-size caps match the largest option.
+The Clients, Cabinets, Readings, and Network (TV cable, switch, and Internet service) grids default to 25 rows per page and offer 50- and 100-row choices. Their Convex page-size caps match the largest option.
 
 When a search term is shorter than the server minimum, `DataTable` places the hint under the input in the toolbar layout and associates it with the input for assistive technology.
 
