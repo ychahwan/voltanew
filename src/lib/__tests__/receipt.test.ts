@@ -40,8 +40,9 @@ describe("financial print wording", () => {
     expect(html).toContain("Remaining due");
   });
 
-  it("prints statements on A5 landscape and keeps paired currencies on their own lines", () => {
-    expect(PRINT_CSS).toContain("size: A5 landscape");
+  it("prints statements on 210 × 98 mm paper and keeps paired currencies on their own lines", () => {
+    expect(PRINT_CSS).toContain("size: 210mm 98mm");
+    expect(PRINT_CSS).toContain("break-before: page");
     expect(PRINT_CSS).toContain("white-space: nowrap");
     expect(PREVIEW_CSS).toContain("money-pair");
   });

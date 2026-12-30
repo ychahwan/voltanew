@@ -39,6 +39,7 @@ import {
   isBillOverdueLike,
   billFilterStatus,
   isBillAwaitingApproval,
+  isBillUncollected,
   BILL_FILTER_STATUSES,
   BILL_DISPLAY_STATE_LABEL,
   BILL_DISPLAY_STATE_STYLE,
@@ -1129,11 +1130,15 @@ export default function Bills() {
               {
                 key: "approval",
                 label: t("Approval"),
-                options: [{ value: "pending", label: t("Awaiting approval") }],
+                options: [
+                  { value: "pending", label: t("Awaiting approval") },
+                  { value: "uncollected", label: t("Not collected") },
+                ],
                 match: (b, v) =>
-                  v === "pending" &&
                   b.paymentSummaryAvailable &&
-                  isBillAwaitingApproval(b),
+                  (v === "pending"
+                    ? isBillAwaitingApproval(b)
+                    : v === "uncollected" && isBillUncollected(b)),
               },
               {
                 key: "due",

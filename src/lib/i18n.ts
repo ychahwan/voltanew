@@ -1309,6 +1309,7 @@ export const AR: Record<string, string> = {
   "Overdue only": "المتأخرة فقط",
   "Approval": "الموافقة",
   "Awaiting approval": "بانتظار الموافقة",
+  "Not collected": "غير مُحصّلة",
   "No bills for {period}.": "لا فواتير لـ{period}.",
   "No matching bills. Refine the client name or use their full code or phone number.":
     "لا توجد فواتير مطابقة. حسّن البحث بالاسم أو استخدم رمز العميل الكامل أو رقم هاتفه.",

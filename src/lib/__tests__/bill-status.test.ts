@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   billFilterStatus,
   isBillAwaitingApproval,
+  isBillUncollected,
   billDisplayState,
   isBillOverdueLike,
   overdueAgeBucket,
@@ -205,5 +206,32 @@ describe("isBillAwaitingApproval", () => {
     expect(isBillAwaitingApproval({ status: "open", total: 100, pendingAmount: 10 })).toBe(true);
     expect(isBillAwaitingApproval({ status: "open", total: 100 })).toBe(false);
     expect(isBillAwaitingApproval({ status: "paid", total: 100, pendingAmount: 10 })).toBe(false);
+  });
+});
+
+describe("isBillUncollected", () => {
+  it("includes untouched due bills", () => {
+    expect(isBillUncollected({ status: "open", total: 100 })).toBe(true);
+  });
+
+  it("includes partially paid bills", () => {
+    expect(isBillUncollected({ status: "partial", total: 100, paidAmount: 40 })).toBe(true);
+  });
+
+  it("includes overdue due and partially paid bills", () => {
+    const past = Date.now() - 10 * DAY;
+    expect(isBillUncollected({ status: "open", total: 100, dueDate: past })).toBe(true);
+    expect(
+      isBillUncollected({ status: "partial", total: 100, paidAmount: 40, dueDate: past }),
+    ).toBe(true);
+  });
+
+  it("excludes paid, void, and bills with pending collections", () => {
+    expect(isBillUncollected({ status: "paid", total: 100 })).toBe(false);
+    expect(isBillUncollected({ status: "void", total: 100 })).toBe(false);
+    expect(isBillUncollected({ status: "open", total: 100, pendingAmount: 10 })).toBe(false);
+    expect(
+      isBillUncollected({ status: "partial", total: 100, paidAmount: 40, pendingAmount: 10 }),
+    ).toBe(false);
   });
 });

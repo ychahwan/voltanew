@@ -87,6 +87,18 @@ export function isBillAwaitingApproval(b: BillLike): boolean {
   return (b.pendingAmount ?? 0) > 0;
 }
 
+/**
+ * True when a bill is due or partially paid and has no collections awaiting
+ * approval. Overdue does not matter here: overdue due/partial bills remain
+ * uncollected. Bills that are paid, void, or have pending collections are
+ * excluded.
+ */
+export function isBillUncollected(b: BillLike): boolean {
+  const status = billFilterStatus(b);
+  if (status !== "due" && status !== "partially_paid") return false;
+  return !isBillAwaitingApproval(b);
+}
+
 /** Badge classes per display state (Tailwind, dark-mode aware). */
 export const BILL_DISPLAY_STATE_STYLE: Record<BillDisplayState, string> = {
   due: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
