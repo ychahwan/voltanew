@@ -51,6 +51,9 @@ describe("financial print wording", () => {
     expect(PRINT_CSS).toContain("overflow-wrap: anywhere");
     expect(PREVIEW_CSS).toContain("aspect-ratio: 202 / 90");
     expect(PREVIEW_CSS).toContain("max-width: 202mm");
+    expect(PREVIEW_CSS).toContain(".receipt-preview .customer-header, .receipt-preview .customer-title");
+    expect(PREVIEW_CSS).toContain(".receipt-preview .customer-footer");
+    expect(PREVIEW_CSS).toContain(".receipt-preview .bill-office-copy");
   });
 
   it("prints two office stubs and a customer copy with the bill details", () => {

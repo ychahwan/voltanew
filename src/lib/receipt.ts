@@ -349,18 +349,61 @@ export const PREVIEW_CSS = `
   .receipt-preview { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #17212b; }
   .receipt-preview .receipt { background: #fff; width: 100%; max-width: 202mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
   .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: 18% 27% minmax(0, 55%); width: 100%; max-width: 202mm; height: auto; min-height: 0; aspect-ratio: 202 / 90; padding: 0; overflow: hidden; }
-  .receipt-preview .utility-bill > section { min-height: 0; height: 100%; overflow: hidden; }
-  .receipt-preview .bill-customer-copy { font-size: 8px; }
-  .receipt-preview .bill-customer-copy .muted { font-size: 7px; }
-  .receipt-preview .customer-header h1 { font-size: 12px; }
-  .receipt-preview .copy-label { font-size: 9px; }
-  .receipt-preview .receipt-lines { font-size: 7px; }
+  .receipt-preview .utility-bill > section { min-width: 0; min-height: 0; height: 100%; padding: 2mm; overflow: hidden; }
+  .receipt-preview .bill-office-copy { border-right: 1px dashed #6b7280; font-size: 7px; line-height: 1.25; }
+  .receipt-preview .bill-office-summary { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .receipt-preview .bill-office-detail { display: flex; flex-direction: column; }
+  .receipt-preview .copy-label { font-size: 8px; font-weight: 700; text-align: center; }
+  .receipt-preview .bill-barcode { height: 8mm; width: 100%; margin: 1mm 0; background: repeating-linear-gradient(90deg, #17212b 0 1px, #fff 1px 2px, #17212b 2px 4px, #fff 4px 5px, #17212b 5px 6px, #fff 6px 8px); }
+  .receipt-preview .account-code { padding: 1px 4px; border: 1px solid #aeb8c2; font-size: 11px; line-height: 1.2; }
+  .receipt-preview .stub-name { width: 100%; margin: 2mm 0; padding: 2mm 1mm; border: 1px solid #aeb8c2; font-size: 8px; font-weight: 700; overflow-wrap: anywhere; }
+  .receipt-preview .stub-readings, .receipt-preview .stub-field, .receipt-preview .stub-total, .receipt-preview .office-line { display: flex; align-items: center; justify-content: space-between; gap: 1mm; padding: 1.2mm 0; border-bottom: 1px solid #cbd5df; }
+  .receipt-preview .stub-readings strong, .receipt-preview .stub-field strong, .receipt-preview .stub-total strong, .receipt-preview .office-line strong { text-align: right; }
+  .receipt-preview .stub-totals { width: 100%; margin-top: auto; }
+  .receipt-preview .stub-totals p { display: flex; justify-content: space-between; gap: 1mm; padding: 1mm 0; border-bottom: 1px solid #cbd5df; }
+  .receipt-preview .stub-number { margin-top: 1mm; }
+  .receipt-preview .stub-field { min-height: 8mm; border: 1px solid #cbd5df; padding: 1mm; }
+  .receipt-preview .office-lines { margin: 1mm 0; }
+  .receipt-preview .office-line { display: grid; gap: .5mm; padding: 1mm 0; }
+  .receipt-preview .office-line-label { overflow-wrap: anywhere; }
+  .receipt-preview .office-line-values { display: flex; justify-content: space-between; gap: 1mm; align-items: baseline; }
+  .receipt-preview .office-line-values small { font-size: 5px; }
+  .receipt-preview .bill-office-detail .stub-total { margin-top: 1mm; }
+  .receipt-preview .bill-customer-copy { display: flex; flex-direction: column; gap: .5mm; min-width: 0; overflow-wrap: anywhere; direction: rtl; text-align: right; padding: 1mm 2mm !important; font-size: 7px; line-height: 1.05; }
+  .receipt-preview .customer-header, .receipt-preview .customer-title, .receipt-preview .customer-code-row, .receipt-preview .customer-footer { display: flex; align-items: center; justify-content: space-between; gap: 2mm; }
+  .receipt-preview .customer-header { padding-bottom: 1mm; border-bottom: 1px solid #17212b; }
+  .receipt-preview .customer-header h1 { min-width: 0; max-width: 55%; overflow-wrap: anywhere; font-size: 10px; }
+  .receipt-preview .customer-header .copy-label { max-width: 45%; overflow-wrap: anywhere; }
+  .receipt-preview .customer-header .muted { font-size: 6px; }
+  .receipt-preview .customer-title { min-width: 0; gap: 1mm; padding: .5mm 0; border-bottom: 1px solid #cbd5df; }
+  .receipt-preview .customer-title > div:first-child { display: grid; flex: 1; min-width: 0; gap: .5mm; overflow-wrap: anywhere; }
+  .receipt-preview .bill-number-box { display: grid; flex: 0 0 20mm; gap: .5mm; min-width: 0; padding: .5mm; border: 1px solid #aeb8c2; text-align: center; }
+  .receipt-preview .bill-number-box strong { font-size: 10px; }
+  .receipt-preview .customer-code-row { min-width: 0; justify-content: flex-start; gap: 2mm; }
+  .receipt-preview .customer-code-row > span { min-width: 0; overflow-wrap: anywhere; }
+  .receipt-preview .customer-code-row .bill-barcode { width: 34mm; height: 5mm; margin: 0; }
+  .receipt-preview .customer-meta { display: grid; grid-template-columns: 1fr 1fr; gap: .5mm 1mm; font-size: 6px; }
+  .receipt-preview .customer-meta p { overflow-wrap: anywhere; }
+  .receipt-preview .bill-customer-copy .muted { font-size: 6px; }
+  .receipt-preview .receipt-lines { font-size: 7px; line-height: 1.1; }
   .receipt-preview .receipt-lines th { font-size: 6px; }
   .receipt-preview .receipt-lines td { padding: .7mm; }
+  .receipt-preview .utility-bill .receipt-lines th:nth-child(1) { width: 42%; }
+  .receipt-preview .utility-bill .receipt-lines th:nth-child(2) { width: 22%; }
+  .receipt-preview .utility-bill .receipt-lines th:nth-child(3) { width: 8%; }
+  .receipt-preview .utility-bill .receipt-lines th:nth-child(4) { width: 28%; }
+  .receipt-preview .utility-bill .receipt-lines .total td { font-size: 8px; }
+  .receipt-preview .customer-balance { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm; font-size: 6px; }
+  .receipt-preview .customer-balance p { display: grid; gap: .5mm; }
+  .receipt-preview .customer-balance strong { text-align: right; }
   .receipt-preview .utility-bill .payment-history table { font-size: 7px; }
   .receipt-preview .utility-bill .payment-history th { font-size: 6px; }
   .receipt-preview .utility-bill .payment-history { margin-top: 1mm; }
   .receipt-preview .utility-bill .money-secondary { font-size: 7px; }
+  .receipt-preview .utility-bill .money-pair { gap: 0; }
+  .receipt-preview .customer-footer { min-width: 0; margin-top: .5mm; min-height: 7mm; align-items: flex-end; }
+  .receipt-preview .stamp-box { flex: 0 0 22mm; width: 22mm; height: 7mm; border: 1px solid #17212b; }
+  .receipt-preview .footer-meta { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: right; font-size: 5px; }
   .receipt-preview h1 { font-size: 20px; letter-spacing: -.02em; color: #102a43; }
   .receipt-preview h2 { font-size: 15px; margin-top: 3px; font-weight: 650; color: #102a43; }
   .receipt-preview .muted { color: #52616f; font-size: 11px; }
