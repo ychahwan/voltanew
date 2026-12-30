@@ -47,6 +47,10 @@ describe("financial print wording", () => {
     expect(PRINT_CSS).toContain("break-before: page");
     expect(PRINT_CSS).toContain("white-space: nowrap");
     expect(PREVIEW_CSS).toContain("money-pair");
+    expect(PRINT_CSS).toContain("direction: rtl; text-align: right");
+    expect(PRINT_CSS).toContain("overflow-wrap: anywhere");
+    expect(PREVIEW_CSS).toContain("aspect-ratio: 202 / 90");
+    expect(PREVIEW_CSS).toContain("max-width: 202mm");
   });
 
   it("prints two office stubs and a customer copy with the bill details", () => {

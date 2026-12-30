@@ -288,18 +288,20 @@ export const PRINT_CSS = `
   .office-line-values { display: flex; justify-content: space-between; gap: 1mm; align-items: baseline; }
   .office-line-values small { font-size: 5px; }
   .bill-office-detail .stub-total { margin-top: 1mm; }
-  .bill-customer-copy { display: flex; flex-direction: column; gap: .8mm; padding: 1.5mm 3mm !important; font-size: 8px; line-height: 1.1; }
+  .bill-customer-copy { display: flex; flex-direction: column; gap: .5mm; min-width: 0; overflow-wrap: anywhere; direction: rtl; text-align: right; padding: 1mm 2mm !important; font-size: 7px; line-height: 1.05; }
   .customer-header, .customer-title, .customer-code-row, .customer-footer { display: flex; align-items: center; justify-content: space-between; gap: 2mm; }
   .customer-header { padding-bottom: 1mm; border-bottom: 1px solid #17212b; }
-  .customer-header h1 { font-size: 11px; }
+  .customer-header h1 { min-width: 0; max-width: 55%; overflow-wrap: anywhere; font-size: 10px; }
+  .customer-header .copy-label { max-width: 45%; overflow-wrap: anywhere; }
   .customer-header .muted { font-size: 6px; }
-  .customer-title { padding: 1mm 0; border-bottom: 1px solid #cbd5df; }
-  .customer-title > div:first-child { display: grid; gap: 1mm; }
-  .bill-number-box { display: grid; gap: 1mm; min-width: 20mm; padding: 1mm; border: 1px solid #aeb8c2; text-align: center; }
+  .customer-title { min-width: 0; gap: 1mm; padding: .5mm 0; border-bottom: 1px solid #cbd5df; }
+  .customer-title > div:first-child { display: grid; flex: 1; min-width: 0; gap: .5mm; overflow-wrap: anywhere; }
+  .bill-number-box { display: grid; flex: 0 0 20mm; gap: .5mm; min-width: 0; padding: .5mm; border: 1px solid #aeb8c2; text-align: center; }
   .bill-number-box strong { font-size: 10px; }
-  .customer-code-row { justify-content: flex-start; gap: 3mm; }
+  .customer-code-row { min-width: 0; justify-content: flex-start; gap: 2mm; }
+  .customer-code-row > span { min-width: 0; overflow-wrap: anywhere; }
   .customer-code-row .bill-barcode { width: 34mm; height: 5mm; margin: 0; }
-  .customer-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm 2mm; }
+  .customer-meta { display: grid; grid-template-columns: 1fr 1fr; gap: .5mm 1mm; font-size: 6px; }
   .customer-meta p { overflow-wrap: anywhere; }
   .receipt-lines { font-size: 7px; line-height: 1.1; }
   .receipt-lines th { padding: 1mm; font-size: 6px; }
@@ -319,9 +321,9 @@ export const PRINT_CSS = `
   .utility-bill .payment-history table { font-size: 6px; }
   .utility-bill .payment-history th { font-size: 5px; padding: .5mm; }
   .utility-bill .payment-history td { padding: .5mm; }
-  .customer-footer { margin-top: 1mm; min-height: 10mm; align-items: flex-end; }
-  .stamp-box { width: 24mm; height: 10mm; border: 1px solid #17212b; }
-  .footer-meta { flex: 1; text-align: right; font-size: 6px; }
+  .customer-footer { min-width: 0; margin-top: .5mm; min-height: 7mm; align-items: flex-end; }
+  .stamp-box { flex: 0 0 22mm; width: 22mm; height: 7mm; border: 1px solid #17212b; }
+  .footer-meta { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: right; font-size: 5px; }
   .utility-bill .foot { margin-top: 0; font-size: 5px; }
   .receipt-header, .meta, .receipt-lines tr, .payment-history { break-inside: avoid; }
   .receipt-lines th:nth-child(1) { width: 36%; }
@@ -345,16 +347,16 @@ export const PRINT_CSS = `
  */
 export const PREVIEW_CSS = `
   .receipt-preview { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #17212b; }
-  .receipt-preview .receipt { background: #fff; width: 100%; max-width: 198mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
-  .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: 18% 27% minmax(0, 55%); width: 100%; max-width: 198mm; height: auto; min-height: 84mm; aspect-ratio: 210 / 98; padding: 0; overflow: hidden; }
-  .receipt-preview .utility-bill > section { height: 100%; }
-  .receipt-preview .bill-customer-copy { font-size: 9px; }
+  .receipt-preview .receipt { background: #fff; width: 100%; max-width: 202mm; margin: 0 auto 16px; padding: 9mm; border: 1px solid #d9e0e6; box-shadow: 0 2px 10px rgba(25,42,58,.08); font-size: 12px; }
+  .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: 18% 27% minmax(0, 55%); width: 100%; max-width: 202mm; height: auto; min-height: 0; aspect-ratio: 202 / 90; padding: 0; overflow: hidden; }
+  .receipt-preview .utility-bill > section { min-height: 0; height: 100%; overflow: hidden; }
+  .receipt-preview .bill-customer-copy { font-size: 8px; }
   .receipt-preview .bill-customer-copy .muted { font-size: 7px; }
-  .receipt-preview .customer-header h1 { font-size: 14px; }
+  .receipt-preview .customer-header h1 { font-size: 12px; }
   .receipt-preview .copy-label { font-size: 9px; }
-  .receipt-preview .receipt-lines { font-size: 9px; }
-  .receipt-preview .receipt-lines th { font-size: 7px; }
-  .receipt-preview .receipt-lines td { padding: 1.2mm; }
+  .receipt-preview .receipt-lines { font-size: 7px; }
+  .receipt-preview .receipt-lines th { font-size: 6px; }
+  .receipt-preview .receipt-lines td { padding: .7mm; }
   .receipt-preview .utility-bill .payment-history table { font-size: 7px; }
   .receipt-preview .utility-bill .payment-history th { font-size: 6px; }
   .receipt-preview .utility-bill .payment-history { margin-top: 1mm; }
