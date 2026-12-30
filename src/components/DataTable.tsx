@@ -53,6 +53,8 @@ interface DataTableProps<T> {
   searchPlaceholder?: string;
   /** initial page size; defaults to 10 — the user can change it per table */
   pageSize?: number;
+  /** Optional per-table page-size menu, clamped by maxPageSize. */
+  pageSizeChoices?: number[];
   /** Exact server-side total for this query scope, when available. */
   totalRecordCount?: number;
   /** Maximum local page size, useful when rows come from a bounded server page. */
@@ -132,6 +134,7 @@ export function DataTable<T>({
   searchable = true,
   searchPlaceholder = "Search…",
   pageSize = 10,
+  pageSizeChoices,
   totalRecordCount,
   maxPageSize = 100,
   hasMoreRows = false,
@@ -198,11 +201,13 @@ export function DataTable<T>({
     () =>
       [
         ...new Set([
-          ...PAGE_SIZE_OPTIONS.filter((size) => size <= maxPageSize),
+          ...(pageSizeChoices ?? PAGE_SIZE_OPTIONS).filter(
+            (size) => Number.isSafeInteger(size) && size > 0 && size <= maxPageSize,
+          ),
           currentPageSize,
         ]),
       ].sort((left, right) => left - right),
-    [currentPageSize, maxPageSize],
+    [currentPageSize, maxPageSize, pageSizeChoices],
   );
   const hasRemoteSearch = onSearchChange !== undefined;
 

@@ -46,7 +46,7 @@ const clientStatus = v.union(
 );
 
 const MAX_CLIENT_BALANCE_BATCH_SIZE = 100;
-const CLIENT_DIRECTORY_PAGE_SIZE = 25;
+const CLIENT_DIRECTORY_PAGE_SIZE = 100;
 // shortcut: cap derived sorts at 1,000 clients; replace with maintained tenant-scoped sort keys if tenants outgrow it.
 const MAX_LEGACY_CLIENT_DIRECTORY_ROWS = 1_000;
 const MAX_LEGACY_NETWORK_METADATA_ROWS = 2_000;

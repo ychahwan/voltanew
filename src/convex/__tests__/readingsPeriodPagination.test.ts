@@ -33,7 +33,7 @@ describe("staff readings period pagination", () => {
         status: "operational",
       });
       const switchIds: Id<"switches">[] = [];
-      for (let index = 0; index < 65; index += 1) {
+      for (let index = 0; index < 115; index += 1) {
         const switchId = await ctx.db.insert("switches", {
           tenantId,
           cabinetId,
@@ -116,7 +116,7 @@ describe("staff readings period pagination", () => {
     await expect(asAdmin.query(api.readings.directoryCountByPeriod, {
       year: 2026,
       month: 10,
-    })).resolves.toEqual({ totalRecordCount: 65 });
+    })).resolves.toEqual({ totalRecordCount: 115 });
     await expect(t.withIdentity({ subject: customerId }).query(api.readings.directoryCountByPeriod, {
       year: 2026,
       month: 10,
@@ -126,7 +126,7 @@ describe("staff readings period pagination", () => {
       month: 10,
       paginationOpts: { numItems: 5_000, cursor: null },
     });
-    expect(first.page).toHaveLength(50);
+    expect(first.page).toHaveLength(100);
     expect(first.isDone).toBe(false);
     expect(first.page.every((row) => row.clientName === "Local client")).toBe(true);
     expect(first.page.some((row) => row.switchCode === "RD-FOREIGN")).toBe(false);
@@ -138,7 +138,7 @@ describe("staff readings period pagination", () => {
     });
     expect(second.page).toHaveLength(15);
     expect(second.isDone).toBe(true);
-    expect(new Set([...first.page, ...second.page].map((row) => row._id)).size).toBe(65);
+    expect(new Set([...first.page, ...second.page].map((row) => row._id)).size).toBe(115);
     const searched = await asAdmin.query(api.readings.listByPeriodPage, {
       year: 2026,
       month: 10,
@@ -190,12 +190,12 @@ describe("staff readings period pagination", () => {
     expect(matches).toHaveLength(20);
     expect(matches.every((row) => row.code.startsWith("RD-0"))).toBe(true);
     expect(matches.every((row) => row.clientName === "Local client")).toBe(true);
-    expect(switchIds).toHaveLength(65);
+    expect(switchIds).toHaveLength(115);
     const asCustomer = t.withIdentity({ subject: customerId });
     const recent = await asCustomer.query(api.readings.recentConsumption, { clientId });
     expect(recent).toEqual({
       status: "available",
-      periods: [{ key: "2026-10", label: "10/26", kwh: 1_300 }],
+      periods: [{ key: "2026-10", label: "10/26", kwh: 2_300 }],
     });
     const foreignRecent = await asCustomer.query(api.readings.recentConsumption, { clientId: foreignClientId });
     expect(foreignRecent).toEqual({ status: "unavailable", periods: [] });

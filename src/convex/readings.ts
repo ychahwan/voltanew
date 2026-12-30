@@ -248,7 +248,7 @@ export const listByPeriodPage = query({
       throw new Error("Invalid reading period");
     }
 
-    const pageSize = Math.max(1, Math.min(args.paginationOpts.numItems, 50));
+    const pageSize = Math.max(1, Math.min(args.paginationOpts.numItems, 100));
     const search = args.search?.trim().toLocaleLowerCase();
     const sortBy = args.sortBy;
     const sortDirection = args.sortDirection ?? (sortBy ? "asc" : "desc");

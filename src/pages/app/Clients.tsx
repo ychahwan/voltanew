@@ -909,7 +909,8 @@ export default function Clients() {
             setPageBalanceClientIds(rows.map((row) => row._id))
           }
           pageSize={25}
-          maxPageSize={25}
+          pageSizeChoices={[25, 50, 100]}
+          maxPageSize={100}
           totalRecordCount={exactTotalForUnfilteredQuery(
             overviewCounts?.clientCount,
             overviewCounts?.available,

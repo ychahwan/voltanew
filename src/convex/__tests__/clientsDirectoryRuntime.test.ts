@@ -107,7 +107,7 @@ describe("client directory pagination runtime", () => {
     const first = await asAdmin.query(api.clients.directoryPage, {
       paginationOpts: { numItems: 5_000, cursor: null },
     });
-    expect(first.page).toHaveLength(25);
+    expect(first.page).toHaveLength(100);
     expect(first.isDone).toBe(false);
     expect(first.page.some((client) => "balanceDue" in client)).toBe(false);
     const withAsset = first.page.find((client) => client.code === "CL-0");

@@ -410,7 +410,8 @@ export default function Readings() {
             rows={readings}
             rowKey={(r) => r._id}
             pageSize={pageSize}
-            maxPageSize={50}
+            pageSizeChoices={[25, 50, 100]}
+            maxPageSize={100}
             totalRecordCount={debouncedSearch || sort ? undefined : readingCount?.totalRecordCount}
             isLoading={readingPage === undefined}
             cursorNavigation={{
