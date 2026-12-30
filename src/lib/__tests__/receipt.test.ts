@@ -67,6 +67,27 @@ describe("financial print wording", () => {
     expect(html).toContain("Hagop Generators");
   });
 
+  it("prints TV and Internet cable snapshots with their unit rate and quantity", () => {
+    const html = receiptHtml({
+      ...bill,
+      currency: "USD",
+      lines: [
+        { key: "tv:TV001", label: "TV cable TV001", unitPrice: 1200, quantity: 1, amount: 1200 },
+        { key: "internet:INT001", label: "Internet INT001 — Fiber 100GB (100 GB)", unitPrice: 5000, quantity: 1, amount: 5000 },
+      ],
+      total: 6200,
+      paidAmount: 0,
+      dueAmount: 6200,
+    }, "Tenant", "operational");
+
+    expect(html).toContain("TV cable TV001");
+    expect(html).toContain("Internet INT001 — Fiber 100GB (100 GB)");
+    expect(html).toContain("12.00 USD");
+    expect(html).toContain("50.00 USD");
+    expect(html).toContain("سعر الوحدة");
+    expect(html).toContain("العدد");
+  });
+
   it("marks a voided bill cancelled even if its remaining due is zero", () => {
     const html = receiptHtml({ ...bill, status: "void", paidAmount: 0, dueAmount: 0 }, "Tenant", "operational");
     expect(html).toContain("CANCELLED");

@@ -98,12 +98,13 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
   const accountCode = b.client?.code ?? "—";
   const clientName = [b.client?.name, b.client?.family].filter(Boolean).join(" ") || "—";
   const billNumber = b.number !== undefined ? `#${b.number}` : b._id.slice(-8).toUpperCase();
+  // shortcut: barcode bars are visual only; use a barcode encoder when scanning is required.
   const barcode = `<div class="bill-barcode" aria-hidden="true"></div>`;
   const officeLines = b.lines
-    .map((line) => `<div class="office-line"><span>${esc(line.label)}</span><strong>${billMoney(line.amount, line.amountUsd)}</strong></div>`)
+    .map((line) => `<div class="office-line"><span class="office-line-label">${esc(line.label)}</span><span class="office-line-values"><small>${billMoney(line.unitPrice, line.unitPriceUsd)} × ${line.quantity}</small><strong>${billMoney(line.amount, line.amountUsd)}</strong></span></div>`)
     .join("");
   const mainLines = b.lines
-    .map((line) => `<tr><td>${esc(line.label)}</td><td class="r">${billMoney(line.amount, line.amountUsd)}</td></tr>`)
+    .map((line) => `<tr><td>${esc(line.label)}</td><td class="r">${billMoney(line.unitPrice, line.unitPriceUsd)}</td><td class="r">${line.quantity}</td><td class="r">${billMoney(line.amount, line.amountUsd)}</td></tr>`)
     .join("");
   const amountStatus = b.status === "void"
     ? "CANCELLED — no payment due on this bill"
@@ -157,13 +158,13 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
         <p><span>العنوان:</span> ${esc([b.client?.building, b.client?.street].filter(Boolean).join(" · ") || "—")}</p>
       </div>
       <table class="receipt-lines">
-        <thead><tr><th>البيان</th><th class="r">القيمة</th></tr></thead>
+        <thead><tr><th>البيان / الخدمة</th><th class="r">سعر الوحدة</th><th class="r">العدد</th><th class="r">القيمة</th></tr></thead>
         <tbody>${mainLines}</tbody>
         <tfoot>
-          <tr class="total"><td>مجموع الإيصال / Total</td><td class="r">${billMoney(b.total, b.totalUsd)}</td></tr>
-          <tr><td>المدفوع / Paid</td><td class="r">${billMoney(b.paidAmount)}</td></tr>
-          <tr><td>${esc(amountStatus)} / Remaining due</td><td class="r">${billMoney(b.dueAmount)}</td></tr>
-          ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="2">VAT / TVA included in total</td></tr>` : ""}
+          <tr class="total"><td colspan="3">مجموع الإيصال / Total</td><td class="r">${billMoney(b.total, b.totalUsd)}</td></tr>
+          <tr><td colspan="3">المدفوع / Paid</td><td class="r">${billMoney(b.paidAmount)}</td></tr>
+          <tr><td colspan="3">${esc(amountStatus)} / Remaining due</td><td class="r">${billMoney(b.dueAmount)}</td></tr>
+          ${b.lines.some((l) => l.key === "vat") ? `<tr class="vat-note"><td colspan="4">VAT / TVA included in total</td></tr>` : ""}
         </tfoot>
       </table>
       ${paymentHistory}
@@ -279,7 +280,10 @@ export const PRINT_CSS = `
   .stub-number { margin-top: 1mm; }
   .stub-field { min-height: 8mm; border: 1px solid #cbd5df; padding: 1mm; }
   .office-lines { margin: 1mm 0; }
-  .office-line { padding: 1mm 0; }
+  .office-line { display: grid; gap: .5mm; padding: 1mm 0; }
+  .office-line-label { overflow-wrap: anywhere; }
+  .office-line-values { display: flex; justify-content: space-between; gap: 1mm; align-items: baseline; }
+  .office-line-values small { font-size: 5px; }
   .bill-office-detail .stub-total { margin-top: 1mm; }
   .bill-customer-copy { display: flex; flex-direction: column; gap: 1mm; padding: 2mm 3mm !important; font-size: 7px; line-height: 1.2; }
   .customer-header, .customer-title, .customer-code-row, .customer-footer { display: flex; align-items: center; justify-content: space-between; gap: 2mm; }
@@ -297,8 +301,10 @@ export const PRINT_CSS = `
   .receipt-lines { font-size: 7px; line-height: 1.1; }
   .receipt-lines th { padding: 1mm; font-size: 6px; }
   .receipt-lines td { padding: 1mm; }
-  .utility-bill .receipt-lines th:first-child { width: 68%; }
-  .utility-bill .receipt-lines th:last-child { width: 32%; }
+  .utility-bill .receipt-lines th:nth-child(1) { width: 42%; }
+  .utility-bill .receipt-lines th:nth-child(2) { width: 22%; }
+  .utility-bill .receipt-lines th:nth-child(3) { width: 8%; }
+  .utility-bill .receipt-lines th:nth-child(4) { width: 28%; }
   .utility-bill .receipt-lines .total td { font-size: 8px; }
   .utility-bill .money-pair { gap: 0; }
   .utility-bill .money-secondary { font-size: 6px; }
