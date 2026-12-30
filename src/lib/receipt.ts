@@ -117,7 +117,7 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
         : "لا يوجد رصيد / No balance due";
 
   return `
-  <article class="receipt utility-bill" lang="ar">
+  <article class="receipt utility-bill" lang="ar" data-station="${esc(station)}">
     <section class="bill-office-copy bill-office-summary" dir="rtl">
       <p class="copy-label">نسخة المكتب</p>
       ${barcode}
@@ -146,8 +146,8 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
 
     <section class="bill-customer-copy" dir="rtl">
       <header class="customer-header">
-        <div><h1>${esc(tenant)}</h1><p class="muted">${esc(station)} · Bill statement</p></div>
-        <div class="copy-label">نسخة المشترك</div>
+        <h1>${esc(tenant)}</h1>
+        <div class="copy-label">نسخة المشترك · Bill statement</div>
       </header>
       <div class="customer-title">
         <div><strong>إيصال اشتراك مولد كهربائي</strong><span class="muted">عن شهر: ${esc(period)}</span></div>
@@ -175,11 +175,10 @@ export function receiptHtml(b: ReceiptBill, tenant: string, station: string): st
       <footer class="customer-footer">
         <div class="stamp-box" aria-hidden="true"></div>
         <div class="footer-meta">
-          ${b.usdToLbpRate ? `<p>سعر الصرف: <strong>${b.usdToLbpRate.toLocaleString("en-US")}</strong> LBP · Rate used: 1 USD = ${b.usdToLbpRate.toLocaleString("en-US")} LBP</p>` : ""}
-          <p>تاريخ الإصدار: ${new Date().toLocaleDateString("en-GB")} · ${new Date().toLocaleDateString()}</p>
+          ${b.usdToLbpRate ? `<p>Rate used: 1 USD = ${b.usdToLbpRate.toLocaleString("en-US")} LBP</p>` : ""}
+          <p>تاريخ الإصدار: ${new Date().toLocaleDateString("en-GB")}</p>
         </div>
       </footer>
-      <p class="foot muted">كشف فاتورة ودفعاتها المعتمدة · This is not a receipt for an individual collection.</p>
     </section>
   </article>`;
 }
