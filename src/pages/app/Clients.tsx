@@ -388,6 +388,7 @@ export default function Clients() {
     {
       key: "cabinet",
       header: t("Cabinets"),
+      sortable: false,
       value: (c) => (c.cabinetCodes ?? []).join(", "),
       render: (c) =>
         !c.networkMetadataAvailable ? (
@@ -423,6 +424,7 @@ export default function Clients() {
     {
       key: "zone",
       header: t("Zone"),
+      sortable: false,
       value: (c) => c.zone ?? "",
       render: (c) =>
         !c.networkMetadataAvailable ? (
@@ -440,6 +442,7 @@ export default function Clients() {
     {
       key: "status",
       header: t("Status"),
+      sortable: false,
       value: (c) => c.status,
       render: (c) => (
         <span className="inline-flex items-center gap-1.5">
@@ -946,9 +949,6 @@ export default function Clients() {
               key === "code" ||
               key === "name" ||
               key === "phone" ||
-              key === "cabinet" ||
-              key === "zone" ||
-              key === "status" ||
               (key === "balanceDue" && totalClients !== null && totalClients <= 1_000)
             ) {
               setDirectorySort({ key, direction });
