@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { query, type MutationCtx } from "./_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./overviewAggregates";
 import { countTenantReadingPeriod } from "./overviewAggregates";
 import { readingPeriodCountsReady } from "./rollupStatus";
@@ -41,6 +41,91 @@ export const MAX_IMPORT_CHAIN_READ_ROWS = 8_000;
 export const MAX_IMPORT_WRITE_BUDGET = 7_000;
 const LEGACY_PERIOD_LIST_LIMIT = 250;
 const MAX_READING_DIRECTORY_ROWS = 1_000;
+
+async function readingsMatchingSearch(
+  ctx: QueryCtx,
+  tenantId: Id<"tenants">,
+  year: number,
+  month: number,
+  search: string,
+): Promise<Doc<"readings">[]> {
+  const terms = search.split(/\s+/).filter(Boolean);
+  const [switches, clientIds] = await Promise.all([
+    ctx.db.query("switches")
+      .withSearchIndex("search_code", (q) => q.search("code", search).eq("tenantId", tenantId))
+      .take(MAX_READING_DIRECTORY_ROWS + 1),
+    (async () => {
+      let matchingIds: Set<Id<"clients">> | undefined;
+      for (const term of terms) {
+        const [names, families] = await Promise.all([
+          ctx.db.query("clients")
+            .withSearchIndex("search_name", (q) => q.search("name", term).eq("tenantId", tenantId))
+            .take(MAX_READING_DIRECTORY_ROWS + 1),
+          ctx.db.query("clients")
+            .withSearchIndex("search_family", (q) => q.search("family", term).eq("tenantId", tenantId))
+            .take(MAX_READING_DIRECTORY_ROWS + 1),
+        ]);
+        if (names.length > MAX_READING_DIRECTORY_ROWS || families.length > MAX_READING_DIRECTORY_ROWS) {
+          throw new Error("This readings search has too many client matches; refine the search");
+        }
+        const idsForTerm = new Set([...names, ...families]
+          .filter((client) => client.tenantId === tenantId)
+          .map((client) => client._id));
+        matchingIds = matchingIds
+          ? new Set([...matchingIds].filter((id) => idsForTerm.has(id)))
+          : idsForTerm;
+        if (matchingIds.size === 0) break;
+      }
+      return matchingIds ?? new Set<Id<"clients">>();
+    })(),
+  ]);
+  if (switches.length > MAX_READING_DIRECTORY_ROWS) {
+    throw new Error("This readings search has too many switch matches; refine the search");
+  }
+
+  const matchingSwitches = switches.filter(
+    (networkSwitch) => networkSwitch.tenantId === tenantId &&
+      networkSwitch.code.toLocaleLowerCase().includes(search),
+  );
+  const matchingClients = await Promise.all([...clientIds].map(async (id) => {
+    const client = await ctx.db.get(id);
+    return client?.tenantId === tenantId &&
+      `${client.name} ${client.family ?? ""}`.trim().toLocaleLowerCase().includes(search)
+      ? client
+      : null;
+  }));
+  const clientIdsMatchingSearch = matchingClients
+    .filter((client): client is Doc<"clients"> => client !== null)
+    .map((client) => client._id);
+  const [switchReadings, clientReadings] = await Promise.all([
+    Promise.all(matchingSwitches.map((networkSwitch) =>
+      ctx.db.query("readings")
+        .withIndex("by_switch_period", (q) =>
+          q.eq("switchId", networkSwitch._id).eq("year", year).eq("month", month),
+        )
+        .first(),
+    )),
+    Promise.all(clientIdsMatchingSearch.map(async (clientId) => {
+      const rows = await ctx.db.query("readings")
+        .withIndex("by_client_period", (q) =>
+          q.eq("clientId", clientId).eq("year", year).eq("month", month),
+        )
+        .take(MAX_READING_DIRECTORY_ROWS + 1);
+      if (rows.length > MAX_READING_DIRECTORY_ROWS) {
+        throw new Error("This readings search has too many matching readings; refine the search");
+      }
+      return rows;
+    })),
+  ]);
+  const rows = new Map<string, Doc<"readings">>();
+  for (const reading of [...switchReadings, ...clientReadings.flat()]) {
+    if (reading?.tenantId === tenantId) rows.set(String(reading._id), reading);
+  }
+  if (rows.size > MAX_READING_DIRECTORY_ROWS) {
+    throw new Error("This readings search has too many matching readings; refine the search");
+  }
+  return [...rows.values()];
+}
 
 async function assertReadingAssociation(
   ctx: MutationCtx,
@@ -254,12 +339,14 @@ export const listByPeriodPage = query({
     const sortDirection = args.sortDirection ?? (sortBy ? "asc" : "desc");
     const needsCustomOrder = Boolean(search || sortBy);
     if (needsCustomOrder) {
-      const candidates = await ctx.db.query("readings")
-        .withIndex("by_tenant_period", (q) =>
-          q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
-        )
-        .take(MAX_READING_DIRECTORY_ROWS + 1);
-      if (candidates.length > MAX_READING_DIRECTORY_ROWS) {
+      const candidates = search
+        ? await readingsMatchingSearch(ctx, tenantId, args.year, args.month, search)
+        : await ctx.db.query("readings")
+            .withIndex("by_tenant_period", (q) =>
+              q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
+            )
+            .take(MAX_READING_DIRECTORY_ROWS + 1);
+      if (!search && candidates.length > MAX_READING_DIRECTORY_ROWS) {
         throw new Error("This readings search or sort exceeds its safe 1,000-row limit; refine the search or use the default order");
       }
       const rows = await Promise.all(candidates.map(async (reading) => {

@@ -216,4 +216,102 @@ describe("staff readings period pagination", () => {
     expect(page.page).toEqual([]);
     expect(page.isDone).toBe(true);
   });
+
+  it("searches matching indexed switches and clients when the period has over 1,000 readings", async () => {
+    const t = convexTest(schema, modules);
+    const { adminId, switchId } = await t.run(async (ctx) => {
+      const tenantId = await ctx.db.insert("tenants", { name: "Large readings tenant", createdAt: 1 });
+      const adminId = await ctx.db.insert("users", { role: "tenant_admin", tenantId });
+      const cabinetId = await ctx.db.insert("cabinets", {
+        tenantId,
+        kind: "electricity",
+        name: "Large readings cabinet",
+        code: "EL-LARGE",
+        location: "Test",
+        status: "operational",
+      });
+      const clientId = await ctx.db.insert("clients", {
+        tenantId,
+        name: "Bulk client",
+        address: "Test",
+        code: "CL-BULK",
+        status: "active",
+        balanceDue: 0,
+        createdAt: 1,
+      });
+      for (let index = 0; index < 1_001; index += 1) {
+        const id = await ctx.db.insert("switches", {
+          tenantId,
+          cabinetId,
+          clientId,
+          code: `RD-${String(index).padStart(4, "0")}`,
+          cableCode: `EL-${index}`,
+          type: "10A",
+          billingMode: "consumption",
+          status: "active",
+        });
+        await ctx.db.insert("readings", {
+          tenantId,
+          switchId: id,
+          clientId,
+          year: 2026,
+          month: 10,
+          prevValue: 100,
+          currValue: 120,
+          kwh: 20,
+          recordedBy: adminId,
+          createdAt: index,
+        });
+      }
+      const targetClientId = await ctx.db.insert("clients", {
+        tenantId,
+        name: "Search target",
+        address: "Test",
+        code: "CL-TARGET",
+        status: "active",
+        balanceDue: 0,
+        createdAt: 2,
+      });
+      const switchId = await ctx.db.insert("switches", {
+        tenantId,
+        cabinetId,
+        clientId: targetClientId,
+        code: "TARGET-READING",
+        cableCode: "EL-TARGET",
+        type: "10A",
+        billingMode: "consumption",
+        status: "active",
+      });
+      await ctx.db.insert("readings", {
+        tenantId,
+        switchId,
+        clientId: targetClientId,
+        year: 2026,
+        month: 10,
+        prevValue: 100,
+        currValue: 120,
+        kwh: 20,
+        recordedBy: adminId,
+        createdAt: 2,
+      });
+      return { adminId, switchId };
+    });
+
+    const asAdmin = t.withIdentity({ subject: adminId });
+    const pageArgs = { year: 2026, month: 10, paginationOpts: { numItems: 25, cursor: null } };
+    await expect(asAdmin.query(api.readings.listByPeriodPage, {
+      ...pageArgs,
+      search: "TARGET-READING",
+    })).resolves.toMatchObject({
+      page: [{ switchId, switchCode: "TARGET-READING", clientName: "Search target" }],
+      isDone: true,
+    });
+    await expect(asAdmin.query(api.readings.listByPeriodPage, {
+      ...pageArgs,
+      search: "Search target",
+    })).resolves.toMatchObject({
+      page: [{ switchId, switchCode: "TARGET-READING", clientName: "Search target" }],
+      isDone: true,
+    });
+  }, 30_000);
 });

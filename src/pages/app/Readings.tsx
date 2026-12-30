@@ -401,59 +401,55 @@ export default function Readings() {
         />
       </div>
 
-      {readingPage === undefined ? (
-        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
-      ) : (
-        <div className="rounded-2xl border bg-card p-4 shadow-sm">
-          <DataTable
-            columns={visibleColumns}
-            rows={readings}
-            rowKey={(r) => r._id}
-            pageSize={pageSize}
-            pageSizeChoices={[25, 50, 100]}
-            maxPageSize={100}
-            totalRecordCount={debouncedSearch || sort ? undefined : readingCount?.totalRecordCount}
-            isLoading={readingPage === undefined}
-            cursorNavigation={{
-              pageNumber: activeCursor.pageIndex + 1,
-              canPrevious: activeCursor.pageIndex > 0,
-              canNext: Boolean(readingPage && !readingPage.isDone),
-              onPrevious: () => setCursorState((state) =>
-                getPreviousCursorPageState(state, queryKey),
-              ),
-              onNext: () => {
-                if (!readingPage || readingPage.isDone) return;
-                setCursorState((state) =>
-                  getNextCursorPageState(state, queryKey, readingPage.continueCursor),
-                );
-              },
-              onPageSizeChange: setPageSize,
-            }}
-            serverSearch={Boolean(search.trim())}
-            serverSort
-            onServerSortChange={(key, direction) => {
-              switch (key) {
-                case "switch":
-                case "client":
-                case "prev":
-                case "curr":
-                case "kwh":
-                case "via":
-                  setSort({ key, direction });
-                  break;
-              }
-            }}
-            onSearchChange={setSearch}
-            searchPlaceholder={t("Search switch or client…")}
-            emptyState={
-              <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
-                <Gauge className="size-6" />
-                {t("No readings for this period.")}
-              </span>
+      <div className="rounded-2xl border bg-card p-4 shadow-sm">
+        <DataTable
+          columns={visibleColumns}
+          rows={readings}
+          rowKey={(r) => r._id}
+          pageSize={pageSize}
+          pageSizeChoices={[25, 50, 100]}
+          maxPageSize={100}
+          totalRecordCount={debouncedSearch || sort ? undefined : readingCount?.totalRecordCount}
+          isLoading={readingPage === undefined}
+          cursorNavigation={{
+            pageNumber: activeCursor.pageIndex + 1,
+            canPrevious: activeCursor.pageIndex > 0,
+            canNext: Boolean(readingPage && !readingPage.isDone),
+            onPrevious: () => setCursorState((state) =>
+              getPreviousCursorPageState(state, queryKey),
+            ),
+            onNext: () => {
+              if (!readingPage || readingPage.isDone) return;
+              setCursorState((state) =>
+                getNextCursorPageState(state, queryKey, readingPage.continueCursor),
+              );
+            },
+            onPageSizeChange: setPageSize,
+          }}
+          serverSearch={Boolean(search.trim())}
+          serverSort
+          onServerSortChange={(key, direction) => {
+            switch (key) {
+              case "switch":
+              case "client":
+              case "prev":
+              case "curr":
+              case "kwh":
+              case "via":
+                setSort({ key, direction });
+                break;
             }
-          />
-        </div>
-      )}
+          }}
+          onSearchChange={setSearch}
+          searchPlaceholder={t("Search switch or client…")}
+          emptyState={
+            <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+              <Gauge className="size-6" />
+              {t("No readings for this period.")}
+            </span>
+          }
+        />
+      </div>
 
     </div>
   );
