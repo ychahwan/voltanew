@@ -1,7 +1,7 @@
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
+import { useQuery, useMutation } from "convex/react";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "react-router";
 import { friendlyError } from "@/lib/auth-error";
@@ -29,6 +29,12 @@ import { ROLES } from "@/convex/schema";
 import { usePeriod } from "@/hooks/use-period";
 import { MONTH_NAMES } from "@/lib/format";
 import { LIMITS } from "@/lib/limits";
+import {
+  getCursorPageState,
+  getNextCursorPageState,
+  getPreviousCursorPageState,
+  type CursorPageState,
+} from "@/lib/data-table-pagination";
 import { useLanguage } from "@/lib/i18n";
 import { FileSpreadsheet, Gauge, Pencil, Plus, Sparkles, Trash2, Zap } from "lucide-react";
 
@@ -47,13 +53,36 @@ export default function Readings() {
   const period = usePeriod();
   const year = period.year;
   const month = period.month;
-  const readingPages = usePaginatedQuery(
-    api.readings.listByPeriodPage,
-    { year, month },
-    { initialNumItems: 50 },
-  );
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [pageSize, setPageSize] = useState(25);
+  const [sort, setSort] = useState<{
+    key: "switch" | "client" | "prev" | "curr" | "kwh" | "via";
+    direction: "asc" | "desc";
+  } | null>(null);
+  const [cursorState, setCursorState] = useState<CursorPageState>({
+    queryKey: "",
+    cursors: [null],
+    pageIndex: 0,
+  });
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const queryKey = JSON.stringify([year, month, debouncedSearch, sort, pageSize]);
+  const activeCursor = getCursorPageState(cursorState, queryKey);
+  const readingPage = useQuery(api.readings.listByPeriodPage, {
+    year,
+    month,
+    paginationOpts: {
+      cursor: activeCursor.cursors[activeCursor.pageIndex] ?? null,
+      numItems: pageSize,
+    },
+    ...(debouncedSearch.length >= 2 ? { search: debouncedSearch } : {}),
+    ...(sort ? { sortBy: sort.key, sortDirection: sort.direction } : {}),
+  });
   const readingCount = useQuery(api.readings.directoryCountByPeriod, { year, month });
-  const readings = readingPages.results;
+  const readings = readingPage?.page ?? [];
   const recordReading = useMutation(api.readings.record);
   const updateReading = useMutation(api.readings.update);
   const removeReading = useMutation(api.readings.remove);
@@ -372,7 +401,7 @@ export default function Readings() {
         />
       </div>
 
-      {readingPages.status === "LoadingFirstPage" ? (
+      {readingPage === undefined ? (
         <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
       ) : (
         <div className="rounded-2xl border bg-card p-4 shadow-sm">
@@ -380,12 +409,40 @@ export default function Readings() {
             columns={visibleColumns}
             rows={readings}
             rowKey={(r) => r._id}
-            pageSize={50}
+            pageSize={pageSize}
             maxPageSize={50}
-            totalRecordCount={readingCount?.totalRecordCount}
-            hasMoreRows={readingPages.status === "CanLoadMore"}
-            isLoadingMore={readingPages.status === "LoadingMore"}
-            onLoadMore={(pageSize) => readingPages.loadMore(pageSize)}
+            totalRecordCount={debouncedSearch || sort ? undefined : readingCount?.totalRecordCount}
+            isLoading={readingPage === undefined}
+            cursorNavigation={{
+              pageNumber: activeCursor.pageIndex + 1,
+              canPrevious: activeCursor.pageIndex > 0,
+              canNext: Boolean(readingPage && !readingPage.isDone),
+              onPrevious: () => setCursorState((state) =>
+                getPreviousCursorPageState(state, queryKey),
+              ),
+              onNext: () => {
+                if (!readingPage || readingPage.isDone) return;
+                setCursorState((state) =>
+                  getNextCursorPageState(state, queryKey, readingPage.continueCursor),
+                );
+              },
+              onPageSizeChange: setPageSize,
+            }}
+            serverSearch={Boolean(search.trim())}
+            serverSort
+            onServerSortChange={(key, direction) => {
+              switch (key) {
+                case "switch":
+                case "client":
+                case "prev":
+                case "curr":
+                case "kwh":
+                case "via":
+                  setSort({ key, direction });
+                  break;
+              }
+            }}
+            onSearchChange={setSearch}
             searchPlaceholder={t("Search switch or client…")}
             emptyState={
               <span className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
@@ -394,13 +451,6 @@ export default function Readings() {
               </span>
             }
           />
-          {readings.length > 0 && (
-            <p className="mt-3 text-center text-xs text-muted-foreground">
-              {readingCount?.totalRecordCount !== undefined
-                ? t("Showing {loaded} of {total} readings", { loaded: readings.length, total: readingCount.totalRecordCount })
-                : t("Showing {count} loaded readings; exact total is temporarily unavailable.", { count: readings.length })}
-            </p>
-          )}
         </div>
       )}
 

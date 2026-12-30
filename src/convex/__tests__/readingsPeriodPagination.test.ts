@@ -139,6 +139,46 @@ describe("staff readings period pagination", () => {
     expect(second.page).toHaveLength(15);
     expect(second.isDone).toBe(true);
     expect(new Set([...first.page, ...second.page].map((row) => row._id)).size).toBe(65);
+    const searched = await asAdmin.query(api.readings.listByPeriodPage, {
+      year: 2026,
+      month: 10,
+      search: "rd-064",
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    expect(searched.page.map((row) => row.switchCode)).toEqual(["RD-064"]);
+    const searchedByClient = await asAdmin.query(api.readings.listByPeriodPage, {
+      year: 2026,
+      month: 10,
+      search: "Local client",
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    expect(searchedByClient.page).toHaveLength(25);
+    expect(searchedByClient.isDone).toBe(false);
+    const crossTenantSearch = await asAdmin.query(api.readings.listByPeriodPage, {
+      year: 2026,
+      month: 10,
+      search: "Foreign",
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    expect(crossTenantSearch.page).toEqual([]);
+    const sorted = await asAdmin.query(api.readings.listByPeriodPage, {
+      year: 2026,
+      month: 10,
+      sortBy: "switch",
+      sortDirection: "asc",
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    expect(sorted.page.map((row) => row.switchCode)).toEqual(
+      Array.from({ length: 25 }, (_, index) => `RD-${String(index).padStart(3, "0")}`),
+    );
+    const sortedNext = await asAdmin.query(api.readings.listByPeriodPage, {
+      year: 2026,
+      month: 10,
+      sortBy: "switch",
+      sortDirection: "asc",
+      paginationOpts: { numItems: 25, cursor: sorted.continueCursor },
+    });
+    expect(sortedNext.page[0]?.switchCode).toBe("RD-025");
     const switchHistory = await asAdmin.query(api.readings.forSwitchPage, {
       switchId: switchIds[0]!,
       paginationOpts: { numItems: 5_000, cursor: null },

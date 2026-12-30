@@ -40,6 +40,7 @@ export const MAX_READING_CHAIN_ROWS = 1_000;
 export const MAX_IMPORT_CHAIN_READ_ROWS = 8_000;
 export const MAX_IMPORT_WRITE_BUDGET = 7_000;
 const LEGACY_PERIOD_LIST_LIMIT = 250;
+const MAX_READING_DIRECTORY_ROWS = 1_000;
 
 async function assertReadingAssociation(
   ctx: MutationCtx,
@@ -225,6 +226,16 @@ export const listByPeriodPage = query({
     year: v.number(),
     month: v.number(),
     paginationOpts: paginationOptsValidator,
+    search: v.optional(v.string()),
+    sortBy: v.optional(v.union(
+      v.literal("switch"),
+      v.literal("client"),
+      v.literal("prev"),
+      v.literal("curr"),
+      v.literal("kwh"),
+      v.literal("via"),
+    )),
+    sortDirection: v.optional(v.union(v.literal("asc"), v.literal("desc"))),
   },
   handler: async (ctx, args) => {
     const { tenantId, user } = await requireTenantId(ctx);
@@ -237,6 +248,72 @@ export const listByPeriodPage = query({
       throw new Error("Invalid reading period");
     }
 
+    const pageSize = Math.max(1, Math.min(args.paginationOpts.numItems, 50));
+    const search = args.search?.trim().toLocaleLowerCase();
+    const sortBy = args.sortBy;
+    const sortDirection = args.sortDirection ?? (sortBy ? "asc" : "desc");
+    const needsCustomOrder = Boolean(search || sortBy);
+    if (needsCustomOrder) {
+      const candidates = await ctx.db.query("readings")
+        .withIndex("by_tenant_period", (q) =>
+          q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
+        )
+        .take(MAX_READING_DIRECTORY_ROWS + 1);
+      if (candidates.length > MAX_READING_DIRECTORY_ROWS) {
+        throw new Error("This readings search or sort exceeds its safe 1,000-row limit; refine the search or use the default order");
+      }
+      const rows = await Promise.all(candidates.map(async (reading) => {
+        const [networkSwitch, client] = await Promise.all([
+          ctx.db.get(reading.switchId),
+          ctx.db.get(reading.clientId),
+        ]);
+        const validSwitch = networkSwitch?.tenantId === tenantId && networkSwitch.clientId === reading.clientId
+          ? networkSwitch
+          : null;
+        const validClient = client?.tenantId === tenantId ? client : null;
+        return {
+          ...reading,
+          switchCode: validSwitch?.code ?? reading.switchId,
+          clientName: validClient ? `${validClient.name} ${validClient.family ?? ""}`.trim() : reading.clientId,
+        };
+      }));
+      const matchingRows = search
+        ? rows.filter((row) => `${row.switchCode} ${row.clientName}`.toLocaleLowerCase().includes(search))
+        : rows;
+      const valueFor = (row: (typeof rows)[number]) => {
+        switch (sortBy) {
+          case "switch": return row.switchCode;
+          case "client": return row.clientName;
+          case "prev": return row.prevValue;
+          case "curr": return row.currValue;
+          case "kwh": return row.kwh;
+          case "via": return row.via ?? "manual";
+          default: return row._creationTime;
+        }
+      };
+      matchingRows.sort((left, right) => {
+        const a = valueFor(left);
+        const b = valueFor(right);
+        const compared = typeof a === "number" && typeof b === "number"
+          ? a - b
+          : String(a).localeCompare(String(b), undefined, { numeric: true });
+        const directed = sortDirection === "desc" ? -compared : compared;
+        return directed || String(left._id).localeCompare(String(right._id));
+      });
+      const cursor = args.paginationOpts.cursor;
+      const offset = cursor === null ? 0 : Number(cursor);
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > matchingRows.length) {
+        throw new Error("Invalid readings cursor");
+      }
+      const page = matchingRows.slice(offset, offset + pageSize);
+      const nextOffset = offset + page.length;
+      return {
+        page,
+        isDone: nextOffset >= matchingRows.length,
+        continueCursor: String(nextOffset),
+      };
+    }
+
     const result = await ctx.db.query("readings")
       .withIndex("by_tenant_period", (q) =>
         q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
@@ -244,7 +321,7 @@ export const listByPeriodPage = query({
       .order("desc")
       .paginate({
         ...args.paginationOpts,
-        numItems: Math.max(1, Math.min(args.paginationOpts.numItems, 50)),
+        numItems: pageSize,
       });
 
     const page = await Promise.all(result.page.map(async (reading) => {
