@@ -331,7 +331,7 @@ export const PRINT_CSS = `
   body { font-family: Arial, "IBM Plex Sans Arabic", sans-serif; color: #000; background: #eef2f5; padding: 12px 8px; }
   .receipt { background: #fff; width: 100%; max-width: 210mm; margin: 0 auto 16px; padding: 4mm; border: 1px solid #d9e0e6; }
   .utility-bill { direction: rtl; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); width: 202mm; height: 90mm; overflow: hidden; color: #000; font-family: Arial, "IBM Plex Sans Arabic", sans-serif; font-size: 8pt; line-height: 1.12; }
-  .statement-main { min-width: 0; min-height: 0; padding: 2mm 2.5mm; display: flex; flex-direction: column; gap: 0; }
+  .statement-main { min-width: 0; min-height: 0; padding: 2mm 2.5mm; display: flex; flex-direction: column; gap: .35mm; }
   .statement-office { min-width: 0; min-height: 0; padding: 2mm 2mm 1.5mm; border-right: 2px dashed #000; display: flex; flex-direction: column; gap: 1mm; }
   .statement-header { display: grid; grid-template-columns: 1fr 1.2fr 1fr; align-items: center; gap: 1mm; padding-bottom: .6mm; border-bottom: 2px solid #000; }
   .statement-company { min-width: 0; overflow-wrap: anywhere; }
@@ -346,7 +346,7 @@ export const PRINT_CSS = `
   .statement-details { min-width: 0; display: grid; grid-template-columns: 1.5fr 1fr; gap: 2mm; }
   .statement-details:not(.has-electricity) { grid-template-columns: 1fr; }
   .subscriber-details, .electricity-details { min-width: 0; }
-  .detail-row, .office-row { min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: 0; border-bottom: 1px solid #ccc; }
+  .detail-row, .office-row { min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: .25mm 0; border-bottom: 1px solid #ccc; }
   .detail-row strong, .office-row strong { min-width: 0; max-width: 72%; overflow-wrap: anywhere; text-align: left; }
   .reading-boxes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8mm; }
   .reading-box { min-width: 0; padding: .4mm; border: 1px solid #000; display: grid; justify-items: center; gap: .2mm; }
@@ -355,7 +355,7 @@ export const PRINT_CSS = `
   .reading-used { border-width: 2px; }
   .reading-used strong { font-size: 12pt; }
   .charge-rows { min-width: 0; display: grid; align-content: start; }
-  .statement-row { min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: 0; line-height: 1.05; border-bottom: 1px solid #ccc; }
+  .statement-row { min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: .25mm 0; border-bottom: 1px solid #ccc; }
   .statement-row span { min-width: 0; overflow-wrap: anywhere; }
   .statement-row strong { white-space: nowrap; }
   .statement-subtotal { font-weight: 700; border-bottom: 1px solid #000; }
@@ -425,7 +425,7 @@ export const PREVIEW_CSS = `
   .receipt-preview { font-family: Arial, "IBM Plex Sans Arabic", sans-serif; color: #000; }
   .receipt-preview .receipt { background: #fff; width: 100%; max-width: 210mm; margin: 0 auto 16px; padding: 4mm; border: 1px solid #d9e0e6; font-size: 8pt; }
   .receipt-preview article.receipt.utility-bill { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); width: 100%; max-width: var(--receipt-content-width, 202mm); height: auto; min-height: 0; aspect-ratio: var(--receipt-ratio-width, 202) / var(--receipt-ratio-height, 90); padding: 0; overflow: hidden; }
-  .receipt-preview .statement-main { min-width: 0; min-height: 0; padding: 2mm 2.5mm; display: flex; flex-direction: column; gap: 0; }
+  .receipt-preview .statement-main { min-width: 0; min-height: 0; padding: 2mm 2.5mm; display: flex; flex-direction: column; gap: .35mm; }
   .receipt-preview .statement-office { min-width: 0; min-height: 0; padding: 2mm 2mm 1.5mm; border-right: 2px dashed #000; display: flex; flex-direction: column; gap: 1mm; }
   .receipt-preview .statement-header { display: grid; grid-template-columns: 1fr 1.2fr 1fr; align-items: center; gap: 1mm; padding-bottom: .6mm; border-bottom: 2px solid #000; }
   .receipt-preview .statement-company { min-width: 0; overflow-wrap: anywhere; }
@@ -440,7 +440,7 @@ export const PREVIEW_CSS = `
   .receipt-preview .statement-details { min-width: 0; display: grid; grid-template-columns: 1.5fr 1fr; gap: 2mm; }
   .receipt-preview .statement-details:not(.has-electricity) { grid-template-columns: 1fr; }
   .receipt-preview .subscriber-details, .receipt-preview .electricity-details { min-width: 0; }
-  .receipt-preview .detail-row, .receipt-preview .office-row { min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: 0; border-bottom: 1px solid #ccc; }
+  .receipt-preview .detail-row, .receipt-preview .office-row { min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: .25mm 0; border-bottom: 1px solid #ccc; }
   .receipt-preview .detail-row strong, .receipt-preview .office-row strong { min-width: 0; max-width: 72%; overflow-wrap: anywhere; text-align: left; }
   .receipt-preview .reading-boxes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8mm; }
   .receipt-preview .reading-box { min-width: 0; padding: .4mm; border: 1px solid #000; display: grid; justify-items: center; gap: .2mm; }
@@ -449,7 +449,7 @@ export const PREVIEW_CSS = `
   .receipt-preview .reading-used { border-width: 2px; }
   .receipt-preview .reading-used strong { font-size: 12pt; }
   .receipt-preview .charge-rows { min-width: 0; display: grid; align-content: start; }
-  .receipt-preview .statement-row { min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: 0; line-height: 1.05; border-bottom: 1px solid #ccc; }
+  .receipt-preview .statement-row { min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: .25mm 0; border-bottom: 1px solid #ccc; }
   .receipt-preview .statement-row span { min-width: 0; overflow-wrap: anywhere; }
   .receipt-preview .statement-row strong { white-space: nowrap; }
   .receipt-preview .statement-subtotal { font-weight: 700; border-bottom: 1px solid #000; }

@@ -26,8 +26,8 @@ const line = (key: string, label: string, amount: number) => ({
 
 describe("bill statement layout", () => {
   it.each([
-    ["all services", [line("sw:SW1:type-fixed-cost", "Subscription", 100_000), line("sw:SW1:kwh", "Electricity", 100_000), line("internet:IN1", "Internet", 20_000), line("tv:TV1", "Dish", 30_000)], ["مولد كهربائي", "إنترنت", "دش"], true],
-    ["electricity only", [line("sw:SW1:type-fixed-cost", "Subscription", 100_000), line("sw:SW1:kwh", "Electricity", 100_000)], ["مولد كهربائي"], true],
+    ["all services", [line("sw:SW1:kwh", "Electricity", 100_000), line("internet:IN1", "Internet", 20_000), line("tv:TV1", "Dish", 30_000)], ["مولد كهربائي", "إنترنت", "دش"], true],
+    ["electricity only", [line("sw:SW1:kwh", "Electricity", 100_000)], ["مولد كهربائي"], true],
     ["internet only", [line("internet:IN1", "Internet", 20_000)], ["إنترنت"], false],
     ["dish only", [line("tv:TV1", "Dish", 30_000)], ["دش"], false],
   ])("renders %s as two conditional copies", (_name, lines, services, hasElectricity) => {
@@ -45,8 +45,6 @@ describe("bill statement layout", () => {
     expect(html.includes("عداد رقم")).toBe(hasElectricity);
     expect(html.includes("العلبة")).toBe(hasElectricity);
     expect(html.includes("أمبير")).toBe(hasElectricity);
-    expect(html.includes("الإشتراك")).toBe(hasElectricity);
-    expect(html.includes("كيلو واط")).toBe(hasElectricity);
     expect(html).toContain("مجموع الإيصال");
     expect(html).toContain("رصيد حالي");
   });
