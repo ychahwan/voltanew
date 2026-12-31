@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createPrivateKey, createPublicKey } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { hasSinglePageRewrite, resolveDeploymentConfig } from "./deploy-render-config.mjs";
 
 const scriptPath = fileURLToPath(new URL("./deploy-render.mjs", import.meta.url));
+const authKeyGeneratorPath = fileURLToPath(new URL("./generate-auth-keys.mjs", import.meta.url));
 const validEnv = {
   RENDER_API_KEY: "render-key",
   RENDER_DEV_SERVICE_ID: "srv-dev",
@@ -86,12 +88,43 @@ test("preflight CLI validates configuration without contacting Render", () => {
 
 test("npm deploy commands run preflight before Convex deployment", () => {
   const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  for (const [scriptName, target, convexCommand] of [
-    ["deploy:render:dev", "dev", "convex dev"],
-    ["deploy:render:prod", "prod", "convex deploy"],
+  for (const [scriptName, target, convexCommand, envFile] of [
+    ["deploy:render:dev", "dev", "convex dev", ".env.local"],
+    ["deploy:render:prod", "prod", "convex deploy", ".env.render"],
   ]) {
     const command = packageJson.scripts[scriptName];
     assert.ok(command.indexOf(`preflight ${target}`) >= 0);
     assert.ok(command.indexOf(`preflight ${target}`) < command.indexOf(convexCommand));
+    assert.ok(command.includes(`--env-file ${envFile}`));
   }
+  assert.match(packageJson.scripts["convex:deploy:coolify"], /--env-file \.env\.coolify/);
+  assert.match(packageJson.scripts["build:coolify"], /--mode coolify/);
+  assert.match(packageJson.scripts["auth:generate-keys"], /generate-auth-keys\.mjs/);
+});
+
+test("auth key generator prints a matching RSA private key and JWKS", () => {
+  const generated = spawnSync(process.execPath, [authKeyGeneratorPath], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(generated.status, 0, generated.stderr);
+
+  const lines = generated.stdout.split(/\r?\n/);
+  const privateLine = lines.find((line) => line.startsWith("JWT_PRIVATE_KEY="));
+  const jwksLine = lines.find((line) => line.startsWith("JWKS="));
+  assert.ok(privateLine, "JWT_PRIVATE_KEY output is missing");
+  assert.ok(jwksLine, "JWKS output is missing");
+  const privateKey = JSON.parse(privateLine.slice("JWT_PRIVATE_KEY=".length));
+  const jwks = JSON.parse(JSON.parse(jwksLine.slice("JWKS=".length)));
+  const match = privateKey.match(
+    /^(-----BEGIN PRIVATE KEY-----) ([A-Za-z0-9+/= ]+) (-----END PRIVATE KEY-----)$/,
+  );
+  assert.ok(match, "private key must be single-line PKCS8 PEM");
+  assert.equal(jwks.keys?.length, 1);
+  assert.equal(jwks.keys[0].kty, "RSA");
+
+  const pem = `${match[1]}\n${match[2].replaceAll(" ", "\n")}\n${match[3]}\n`;
+  const derived = createPublicKey(createPrivateKey(pem)).export({ format: "jwk" });
+  assert.equal(derived.n, jwks.keys[0].n);
+  assert.equal(derived.e, jwks.keys[0].e);
 });

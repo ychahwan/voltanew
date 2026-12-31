@@ -55,6 +55,8 @@ There are two separate environments. They have different data.
 
 Always check which environment you are touching before you run a command. **Prod changes real customer data.**
 
+`.env.coolify` is a separate deployment target for Coolify. It does not replace `.env.render`; `deploy:render:prod` continues to use `.env.render`.
+
 ## 3. First-time setup
 
 ### 3.1 Install these tools
@@ -98,6 +100,17 @@ CONVEX_DEPLOY_KEY=<prod deploy key from the Convex dashboard>
 RENDER_API_KEY=<from the Render dashboard>
 RENDER_PROD_SERVICE_ID=<Render prod site id>
 ```
+
+`.env.coolify` (Coolify deployment):
+
+```bash
+VITE_CONVEX_URL=<Convex URL for this deployment>
+VITE_CONVEX_SITE_URL=<Convex site URL for this deployment>
+CONVEX_DEPLOYMENT=<deployment name and environment>
+CONVEX_DEPLOY_KEY=<deploy key for this deployment>
+```
+
+Do not put Render credentials in `.env.coolify`. Coolify should use `pnpm build:coolify` as its website build command when it builds this Vite app.
 
 Where to find the values:
 
@@ -219,6 +232,15 @@ npx convex dev --env-file .env.local --once      # dev
 npx convex deploy --env-file .env.render         # prod
 ```
 
+For a separate Coolify deployment target, run:
+
+```bash
+pnpm convex:deploy:coolify  # deploys Convex using .env.coolify
+pnpm build:coolify           # builds Vite using .env.coolify
+```
+
+These commands do not change or trigger the Render production service. Coolify controls when its website service builds and publishes.
+
 ## 7. Build and publish the Android app (APK)
 
 The APK is too large for git, so it is stored in **Convex file storage**. People download it from a stable link:
@@ -284,7 +306,7 @@ pnpm aab:prod
 
 ## 8. Manage Convex (backend and data)
 
-Add `--env-file .env.local` for dev or `--env-file .env.render` for prod to every command below.
+Add `--env-file .env.local` for dev, `--env-file .env.render` for Render prod, or `--env-file .env.coolify` for the Coolify target to every command below.
 
 ### Look around
 
@@ -294,6 +316,7 @@ npx convex logs --env-file .env.local           # live function logs
 npx convex data --env-file .env.local           # list tables
 npx convex data jobLogs --env-file .env.local   # show rows of one table
 npx convex insights --env-file .env.local       # find slow or costly functions
+npx convex logs --env-file .env.coolify         # inspect the Coolify Convex deployment
 ```
 
 The dashboard also has the **Usage** page. Watch **Database I/O**, because the Pro plan includes 2 GB per month.
@@ -326,6 +349,7 @@ npx convex env get NAME --env-file .env.local
 npx convex env set NAME "value" --env-file .env.local
 # If the value starts with dashes (like JWT_PRIVATE_KEY), put -- before the name:
 npx convex env set --env-file .env.local -- JWT_PRIVATE_KEY "$VALUE"
+npx convex env list --env-file .env.coolify     # inspect its Convex variables
 ```
 
 ### Scheduled jobs (cron)
@@ -356,9 +380,21 @@ Keeping these intervals long keeps database usage low.
 
 ### Rules
 
-- Keep `.env.local` and `.env.render` private. Never put them in git, chat or email.
+- Keep `.env.local`, `.env.render`, and `.env.coolify` private. Never put them in git, chat or email.
 - If a key leaks, **rotate it** in its dashboard (Convex, Render, WhatsApp, AI provider) and update the files.
 - Dev and prod use different keys. Do not mix them.
+
+### Generate auth keys for a new Convex deployment
+
+Convex Auth needs a matching RSA private key (`JWT_PRIVATE_KEY`) and public key set (`JWKS`). Generate both together. Do not reuse keys from another deployment, and do not replace keys on an existing deployment unless you intend to invalidate its existing sign-in tokens.
+
+From this project folder, run the package action. It prints the two `.env` lines and does not write a file:
+
+```bash
+pnpm auth:generate-keys
+```
+
+Copy both output lines into the new deployment's private environment configuration (for example, `.env.coolify` if that file is used to configure the Convex deployment). The variables must reach the **Convex functions runtime**; setting them only on the website container does not configure Convex. Keep the private key out of Git and browser/client variables. The keys should be set together on the same deployment. See the [Convex Auth manual key setup](https://labs.convex.dev/auth/setup/manual#configure-private-and-public-key).
 
 ## 10. Move to a new Convex project
 
