@@ -1,4 +1,5 @@
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, useConvex } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -93,9 +94,12 @@ import { BillDetailDialog, type Bill } from "./bills/bill-detail-dialog";
 import { BillVoidDialog } from "./bills/bill-void-dialog";
 import { BillOverrideDialog } from "./bills/bill-override-dialog";
 
+const MAX_BILLS_PER_PRINT = 500;
+
 export default function Bills() {
   const { t, lang } = useLanguage();
   const { user } = useAuth();
+  const convex = useConvex();
   const settings = useQuery(api.settings.get, {});
   const displayCurrency = settings?.currency ?? "LBP";
   const role = user?.role;
@@ -190,6 +194,81 @@ export default function Bills() {
     ),
   );
   const [assigning, setAssigning] = useState(false);
+  const [printingAll, setPrintingAll] = useState(false);
+
+  const doPrintAllBills = async () => {
+    if (!canGenerate || !validPeriod || printingAll) return;
+    setPrintingAll(true);
+    try {
+      const ids: string[] = [];
+      let cursor: string | null = null;
+      let done = false;
+      while (!done) {
+        const page: FunctionReturnType<typeof api.bills.list> =
+          await convex.query(api.bills.list, {
+            year,
+            month,
+            paginationOpts: {
+              cursor,
+              numItems: Math.min(100, MAX_BILLS_PER_PRINT + 1 - ids.length),
+            },
+          });
+        ids.push(...page.page.map((bill) => bill._id));
+        if (ids.length > MAX_BILLS_PER_PRINT) {
+          toast.error(
+            t("Printing all bills is limited to {count} bills per period.", {
+              count: MAX_BILLS_PER_PRINT,
+            }),
+          );
+          return;
+        }
+        done = page.isDone;
+        if (!done && (!page.continueCursor || page.continueCursor === cursor)) {
+          throw new Error("Bill pagination did not advance");
+        }
+        if (!done) cursor = page.continueCursor;
+      }
+
+      if (!ids.length) {
+        toast.info(
+          t("No bills to print for {period}.", {
+            period: periodLabel(year, month),
+          }),
+        );
+        return;
+      }
+
+      const statements: FunctionReturnType<typeof api.bills.listForPrint> = [];
+      for (let i = 0; i < ids.length; i += 20) {
+        statements.push(
+          ...(await convex.query(api.bills.listForPrint, {
+            ids: ids.slice(i, i + 20),
+          })),
+        );
+      }
+      if (statements.length !== ids.length) {
+        throw new Error(
+          "Some bills could not be loaded for printing. Refresh and try again.",
+        );
+      }
+      printReceiptsHtml(
+        statements
+          .map((bill) =>
+            receiptHtml(
+              bill,
+              bill.tenantName,
+              bill.stationStatus ?? "operational",
+            ),
+          )
+          .join(""),
+        `Bills ${periodLabel(year, month)}`,
+      );
+    } catch (error) {
+      toast.error(friendlyError(error, t("Failed to load bills for printing")));
+    } finally {
+      setPrintingAll(false);
+    }
+  };
 
   const [generating, setGenerating] = useState(false);
   const generationInProgress =
@@ -820,6 +899,17 @@ export default function Bills() {
             >
               <Sparkles className="size-4" />
               {generationInProgress ? t("Generating…") : t("Generate bills")}
+            </Button>
+          )}
+          {canGenerate && (
+            <Button
+              variant="outline"
+              onClick={doPrintAllBills}
+              disabled={printingAll || !validPeriod}
+              data-testid="print-all-bills"
+            >
+              <Printer className="size-4" />
+              {printingAll ? t("Preparing print…") : t("Print all bills")}
             </Button>
           )}
           {canVoid && (
