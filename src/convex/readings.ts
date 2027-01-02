@@ -48,14 +48,19 @@ async function readingsMatchingSearch(
   year: number,
   month: number,
   search: string,
-): Promise<Doc<"readings">[]> {
+): Promise<{
+  readings: Doc<"readings">[];
+  switchesById: Map<Id<"switches">, Doc<"switches">>;
+  clientsById: Map<Id<"clients">, Doc<"clients">>;
+}> {
   const terms = search.split(/\s+/).filter(Boolean);
-  const [switches, clientIds] = await Promise.all([
+  const [switchCandidates, clientSearch] = await Promise.all([
     ctx.db.query("switches")
       .withSearchIndex("search_code", (q) => q.search("code", search).eq("tenantId", tenantId))
       .take(MAX_READING_DIRECTORY_ROWS + 1),
     (async () => {
       let matchingIds: Set<Id<"clients">> | undefined;
+      const clientsById = new Map<Id<"clients">, Doc<"clients">>();
       for (const term of terms) {
         const [names, families] = await Promise.all([
           ctx.db.query("clients")
@@ -68,35 +73,34 @@ async function readingsMatchingSearch(
         if (names.length > MAX_READING_DIRECTORY_ROWS || families.length > MAX_READING_DIRECTORY_ROWS) {
           throw new Error("This readings search has too many client matches; refine the search");
         }
-        const idsForTerm = new Set([...names, ...families]
-          .filter((client) => client.tenantId === tenantId)
-          .map((client) => client._id));
+        const idsForTerm = new Set<Id<"clients">>();
+        for (const client of [...names, ...families]) {
+          if (client.tenantId !== tenantId) continue;
+          idsForTerm.add(client._id);
+          clientsById.set(client._id, client);
+        }
         matchingIds = matchingIds
           ? new Set([...matchingIds].filter((id) => idsForTerm.has(id)))
           : idsForTerm;
         if (matchingIds.size === 0) break;
       }
-      return matchingIds ?? new Set<Id<"clients">>();
+      return { matchingIds: matchingIds ?? new Set<Id<"clients">>(), clientsById };
     })(),
   ]);
-  if (switches.length > MAX_READING_DIRECTORY_ROWS) {
+  if (switchCandidates.length > MAX_READING_DIRECTORY_ROWS) {
     throw new Error("This readings search has too many switch matches; refine the search");
   }
 
-  const matchingSwitches = switches.filter(
+  const matchingSwitches = switchCandidates.filter(
     (networkSwitch) => networkSwitch.tenantId === tenantId &&
       networkSwitch.code.toLocaleLowerCase().includes(search),
   );
-  const matchingClients = await Promise.all([...clientIds].map(async (id) => {
-    const client = await ctx.db.get(id);
-    return client?.tenantId === tenantId &&
+  const matchingClients = [...clientSearch.matchingIds]
+    .map((id) => clientSearch.clientsById.get(id))
+    .filter((client): client is Doc<"clients"> => client !== undefined)
+    .filter((client) =>
       `${client.name} ${client.family ?? ""}`.trim().toLocaleLowerCase().includes(search)
-      ? client
-      : null;
-  }));
-  const clientIdsMatchingSearch = matchingClients
-    .filter((client): client is Doc<"clients"> => client !== null)
-    .map((client) => client._id);
+    );
   const [switchReadings, clientReadings] = await Promise.all([
     Promise.all(matchingSwitches.map((networkSwitch) =>
       ctx.db.query("readings")
@@ -105,10 +109,10 @@ async function readingsMatchingSearch(
         )
         .first(),
     )),
-    Promise.all(clientIdsMatchingSearch.map(async (clientId) => {
+    Promise.all(matchingClients.map(async (client) => {
       const rows = await ctx.db.query("readings")
         .withIndex("by_client_period", (q) =>
-          q.eq("clientId", clientId).eq("year", year).eq("month", month),
+          q.eq("clientId", client._id).eq("year", year).eq("month", month),
         )
         .take(MAX_READING_DIRECTORY_ROWS + 1);
       if (rows.length > MAX_READING_DIRECTORY_ROWS) {
@@ -124,7 +128,11 @@ async function readingsMatchingSearch(
   if (rows.size > MAX_READING_DIRECTORY_ROWS) {
     throw new Error("This readings search has too many matching readings; refine the search");
   }
-  return [...rows.values()];
+  return {
+    readings: [...rows.values()],
+    switchesById: new Map(matchingSwitches.map((networkSwitch) => [networkSwitch._id, networkSwitch])),
+    clientsById: new Map(matchingClients.map((client) => [client._id, client])),
+  };
 }
 
 async function assertReadingAssociation(
@@ -339,21 +347,39 @@ export const listByPeriodPage = query({
     const sortDirection = args.sortDirection ?? (sortBy ? "asc" : "desc");
     const needsCustomOrder = Boolean(search || sortBy);
     if (needsCustomOrder) {
-      const candidates = search
-        ? await readingsMatchingSearch(ctx, tenantId, args.year, args.month, search)
-        : await ctx.db.query("readings")
-            .withIndex("by_tenant_period", (q) =>
-              q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
-            )
-            .take(MAX_READING_DIRECTORY_ROWS + 1);
+      let candidates: Doc<"readings">[];
+      let switchesById = new Map<Id<"switches">, Doc<"switches">>();
+      let clientsById = new Map<Id<"clients">, Doc<"clients">>();
+      if (search) {
+        const result = await readingsMatchingSearch(ctx, tenantId, args.year, args.month, search);
+        candidates = result.readings;
+        switchesById = result.switchesById;
+        clientsById = result.clientsById;
+      } else {
+        candidates = await ctx.db.query("readings")
+          .withIndex("by_tenant_period", (q) =>
+            q.eq("tenantId", tenantId).eq("year", args.year).eq("month", args.month),
+          )
+          .take(MAX_READING_DIRECTORY_ROWS + 1);
+      }
       if (!search && candidates.length > MAX_READING_DIRECTORY_ROWS) {
         throw new Error("This readings search or sort exceeds its safe 1,000-row limit; refine the search or use the default order");
       }
-      const rows = await Promise.all(candidates.map(async (reading) => {
-        const [networkSwitch, client] = await Promise.all([
-          ctx.db.get(reading.switchId),
-          ctx.db.get(reading.clientId),
-        ]);
+      const switchIds = new Set(candidates.map((reading) => reading.switchId));
+      const clientIds = new Set(candidates.map((reading) => reading.clientId));
+      await Promise.all([
+        ...[...switchIds].filter((id) => !switchesById.has(id)).map(async (id) => {
+          const networkSwitch = await ctx.db.get(id);
+          if (networkSwitch) switchesById.set(id, networkSwitch);
+        }),
+        ...[...clientIds].filter((id) => !clientsById.has(id)).map(async (id) => {
+          const client = await ctx.db.get(id);
+          if (client) clientsById.set(id, client);
+        }),
+      ]);
+      const rows = candidates.map((reading) => {
+        const networkSwitch = switchesById.get(reading.switchId);
+        const client = clientsById.get(reading.clientId);
         const validSwitch = networkSwitch?.tenantId === tenantId && networkSwitch.clientId === reading.clientId
           ? networkSwitch
           : null;
@@ -363,7 +389,7 @@ export const listByPeriodPage = query({
           switchCode: validSwitch?.code ?? reading.switchId,
           clientName: validClient ? `${validClient.name} ${validClient.family ?? ""}`.trim() : reading.clientId,
         };
-      }));
+      });
       const matchingRows = search
         ? rows.filter((row) => `${row.switchCode} ${row.clientName}`.toLocaleLowerCase().includes(search))
         : rows;
