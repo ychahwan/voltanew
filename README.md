@@ -57,6 +57,22 @@ Always check which environment you are touching before you run a command. **Prod
 
 `.env.coolify` is a separate deployment target for Coolify. It does not replace `.env.render`; `deploy:render:prod` continues to use `.env.render`.
 
+### Production web container
+
+The Dockerfile pins the Node.js and NGINX base images by digest. Refresh those digests when applying base-image security updates.
+
+Build from the repository root using the public endpoints for your target Convex deployment:
+
+```bash
+docker build \
+  --build-arg VITE_CONVEX_URL=https://your-deployment.convex.cloud \
+  --build-arg VITE_CONVEX_SITE_URL=https://your-deployment.convex.site \
+  -t volta-web .
+docker run --rm -p 127.0.0.1:8080:8080 volta-web
+```
+
+The image serves the React SPA on port `8080`. For Coolify, select the Dockerfile build pack, set the two public URLs as build arguments, and route HTTPS to container port `8080`. Vite embeds the URLs in the web bundle, so changing them requires rebuilding the image. Deploy the Convex functions separately and configure backend credentials in Convex. The container health check verifies that NGINX can serve the web app shell.
+
 ## 3. First-time setup
 
 ### 3.1 Install these tools
@@ -110,7 +126,7 @@ CONVEX_DEPLOYMENT=<deployment name and environment>
 CONVEX_DEPLOY_KEY=<deploy key for this deployment>
 ```
 
-Do not put Render credentials in `.env.coolify`. Coolify should use `pnpm build:coolify` as its website build command when it builds this Vite app.
+Keep Render credentials out of `.env.coolify`. For a static Vite build in Coolify, use `pnpm build:coolify`. For a container deployment, follow the production web container instructions above.
 
 Where to find the values:
 

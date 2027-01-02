@@ -1,0 +1,16 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!index.html
+!vite.config.ts
+!postcss.config.cjs
+!tsconfig*.json
+!src/
+!src/**
+!public/
+!public/**
+!docker/
+!docker/nginx.conf
+**/.env*
+**/.DS_Store
